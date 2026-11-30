@@ -4,29 +4,6 @@ import { EDGE_DEFAULT } from "../../geometry/edge";
 import { edgeScaleOf, profileDefaults } from "../../geometry/edge-profiles";
 import { asBoolean, asNumber } from "./shared";
 
-/**
- * A tear, clamped into what the renderer can honour.
- *
- * A `side` the engine does not know refuses the whole effect rather than
- * guessing one: a break on an edge that does not exist is not a break, and
- * picking one would cut a layer along a line its author never named. An unknown
- * `profile` falls back to `torn` instead, because that is what every break
- * written before profiles existed already was.
- *
- * `seed` defaults to 1, NOT to a random number. Randomness belongs to creating
- * the effect (the panel does that once, and the value is written down); a
- * normalizer that rolled dice would make the same file break differently on
- * every load, and would disagree with an export made a second earlier.
- *
- * Only a field the chosen PROFILE owns is written. A scallop is fully described
- * by `scale`, so carrying a `roughness` it cannot read would let two documents
- * look identical and differ.
- *
- * The three FORMS are different: they share one slot, and the settings of the
- * form that is not showing are kept. An edge keeps its `inset` and a loop keeps
- * its `side`/`at`, so flipping between them in the inspector is lossless. The
- * panel is what hides the fields that do not apply.
- */
 export function normalizeTear(raw: unknown): TearEffect | undefined {
   if (!raw || typeof raw !== "object") return undefined;
   const r = raw as Record<string, unknown>;
@@ -36,8 +13,6 @@ export function normalizeTear(raw: unknown): TearEffect | undefined {
   const sideRaw = r.side;
   const side =
     typeof sideRaw === "string" && EDGE_SIDES.includes(sideRaw as EdgeSide) ? (sideRaw as EdgeSide) : undefined;
-  // An edge needs a side. A loop does not — and a side it still carries is the
-  // edge's setting, kept so flipping between the forms costs nothing.
   if (!loop && side === undefined) return undefined;
 
   const profile =
@@ -55,18 +30,12 @@ export function normalizeTear(raw: unknown): TearEffect | undefined {
   const seed = seedNum === undefined ? 1 : Math.round(seedNum);
   const enabled = asBoolean(r.enabled) ?? true;
 
-  // The two forms SHARE a document slot: whichever one is showing, the other's
-  // settings ride along untouched, and the panel is what hides them. Dropping
-  // them here would make a flip through the other form lose the author's work.
   const sideField = side === undefined ? {} : { side };
   const atField = at === undefined ? {} : { at };
   const inset = parseInset(r.inset);
   const insetField = inset === undefined ? {} : { inset };
   const formField = form === undefined || form === "edge" ? {} : { form };
 
-  // Each profile takes exactly the fields it owns, so narrowing on `profile`
-  // downstream is enough to know which of them exist and no document carries a
-  // value its own break cannot read.
   switch (profile) {
     case "scallop":
     case "zigzag":
@@ -98,15 +67,6 @@ export function normalizeTear(raw: unknown): TearEffect | undefined {
   }
 }
 
-/**
- * The same break under a different profile.
- *
- * Fields the old profile owned and the new one does not are dropped rather than
- * carried, and the new profile's own fields come back at its defaults — so
- * switching scallop → torn does not silently leave a scallop's absence of
- * `roughness` in charge of the break, and switching back restores what the user
- * had reason to expect. Everything the two shares moves across untouched.
- */
 export function tearWithProfile(ef: TearEffect, profile: EdgeProfile): TearEffect {
   const defaults = profileDefaults(profile);
   const shared = {
@@ -139,12 +99,6 @@ function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
 }
 
-/**
- * A loop's margins, as percentages: one number, or `[top, right, bottom, left]`.
- *
- * A four-tuple that is not four numbers is not a margin set, so it is dropped
- * whole rather than half-read — the same rule that drops an unknown `side`.
- */
 function parseInset(raw: unknown): number | EdgeInsets | undefined {
   if (Array.isArray(raw)) {
     if (raw.length !== 4) return undefined;
@@ -156,19 +110,12 @@ function parseInset(raw: unknown): number | EdgeInsets | undefined {
   return one === undefined ? undefined : clamp(one, 0, 100);
 }
 
-/** An absent or unknown `form` is the edge form, the one a tear started as. */
 function parseForm(r: Record<string, unknown>): TearForm | undefined {
   return typeof r.form === "string" && TEAR_FORMS.includes(r.form as TearForm)
     ? (r.form as TearForm)
     : undefined;
 }
 
-/**
- * Where the break sits across its axis: one position, or one per end.
- *
- * A pair that is not two numbers is not a tilt, so it is dropped whole and the
- * break stays parallel to its edge — the same rule that drops an unknown `side`.
- */
 function parseAt(raw: unknown): number | [number, number] | undefined {
   if (Array.isArray(raw)) {
     if (raw.length !== 2) return undefined;

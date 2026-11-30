@@ -3,6 +3,7 @@ import { CanvasArea } from "./CanvasArea";
 
 interface CanvasOnlyViewProps {
   canvasContainerRef: { current: HTMLDivElement | null };
+  canvasSizeHost?: (el: HTMLDivElement | null) => void;
   headlessOrigin: { x: number; y: number } | null;
   doc: DesignDocument;
   allElements: DesignElement[];
@@ -10,18 +11,9 @@ interface CanvasOnlyViewProps {
   canvasTextInputRef: { current: HTMLTextAreaElement | null };
 }
 
-/**
- * `?view=canvas`: the bare document, for a screenshot or an embed that wants the
- * artwork and nothing else.
- *
- * Every editing prop is absent rather than wired to a no-op, and that is the
- * point: `CanvasArea` reads each one to decide whether to attach a listener, so
- * an inert handler would leave a dozen gesture handlers bound to a canvas that
- * is meant to be still. The one exception is the text input ref, which the
- * canvas needs in order to be measurable rather than interactive.
- */
 export function CanvasOnlyView({
   canvasContainerRef,
+  canvasSizeHost,
   headlessOrigin,
   doc,
   allElements,
@@ -31,6 +23,7 @@ export function CanvasOnlyView({
   return (
     <div className="w-screen h-screen overflow-hidden bg-panel select-none">
       <CanvasArea
+        canvasSizeHost={canvasSizeHost}
         canvasContainerRef={canvasContainerRef}
         isCanvasOnlyView={true}
         headlessOrigin={headlessOrigin}

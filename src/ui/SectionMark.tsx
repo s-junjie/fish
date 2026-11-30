@@ -1,14 +1,3 @@
-/**
- * The section glyph, drawn after Figma's: a rounded box with a small pane folded
- * into its top-left corner.
- *
- * The pane is the whole statement — a frame is a plain box (`#`), while a section
- * is a box with a NAME plate on it, and the plate is drawn where the label is.
- * Hand-drawn rather than a lucide icon because no stock set has this shape: the
- * nearest candidates are a dashed rectangle with corner dots (`BoxSelect`) or a
- * four-bracket scan frame (`Scan`), and both read as "selection", not as
- * "region with a title".
- */
 export function SectionMark({
   size = 13,
   className = "",

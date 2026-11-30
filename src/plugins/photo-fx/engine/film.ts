@@ -17,11 +17,6 @@ export interface FilmPreset {
   lightLeak: number;
 }
 
-/**
- * Presets only carry the user-adjustable amounts. The stock's actual colour
- * response — layer crosstalk, print curve, split tone, halation — lives in
- * `FILM_GRADES`, so picking a stock changes the grade, not just a warm offset.
- */
 export const FILM_PRESETS: FilmPreset[] = [
   {
     id: "classic35",
@@ -87,11 +82,11 @@ export const FILM_PRESETS: FilmPreset[] = [
 
 export interface RenderFilmConfig {
   preset: FilmPresetId;
-  grain: number; // 0 to 100
-  vignette: number; // 0 to 100
-  warmth: number; // -50 to 50
-  fade: number; // 0 to 50
-  lightLeak: number; // 0 to 100
+  grain: number;
+  vignette: number;
+  warmth: number;
+  fade: number;
+  lightLeak: number;
 }
 
 export { renderFilm } from "./film-render";

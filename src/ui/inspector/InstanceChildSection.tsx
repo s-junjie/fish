@@ -27,13 +27,10 @@ interface InstanceChildSectionProps {
   docRef: { current: DesignDocument };
   onCommitSnapshot: (newDoc: DesignDocument) => void;
   setSelectedIds: (ids: Set<string>) => void;
-  /** Selects a main component, switching pages first when it lives elsewhere. */
   onLocateComponent?: (componentId: string) => void;
-  /** One-line notice for a change that happens outside the inspector. */
   onHint?: (message: string) => void;
 }
 
-/** The tag on an overridden property. Falls back to the stored key when unnamed. */
 
 export function InstanceChildSection({
   primarySelected,
@@ -50,15 +47,7 @@ export function InstanceChildSection({
   const overrides = (sel.instance.overrides || []).filter((o) => o.targetId === sel.masterNodeId);
   const nestedInstance = sel.overridable && node.type === "instance" ? (node as InstanceElement) : null;
 
-  /**
-   * The master this click is ABOUT. A selected nested instance is an instance of
-   * its own master — the button sits on its row — so the target is that master,
-   * not the outer instance's. Leading to the outer card was the whole bug: the
-   * one control that says "go to main" went somewhere else than the definition
-   * the panel was describing.
-   */
   const goToMain = () => {
-    // Same page caveat as ComponentSection: a master can live elsewhere.
     const targetId = nestedInstance ? nestedInstance.componentId : sel.master.id;
     if (onLocateComponent) onLocateComponent(targetId);
     else setSelectedIds(new Set([targetId]));
@@ -87,13 +76,6 @@ export function InstanceChildSection({
     if (next) onCommitSnapshot(next);
   };
 
-  /**
-   * A nested instance is a full instance of its own master, so it answers its
-   * set's axes exactly like a top-level one. Leaving them out — the old reading,
-   * where only the flat swap list was drawn — made the most common edit on a
-   * composed component (the state of the button inside the card) unreachable
-   * without going to the main component and coming back.
-   */
   const set = nestedInstance ? findComponentSet(docRef.current, nestedInstance.componentId) : null;
   const currentVariant =
     set?.members.find((m) => m.id === nestedInstance!.componentId)?.variantProperties ?? {};
@@ -110,8 +92,6 @@ export function InstanceChildSection({
       swapNested(member.id);
       return;
     }
-    // A hole in the set's matrix: the dropdown offered a combination no member
-    // fills, and saying nothing would read as a broken control.
     onHint?.(t("component.variantCombinationMissing"));
   };
 
@@ -149,9 +129,7 @@ export function InstanceChildSection({
 
       {sel.overridable ? (
         <div data-instance-child-overridable="true">
-          {/* What this node has already changed, one removable tag per property:
-              the same all-or-nothing reset above cannot express "give me the
-              master's fill back but keep my radius". */}
+          {}
           {overrides.length > 0 && (
             <div className="flex flex-wrap gap-1" data-instance-override-tags="true">
               {overrides.map((o) => {

@@ -12,42 +12,16 @@ import { loadImageFromFile, loadImageFromUrl } from "../../core/interactions/ima
 import { loadVideoFromFile, loadVideoFromUrl } from "../../core/interactions/video-loader";
 import { t } from "../../i18n";
 
-/**
- * The paste that brings a NEW element into the document: an image or video from
- * the clipboard or a URL, an iframe embed, or foreign plain text. Each is the
- * same transaction — decide where it lands, put it in the tree, select it — and
- * only the step that produces the element differs.
- *
- * The in-file clipboard is not here: that is `pasteClipboard` in
- * `useEditorCommands`, which moves nodes the document already has.
- */
 export interface PasteMediaContext {
   docRef: { current: DesignDocument };
   selectedIds: Set<string>;
   setSelectedIds: (ids: Set<string>) => void;
   commitSnapshot: (doc: DesignDocument) => void;
   setHintMessage: (msg: string) => void;
-  /** The world rect a drop with no container to land in aims at. */
   viewportRect: () => Rect;
-  /**
-   * The last "copy as PNG", so a paste of that very image can land at the
-   * original design size. Owned by the hook — `copySelectionAsPng` writes it and
-   * the image paste consumes it — and passed in rather than imported, so the two
-   * halves are visibly the same object.
-   */
   lastPngCopyRef: { current: { width: number; height: number; scale: number; at: number } | null };
 }
 
-/**
- * The container a pasted element lands in: the ONE unlocked container the
- * selection names. Two of them — or none — mean the page root, because a paste
- * that had to choose between two frames would be choosing with the user's
- * element, and a locked container cannot take a child at all.
- *
- * Exported because `useEditorCommands` asks the same question for the HTML-clip
- * branch of `handlePaste`, which lands the payload through a callback rather
- * than through one of these pastes.
- */
 export function resolveDropTarget(
   elements: DesignElement[],
   selectedIds: Set<string>
@@ -58,12 +32,6 @@ export function resolveDropTarget(
   return containers.length === 1 ? containers[0] : null;
 }
 
-/**
- * Where a pasted element of `size` comes to rest. Centred in the viewport when
- * nothing holds it; at the container's own origin when that container lays its
- * children out, since its slot — not a coordinate — is the answer; centred in
- * the container otherwise.
- */
 function pasteDropPoint(
   target: ContainerElement | null,
   size: { width: number; height: number },
@@ -71,14 +39,13 @@ function pasteDropPoint(
 ): { x: number; y: number } {
   const centred = centerInRect(viewport, size);
   if (!target) return centred;
-  if (layoutOf(target)) return { x: target.x, y: target.y };
+  if (layoutOf(target)) return { x: 0, y: 0 };
   return {
-    x: Math.round(target.x + (target.width - size.width) / 2),
-    y: Math.round(target.y + (target.height - size.height) / 2)
+    x: Math.round((target.width - size.width) / 2),
+    y: Math.round((target.height - size.height) / 2)
   };
 }
 
-/** The tree with `element` in it: a child of `target`, or appended to the page. */
 function insertPastedElement(
   elements: DesignElement[],
   target: ContainerElement | null,
@@ -90,9 +57,6 @@ function insertPastedElement(
       ? { ...el, children: [...(el.children || []), element] }
       : el
   );
-  // A child added to an auto-layout parent has to take its stack slot now: layout
-  // only runs on mutation, so without this it would sit at the dropped
-  // coordinate until the next unrelated edit moved it.
   return layoutOf(target) ? relayoutDocumentTree(next) : next;
 }
 
@@ -103,9 +67,6 @@ export function createPasteMedia(ctx: PasteMediaContext) {
     const activeElements = activeEls();
     const target = resolveDropTarget(activeElements, ctx.selectedIds);
     try {
-      // If this pasted image is the one we just copied as PNG (matched by its
-      // true pixel size, since the clipboard strips DPI metadata), re-apply the
-      // 0.5x so it lands at the original design size instead of the 2x bitmap.
       let density: number | undefined;
       const hint = ctx.lastPngCopyRef.current;
       if (hint && Date.now() - hint.at < 60000) {
@@ -116,7 +77,6 @@ export function createPasteMedia(ctx: PasteMediaContext) {
           }
           bitmap.close();
         } catch {
-          // Decode failed — fall through to the normal density detection.
         }
       }
       ctx.lastPngCopyRef.current = null;
@@ -192,23 +152,14 @@ export function createPasteMedia(ctx: PasteMediaContext) {
     const activeElements = activeEls();
     const target = resolveDropTarget(activeElements, ctx.selectedIds);
 
-    // The box below is 240×40, so the drop point is that box centred. The
-    // hardcoded halves this used to subtract (100, 20) left the text 20px
-    // right of centre — the vertical half happened to be right.
     const box = { width: 240, height: 40 };
 
-    // The colour goes into BOTH stores the DSL reads: `fills` is what the
-    // canvas and the export paint from, and `style.color` is the field that
-    // says the same thing. Writing only the latter left the fill inspector
-    // showing an empty stack for text that was visibly black
-    // (LESSONS_LEARNED §206).
     const dropPoint = pasteDropPoint(target, box, ctx.viewportRect());
-    // `pasteDropPoint` answers in the drop target's PARENT space, and the
-    // backdrop walk needs canvas space.
     const targetOrigin = target ? computeParentOrigin(activeElements, target.id) : { x: 0, y: 0 };
+    const anchor = target ? { x: targetOrigin.x + target.x, y: targetOrigin.y + target.y } : { x: 0, y: 0 };
     const ink = newTextInkAt(ctx.docRef.current, {
-      x: targetOrigin.x + dropPoint.x + box.width / 2,
-      y: targetOrigin.y + dropPoint.y + box.height / 2
+      x: anchor.x + dropPoint.x + box.width / 2,
+      y: anchor.y + dropPoint.y + box.height / 2
     });
     const element: TextElement = {
       id: createId("text"),

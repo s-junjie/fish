@@ -284,10 +284,10 @@ describe("controller version timeline", () => {
 
   it("exportVersion writes a standalone file via the save picker", async () => {
     const doc = makeDoc("A");
-    const writes: string[] = [];
+    const writes: Blob[] = [];
     const fakeHandle = {
       createWritable: async () => ({
-        write: async (s: string) => writes.push(s),
+        write: async (s: Blob) => writes.push(s),
         close: async () => undefined
       })
     };
@@ -298,7 +298,28 @@ describe("controller version timeline", () => {
     const res = await controller.exportVersion(list[0].id);
     expect(res.ok).toBe(true);
     expect(writes.length).toBe(1);
-    expect(writes[0]).toContain("design-doc");
+    expect(await writes[0].text()).toContain("design-doc");
     delete (globalThis as { showSaveFilePicker?: unknown }).showSaveFilePicker;
+  });
+});
+
+describe("applyRetention single large version guard", () => {
+  it("retains the single newest version even when its sizeBytes exceeds maxBytes", async () => {
+    const backend = new MemoryBackend();
+    const timeline = createTimelineStore(backend);
+    const assets = createAssetStore(backend);
+    await timeline.put(
+      makeVersion("v_large", new Date().toISOString(), { sizeBytes: 15 * 1024 * 1024 })
+    );
+    const policy: RetentionPolicy = {
+      keepRecent: 30,
+      maxVersions: 200,
+      maxBytes: 8 * 1024 * 1024,
+      thinMs: 24 * 60 * 60 * 1000
+    };
+    const removed = await applyRetention(timeline, assets, "fish_test", policy);
+    expect(removed).toEqual([]);
+    const kept = await timeline.list("fish_test");
+    expect(kept.map((v) => v.id)).toEqual(["v_large"]);
   });
 });

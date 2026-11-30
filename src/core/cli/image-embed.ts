@@ -1,13 +1,3 @@
-/**
- * Turning a URL or a local file into an embedded asset, without owning an image
- * policy of its own.
- *
- * Raster bytes go through `tools/image-harness.js` — the app's own
- * `loadImageAsset`, run in a headless browser — so `MAX_IMAGE_EDGE` and
- * `WEBP_QUALITY` stay defined in exactly one place. Formats the app passes
- * through untouched (SVG, GIF) have no policy to apply, so Node embeds those
- * bytes byte-for-byte and needs no browser at all.
- */
 
 import fs from "node:fs";
 import path from "node:path";
@@ -36,11 +26,6 @@ function ascii(bytes: Uint8Array, at: number, len: number): string {
   return s;
 }
 
-/**
- * Type from the bytes, never from the header or the extension: a CDN that
- * answers `application/octet-stream` for a PNG is ordinary, and an extension is
- * a claim the file makes about itself.
- */
 export function sniffMime(bytes: Uint8Array): string | null {
   if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return "image/jpeg";
   if (bytes.length >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) return "image/png";
@@ -55,11 +40,6 @@ export function sniffMime(bytes: Uint8Array): string | null {
   return null;
 }
 
-/**
- * `fetch` reports every transport failure as "fetch failed" and keeps the reason
- * in `cause`; a CLI that prints only the first word of that tells the caller
- * nothing they can act on.
- */
 function fetchFailure(err: unknown): string {
   const cause = (err as { cause?: { code?: string; message?: string } } | null)?.cause;
   return cause?.code || cause?.message || (err instanceof Error ? err.message : String(err));
@@ -98,7 +78,6 @@ export async function fetchImage(uri: string): Promise<{ bytes: Uint8Array; cont
   return { bytes, contentType };
 }
 
-/** The media type a `data:` URI declares, which is the type the policy produced. */
 export function dataUriMime(uri: string): string | null {
   if (!uri.startsWith("data:")) return null;
   const comma = uri.indexOf(",");
@@ -107,7 +86,6 @@ export function dataUriMime(uri: string): string | null {
   return type || null;
 }
 
-/** Decoded payload bytes of a `data:` URI, or null when it is not one. */
 export function dataUriBytes(uri: string): number | null {
   if (!uri.startsWith("data:")) return null;
   const comma = uri.indexOf(",");
@@ -135,13 +113,9 @@ function findHarness(): string | null {
   return null;
 }
 
-/**
- * The page is served over HTTP rather than opened as a `file://` document so the
- * report POST is same-origin, and so the bytes can arrive as a request body
- * instead of being pasted into markup.
- */
-function harnessPage(source: string, name: string, mime: string, b64: string): string {
+export function harnessPage(source: string, name: string, mime: string, b64: string, trim: boolean): string {
   const inline = source.replace(/<\/(script)/gi, "<\\/$1");
+  const safeJson = (v: unknown): string => JSON.stringify(v).replace(/</g, "\\u003c");
   return `<!doctype html><meta charset="utf-8"><body>
 <script>${inline}</script>
 <script>
@@ -150,7 +124,7 @@ const report = (payload) =>
 window.addEventListener("error", (e) => report({ ok: false, error: String(e.message) }));
 (async () => {
   try {
-    const r = await window.fishOptimizeImage(${JSON.stringify(name)}, ${JSON.stringify(mime)}, ${JSON.stringify(b64)});
+    const r = await window.fishOptimizeImage(${safeJson(name)}, ${safeJson(mime)}, ${safeJson(b64)}, ${safeJson(trim)});
     await report(Object.assign({ ok: true }, r));
   } catch (err) {
     await report({ ok: false, error: (err && err.message) || String(err) });
@@ -191,7 +165,7 @@ function startReportServer(page: string): Promise<ReportServer> {
   });
 }
 
-async function embedViaHarness(bytes: Uint8Array, mime: string, name: string): Promise<EmbeddedImage> {
+async function embedViaHarness(bytes: Uint8Array, mime: string, name: string, trim = false): Promise<EmbeddedImage> {
   const browser = findBrowser();
   if (!browser) {
     throw new Error(
@@ -204,7 +178,7 @@ async function embedViaHarness(bytes: Uint8Array, mime: string, name: string): P
     throw new Error(`${HARNESS_FILE} is missing beside the CLI — rebuild the kit with \`npm run build\``);
   }
 
-  const page = harnessPage(fs.readFileSync(harness, "utf8"), name, mime, Buffer.from(bytes).toString("base64"));
+  const page = harnessPage(fs.readFileSync(harness, "utf8"), name, mime, Buffer.from(bytes).toString("base64"), trim);
   const server = await startReportServer(page);
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "fish-embed-"));
 
@@ -226,8 +200,6 @@ async function embedViaHarness(bytes: Uint8Array, mime: string, name: string): P
       uri: parsed.uri,
       width: parsed.width ?? 0,
       height: parsed.height ?? 0,
-      // The policy decides the output type, so it is read back off the URI rather
-      // than assumed to be the type that went in.
       mime: dataUriMime(parsed.uri) ?? mime,
       bytes: dataUriBytes(parsed.uri) ?? 0
     };
@@ -237,7 +209,6 @@ async function embedViaHarness(bytes: Uint8Array, mime: string, name: string): P
   }
 }
 
-/** Intrinsic size of a pass-through format, or null when only a decoder can say. */
 function passThroughSize(bytes: Uint8Array, mime: string): { width: number; height: number } | null {
   if (mime === "image/svg+xml") {
     try {
@@ -247,20 +218,20 @@ function passThroughSize(bytes: Uint8Array, mime: string): { width: number; heig
     }
   }
   if (mime === "image/gif" && bytes.length >= 10) {
-    // GIF87a/89a carry the logical screen size in the header, which is what a
-    // decoder reports for any frame-complete file.
     return { width: bytes[6] | (bytes[7] << 8), height: bytes[8] | (bytes[9] << 8) };
   }
   return null;
 }
 
-export async function embedImageBytes(bytes: Uint8Array, declaredMime: string | null, name: string): Promise<EmbeddedImage> {
+export async function embedImageBytes(
+  bytes: Uint8Array,
+  declaredMime: string | null,
+  name: string,
+  opts?: { trim?: boolean }
+): Promise<EmbeddedImage> {
   const mime = sniffMime(bytes) ?? declaredMime ?? "";
-  // The app's own pass-through rule, called rather than restated. Only `.type` is
-  // read, so a stand-in object is the whole contract — and asking the real
-  // function is what keeps the two lists from drifting apart.
   const passThrough = shouldPassThrough({ type: mime } as Blob);
-  if (passThrough) {
+  if (passThrough && !(opts?.trim && mime !== "image/svg+xml")) {
     const size = passThroughSize(bytes, mime);
     if (size) {
       return {
@@ -272,7 +243,7 @@ export async function embedImageBytes(bytes: Uint8Array, declaredMime: string | 
       };
     }
   }
-  return embedViaHarness(bytes, mime, name);
+  return embedViaHarness(bytes, mime, name, Boolean(opts?.trim));
 }
 
 export async function embedImageUri(uri: string, name: string): Promise<EmbeddedImage> {

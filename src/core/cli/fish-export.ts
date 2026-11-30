@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
+import { pathToFileURL } from "node:url";
 import { findBrowser, getChromeFlags, runBrowser } from "./browser";
 import { screenshotPlan } from "../export-request";
 import { readDocument } from "./doc-source";
@@ -8,21 +9,15 @@ import { normalizeDesignDocument } from "../dsl/normalize";
 import { findPage, getActivePage } from "../dsl/document-ops";
 import type { Page } from "../dsl/types";
 
-// ---------------------------------------------------------------------------
-// export
-// ---------------------------------------------------------------------------
 
 export interface ExportOptions {
   out?: string;
-  /** Batch only: where the per-page files land (defaults to the document's directory). */
   outDir?: string;
   format?: string;
   scale?: number;
   element?: string;
   page?: string;
-  /** Batch: comma-separated page ids or names, in the order they should be written. */
   pages?: string;
-  /** Batch: comma-separated page ids or names to leave out. */
   exclude?: string;
   allPages?: boolean;
 }
@@ -97,7 +92,12 @@ export function exportDocument(file: string, opts: ExportOptions): number {
 
   let failed = 0;
   for (const page of pages) {
-    const out = path.join(outDir, `${base}--${page.id}${suffix}.png`);
+    const safePageId =
+      page.id
+        .replace(/[^a-zA-Z0-9._-]+/g, "_")
+        .replace(/\.\.+/g, "_")
+        .replace(/^[._]+|[._]+$/g, "") || "page";
+    const out = path.join(outDir, `${base}--${safePageId}${suffix}.png`);
     if (!exportOne(file, browser, { page: page.id, scale, out })) {
       failed++;
       continue;
@@ -110,11 +110,6 @@ export function exportDocument(file: string, opts: ExportOptions): number {
   return 0;
 }
 
-/**
- * The document's name, without the container suffix: `deck.fish.html` is `deck`.
- * A frame named `<doc>--<pageId>.png` is readable in a directory listing; keeping
- * `.fish` in it would read as another extension.
- */
 function documentBase(file: string): string {
   const base = path.basename(file);
   return base.toLowerCase().endsWith(".fish.html")
@@ -122,13 +117,6 @@ function documentBase(file: string): string {
     : path.basename(file, path.extname(file));
 }
 
-/**
- * The pages a batch names, in the order it names them.
- *
- * A page is picked by id or by name, and a name that matches nothing is refused
- * rather than silently dropped: a batch that writes eight of nine pages and says
- * "exported" is the failure mode this flag exists to prevent.
- */
 function resolveBatch(file: string, opts: ExportOptions): { pages: Page[] } | { error: string } {
   const read = readDocument(file);
   if ("error" in read) return { error: read.error };
@@ -159,11 +147,6 @@ function resolveBatch(file: string, opts: ExportOptions): { pages: Page[] } | { 
   return { pages: picked.filter((p) => !excluded.has(p.id)) };
 }
 
-/**
- * One PNG. The window size and crop origin come from the page's own report —
- * neither this function nor the browser call computes them, because a guess here
- * photographs a plausible region of the wrong size instead of failing.
- */
 function exportOne(
   file: string,
   browser: string,
@@ -180,13 +163,6 @@ function exportOne(
     let expectedSize = "";
     let originParam = "";
 
-    // Step 1: ask the page where to point the window, and refuse to guess if it says no.
-    //
-    // The page is the only party that knows an element's box, so a report it marked
-    // `ok: false` is a verdict, not a hint: continuing would photograph the whole
-    // 1440×900 page and print "exported PNG" — a plausible image of the wrong region,
-    // which is the one outcome worse than a failure. A missing report is a different
-    // case (a shell predating the channel), so it warns rather than fails.
     const pageParam = page ? `&page=${encodeURIComponent(page)}` : "";
     const elementParam = element ? `&element=${encodeURIComponent(element)}` : "";
     const query = `view=canvas&report=1&scale=${scale}${pageParam}${elementParam}`;
@@ -198,7 +174,7 @@ function exportOne(
         "--virtual-time-budget=2000",
         "--window-size=1440,900",
         "--dump-dom",
-        `file://${absDoc}?${query}`
+        `${pathToFileURL(absDoc).href}?${query}`
       ],
       { step: "geometry report", maxBuffer: 20 * 1024 * 1024 }
     );
@@ -242,13 +218,6 @@ function exportOne(
       );
     }
 
-    // Step 2: capture screenshot.
-    //
-    // `--screenshot` fires on the load event, and the document is laid out in JS:
-    // a webfont still in flight means every hugging box is measured against the
-    // fallback face, so the PNG shows a layout the same file no longer has a
-    // second later. The report pass above has always spent virtual time; the
-    // pixels have to wait too.
     const finalOutResolved = path.resolve(out);
     runBrowser(
       browser,
@@ -258,7 +227,7 @@ function exportOne(
         `--force-device-scale-factor=${scale}`,
         `--window-size=${windowSize.replace("x", ",")}`,
         `--screenshot=${finalOutResolved}`,
-        `file://${absDoc}?view=canvas${pageParam}${originParam}`
+        `${pathToFileURL(absDoc).href}?view=canvas${pageParam}${originParam}`
       ],
       {
         step: "screenshot",
@@ -268,8 +237,6 @@ function exportOne(
     );
 
     if (fs.existsSync(out) && fs.statSync(out).size > 0) {
-      // `window` is CSS pixels; the PNG is the window at `scale`. State the
-      // bitmap, or the log reads as the output size and is off by the factor.
       const [winW, winH] = windowSize.split("x").map(Number);
       const actualSize = expectedSize || screenshotPlan(winW, winH, scale).expected;
       console.log(`exported PNG to ${out} (${fs.statSync(out).size} bytes, ${actualSize} @${scale}x)`);

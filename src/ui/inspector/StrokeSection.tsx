@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { useMemo, useRef, useState } from "preact/hooks";
 import { ColorToken, DesignElement, DesignDocument, Stroke, StrokeStyle, Paint } from "../../core/dsl/types";
 import { DEFAULT_STROKE_ROW } from "./style-draft-defaults";
 import { effectiveStrokes, moveStackRow, stackRows } from "../../core/dsl/paint-stack";
@@ -25,17 +25,16 @@ import { bindNumberTokenToElement, unbindNumberTokenFromElement, findNumberToken
 import { NumberTokenPicker } from "./NumberTokenPicker";
 import { usePaintStackDrag } from "../hooks/usePaintStackDrag";
 import { useStyleBindAction } from "../hooks/useStyleBindAction";
+import type { ElementEditState } from "../../core/prototype/element-states";
 import { isGradientPaint } from "../../core/geometry/gradient-utils";
-import { getGradientEditTarget, setGradientEditTarget } from "../hooks/gradient-edit";
+import { setGradientEditTarget } from "../hooks/gradient-edit";
 import { Section } from "./SectionHeader";
 import { Button } from "../Button";
 import { ColorRow } from "./ColorRow";
 
-/** A stroke paints no image, so this fallback is only ever a safety net. */
 const STROKE_SWATCH_FALLBACK = "#000000";
 
 interface StrokeSectionProps {
-  /** The whole selection: the stack below is read across all of it. */
   elements: DesignElement[];
   primarySelected: DesignElement | null;
   docRef: { current: DesignDocument };
@@ -43,6 +42,8 @@ interface StrokeSectionProps {
   onCommitSnapshot: (newDoc: DesignDocument) => void;
   onDragStart: () => void;
   onDragEnd: () => void;
+  stateModified?: boolean;
+  editingState?: ElementEditState;
 }
 
 export function StrokeSection({
@@ -52,7 +53,9 @@ export function StrokeSection({
   onMutate,
   onCommitSnapshot,
   onDragStart,
-  onDragEnd
+  onDragEnd,
+  stateModified = false,
+  editingState = "default"
 }: StrokeSectionProps) {
   const [open, setOpen] = useState<{ index: number; anchor: HTMLElement } | null>(null);
   const [settingsOpen, setSettingsOpen] = useState<{ index: number; anchor: HTMLElement } | null>(null);
@@ -63,18 +66,11 @@ export function StrokeSection({
   const boundStrokeWidthId = primarySelected?.tokenBindings?.strokeWidth;
   const boundStrokeWidthToken = boundStrokeWidthId ? findNumberToken(docRef.current.tokens ?? [], boundStrokeWidthId) : undefined;
 
-  // Every hook must run before the early return, so `strokes` is derived here.
   const strokes: Stroke[] = primarySelected
     ? ((primarySelected as any).strokes || [])
     : [];
   const hasStrokes = strokes.length > 0;
 
-  /**
-   * Whether the selection's stroke stacks actually agree — the Fill section's rule,
-   * for the same reason: a stack has no Mixed, so a differing selection gets Figma's
-   * one sentence and a `+` that replaces, rather than the primary's rows presented
-   * as the selection's.
-   */
   const stacksMixed = useMemo(() => {
     if (elements.length < 2) return false;
     const read = (el: DesignElement) => effectiveStrokes(el) ?? [];
@@ -86,13 +82,6 @@ export function StrokeSection({
   const paintOf = (stroke: Stroke): Paint =>
     stroke.paint || { type: "solid", color: stroke.color || STROKE_SWATCH_FALLBACK };
 
-  /**
-   * The STROKE style the whole stack wears.
-   *
-   * Only a stroke style can own a stroke: the four style kinds are independent,
-   * and a row has no style pointer of its own — its colour is a value or a
-   * colour token. So this is the one binding this section reads.
-   */
   const elementStrokeStyleId = (primarySelected as { strokeStyleId?: string | null } | null)
     ?.strokeStyleId;
   const boundStrokeStyle = elementStrokeStyleId
@@ -101,7 +90,6 @@ export function StrokeSection({
       ) as StrokeStyle | undefined)
     : undefined;
 
-  /** The URI an image layer needs to preview, as the pill's mark does. */
   const imageUriOf = paintImageUri(docRef.current);
 
   const sectionStyleBind = useStyleBindAction<StrokeStyle>({
@@ -116,14 +104,9 @@ export function StrokeSection({
     bind: bindCompositeStrokeStyle,
     unbind: unbindCompositeStrokeStyle,
     onMutate,
-    onCommitSnapshot
+    onCommitSnapshot,
+    editingState
   });
-
-  useEffect(() => {
-    setOpen(null);
-    setSettingsOpen(null);
-    sectionStyleBind.close();
-  }, [selectedId, sectionStyleBind.close]);
 
   const { dragUi, beginDrag } = usePaintStackDrag({
     listRef,
@@ -145,44 +128,8 @@ export function StrokeSection({
     }
   });
 
-  /**
-   * The stroke row's on-canvas lever — the same contract as the fill row's
-   * (`FillSection`), aimed at `el.strokes` instead of `el.fills`.
-   *
-   * The panel could always paint a stroke with a gradient; the lever only ever
-   * looked at fills, so that gradient could be aimed only by typing numbers. It
-   * stays armed after the picker closes, for the same reason the fill lever
-   * does: the picker is the colour picker, not the gradient editor.
-   */
-  useEffect(() => {
-    const stroke = open ? strokes[open.index] : undefined;
-    if (primarySelected && open && stroke?.paint && isGradientPaint(stroke.paint)) {
-      setGradientEditTarget({
-        elId: primarySelected.id,
-        paintIndex: open.index,
-        stack: "strokes"
-      });
-      return;
-    }
-    if (open) {
-      setGradientEditTarget(null);
-      return;
-    }
-    const current = getGradientEditTarget();
-    if (!current || !primarySelected || current.elId !== primarySelected.id) {
-      setGradientEditTarget(null);
-    }
-  }, [open?.index, primarySelected?.id, strokes]);
-
   if (!primarySelected || primarySelected.type === "video" || primarySelected.type === "html") return null;
 
-  /**
-   * The `color` mirror a paint leaves behind.
-   *
-   * `paint` is authoritative, but the shorthand is what older readers (and the
-   * SVG writer's fallback) still consult, so every paint this section writes
-   * keeps it in step.
-   */
   const legacyColorOf = (paint: Paint): string =>
     paint.type === "solid"
       ? paint.color
@@ -191,9 +138,6 @@ export function StrokeSection({
         : (paint as { from?: string }).from || STROKE_SWATCH_FALLBACK;
 
   const handleAddStroke = () => {
-    /* A new row copies the TOP row's PAINT — the colour it is showing — not a
-       default black. A row has no style pointer to carry: the only thing a row
-       can follow is a colour token, and that comes along with the paint. */
     const lastStroke = strokes[strokes.length - 1];
     const lastPaint = lastStroke ? paintOf(lastStroke) : undefined;
     const newStroke: Stroke = {
@@ -237,7 +181,14 @@ export function StrokeSection({
   };
 
   const openPanel = (index: number, anchor: HTMLElement) => {
-    setOpen((cur) => (cur && cur.index === index ? null : { index, anchor }));
+    const opening = !(open && open.index === index);
+    setOpen(opening ? { index, anchor } : null);
+    if (!opening || !primarySelected) return;
+    setGradientEditTarget(
+      isGradientPaint(strokes[index]?.paint)
+        ? { elId: primarySelected.id, paintIndex: index, stack: "strokes" }
+        : null
+    );
   };
 
   const handleBindToken = (index: number, token: ColorToken) => {
@@ -253,8 +204,6 @@ export function StrokeSection({
       {
         ...stroke,
         color,
-        // A row's colour can follow a TOKEN — a value. It cannot follow a style:
-        // a stroke is owned by a stroke style or by nothing.
         tokenId: token.id,
         paint: { type: "solid", color, tokenId: token.id }
       },
@@ -264,7 +213,6 @@ export function StrokeSection({
 
   const openStroke = open ? strokes[open.index] : undefined;
 
-  /** Drop one row's colour TOKEN, keeping the colour it is showing. */
   const detachRowToken = (index: number) => {
     const stroke = strokes[index];
     if (!stroke) return;
@@ -278,10 +226,6 @@ export function StrokeSection({
     handleUpdateStroke(index, next, true);
   };
 
-  /* The pieces a row is made of, written once: a bound row is a two-line CARD
-     and a free one is a single line, and the width, the settings, the eye and
-     the minus are the same controls on both. Two copies would drift — this
-     section's job is already to keep one row's paint and geometry agreeing. */
   const strokeGrip = (uiPos: number, idx: number) =>
     rows.length > 1 ? (
       <button
@@ -397,6 +341,7 @@ export function StrokeSection({
     <Section
       id="stroke"
       title={t("properties.stroke")}
+      modified={stateModified}
       trailing={
         <>
           {sectionStyleBind.trigger}
@@ -415,16 +360,8 @@ export function StrokeSection({
       }
     >
 
-      {/* A paint style owns a ROW's paint and nothing else — width, dash, side
-          and position stay with the row (`bindStrokeStyle` keeps them, and
-          `tests/styles.test.ts` pins that). So the binding lives IN the row, as
-          the colour cell itself: the stack is the thing that has several
-          colours, and one pill above it could only ever say "all of them are
-          this style". A mixed selection still wins, because the rows below are
-          the primary's and drawing them as the selection's is the misreport the
-          sentence exists to avoid. */}
       {stacksMixed ? (
-        <p data-paint-mixed="stroke" className="text-ui text-ink-muted">
+        <p data-paint-mixed="stroke" className="text-row leading-snug text-ink-muted">
           {t("properties.mixedContent")}
         </p>
       ) : boundStrokeStyle ? (
@@ -469,10 +406,6 @@ export function StrokeSection({
                     dataHexId={`stroke-${idx}`}
                     paint={strokePaint}
                     color={stroke.color}
-                    /* This row's colour TOKEN, never its style pointer: a bound
-                       row is the pill above, so reaching a ColorRow means the
-                       colour is a value — either the row's `tokenId` or the
-                       paint's own. */
                     tokenId={
                       stroke.tokenId ??
                       (strokePaint.type === "solid" ? strokePaint.tokenId : undefined)
@@ -545,6 +478,13 @@ export function StrokeSection({
           docRef={docRef}
           tabs={STROKE_PAINT_TABS}
           onChange={(next, discrete) => {
+            if (primarySelected) {
+              setGradientEditTarget(
+                isGradientPaint(next)
+                  ? { elId: primarySelected.id, paintIndex: open.index, stack: "strokes" }
+                  : null
+              );
+            }
             handleUpdateStroke(open.index, {
               ...openStroke,
               paint: next,

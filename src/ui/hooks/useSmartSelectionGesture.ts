@@ -10,7 +10,7 @@ import { elementAABB } from "../../core/geometry/element-bounds";
 import { worldMatrixOf } from "../../core/interactions/component-swap";
 import { transformBoundsToAABB } from "../../core/geometry/bounds";
 import { tidySpacing } from "../../core/geometry/smart-spacing";
-import { landingPlan, placeAt } from "./smart-drag-plan";
+import { applyAutoLayoutReorder, landingPlan, placeAt } from "./smart-drag-plan";
 
 interface UseSmartSelectionGestureOptions {
   docRef: { current: DesignDocument };
@@ -45,9 +45,6 @@ export function useSmartSelectionGesture({
   const [smartDragMode, setSmartDragMode] = useState<SmartDragMode>("none");
   const [swapDropBox, setSwapDropBox] = useState<{ x: number; y: number; width: number; height: number } | null>(null);
 
-  /**
-   * Gap Drag Handler: Supports 1D Linear Stack (X or Y), Auto-Layout Frame gap, and 2D Grid (Col Gap & Row Gap).
-   */
   const handleGapDragStart = (e: any, handleId: string) => {
     e.stopPropagation();
     e.preventDefault();
@@ -63,7 +60,6 @@ export function useSmartSelectionGesture({
     const startClientX = e.clientX;
     const startClientY = e.clientY;
 
-    // Case 1: Auto-Layout Frame gap adjustment
     if (info.parentFrame) {
       const frameId = info.parentFrame.id;
       const initialGap = layoutOf(info.parentFrame)?.gap ?? 0;
@@ -71,7 +67,7 @@ export function useSmartSelectionGesture({
       const onPointerMove = (evt: PointerEvent) => {
         const deltaScreen = handle.axis === "x" ? (evt.clientX - startClientX) : (evt.clientY - startClientY);
         const deltaWorld = Math.round(deltaScreen / zoom);
-        const nextGap = Math.max(0, initialGap + deltaWorld);
+        const nextGap = initialGap + deltaWorld;
 
         setDoc((prev) => {
           const nextDoc = updateActivePageElements(
@@ -104,7 +100,6 @@ export function useSmartSelectionGesture({
       return;
     }
 
-    // Case 2: 2D Grid Gap Drag (grid_gap_col_X or grid_gap_row_Y)
     if (info.axis === "grid" && info.grid) {
       const grid = info.grid;
       const isColGap = handle.axis === "x";
@@ -121,7 +116,6 @@ export function useSmartSelectionGesture({
           const nextDoc = updateActivePageElements(
             prev,
             mapElements(getActivePage(prev).children, (el) => {
-              // Find element's row and col
               for (let r = 0; r < grid.rows; r++) {
                 for (let c = 0; c < grid.cols; c++) {
                   const cell = grid.matrix[r][c];
@@ -153,7 +147,6 @@ export function useSmartSelectionGesture({
       return;
     }
 
-    // Case 3: 1D Linear Stack Gap Drag
     const initialPositions = new Map<string, { x: number; y: number }>();
     for (const el of info.sortedElements) {
       initialPositions.set(el.id, { x: el.x, y: el.y });
@@ -198,11 +191,6 @@ export function useSmartSelectionGesture({
     window.addEventListener("pointerup", onPointerUp);
   };
 
-  /**
-   * Tidy Up: one press, one undo step. Equalising the gaps is a decision, not a
-   * drag — the pill takes over the moment it has landed, so there is no gesture to
-   * accumulate a transient document for, and a snapshot is what makes ⌘Z answer it.
-   */
   const handleTidySpacing = (axis: "x" | "y") => {
     const info = smartSelectionRef.current;
     if (!info || info.gapsEven || !info.unevenAxes.includes(axis)) return;
@@ -226,9 +214,6 @@ export function useSmartSelectionGesture({
     );
   };
 
-  /**
-   * Dot Reorder / Swap Handler: Allows dragging the center pink dot to swap with target element.
-   */
   const handleDotDragStart = (e: any, dot: SmartDotHandle) => {
     e.stopPropagation();
     e.preventDefault();
@@ -245,21 +230,14 @@ export function useSmartSelectionGesture({
     const startClientY = e.clientY;
     const origSourceX = sourceEl.x;
     const origSourceY = sourceEl.y;
-    // The landing box marks a slot, but it is drawn at the size of the element
-    // being dragged into it — not the size of whatever occupies the slot today.
     const sourceBox = elementAABB(sourceEl);
 
-    // Track targets and positions
     const sortedEls = info.sortedElements;
     const elementPositions = new Map<string, { x: number; y: number }>();
     for (const el of sortedEls) {
       elementPositions.set(el.id, { x: el.x, y: el.y });
     }
 
-    // Slot boundaries from ORIGINAL centers: a target is reached by crossing
-    // the midpoint between adjacent slots, not by approaching its tiny center.
-    // For a 1D row/column only the layout-axis displacement matters, so a small
-    // target never needs a pixel-perfect drop.
     const sourceIndex = dot.index;
     const sameAxisDots = [...info.dots].sort((a, b) => a.index - b.index);
     const lineCenters =
@@ -296,8 +274,6 @@ export function useSmartSelectionGesture({
       const curSourceCenterX = dot.x + deltaWorldX;
       const curSourceCenterY = dot.y + deltaWorldY;
 
-      // Determine the superseded slot purely from pointer position along the
-      // layout axis; no proximity circle around the target's center.
       let targetId: string | null = null;
       if (info.axis === "grid" && info.grid) {
         targetIndex = null;
@@ -319,31 +295,11 @@ export function useSmartSelectionGesture({
       const targetDot = currentTargetId ? info.dots.find((d) => d.elementId === currentTargetId) : undefined;
       const targetEl = targetDot ? sortedEls.find((el) => el.id === targetDot.elementId) : null;
       const origTargetPos = targetEl ? elementPositions.get(targetEl.id) : null;
-      /**
-       * Where the dragged element will actually LAND, not where the slot it is
-       * over happens to be today.
-       *
-       * The preview used to be the target's box wearing the source's size, and the
-       * settle then re-flowed the row from its gap sequence — which puts a wide
-       * element somewhere else entirely, by exactly the difference between the two
-       * elements' sizes. The dashed box promised a position and the release
-       * delivered another, and nothing on screen could explain the gap because
-       * the gap was not a mistake in either place: it was the preview describing
-       * a DIFFERENT operation from the one the release performs.
-       *
-       * So the preview now runs the same arithmetic the settle will, and every
-       * path answers it the same way — including the auto-layout frame, whose
-       * child positions come out of the layout engine rather than a slot, and
-       * which is therefore asked rather than approximated.
-       */
       const plan = sourceEl
         ? landingPlan(info, sortedEls, elementPositions, sourceEl, targetIndex, origTargetPos ?? undefined)
         : null;
       const landing = plan?.get(dot.elementId) ?? null;
       if (landing) {
-        // The box is drawn on the canvas, so it needs the SOURCE's chain: it is the
-        // source that lands there, and two layers can share a stored x while
-        // painting a long way apart.
         const box = transformBoundsToAABB(
           elementAABB({ ...sourceEl, x: landing.x, y: landing.y }),
           worldMatrixOf(docRef.current, sourceEl)
@@ -360,10 +316,6 @@ export function useSmartSelectionGesture({
             if (el.id === dot.elementId) {
               return placeAt(el, origSourceX + deltaWorldX, origSourceY + deltaWorldY);
             }
-            // Everything the gesture moves PASSIVELY goes exactly where the settle
-            // will put it — same plan, same arithmetic. The dragged element is the
-            // one exception, and only because it is still under the pointer: it
-            // rides the cursor and snaps home on release.
             const landed = plan?.get(el.id);
             if (landed) return placeAt(el, landed.x, landed.y);
             const orig = elementPositions.get(el.id);
@@ -381,55 +333,50 @@ export function useSmartSelectionGesture({
       setSmartDragMode("none");
       setSwapDropBox(null);
 
-      // Settle swap
-      if (currentTargetId && currentTargetId !== dot.elementId) {
-        const targetEl = sortedEls.find((el) => el.id === currentTargetId);
-        const origTargetPos = elementPositions.get(currentTargetId);
+      const revertElements = (prev: DesignDocument) =>
+        updateActivePageElements(
+          prev,
+          mapElements(getActivePage(prev).children, (el) => {
+            const orig = elementPositions.get(el.id);
+            return orig ? placeAt(el, orig.x, orig.y) : el;
+          })
+        );
 
-        if (targetEl && origTargetPos && sourceEl) {
-          /**
-           * The settle, from the SAME plan the live preview drew.
-           *
-           * Every branch used to re-derive its own arithmetic — the preview here and
-           * a re-flow there — which is how the two came to describe different moves.
-           * `landingPlan` is asked once more, with the target the release actually
-           * settled on, and written verbatim.
-           */
-          const settled = landingPlan(
-            info,
-            sortedEls,
-            elementPositions,
-            sourceEl,
-            targetIndex,
-            origTargetPos
-          );
-          if (settled) {
-            setDoc((prev) =>
-              updateActivePageElements(
-                prev,
-                mapElements(getActivePage(prev).children, (el) => {
-                  const next = settled.get(el.id);
-                  return next ? placeAt(el, next.x, next.y) : el;
-                })
-              )
+      if (currentTargetId && currentTargetId !== dot.elementId && sourceEl) {
+        if (info.parentFrame && targetIndex !== null) {
+          const frameId = info.parentFrame.id;
+          const idx = targetIndex;
+          setDoc((prev) => {
+            const nextElements = applyAutoLayoutReorder(getActivePage(prev).children, frameId, sourceEl.id, idx);
+            return nextElements ? updateActivePageElements(prev, nextElements) : revertElements(prev);
+          });
+        } else {
+          const targetEl = sortedEls.find((el) => el.id === currentTargetId);
+          const origTargetPos = elementPositions.get(currentTargetId);
+          if (targetEl && origTargetPos) {
+            const settled = landingPlan(
+              info,
+              sortedEls,
+              elementPositions,
+              sourceEl,
+              targetIndex,
+              origTargetPos
             );
+            if (settled) {
+              setDoc((prev) =>
+                updateActivePageElements(
+                  prev,
+                  mapElements(getActivePage(prev).children, (el) => {
+                    const next = settled.get(el.id);
+                    return next ? placeAt(el, next.x, next.y) : el;
+                  })
+                )
+              );
+            }
           }
         }
       } else {
-        // Revert to original positions
-        setDoc((prev) => {
-          const nextDoc = updateActivePageElements(
-            prev,
-            mapElements(getActivePage(prev).children, (el) => {
-              const orig = elementPositions.get(el.id);
-              if (orig) {
-                return placeAt(el, orig.x, orig.y);
-              }
-              return el;
-            })
-          );
-          return nextDoc;
-        });
+        setDoc(revertElements);
       }
 
       setSelectedIds(preservedIds);

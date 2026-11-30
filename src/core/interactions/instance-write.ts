@@ -9,32 +9,18 @@ import { findMasterComponent } from "./component-inventory";
 import { instanceSizeResolver, resolveInstanceChildren } from "./instance-resolve";
 import { emptyAsUndefined, isPlainRecord } from "./override-shape";
 
-/**
- * The WRITE half of the instance machinery: which nodes an instance may own, and
- * how an edit made to one of them becomes an override on the instance.
- *
- * Split from `instance-resolve` (AGENTS §8), and the seam is a question, not a
- * line count: that module answers "which nodes EXIST" and runs on every frame of
- * a drag, this one answers "what did the user change" and runs when a commit
- * lands. The read path never calls into this file — the one thing they share is
- * the resolution itself, which the read half owns.
- */
 
 export interface InstanceSelection {
   instanceId: string;
   masterNodeId: string;
   instance: InstanceElement;
   master: ComponentElement;
-  /** The resolved clone the user actually clicked. */
   node: DesignElement;
-  /** False when the node cannot be addressed at all: an override keyed on it
-   * would have nowhere to live. */
   overridable: boolean;
 }
 
 const OVERRIDABLE_PROPS: readonly ComponentOverride["property"][] = OVERRIDABLE_PROPERTIES;
 
-/** `findResolvedNode`, keeping every step it walked through on the way. */
 function findResolvedPath(
   doc: DesignDocument,
   el: DesignElement,
@@ -60,11 +46,6 @@ function findResolvedPath(
   return null;
 }
 
-/**
- * Turns a rendered clone id back into the instance and master node it came
- * from. Ids are minted with underscores (`inst_x1_time_1`), so slicing the id
- * apart is ambiguous — the owning instance is the longest id that prefixes it.
- */
 export function resolveInstanceSelection(
   doc: DesignDocument,
   derivedId: string
@@ -101,16 +82,6 @@ export function resolveInstanceSelection(
   const node = path && path.length > 0 ? path[path.length - 1] : null;
   if (!node) return null;
 
-  /**
-   * The master node ids from the instance down to this node, one per instance
-   * crossing, joined with `/`.
-   *
-   * Within a single master the bare id is enough — the resolution walks frames
-   * recursively — so only a step that descends INTO another instance starts a
-   * new segment. `slot/dot` is therefore the dot inside the icon instance inside
-   * the card instance, and `content/icon` is not a thing: the frame is part of
-   * the same master and the id stays `icon`.
-   */
   const steps: string[] = [];
   for (let i = 1; i < path!.length; i++) {
     const id = path![i].__masterNodeId || "";
@@ -128,14 +99,6 @@ export function resolveInstanceSelection(
   };
 }
 
-/**
- * Properties whose override value is a BAG of sub-keys rather than one value.
- *
- * `diffOverridable` reports `style` as a per-axis delta — that is what keeps an
- * instance following its master for every axis the user never touched — so writing
- * it is a merge too. See `setInstanceOverride`. `tokenBindings` is the same shape
- * for the same reason: binding a radius token must not unbind a type-size one.
- */
 const BAG_PROPERTIES: ReadonlySet<ComponentOverride["property"]> = new Set([
   "style",
   "tokenBindings"
@@ -151,12 +114,6 @@ export function setInstanceOverride(
   );
   if (idx >= 0) {
     const previous = currentOverrides[idx];
-    // One override slot per (node, property), but a bag holds many keys: the
-    // second edit to a node's style or a nested instance's properties arrives as
-    // a delta for the key it touched, and REPLACING the entry dropped every key
-    // an earlier edit had written. Editing `color` then `fontSize` sent the colour
-    // back to the master; editing one nested property then another left only the
-    // second. Merging keeps the slot unique and the earlier keys alive.
     currentOverrides[idx] =
       BAG_PROPERTIES.has(override.property) &&
       isPlainRecord(previous.value) &&
@@ -176,9 +133,6 @@ function diffOverridable(before: DesignElement, after: DesignElement): Component
   const out: ComponentOverride[] = [];
   for (const prop of OVERRIDABLE_PROPS) {
     if (prop === "style" || prop === "tokenBindings") {
-      // A bag of keys, so diff it per key: storing the whole object would pin
-      // fontFamily (or every other binding) onto this instance forever and it
-      // would stop following the master for the keys the user never touched.
       const a = ((before as any)[prop] || {}) as Record<string, unknown>;
       const b = ((after as any)[prop] || {}) as Record<string, unknown>;
       const delta: Record<string, unknown> = {};
@@ -189,21 +143,12 @@ function diffOverridable(before: DesignElement, after: DesignElement): Component
       continue;
     }
     if (prop === "spans") {
-      // `[]` and `undefined` are the same run set — "one style for the whole
-      // string" — so they must not read as a change against each other, or
-      // deleting the last span would write an override that says nothing.
       const a = emptyAsUndefined((before as TextElement).spans);
       const b = emptyAsUndefined((after as TextElement).spans);
       if (deepEqual(a, b)) continue;
       out.push({ targetId: "", property: prop, value: b });
       continue;
     }
-    // The presence rule above cannot decide these: `undefined` is not "unset"
-    // here, it is the DEFAULT, and the default is `true` for both — an absent
-    // `visible` means shown and an absent `fillEnabled` means the stack paints.
-    // So hiding a layer that never spelled it out, or switching off a fill that
-    // never spelled out that it was on, is a change from true to false and has to
-    // be written.
     if (prop === "visible" || prop === "fillEnabled") {
       const a = (before as any)[prop] !== false;
       const b = (after as any)[prop] !== false;
@@ -216,11 +161,6 @@ function diffOverridable(before: DesignElement, after: DesignElement): Component
       prop === "textStyleId" ||
       prop === "effectStyleId"
     ) {
-      // Detaching a style only DELETES the id, and a deleted field is not a
-      // change: `before` and `after` both read `undefined` and nothing is written,
-      // so the Detach button on a child inside an instance reported success and
-      // changed nothing. `null` is what says "no style" in a way that survives
-      // resolution — the master's id would otherwise come straight back.
       const a = (before as any)[prop] ?? null;
       const b = (after as any)[prop] ?? null;
       if (a !== b) out.push({ targetId: "", property: prop, value: b });
@@ -242,6 +182,14 @@ function diffOverridable(before: DesignElement, after: DesignElement): Component
       if (a !== b) out.push({ targetId: "", property: prop, value: b });
       continue;
     }
+    if (prop === "interactions") {
+      const a = (before as any).interactions;
+      const b = (after as any).interactions;
+      if (!a?.length && !b?.length) continue;
+      if (deepEqual(a ?? [], b ?? [])) continue;
+      out.push({ targetId: "", property: prop, value: b?.length ? b : [] });
+      continue;
+    }
     const a = prop === "strokes" ? effectiveStrokes(before) : (before as any)[prop];
     const b = prop === "strokes" ? effectiveStrokes(after) : (after as any)[prop];
     if (!a && !b) continue;
@@ -251,12 +199,6 @@ function diffOverridable(before: DesignElement, after: DesignElement): Component
   return out;
 }
 
-/**
- * True when running `updater` against a resolved node would change anything at
- * all. Lets a caller tell "the edit was refused because the instance does not own
- * that property" from "the updater changed nothing", so only the first case is
- * worth telling the user about.
- */
 export function resolvedEditChangesNode(
   node: DesignElement,
   updater: (el: DesignElement) => DesignElement
@@ -264,16 +206,6 @@ export function resolvedEditChangesNode(
   return !deepEqual(node, updater({ ...node }));
 }
 
-/**
- * The element edit that carries `updater`'s change on `selections` as overrides
- * on the owning instances — identity for every element that is not one of them.
- *
- * Split out of `commitInstanceOverrides` for a caller whose write runs through a
- * TREE rather than a document (the selection palette rewrites the page's element
- * list and hands it back), so that override construction has one implementation
- * and not two that can drift. The instance written is the one in the tree being
- * rewritten, not the snapshot the selection was resolved from.
- */
 export function instanceOverridePatch(
   selections: readonly InstanceSelection[],
   updater: (el: DesignElement) => DesignElement
@@ -300,11 +232,6 @@ export function instanceOverridePatch(
   };
 }
 
-/**
- * Runs the inspector's element updater against resolved clones and writes the
- * difference as overrides on their instances. Returns null when the updater
- * changed nothing the instance is allowed to own.
- */
 export function commitInstanceOverrides(
   doc: DesignDocument,
   selections: InstanceSelection[],
@@ -314,11 +241,6 @@ export function commitInstanceOverrides(
   const elements = mapElements(getActivePage(doc).children, patch);
   if (elements === getActivePage(doc).children) return null;
   const withOverrides = updateActivePageElements(doc, elements);
-  // An override changes what the instance paints — longer text, a bigger size,
-  // a hidden icon — and the instance's stored box and its parent's auto-layout
-  // only read that through the layout pass. Settling it HERE is what keeps a
-  // hugging tag from overlapping its siblings until some unrelated edit happens
-  // to re-run the layout.
   const laidOut = relayoutDocumentTree(
     getActivePage(withOverrides).children,
     instanceSizeResolver(withOverrides)

@@ -1,10 +1,11 @@
-import { useState, useRef, useEffect } from "preact/hooks";
+import { useState } from "preact/hooks";
 import { createPortal } from "preact/compat";
 import { X } from "lucide-react";
 import { t } from "../../i18n";
 import { Button } from "../Button";
 import { TEXT_FIELD_CLASS } from "../ScrubInput";
-import { setPickerOpen } from "../hooks/picker-focus";
+import { usePickerFocus } from "../hooks/picker-focus";
+import { focusAndSelectOnMount } from "../hooks/lifecycle";
 
 interface AddModeModalProps {
   isOpen: boolean;
@@ -16,14 +17,7 @@ export function AddModeModal({ isOpen, onClose, onAdd }: AddModeModalProps) {
   if (!isOpen) return null;
 
   const [modeName, setModeName] = useState("");
-  const inputRef = useRef<HTMLInputElement | null>(null);
-
-  useEffect(() => {
-    setPickerOpen(true);
-    inputRef.current?.focus();
-    inputRef.current?.select();
-    return () => setPickerOpen(false);
-  }, []);
+  const dialogHost = usePickerFocus();
 
   const handleConfirm = () => {
     const clean = modeName.trim();
@@ -41,6 +35,7 @@ export function AddModeModal({ isOpen, onClose, onAdd }: AddModeModalProps) {
 
   return createPortal(
     <div
+      ref={dialogHost}
       role="dialog"
       aria-modal="true"
       aria-label={t("tokens.addModeTitle")}
@@ -65,7 +60,7 @@ export function AddModeModal({ isOpen, onClose, onAdd }: AddModeModalProps) {
 
         <div className="flex flex-col gap-1.5">
           <input
-            ref={inputRef}
+            ref={focusAndSelectOnMount}
             name="mode-name"
             value={modeName}
             onInput={(e) => setModeName((e.currentTarget as HTMLInputElement).value)}

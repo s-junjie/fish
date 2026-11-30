@@ -1,13 +1,4 @@
 #!/usr/bin/env node
-// Pack the agent kit as a byte-reproducible zip.
-//
-// The kit is a directory of committed and built files with no compression need,
-// so entries are stored (not deflated), timestamps are pinned, and the Unix mode
-// travels with each entry. Two builds of the same commit produce the same
-// SHA-256, which is what `SKILL.md` can pin.
-//
-//   node scripts/pack-agent-kit.mjs
-//   node scripts/pack-agent-kit.mjs --dir dist/fish-agent-kit --out dist/fish-agent-kit-0.1.0.zip
 
 import fs from "node:fs";
 import path from "node:path";
@@ -42,14 +33,6 @@ if (!fs.existsSync(source)) {
   process.exit(1);
 }
 
-/**
- * The archive's entry point is written at build time from placeholders, and the
- * build is happy to run without a release URL — a local build has none. Packing
- * is the moment that becomes permanent, so it is the moment to refuse: a zip
- * whose `SKILL.md` says `curl -L "{{KIT_URL}}"` is broken in a way nothing
- * downstream checks, because assembly renders its own copy of the page from the
- * source rather than from these bytes.
- */
 const skillFile = path.join(source, "SKILL.md");
 if (fs.existsSync(skillFile)) {
   const skillText = fs.readFileSync(skillFile, "utf8");
@@ -61,8 +44,6 @@ if (fs.existsSync(skillFile)) {
     );
     process.exit(1);
   }
-  // A dist left over from the previous version would ship a skill that tells the
-  // reader to download a kit that is not the one they are holding.
   const named = skillText.match(/kit\/fish-agent-kit-([0-9][^/"\s]*)\.zip/);
   if (named && named[1] !== pkg.version) {
     console.error(

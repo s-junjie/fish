@@ -1,13 +1,15 @@
 import { AutoLayout, DesignElement, DesignDocument, FrameElement, PolygonElement } from "../../core/dsl/types";
 import { getActivePage } from "../../core/dsl/document-ops";
 import { applyAutoLayout } from "../../core/compile";
+import { elementAABB } from "../../core/geometry/element-bounds";
+import { inferGap } from "../../core/geometry/smart-spacing";
 import { findParentById, isContainer, isSectionElement } from "../../core/geometry/tree-ops";
 import { ScrubInput } from "../ScrubInput";
 import { AlignmentPicker } from "./AlignmentPicker";
 import { Button } from "../Button";
 import { MoveHorizontal, MoveVertical, Minimize } from "lucide-react";
 import { t } from "../../i18n";
-import { useEffect, useState } from "preact/hooks";
+import { useState } from "preact/hooks";
 import { Section } from "./SectionHeader";
 import { AutoLayoutControls, LayoutMode } from "./AutoLayoutControls";
 import { PadMode, PadTuple, PadModeSegmented, PaddingFields } from "./pad-fields";
@@ -16,15 +18,10 @@ import { ScrollOverflowControl } from "./ScrollOverflowControl";
 import { fitFrameInDocument, frameFitRefusal, FRAME_FIT_REFUSALS } from "../../core/interactions/frame-fit";
 import { SUB_LABEL_CLASS } from "../label-tier";
 import { ROW_SPREAD_CLASS } from "../row-style";
-import { alignSelfOf, layoutOf, toCssLine, withLayout } from "../../core/dsl/layout-flat";
+import { alignSelfOf, isInFlow, layoutOf, toCssLine, withLayout } from "../../core/dsl/layout-flat";
 
 type AlignSelf = NonNullable<AutoLayout["align"]>;
 
-/**
- * `auto` is not one of the DSL's values — it is the absence of the key, which is
- * the only spelling of "inherit the container's align". The dropdown needs a
- * name for that state, so it gets one here rather than in the document.
- */
 function withAlignSelf(el: DesignElement, value: string): DesignElement {
   if (value === "auto") {
     const { "align-self": _dropped, ...rest } = el;
@@ -55,10 +52,6 @@ function withMargin(el: DesignElement, next: PadTuple): DesignElement {
   return { ...el, margin: next };
 }
 
-/**
- * `auto` is not a DSL value either — it is the absence of `grid-area`, which is
- * the only spelling of "let the grid's flow decide".
- */
 function withCell(el: DesignElement, cell: DesignElement["grid-area"] | null): DesignElement {
   if (!cell) {
     const { "grid-area": _dropped, ...rest } = el;
@@ -81,21 +74,15 @@ interface AutoLayoutSectionProps {
   selectedElements: DesignElement[];
   doc: DesignDocument;
   docRef: { current: DesignDocument };
-  /** The Scale tool owns the size while it is on: its own panel carries W / H /
-   *  factor / anchor, and a second live copy of the same two numbers would have
-   *  to be kept in agreement by hand. False also while a path is in edit mode. */
   showSize: boolean;
   multiBounds: { minX: number; minY: number; width: number; height: number } | null;
   onMutate: (updater: (el: DesignElement) => DesignElement, commitImmediately?: boolean) => void;
   onCommitSnapshot: (newDoc: DesignDocument) => void;
   onDragStart: () => void;
   onDragEnd: () => void;
+  onOpenTransformMore?: (anchor: HTMLElement) => void;
 }
 
-/**
- * The LAYOUT section: the element's own size fields first (`SizeFields`), then
- * how its parent places it and how it places its children.
- */
 export function AutoLayoutSection({
   primarySelected,
   selectedElements,
@@ -106,27 +93,19 @@ export function AutoLayoutSection({
   onMutate,
   onCommitSnapshot,
   onDragStart,
-  onDragEnd
+  onDragEnd,
+  onOpenTransformMore
 }: AutoLayoutSectionProps) {
-  // `padMode` is the user's current intent, which is not always what the stored
-  // padding happens to look like: picking "uniform" on four unequal sides makes
-  // them equal, but picking it while they are already equal must not be undone by
-  // re-deriving the mode from the values on the next render.
-  const [padMode, setPadMode] = useState<PadMode | null>(null);
-  // The same "user's current intent" rule as `padMode`, for the margin editor.
-  const [marginMode, setMarginMode] = useState<PadMode | null>(null);
-
-  useEffect(() => {
-    setPadMode(null);
-    setMarginMode(null);
-  }, [primarySelected?.id]);
+  const [padIntent, setPadIntent] = useState<{ id: string | undefined; mode: PadMode } | null>(null);
+  const [marginIntent, setMarginIntent] = useState<{ id: string | undefined; mode: PadMode } | null>(null);
+  const selectedKey = primarySelected?.id;
+  const padMode = padIntent && padIntent.id === selectedKey ? padIntent.mode : null;
+  const marginMode = marginIntent && marginIntent.id === selectedKey ? marginIntent.mode : null;
+  const setPadMode = (mode: PadMode) => setPadIntent({ id: selectedKey, mode });
+  const setMarginMode = (mode: PadMode) => setMarginIntent({ id: selectedKey, mode });
 
   if (!primarySelected) return null;
 
-  // An instance clips the same way a frame does — its resolved children are
-  // painted into its box — so the clip switch belongs to the layout section.
-  // A section clips nothing by definition: it groups hand-placed screens, so
-  // neither the clip switch nor the layout controls are offered on it.
   const sectionSelected = isSectionElement(primarySelected);
   const clipsChildren =
     !sectionSelected &&
@@ -141,11 +120,6 @@ export function AutoLayoutSection({
     />
   );
 
-  // A resolved instance child owns no layout of its own — geometry and stack
-  // belong to the master. `overflow` is the one layout-adjacent property that
-  // IS override-capable, so everything else reduces to a disabled box the user
-  // can still READ: where the layer sits and how big it came out are things one
-  // asks this panel, and a panel that answers "nothing here" answers worse.
   if (primarySelected.__instanceId) {
     if (!clipsChildren && !showSize) return null;
     return (
@@ -160,6 +134,7 @@ export function AutoLayoutSection({
             onCommitSnapshot={onCommitSnapshot}
             onDragStart={onDragStart}
             onDragEnd={onDragEnd}
+            onOpenTransformMore={onOpenTransformMore}
             locked
           />
         )}
@@ -175,22 +150,11 @@ export function AutoLayoutSection({
   const margin = marginTuple(primarySelected.margin);
   const cell = primarySelected["grid-area"];
   const pinned = cell?.column !== undefined || cell?.row !== undefined;
-  // `flex-grow` is a share of a flex parent's main-axis leftover, so it only
-  // means something for a child that fills that axis — otherwise showing it is a
-  // control that does nothing when dragged.
   const parentLayout = parent ? layoutOf(parent) : undefined;
   const flexParent = parentLayout?.mode === "flex" ? parentLayout : undefined;
   const fillsMainAxis =
     !!flexParent &&
     primarySelected.sizing?.[flexParent.direction === "row" ? "width" : "height"] === "fill";
-  /**
-   * The same test padding's mode uses — all four equal is mode "1" — and the
-   * order matters. This used to ask "are they all ZERO", which is a different
-   * question: a uniform `[4,4,4,4]` fell through to the vertical/horizontal
-   * test and matched it, so the very first drag out of the uniform field flipped
-   * the panel to mode 2 — and because mode 2 renders two fields where mode 1
-   * rendered one, the input under the pointer was REPLACED mid-drag.
-   */
   const effMarginMode: PadMode =
     marginMode ??
     (margin[0] === margin[1] && margin[1] === margin[2] && margin[2] === margin[3]
@@ -246,7 +210,6 @@ export function AutoLayoutSection({
       const nextLayout = { ...(layoutOf(frame) || {}), ...patch } as AutoLayout;
       let nextSizing = frame.sizing ? { ...frame.sizing } : undefined;
 
-      // Turning on wrap: main axis needs a fixed boundary, cross axis automatically hugs
       if (patch.wrap === "wrap") {
         const isCol = nextLayout.direction === "column";
         const mainAxis = isCol ? "height" : "width";
@@ -281,7 +244,6 @@ export function AutoLayoutSection({
       const target = el as FrameElement;
       const cur = layoutOf(target);
       if (m === "free") {
-        // Children keep their baked absolute positions when the layout is stripped.
         const next = withLayout(target, undefined);
         if (next.sizing) {
           const nextSizing = { ...next.sizing };
@@ -302,10 +264,13 @@ export function AutoLayoutSection({
       if (m === "vertical" || m === "horizontal") {
         const dir = m === "vertical" ? ("column" as const) : ("row" as const);
         if (!cur || cur.mode !== "flex") {
+          const gap = !cur
+            ? inferGap((target.children || []).filter(isInFlow).map(elementAABB)) ?? 16
+            : cur.columnGap ?? cur.rowGap ?? cur.gap ?? 16;
           return applyAutoLayout(withLayout(sizedBase, {
             mode: "flex" as const,
             direction: dir,
-            gap: cur?.columnGap ?? cur?.rowGap ?? cur?.gap ?? 16,
+            gap,
             ...(cur?.padding !== undefined
               ? { padding: cur.padding }
               : { padding: [0, 0, 0, 0] as PadTuple }),
@@ -335,24 +300,21 @@ export function AutoLayoutSection({
   const fitTarget = showSize && !multiBounds && primarySelected && isContainer(primarySelected) ? primarySelected : null;
   const fitRefusal = frameFitRefusal(fitTarget);
 
-  // `auto` is the absence of the key, so its label has to say where the value
-  // then comes from rather than naming a value the document can hold.
   const ALIGN_SELF_OPTIONS = [
     { value: "auto", label: t("stack.alignSelfAuto") },
     { value: "start", label: t("stack.alignStart") },
     { value: "center", label: t("stack.alignCenter") },
     { value: "end", label: t("stack.alignEnd") },
-    { value: "stretch", label: t("stack.cellStretch") }
-  ] as const;
+    { value: "stretch", label: t("stack.cellStretch") },
+    ...(parentLayout?.direction === "column"
+      ? []
+      : [{ value: "baseline", label: t("stack.alignBaseline") }])
+  ];
 
   return (
     <Section
       id="layout"
       title={t("properties.layout")}
-      /* The heading is drawn only when one of the three halves below contributes.
-         A polygon in path-edit mode reaches here with none of them and renders
-         its side-count row with no heading above it — the state as it was, kept
-         rather than quietly given a heading it never had. */
       header={Boolean(frame || childPlacement || showSize)}
       trailing={
         fitTarget ? (
@@ -375,9 +337,6 @@ export function AutoLayoutSection({
       }
     >
 
-      {/* The element's own size first — W/H, aspect lock, bounds, shape
-          geometry — then the relationships: how the parent places this element
-          and how it places its children. */}
       {showSize && (
         <SizeFields
           primarySelected={primarySelected}
@@ -388,21 +347,10 @@ export function AutoLayoutSection({
           onCommitSnapshot={onCommitSnapshot}
           onDragStart={onDragStart}
           onDragEnd={onDragEnd}
+          onOpenTransformMore={onOpenTransformMore}
         />
       )}
 
-      {/* The child's own cross-axis placement and its own breathing room. Both
-          are only meaningful where a container is placing the element, so they
-          appear with the parent's layout and nowhere else — a control that does
-          nothing when dragged is worse than an absent one.
-
-          FIRST in the section, above the element's own layout. It is the outer
-          relationship ("how my parent places me") and the inner one is what
-          follows ("how I place my children"), which is also how
-          `TransformSection`'s own Align reads. The order matters more than it
-          looks: an imported page is mostly containers inside stacks, so putting
-          these after a container's own controls buried them below the fold —
-          which is the reported symptom this header was asked for. */}
       {childPlacement && (
         <div className="space-y-1.5 pt-1">
           <div className={ROW_SPREAD_CLASS}>
@@ -414,6 +362,7 @@ export function AutoLayoutSection({
               label={t("stack.alignSelf")}
               value={alignSelfOf(primarySelected) ?? "auto"}
               options={ALIGN_SELF_OPTIONS}
+              direction={parentLayout?.direction === "column" ? "column" : "row"}
               onChange={(val) => onMutate((el) => withAlignSelf(el, val), true)}
             />
           </div>
@@ -440,9 +389,6 @@ export function AutoLayoutSection({
             <span className={`${SUB_LABEL_CLASS} block`}>{t("stack.margin")}</span>
             <PadModeSegmented value={effMarginMode} onChange={setMarginMode} />
           </div>
-          {/* Signed: `min` is the one thing the padding editor cannot say, and a
-              negative margin is the only way this dialect overlaps two siblings
-              without taking one out of the flow. */}
           <div data-stack-spacing="margin">
             <PaddingFields
               pad={margin}
@@ -456,20 +402,10 @@ export function AutoLayoutSection({
             />
           </div>
 
-          {/* How many tracks a grid child covers. WHERE it sits is not a field:
-              that is what dragging it on the canvas is, and a number typed here
-              could only ever disagree with the box on screen. Only where the
-              parent is a GRID — a flex parent flows on one axis and has no
-              tracks to span. */}
           {parentLayout?.mode === "grid" && (
             <div className="space-y-1.5 pt-1">
               <div className={ROW_SPREAD_CLASS}>
                 <span className={SUB_LABEL_CLASS}>{t("stack.cellSpan")}</span>
-                {/* Only when the document pins this child to a track, which the
-                    import is the one thing that does (`grid-column: 3`). The pin
-                    has no field of its own any more, so this is the way out of
-                    it — and it is absent the rest of the time, because a reset
-                    for nothing is a button that does nothing. */}
                 {pinned && (
                   <Button
                     size="text"

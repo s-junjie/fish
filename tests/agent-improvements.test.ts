@@ -329,7 +329,8 @@ describe("the retired text-shadow effect type", () => {
     const demoPath = writeDemoFixture(fs.readFileSync(shell, "utf-8"));
 
     const compactOut = execSync(`"${process.execPath}" "${fishCli}" compact "${demoPath}"`, {
-      encoding: "utf8"
+      encoding: "utf8",
+      maxBuffer: 8 * 1024 * 1024
     });
     const parsedCompact = JSON.parse(compactOut);
     expect(parsedCompact.version).toBe("0.1");

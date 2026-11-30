@@ -239,8 +239,8 @@ describe("write path does not destroy the file on failure", () => {
       name: "e2.fish.html",
       getFile: async () => ({ text: async () => "<html>PREVIOUS</html>" }),
       createWritable: async () => ({
-        write: async (s: string) => {
-          written = s;
+        write: async (s: string | Blob) => {
+          written = typeof s === "string" ? s : await s.text();
           order.push("write");
         },
         truncate: async (n: number) => {

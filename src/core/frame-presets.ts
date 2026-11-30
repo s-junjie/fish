@@ -1,14 +1,3 @@
-/**
- * The sizes a designer means when they say "a phone" or "a desktop".
- *
- * Figma's list, cut down to one entry per size someone actually picks and to the
- * four boards this tool is asked to make. A preset is only ever a STARTING SIZE:
- * the frame it creates is an ordinary frame with nothing marking it as a preset,
- * so the list can grow without touching the model.
- *
- * `nameKey` rather than a literal because the same string is both the row's
- * label and the layer's name, and both are read by a person.
- */
 
 export type FramePresetGroup = "phone" | "tablet" | "desktop" | "presentation";
 
@@ -21,17 +10,12 @@ export const FRAME_PRESET_GROUPS: readonly FramePresetGroup[] = [
 
 export interface FramePreset {
   id: string;
-  /** `frame.presets.name.*` — the row label and the created layer's name. */
   nameKey: string;
   width: number;
   height: number;
   group: FramePresetGroup;
 }
 
-/**
- * Portrait before landscape inside a group, largest device first — the order the
- * list is read in, not the order the devices came out.
- */
 const RAW_PRESETS: readonly [string, string, number, number, number][] = [
   ["iphone-17-pro-max", "iphone17ProMax", 440, 956, 0],
   ["iphone-17-pro", "iphone17Pro", 402, 874, 0],

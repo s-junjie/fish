@@ -1,14 +1,3 @@
-/**
- * `doc.tokens[]` — one value (or alias `{ ref }`) per entry, the document's
- * CSS-custom-property half.
- *
- * A token is either a colour or a number and the `type` tag says which, so the
- * reader dispatches on it instead of inferring a role from the shape of a paint
- * stack. An entry whose value does not fit its `type` is DROPPED with a repair:
- * keeping it would leave the document claiming a token that every reader then
- * has to re-validate, and the plan's rule is that a visible failure beats a
- * silent rewrite of a value the author did not write in this form.
- */
 
 import type {
   ColorToken,
@@ -53,14 +42,6 @@ function readAliasOrShorthand(raw: unknown): TokenAliasRef | PendingRef | undefi
   return undefined;
 }
 
-/**
- * A colour token value: `#RGB`, `#RRGGBB`, `#RRGGBBAA`, or `transparent`.
- *
- * `isValidHex` also accepts `#RGBA`, which this dialect does not: the stored
- * encoding for alpha is the 8-digit form and nothing else, so that a reader
- * needs exactly one rule. The hex is lower-cased because it is a value, not a
- * spelling — two files writing `#FFFFFF` and `#ffffff` mean the same colour.
- */
 export function normalizeTokenColor(raw: unknown): string | undefined {
   if (typeof raw !== "string") return undefined;
   const value = raw.trim();
@@ -89,9 +70,6 @@ function normalizeTokenModes<T>(
   const out: Record<string, T> = {};
   for (const [mode, value] of Object.entries(raw)) {
     if (!mode) continue;
-    // A mode key no `doc.modes` declares is kept — `validateTokenRefs` warns
-    // about it, and the mode may simply be declared in the sibling file the
-    // author is about to paste. Only a value of the wrong type is dropped here.
     const kept = read(value);
     if (kept === undefined) {
       repairs.push({
@@ -136,10 +114,6 @@ function resolvePendingRef(
   return { error: `"$${ref}" matches more than one ${expectedType} token by name` };
 }
 
-/**
- * Repair paths point at the SOURCE index, not the output index, so a dropped
- * entry does not renumber every later message.
- */
 export function normalizeTokens(raw: unknown, repairs?: NormalizationRepair[]): DesignToken[] {
   if (!Array.isArray(raw)) return [];
   const staged: Array<{ token: DesignToken; sourceIndex: number }> = [];
@@ -221,7 +195,6 @@ export function normalizeTokens(raw: unknown, repairs?: NormalizationRepair[]): 
     staged.push({ token, sourceIndex: index });
   });
 
-  // Pass 2: resolve authoring-time `$name` alias shorthands against the full table.
   const hasPending = staged.some(
     ({ token }) =>
       isPendingRef(token.value) ||

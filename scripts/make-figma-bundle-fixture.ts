@@ -1,17 +1,3 @@
-/**
- * Write the sample export FOLDER the e2e import spec drops into the dialog.
- *
- *   node --experimental-strip-types scripts/make-figma-bundle-fixture.ts
- *
- * The spec needs a real `.zip` on disk with a real, DECODABLE image in it, and
- * decodable is the operative word: the folder path runs the app's image policy, so
- * bytes that are not an image fail there and pass through the inline path — which
- * is correct behaviour and makes a fake PNG useless as a fixture.
- *
- * Written with the app's own `buildStoredZip`, so the fixture cannot disagree with
- * the reader about what a bundle is. `tests/figma-bundle.test.ts` opens the result,
- * which is what stops it rotting.
- */
 
 import fs from "node:fs";
 import path from "node:path";
@@ -23,17 +9,6 @@ import type { FigmaFileResponse } from "../src/core/import/figma-types.ts";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const file = JSON.parse(fs.readFileSync(path.join(root, "scripts/fixtures/figma-sample-screen.json"), "utf8")) as FigmaFileResponse;
 
-/**
- * A real 64×64 PNG, built here rather than pasted in.
- *
- * The first version of this fixture was a base64 string written by hand, and it
- * was missing its `IEND` chunk — so `createImageBitmap` rejected it, the folder
- * path recorded the image as unreadable, and the import produced a document with
- * no pictures on it. Which is the app behaving correctly and the fixture being
- * wrong, and it is exactly the failure a checked-in blob invites: nothing about a
- * truncated PNG looks truncated. Writing the three chunks means the bytes are
- * complete by construction.
- */
 function makePng(size: number): Buffer {
   const crcTable = (() => {
     const table = new Uint32Array(256);
@@ -61,11 +36,8 @@ function makePng(size: number): Buffer {
   const ihdr = Buffer.alloc(13);
   ihdr.writeUInt32BE(size, 0);
   ihdr.writeUInt32BE(size, 4);
-  ihdr[8] = 8; // bit depth
-  ihdr[9] = 2; // truecolour
-  // One filter byte and three bytes per pixel, per scanline, in a diagonal
-  // gradient — noise-like enough that a JPEG or WebP re-encode is visibly
-  // smaller, which is what the e2e measures.
+  ihdr[8] = 8;
+  ihdr[9] = 2;
   const raw = Buffer.alloc(size * (1 + size * 3));
   for (let y = 0; y < size; y++) {
     const at = y * (1 + size * 3);
@@ -89,12 +61,6 @@ const PNG_64 = makePng(64);
 
 const FIXTURE_PATH = path.join(root, "scripts/fixtures/figma-bundle-sample.zip");
 
-/**
- * The bytes the checked-in fixture should have. Exported so
- * `tests/figma-bundle.test.ts` can rebuild it and compare: the fixture is the
- * only thing the e2e spec imports, and a generator that no longer runs is a
- * fixture nobody can refresh.
- */
 export async function buildFixtureZip(): Promise<Buffer> {
   const images: Record<string, Uint8Array> = {};
   const index: Record<string, string> = {};
@@ -127,7 +93,6 @@ export async function buildFixtureZip(): Promise<Buffer> {
   return Buffer.from(await blob.arrayBuffer());
 }
 
-// Only when run directly: importing this module (the test does) must not write.
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const bytes = await buildFixtureZip();
   fs.writeFileSync(FIXTURE_PATH, bytes);

@@ -1,13 +1,4 @@
 #!/usr/bin/env node
-// Phase-1 render probe: does an instance REALLY inherit its master's box?
-//
-// String assertions cannot answer this — inheritance is resolved at render time
-// by `resolveInstanceBox`, and the failure modes are silent (a fill that paints
-// nothing, a shadow that vanishes, a gradient def indexed from the wrong stack).
-// So this splices a purpose-built document into the built shell and measures the
-// rendered SVG in Chromium.
-//
-// Usage: node scripts/probe-instance-inherit.mjs
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
@@ -153,8 +144,6 @@ const clip = clipArg
       return { x, y, width, height };
     })()
   : { x: 250, y: 60, width: 660, height: 300 };
-// Cropped: at panel scale a missing child is invisible to the eye, and "the box is
-// the right size" says nothing about what is painted inside it.
 await page.screenshot({ path: shotPath, clip });
 console.log(`screenshot: ${shotPath}\n`);
 
@@ -167,9 +156,6 @@ const failures = [];const check = (label, ok, detail) => {
 
 const inst = facts.instances;
 
-// P0-2: the instance paints what the master paints, resolved from the SAME stack
-// (the gradient sits at index 1 of the master's fill stack, so a def indexed from
-// a different stack would render shifted or not at all).
 check(
   "P0-2 inherited fill paints the master's gradient at the right stack index",
   inst.inst_inherit.paintedFills.includes("url(#grad_fill_inst_inherit_1)"),
@@ -181,7 +167,6 @@ check(
   `_1=${facts.defs.grad_fill_inst_inherit_1.exists} _0=${facts.defs.grad_fill_inst_inherit_0.exists}`
 );
 
-// P0-4: the master's shadow reaches the instance.
 check(
   "P0-4 inherited effects are applied to the instance group",
   inst.inst_inherit.filter === "url(#filter_inst_inherit)",
@@ -198,14 +183,12 @@ check(
   ""
 );
 
-// P0-3: an explicit empty stack means "paint nothing" and must not fall back.
 check(
   "P0-3 an instance with fills: [] paints no fill",
   inst.inst_nofill.paintedFills.length === 0,
   inst.inst_nofill.paintedFills.join(", ") || "none"
 );
 
-// The instance's own fields still win.
 check(
   "own fill overrides the master's",
   inst.inst_own.paintedFills.length === 1 && /00FF00|rgb\(0,\s*255,\s*0\)/i.test(inst.inst_own.paintedFills[0]),
@@ -223,9 +206,6 @@ check(
   String(inst.inst_owneffects.filter)
 );
 
-// Children still resolve through the instance — for every instance, not just the
-// one that inherits everything: an override on the instance's own box must not
-// drop the master's children.
 for (const id of ["inst_inherit", "inst_nofill", "inst_own", "inst_owneffects"]) {
   check(
     `the master's children are still resolved for ${id}`,

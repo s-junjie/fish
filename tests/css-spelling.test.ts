@@ -1,6 +1,10 @@
 import { describe, it, expect } from "vitest";
 import { CANONICAL_KEYS } from "../src/core/dsl/normalize/element";
-import { CSS_KEY_MAP, NO_CSS_EQUIVALENT, applyCssSpelling } from "../src/core/dsl/css-spelling";
+import { CSS_KEY_MAP, applyCssSpelling } from "../src/core/dsl/css-spelling";
+import { canonicalKey } from "../src/core/dsl/normalize/shared";
+import * as reg from "../src/core/dsl/property-registry";
+import * as rt from "../src/core/dsl/property-runtime";
+const NO_CSS_EQUIVALENT = reg.REGISTRY_NO_CSS_EQUIVALENT;
 import { documentJson } from "../src/core/document-json";
 import { normalizeDesignDocument } from "../src/core/dsl/normalize/document";
 import { LATEST_DOCUMENT_VERSION } from "../src/core/dsl/version";
@@ -299,6 +303,16 @@ describe("the exported dialect is CSS", () => {
     for (const el of exported().pages[0].children) walk(el);
   });
 
+  it("maps every overridable spelling to its bucket", () => {
+    for (const spec of reg.ELEMENT_PROPERTY_REGISTRY) {
+      if (!spec.overridable) continue;
+      for (const key of [spec.key, spec.publishedKey, ...(spec.patchSpellings ?? [])]) {
+        if (!key || key === "(flattened)") continue;
+        expect(rt.registryOverridableKeyOf(canonicalKey(key)), key).toBe(spec.overridable);
+      }
+    }
+  });
+
   it("classifies every camelCase key the vocabulary knows, in both directions", () => {
     for (const key of CANONICAL_KEYS) {
       if (!camel(key)) continue;
@@ -318,8 +332,9 @@ describe("the exported dialect is CSS", () => {
     // what makes the rename a spelling change rather than a data change.
     const doc = normalizeDesignDocument(fixture).document;
     const spelled = applyCssSpelling(doc as unknown as Record<string, unknown>);
-    const back = normalizeDesignDocument(spelled).document;
-    expect(back.pages[0].children).toEqual(doc.pages[0].children);
+    const back = normalizeDesignDocument(spelled);
+    expect(back.repairs).toEqual([]);
+    expect(back.document.pages[0].children).toEqual(doc.pages[0].children);
   });
 
   it("round-trips the transform spellings it writes with no repairs", () => {
@@ -338,5 +353,87 @@ describe("the exported dialect is CSS", () => {
     // them back is not a repair — an info here fired once per element per load.
     expect(back.repairs).toEqual([]);
     expect(back.document.pages[0].children[0]).toMatchObject({ rotation: 45, flipX: true, rotateX: 20 });
+  });
+
+  it("keeps canonical fills/strokes/effects on non-text elements and round-trips", () => {
+    const doc = normalizeDesignDocument({
+      version: LATEST_DOCUMENT_VERSION,
+      name: "CanonicalStyles",
+      canvas,
+      elements: [
+        {
+          id: "c",
+          type: "rect",
+          width: 100,
+          height: 50,
+          fills: [{ type: "solid", color: "#3b82f6" }],
+          strokes: [{ width: 2, color: "#1d4ed8", style: "solid", align: "inside" }],
+          effects: [{ type: "drop-shadow", offset: { x: 0, y: 4 }, blur: 12, color: "rgba(0,0,0,0.2)" }]
+        }
+      ]
+    }).document;
+    const spelled = applyCssSpelling(doc as unknown as Record<string, unknown>);
+    const rect = (spelled.pages as any[])[0].children[0];
+    expect(rect.fills).toEqual([{ type: "solid", color: "#3b82f6" }]);
+    expect(rect.background).toBeUndefined();
+    expect(rect.strokes).toEqual([{ width: 2, color: "#1d4ed8", style: "solid", align: "inside" }]);
+    expect(rect.border).toBeUndefined();
+    expect(rect.effects).toHaveLength(1);
+    expect(rect["box-shadow"]).toBeUndefined();
+
+    const back = normalizeDesignDocument(spelled);
+    expect(back.repairs).toEqual([]);
+    expect(back.document.pages[0].children).toEqual(doc.pages[0].children);
+  });
+
+  it("preserves non-compactable blendMode/align/line and spells all tokenBindings as kebab-case", () => {
+    const doc = normalizeDesignDocument({
+      version: LATEST_DOCUMENT_VERSION,
+      name: "EdgeCompaction",
+      canvas,
+      elements: [
+        {
+          id: "r1",
+          type: "rect",
+          width: 100,
+          height: 50,
+          fills: [{ type: "solid", color: "#3b82f6", blendMode: "multiply" }],
+          strokes: [{ width: 2, color: "#1d4ed8", style: "solid" }],
+          effects: [{ type: "drop-shadow", offset: { x: 0, y: 4 }, blur: 12, color: "rgba(0,0,0,0.2)", blendMode: "multiply" }],
+          tokenBindings: { borderTopLeftRadius: "tok_r", paddingTop: "tok_p", strokeWidth: "tok_s" }
+        },
+        {
+          id: "l1",
+          type: "line",
+          x: 0,
+          y: 0,
+          dx: 50,
+          dy: 0,
+          strokes: [{ width: 2, color: "#000000", align: "inside", style: "solid" }]
+        }
+      ]
+    }).document;
+    const spelled = applyCssSpelling(doc as unknown as Record<string, unknown>);
+    const [r1, l1] = (spelled.pages as any[])[0].children;
+    expect(r1.fills).toBeDefined();
+    expect(r1.background).toBeUndefined();
+    expect(r1.strokes).toBeDefined();
+    expect(r1.border).toBeUndefined();
+    expect(r1.effects).toBeDefined();
+    expect(r1["box-shadow"]).toBeUndefined();
+    expect(r1.tokenBindings).toEqual({
+      "border-top-left-radius": "tok_r",
+      "padding-top": "tok_p",
+      "stroke-width": "tok_s"
+    });
+    expect(l1.strokes).toBeDefined();
+    expect(l1.border).toBeUndefined();
+
+    const back = normalizeDesignDocument(spelled).document;
+    expect(back.pages[0].children[0].tokenBindings).toEqual({
+      borderTopLeftRadius: "tok_r",
+      paddingTop: "tok_p",
+      strokeWidth: "tok_s"
+    });
   });
 });

@@ -11,19 +11,6 @@ interface CheckRowProps {
   disabled?: boolean;
 }
 
-/**
- * A labelled checkbox row: the box is drawn, the input is not.
- *
- * The native control is `sr-only` rather than hidden so it keeps its place in
- * the tab order and still reports to a screen reader; the visible box is a
- * 14px `ctl` chip that fills `brand` when armed, which is the same "armed =
- * amber" reading the dock's tool slots use.
- *
- * It exists as a component because the drawing had already been written once,
- * inline, in the inspector's appearance section — and the label is a row's
- * control, so it wears the sub-label tier (`SUB_LABEL_CLASS`) whether it sits in
- * the inspector or in a popover.
- */
 export function CheckRow({
   checked,
   onChange,

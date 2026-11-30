@@ -13,13 +13,6 @@ import type { GradientPaint } from "./kind-memory";
 import { FlipHorizontal, Minus, RotateCw, Tag } from "lucide-react";
 import { TokenTag } from "../TokenTag";
 
-/**
- * The two rings a gradient stop wears — the selected one and the swatch
- * hairline. The selected ring is the canvas' own selection blue rather than the
- * `#3B82F6` that used to sit here: that value was Tailwind's blue-500, five
- * percent off the blue drawn on the grip one surface away, so the panel and the
- * canvas each named "chosen" with a different colour.
- */
 const ACTIVE_STOP_RING = CANVAS_SELECT;
 const STOP_RING = "#ffffff";
 
@@ -29,22 +22,14 @@ interface GradientStopBarProps {
   stopIndex: number;
   onStopsChange: (stops: GradientStop[], discrete?: boolean) => void;
   onSelectStop: (index: number) => void;
-  /** Any edit that rewrites the whole paint — the angle scrub, flip, rotate, a preset. */
   onPaintChange: (paint: GradientPaint) => void;
-  /** The colour token the selected stop follows, when it follows one. */
   stopToken?: { id: string; name: string } | null;
-  /** Omitted when the panel has no document to read tokens from. */
   onOpenTokenPicker?: (anchor: HTMLElement) => void;
   onDetachToken?: () => void;
   onGestureStart?: () => void;
   onGestureEnd?: () => void;
 }
 
-/**
- * The stop ramp, its selected stop's fields, and the angle — the whole gradient
- * half of the panel. It owns the drag state because nothing outside needs it:
- * the panel only sees the stops that come out.
- */
 export function GradientStopBar({
   paint,
   stops,
@@ -79,13 +64,15 @@ export function GradientStopBar({
     const handle = (e.target as HTMLElement)?.closest?.("[data-stop-index]") as HTMLElement | null;
     if (handle) {
       const index = Number(handle.dataset.stopIndex);
-      // Two stops may legally share an offset — `clampStopOffset` lets one pass
-      // through another — and two marks on one point are one target, so the
-      // lower one used to own its pixel forever. Pressing the selected twin
-      // again cycles to the next stop at that offset.
       const picked = pickStopAtOffset(stops, index, stopIndex);
       onSelectStop(picked);
       draggingStop.current = picked;
+      if (picked !== index) {
+        e.preventDefault();
+        (barRef.current?.querySelector(`[data-stop-index="${picked}"]`) as HTMLElement | null)?.focus?.({
+          preventScroll: true
+        });
+      }
       return;
     }
     const rect = el.getBoundingClientRect();
@@ -109,15 +96,9 @@ export function GradientStopBar({
     onStopsChange(stops.map((s, i) => (i === index ? { ...s, offset: clamped } : s)), true);
   };
 
-  /**
-   * The ramp is a control, not a picture.
-   *
-   * Every mark is a `slider` in the tab order, so a stop can be selected,
-   * nudged by 1% (10% with Shift), taken to either end, and deleted without a
-   * pointer — which is the only way to place a stop at exactly 37% twice.
-   */
   const onStopKeyDown = (e: KeyboardEvent, index: number) => {
     if (e.isComposing || (e as any).keyCode === 229) return;
+    if (index !== stopIndex) return;
     const stop = stops[index];
     if (!stop) return;
     const step = e.shiftKey ? 0.1 : 0.01;
@@ -186,10 +167,6 @@ export function GradientStopBar({
                 aria-valuetext={`${Math.round(stop.offset * 100)}%`}
                 onFocus={() => onSelectStop(i)}
                 onPointerDown={(e) => {
-                  // The ramp captures the pointer, which takes the browser's own
-                  // focus step with it — so a click selected the stop but left
-                  // the keyboard where it was, and Delete then reached the
-                  // editor instead of the stop.
                   (e.currentTarget as HTMLElement).focus?.({ preventScroll: true });
                 }}
                 onKeyDown={(e: KeyboardEvent) => onStopKeyDown(e, i)}
@@ -275,10 +252,6 @@ export function GradientStopBar({
         </div>
       </div>
 
-      {/* Every gradient has an `angle` — the linear axis, the radial's ellipse
-          rotation, where a sweep starts, which way a diamond points — so the
-          field is not linear-only. It has to be, or two kinds are reachable only
-          by dragging a handle. */}
       <div className={ROW_SPREAD_CLASS}>
         <span className={SUB_LABEL_CLASS}>{t("paint.angle")}</span>
         <div className={ROW_DENSE_CLASS}>
@@ -293,8 +266,6 @@ export function GradientStopBar({
               onDragEnd={onGestureEnd}
             />
           </div>
-          {/* The two edits the ramp cannot express: reading it backwards, and a
-              quarter turn. Both are one press in Figma and were zero here. */}
           <Button
             variant="ghost"
             size="icon"

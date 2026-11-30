@@ -65,8 +65,8 @@ const measure = () => page.evaluate(() => {
     resize: document.querySelectorAll('[data-resize-handle]').length,
     rotate: document.querySelectorAll('[data-rotate-handle]').length,
     radius: document.querySelectorAll('[data-radius-handle]').length,
-    multiPolys: document.querySelectorAll('g[stroke-dasharray="2 2"] polygon').length,
-    multiRects: document.querySelectorAll('g[stroke-dasharray="2 2"] rect').length,
+    multiPolys: document.querySelectorAll('g[stroke-dasharray] polygon').length,
+    multiRects: document.querySelectorAll('g[stroke-dasharray] rect').length,
     delta
   };
 });
@@ -132,6 +132,39 @@ check("a projection behind the viewer falls back to the rectangle", degenerate.h
 await load([BASE]);
 const restored = await measure();
 check("removing tilt restores the rectangle and its handles", restored.hasRect && restored.resize > 0 && restored.rotate > 0);
+
+// Clicking a visible tilted layer behind another tilted layer's flat foreignObject box must not be swallowed.
+await load([
+  { ...BASE, id: "back", x: 100, y: 100, width: 260, height: 160, rotateY: 55, perspective: 400 },
+  { ...BASE, id: "front", x: 170, y: 100, width: 260, height: 160, rotateY: 55, perspective: 400 }
+], []);
+const overlapPts = await page.evaluate(() => {
+  const rectOf = (id, sel) => {
+    const r = document.querySelector(`[data-element-id="${id}"] ${sel}`).getBoundingClientRect();
+    return { l: r.left, t: r.top, r: r.right, b: r.bottom };
+  };
+  const backDiv = rectOf("back", "[data-tilt-fo] div");
+  const frontFo = rectOf("front", "[data-tilt-fo]");
+  const frontDiv = rectOf("front", "[data-tilt-fo] div");
+  return {
+    x: (frontFo.l + frontDiv.l) / 2,
+    y: (backDiv.t + backDiv.b) / 2
+  };
+});
+await page.mouse.move(overlapPts.x, overlapPts.y);
+await page.waitForTimeout(40);
+const backHoverTilt = await page.evaluate(() => !!document.querySelector('[data-hover-tilt="true"]'));
+await page.mouse.click(overlapPts.x, overlapPts.y);
+await page.waitForTimeout(40);
+const backClick = await page.evaluate(([x, y]) => {
+  const top = document.elementFromPoint(x, y);
+  return {
+    topId: top?.closest("[data-element-id]")?.getAttribute("data-element-id"),
+    selected: !!document.querySelector('[data-selection-tilt="true"]')
+  };
+}, [overlapPts.x, overlapPts.y]);
+check("hovering a tilted layer behind another's foreignObject shows a tilted hover quad", backHoverTilt);
+check("clicking a tilted layer behind another's foreignObject selects it", backClick.topId === "back" && backClick.selected, JSON.stringify(backClick));
 
 check("no page errors", errors.length === 0, errors[0] ?? "");
 

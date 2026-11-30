@@ -1,28 +1,3 @@
-/**
- * CSS Color 4 colour functions → `#rrggbb`.
- *
- * Two readers need this: the HTML importer, and `parseColorAlpha`, which every
- * readout, swatch, picker and contrast check goes through. It lives in
- * `geometry` rather than under `import` for that second reason — the converter
- * is the primitive, the importer is one of its callers.
- *
- * `rgb()` / `rgba()` reach here only for their Color 4 syntax — space-separated
- * channels, `%` channels, a slash alpha. The legacy comma form is the reader's
- * own regex and is answered before this is called, which is how `rgb(255, 0, 0)`
- * and `rgb(255 0 0)` came to disagree.
- *
- * Chrome does NOT fold these into `rgb()` at computed-value time — `oklch(0.7
- * 0.15 200)` and `color(display-p3 1 0 0)` come out of `getComputedStyle` as
- * themselves, so a parser that only knows hex and `rgb()` reports every one of
- * them as "no colour here" and the element silently loses its fill. Tailwind v4
- * ships an oklch palette, so this is the common case rather than an exotic one.
- *
- * The conversions are CSS Color 4's own, including the Bradford adaptation from
- * XYZ(D50) to XYZ(D65) that `lab()` / `lch()` need before sRGB: skipping it
- * lands about 3 channels off on a mid grey, which reads as a colour change
- * rather than as an error. Out-of-gamut channels are clipped rather than mapped,
- * because an author who wrote `display-p3 1 0 0` asked for the reddest red.
- */
 
 import { rgbToHex } from "./hex";
 
@@ -35,29 +10,17 @@ type Triple = [number, number, number];
 
 const clamp01 = (n: number): number => Math.min(1, Math.max(0, n));
 
-/** sRGB transfer function, applied to each linear channel. */
 function encode(c: number): number {
   const v = clamp01(c);
   return v <= 0.0031308 ? v * 12.92 : 1.055 * Math.pow(v, 1 / 2.4) - 0.055;
 }
 
-/**
- * The same curve backwards, which is how every space but `xyz` arrives.
- *
- * A `color()` function is written in the space's OWN encoding — `color(display-p3
- * 1 0 0)` is 1 on P3's curve — while the matrix onto XYZ is the one for LIGHT.
- * Feeding the encoded channels straight in is the quiet half of this mistake: the
- * endpoints still come out right (0 and 1 are fixed points of every one of these
- * curves), so `1 0 0` and `0 0 0` look correct and only the midtones are wrong —
- * `color(display-p3 0.5 0.5 0.5)` landed at #BCBCBC instead of #808080.
- */
 function decode(c: number): number {
   const v = Math.abs(c);
   const linear = v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
   return Math.sign(c) * linear;
 }
 
-/** A98's pure power law, `563/256`. */
 function decodeA98(c: number): number {
   return Math.sign(c) * Math.abs(c) ** (563 / 256);
 }
@@ -71,7 +34,6 @@ function decodeRec2020(c: number): number {
   return Math.sign(c) * linear;
 }
 
-/** ProPhoto's 1.8 gamma, with the linear segment below `1/512`. */
 function decodeProPhoto(c: number): number {
   const v = Math.abs(c);
   const linear = v <= 16 / 512 ? v / 16 : v ** 1.8;
@@ -151,7 +113,6 @@ function oklabToLinearSrgb(l: number, a: number, b: number): Triple {
 const LAB_EPSILON = 216 / 24389;
 const LAB_KAPPA = 24389 / 27;
 
-/** CIE Lab → XYZ(D50); CSS's `lab()` is defined against D50, not sRGB's D65. */
 function labToXyzD50(l: number, a: number, b: number): Triple {
   const fy = (l + 16) / 116;
   const fx = fy + a / 500;
@@ -189,10 +150,6 @@ function hslToLinearSrgb(h: number, s: number, l: number): Triple {
   return [r + m, g + m, b + m].map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)) as Triple;
 }
 
-/**
- * One computed colour word. A unitless number is the norm because Chrome
- * serializes percentages away; `deg` survives only on the hue of `lch`/`oklch`.
- */
 function number(raw: string, percentOf?: number): number {
   const value = raw.trim();
   const n = Number.parseFloat(value);
@@ -201,12 +158,9 @@ function number(raw: string, percentOf?: number): number {
   return n;
 }
 
-/** Split `fn(...)` into its numeric arguments and the alpha after the slash. */
 function argumentsOf(body: string): { parts: string[]; alphaPart?: string } {
   const segments = body.split("/");
   const head = segments[0] ?? "";
-  // Commas survive inside the parenthesised colour syntax, and no argument
-  // here contains one, so a flat split is enough.
   const parts = head.trim().split(/[\s,]+/).filter(Boolean);
   return { parts, alphaPart: segments[1]?.trim() };
 }
@@ -223,12 +177,6 @@ function finish(linear: Triple, alphaPart: string | undefined): WideColor {
   return opacity !== undefined && opacity < 1 ? { color, opacity } : { color };
 }
 
-/**
- * A `color()` target: the matrix onto XYZ, which white point that XYZ is referred
- * to, and the transfer curve its written channels carry. ProPhoto alone is
- * published against D50, so it is the one entry that still needs the adaptation
- * before sRGB's matrix can be applied.
- */
 interface RgbSpace {
   matrix: readonly number[];
   white: "d50" | "d65";
@@ -238,21 +186,15 @@ interface RgbSpace {
 const COLOR_SPACES: Record<string, RgbSpace> = {
   srgb: { matrix: LINEAR_SRGB_TO_XYZ_D65, white: "d65", decode },
   "srgb-linear": { matrix: LINEAR_SRGB_TO_XYZ_D65, white: "d65", decode: identityChannel },
-  // Display-P3 shares sRGB's curve; the others have their own.
   "display-p3": { matrix: DISPLAY_P3_TO_XYZ_D65, white: "d65", decode },
   "a98-rgb": { matrix: A98_RGB_TO_XYZ_D65, white: "d65", decode: decodeA98 },
   rec2020: { matrix: REC2020_TO_XYZ_D65, white: "d65", decode: decodeRec2020 },
   prophoto: { matrix: PROPHOTO_TO_XYZ_D50, white: "d50", decode: decodeProPhoto },
-  // XYZ is already light, so its channels are taken as written.
   xyz: { matrix: IDENTITY, white: "d65", decode: identityChannel },
   "xyz-d65": { matrix: IDENTITY, white: "d65", decode: identityChannel },
   "xyz-d50": { matrix: IDENTITY, white: "d50", decode: identityChannel }
 };
 
-/**
- * The colour a wide-gamut computed value stands for, or `null` when it is not
- * one of the spellings this knows.
- */
 export function parseCssWideColor(raw: string): WideColor | null {
   const value = raw.trim().toLowerCase();
   const call = /^([a-z-]+)\(([^()]*)\)$/.exec(value);
@@ -298,13 +240,8 @@ export function parseCssWideColor(raw: string): WideColor | null {
       const sat = read(1, 1);
       const light = read(2, 1);
       if (![hue, sat, light].every(Number.isFinite)) return null;
-      // The legacy comma form `hsla(h, s%, l%, a)` carries its alpha as a
-      // FOURTH argument, and `argumentsOf` only splits a slash section — so the
-      // alpha was dropped and every translucent `hsla()` came out opaque.
       return finish(hslToLinearSrgb(hue, sat, light), alphaPart ?? parts[3]);
     }
-    // `%` channels carry their own scale and a bare channel is out of 255, hence
-    // the percentOf here rather than the 0..1 every other case is written in.
     case "rgb":
     case "rgba": {
       const channels = [read(0, 255) / 255, read(1, 255) / 255, read(2, 255) / 255];

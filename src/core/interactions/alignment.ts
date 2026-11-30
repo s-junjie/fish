@@ -5,28 +5,22 @@ import { relayoutDocumentTree, gridColumnCount, resolveContentInsets } from "../
 import { findParentById, findElementById, mapElements, isContainer } from "../geometry/tree-ops";
 import { layoutOf } from "../dsl/layout-flat";
 
-export type AlignmentType = 
-  | "left" 
-  | "center" 
-  | "right" 
-  | "top" 
-  | "middle" 
-  | "bottom" 
-  | "distribute-h" 
+export type AlignmentType =
+  | "left"
+  | "center"
+  | "right"
+  | "top"
+  | "middle"
+  | "bottom"
+  | "distribute-h"
   | "distribute-v";
 
 export interface AlignContext {
-  /** Full element tree, so a nested selection can find its containing frame. */
   allElements: DesignElement[];
   canvasWidth?: number;
   canvasHeight?: number;
 }
 
-/**
- * Figma parity: a single selection inside a frame aligns against that frame's
- * box; a top-level single selection aligns against the canvas. Multiple
- * selections always align to the union of their own boxes.
- */
 export function getAlignReferenceBox(
   elements: DesignElement[],
   type: AlignmentType,
@@ -142,13 +136,6 @@ export function alignElements(
   }
 }
 
-/**
- * Arrow-key nudge distance, in document units, and what Shift multiplies it by.
- *
- * Named because a second reader needs them: the vector edit overlay nudges the
- * selected ANCHORS with the same keys, and an app where an arrow key moves a
- * layer by one amount and a point by another is a bug the user cannot report.
- */
 export const NUDGE_STEP = 1;
 export const NUDGE_STEP_SHIFT = 8;
 
@@ -194,12 +181,7 @@ function arrowSlotDelta(parent: ContainerElement, direction: ArrowDirection): nu
   const forward = direction === "right" || direction === "down";
   if (alongMain) return forward ? 1 : -1;
   if (layout.mode !== "grid") return 0;
-  // Masonry has no regular stride — items land in whichever column is shortest —
-  // so the only meaningful move is one step along the placement order.
   if (layout.masonry === true) return forward ? 1 : -1;
-  // Same derivation `applyGridLayout` uses, so the stride matches the grid the
-  // user is actually looking at: `columnsMode: "auto"` derives the count from the
-  // width and ignores `columns` entirely.
   const [, pr, , pl] = resolveContentInsets(parent, layout.padding);
   const columns = gridColumnCount(layout, Math.max(0, parent.width - pl - pr));
   const derivedRows = Math.max(1, Math.ceil((parent.children ?? []).length / columns));
@@ -207,18 +189,6 @@ function arrowSlotDelta(parent: ContainerElement, direction: ArrowDirection): nu
   return forward ? span : -span;
 }
 
-/**
- * A *direct* child of an auto-layout container owns no position — the stack does
- * — so arrows reorder it instead of nudging (Figma). `null` means the selection
- * is not arranged by a stack and the caller should fall back to nudge; `moved:
- * false` means it was consumed but the stack did not change.
- *
- * The parent lookup stops at the FIRST ancestor, and that is the whole point: a
- * plain frame inside a stack positions its own children, so a layer inside that
- * frame has a position of its own and arrows have to move it. Climbing past the
- * plain frame to the stack above made the arrow reorder the *frame* — the
- * selected layer never moved, and moving it was impossible.
- */
 export function reorderInAutoLayout(
   elements: DesignElement[],
   selectedIds: Set<string>,
@@ -230,8 +200,6 @@ export function reorderInAutoLayout(
   for (const id of selectedIds) {
     const parent = findParentById(elements, id);
     if (!parent || !layoutOf(parent)) return null;
-    // A child that left the flow is positioned by its own coordinates, so an
-    // arrow means "move it", not "walk it through the stack".
     if (findElementById(elements, id)?.position === "absolute") return null;
     if (parentEl && parent.id !== parentEl.id) return null;
     parentEl = parent;
@@ -269,9 +237,6 @@ export function reorderInAutoLayout(
     return { elements, moved: false };
   }
 
-  // The reorder can change this frame's hug size, and that has to reach its
-  // ancestors — reflowing only the frame the children moved in left every outer
-  // box at the size it had before the move.
   const reordered = mapElements(elements, (el) =>
     el.id === parentEl!.id ? ({ ...parentEl, children } as DesignElement) : el
   );

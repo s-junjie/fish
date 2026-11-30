@@ -2,40 +2,13 @@ import { describe, it, expect } from "vitest";
 import {
   applyBackdropLod,
   paintsBackdrop,
-  clipMaskFits,
   MIN_BACKDROP_SCREEN_PX,
   MAX_DEVICE_TEXTURE_PX,
   MAX_BACKDROP_DEVICE_AREA,
-  BACKDROP_CHAIN_ATTR,
-  CLIP_CHAIN_ATTR,
-  CLIP_SPAN_ATTR
+  BACKDROP_CHAIN_ATTR
 } from "../src/ui/canvas/backdrop-lod";
 
-// There is no DOM in this runner, and the pass only ever asks an element for
-// five things: its parent's width/height, its own authored attribute, its inline
-// style, and the clipping ancestors above it. A stub with those five is enough
-// to test the decision, and the real DOM behaviour is asserted in a browser by
-// `tests/e2e/clip-at-zoom.spec.mjs`.
-function fakeClipGroup(clipUrl: string, span: string) {
-  const attrs: Record<string, string> = {
-    "clip-path": clipUrl,
-    [CLIP_CHAIN_ATTR]: clipUrl,
-    [CLIP_SPAN_ATTR]: span
-  };
-  return {
-    tag: "g",
-    parentElement: null as any,
-    getAttribute: (n: string) => attrs[n] ?? null,
-    setAttribute: (n: string, v: string) => {
-      attrs[n] = v;
-    }
-  };
-}
-
-function fakeDiv(chain: string | null, width: string | null, height: string | null, clip: any = null) {
-  // Starts in the state the renderer leaves it in: the inline property already
-  // carries the authored chain. Starting empty would make every element read as
-  // "not painted" and quietly turn the restore path into a no-op.
+function fakeDiv(chain: string | null, width: string | null, height: string | null) {
   const style: Record<string, any> = {};
   if (chain) style.backdropFilter = chain;
   style.setProperty = (k: string, v: string) => { style[k] = v; };
@@ -43,7 +16,6 @@ function fakeDiv(chain: string | null, width: string | null, height: string | nu
     tag: "div",
     parentElement: { getAttribute: (n: string) => (n === "width" ? width : n === "height" ? height : null) },
     getAttribute: (n: string) => (n === BACKDROP_CHAIN_ATTR ? chain : null),
-    closest: (sel: string) => (sel === `[${CLIP_CHAIN_ATTR}]` ? clip : null),
     style
   };
 }
@@ -115,9 +87,7 @@ describe("the pass disables and restores in place", () => {
   });
 });
 
-describe("clipping is the document's, the blur is the viewport's", () => {
-  // The ceiling is in DEVICE px, and this runner has no window, so the scale the
-  // browser would supply is stood up explicitly rather than left at 1.
+describe("backdrop LOD only gates on the backdrop's own box", () => {
   const withScale = (dpr: number, body: () => void) => {
     const g = globalThis as any;
     const prev = g.window;
@@ -129,48 +99,13 @@ describe("clipping is the document's, the blur is the viewport's", () => {
     }
   };
 
-  it("never touches the container's clip-path, however far in it is zoomed", () => {
+  it("keeps a small glass card painted at high zoom on Retina displays", () => {
     withScale(2, () => {
-      const g = fakeClipGroup("url(#clip_screen_cover)", "844");
-      const d = fakeDiv("blur(12px)", "160", "160", g);
-      applyBackdropLod(rootOf([d]) as any, 40);
-      expect(g.getAttribute("clip-path")).toBe("url(#clip_screen_cover)");
-      applyBackdropLod(rootOf([d]) as any, 0.5);
-      expect(g.getAttribute("clip-path")).toBe("url(#clip_screen_cover)");
-    });
-  });
-
-  it("drops the blur instead, once the mask above it is over the texture ceiling", () => {
-    withScale(2, () => {
-      // 844 document px at dpr 2 crosses 7,680 at zoom 4.55.
-      expect(clipMaskFits(844, 4)).toBe(true);
-      expect(clipMaskFits(844, 6)).toBe(false);
-      const g = fakeClipGroup("url(#clip_screen_cover)", "844");
-      // 40 x 40 at dpr 2 is well inside every per-element ceiling: the only
-      // reason this blur can go is the mask above it.
-      const d = fakeDiv("blur(12px)", "40", "40", g);
-      applyBackdropLod(rootOf([d]) as any, 6);
-      expect(d.style.backdropFilter).toBe("none");
-      // …and comes back when the mask fits again, because the mark survives.
+      // 96 x 50 card (e.g. nested inside a 1920x1080 clipped slide) at zoom 4, dpr 2:
+      // 768 x 400 = 307,200 device px² << MAX_BACKDROP_DEVICE_AREA.
+      const d = fakeDiv("url(#lg_refract_card)", "96", "50");
       applyBackdropLod(rootOf([d]) as any, 4);
-      expect(d.style.backdropFilter).toBe("blur(12px)");
-    });
-  });
-
-  it("leaves a backdrop outside any clip alone at the same zoom", () => {
-    withScale(2, () => {
-      const d = fakeDiv("blur(12px)", "40", "40", null);
-      applyBackdropLod(rootOf([d]) as any, 6);
-      expect(d.style.backdropFilter).toBe("blur(12px)");
-    });
-  });
-
-  it("reads an unreadable span as one that fits", () => {
-    withScale(2, () => {
-      const g = fakeClipGroup("url(#clip_x)", "not a number");
-      const d = fakeDiv("blur(12px)", "40", "40", g);
-      applyBackdropLod(rootOf([d]) as any, 14);
-      expect(d.style.backdropFilter).toBe("blur(12px)");
+      expect(d.style.backdropFilter).toBe("url(#lg_refract_card)");
     });
   });
 });

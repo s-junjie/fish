@@ -2,216 +2,51 @@ import { type DesignElement, type AutoLayout, type ElementSizing, type MaskMode,
 import { asNumber, asBoolean, opacityValue, camelCase, canonicalKey, isPlainObject, lengthUnit, pxLength, normalizeVisible, ElementType, NormalizationRepair, ELEMENT_TYPES, type RawComponentBoxes } from "./shared";
 import { deepEqual } from "../../deep-equal";
 import { MASK_MODES } from "../schema-enums";
-import { normalizeEffects, shadowToEffect, normalizeBoxShadow } from "./effects";
+import { normalizeEffects } from "./effects";
+import type { AuthoredNormalizeHooks } from "./authored-hooks";
 import { readBlendMode, reportRefusedBlendMode } from "./blend-mode";
 import { normalizeColorFilter, normalizeElementSizing, parseBoundLength, type SizingAxis } from "./text-sizing";
-import { normalizeMarginShape, readGridPlacement } from "./auto-layout";
+import { readGridPlacement, resolveElementMargin } from "./auto-layout";
+import { splitTopLevelWhitespace } from "../length-expr";
 import { absorbTransform, settleSkew } from "./transform";
 import { absorbWritingMode } from "./writing-mode";
+import { CSS_KEY_MAP, FLAT_STYLE_KEYS } from "../css-spelling";
+import { REGISTRY_CANONICAL_KEYS } from "../property-runtime";
 import { readFlatAutoLayout } from "./flat-layout";
 import { toCssLine } from "../layout-flat";
-import { absorbFlatText, flatSizeMode, flatKeyHint } from "./css-absorb";
-import { parseFilterValue } from "../../import/css-values";
-import { normalizeLink } from "../link";
+import { absorbFlatText, flatSizeMode } from "./css-absorb";
+import { normalizeInteractions } from "../interactions";
+import { asCornerRadius, normalizeElementStateStyle, normalizeElementStateTransition } from "./element-states";
 import { isSlideHostType, normalizeSlide, SLIDE_HOST_TYPES } from "../slide";
 import { applySizingDefaults, resolveCssAutoMode } from "../sizing-defaults";
 import { evalLengthExpr, parseDynamicLength } from "../length-expr";
 import { ELEMENT_BRANCHES } from "./element-branches";
+import { flatKeyHint } from "./key-hints";
 import { clampAxis, resolveContentInsets, round2 } from "../../layout/box";
 
-/** The cross-axis overrides a child may state for itself. */
-const ALIGN_SELF_VALUES: ReadonlySet<string> = new Set(["start", "center", "end", "stretch"]);
+const ALIGN_SELF_VALUES: ReadonlySet<string> = new Set(["start", "center", "end", "stretch", "baseline"]);
 
-/**
- * `maskMode` is absent-by-default (`alpha`), so an unrecognised value is dropped
- * rather than guessed: defaulting a typo to `luminance` would silently turn every
- * "shows through" pixel into a brightness test.
- */export function normalizeMaskMode(raw: unknown): MaskMode | undefined {
+export function normalizeMaskMode(raw: unknown): MaskMode | undefined {
   if (typeof raw !== "string" || !raw.trim()) return undefined;
   const key = canonicalKey(raw);
   return (MASK_MODES as readonly string[]).includes(key) ? (key as MaskMode) : undefined;
 }
 
-// ---------------------------------------------------------------------------
-// elements
-// ---------------------------------------------------------------------------
+export const CANONICAL_KEYS: ReadonlySet<string> = REGISTRY_CANONICAL_KEYS;
 
-/**
- * Every key `normalizeElement` recognises on an input element — canonical names
- * and the aliases they absorb.
- *
- * Two spellings only: camelCase for the DSL's own fields (`borderRadius`) and
- * kebab-case for anything CSS names (`border-radius`, `flex-direction`). Both
- * are written out here, because `canonicalKey` cannot rebuild a hyphen from a
- * camel word or the reverse for every key. `snake_case` is NEITHER — it is
- * refused by name (see `isKnownElementKey`) rather than collapsed onto a key
- * the gate has no reader for.
- *
- * A key outside this set is either copied through verbatim (when the load path
- * asks for unknown-key preservation) or dropped with a `dropped-property`
- * repair. That makes this set the answer to "does the engine read this key at
- * all", which is why it is module-level and exported: `fish.schema.json`
- * publishes the keys an author may write, and a key it declares that nothing
- * here reads is a silent no-op in a document that still round-trips and still
- * saves. `tests/version-consistency.test.ts` holds the two together.
- */
-export const CANONICAL_KEYS: ReadonlySet<string> = new Set([
-  // ONE spelling per key. The other reaches this entry through
-  // `withAliasSpellings`, which skips any key this set already holds — so
-  // listing both does not add tolerance, it removes the copy and leaves every
-  // reader responsible for reading the pair.
-  "id", "type", "name", "x", "y", "width", "height", "rotation", "flipX", "flipY", "opacity",
-  "rotateX", "rotateY", "perspective", "skewX", "skewY",
-  // The CSS transform surface. `rotate` / `scale` are the standalone properties
-  // and `transform` is the list; both fold onto the geometry fields the renderer
-  // reads (`rotation`, `flipX`/`flipY`, `rotateX`/`rotateY`, `skewX`/`skewY`).
-  // There is no standalone `skew` in CSS, so the shear reaches the fields only
-  // through the list.
-  "transform", "rotate", "scale",
-  // Vertical text is a turned line: the reader folds this onto `rotation` and
-  // swaps the box's axes, so it is a spelling, not a stored field.
-  "writing-mode", "text-orientation",
-  "visible", "visibility", "locked", "isMask", "maskMode", "maskInvert", "effects", "filter", "adjust", "constraints", "metadata", "tokenBindings", "themeMode", "numberMode", "sizing",
-  // The author's ruler on a container. Read by the overlay and by `check`, never
-  // by the layout pass — see `LayoutGuide` in types.ts for why that is the point.
-  "layoutGuides",
-  "layoutGuideStyleId",
-  "position", "align-self", "margin", "grid-area", "grid-column", "grid-row",
-  "content", "style", "text", "characters", "textColor", "assetId", "asset", "fit", "objectFit",
-  // A text's own glyph outline. Carried so a mask has geometry to carry (see
-  // `TextElement.outline`); absent it, a mask frame holding words masks by its
-  // box, which is what Figma never means.
-  "outline",
-  "focalPoint", "crop", "imageCrop", "borderRadius", "radius", "cornerRadius",
-  // CSS names one corner per property; the DSL holds four, so these fold into
-  // the corner object `stroke.ts` already reads rather than owning a field.
-  "border-top-left-radius", "border-top-right-radius", "border-bottom-right-radius", "border-bottom-left-radius",
-  "fills", "backgroundColor", "background", "color", "alpha",
-  "d", "path", "pathData", "viewBox", "whiteSpace", "fillRule", "border", "borderColor", "borderWidth",
-  "border-top", "border-right", "border-bottom", "border-left",
-  "borderTopWidth", "borderRightWidth", "borderBottomWidth", "borderLeftWidth",
-  "borderTopColor", "borderRightColor", "borderBottomColor", "borderLeftColor",
-  "borderTopStyle", "borderRightStyle", "borderBottomStyle", "borderLeftStyle",
-  "borderStyle", "strokeWidth",
-  // The stroke-row input spellings: a Figma per-side weight, a `sides` map or a
-  // one-side selector folds into the `strokes[]` row it belongs to (`.sides` /
-  // `.side`) and is never written back. A reader looks each up by the one
-  // literal listed here; the other spelling of the pair reaches it through
-  // `withAliasSpellings`.
-  "strokeSides", "borderSides", "strokeTopWeight", "strokeRightWeight", "strokeBottomWeight", "strokeLeftWeight", "strokeSide", "borderSide",
-  "from", "to", "children",
-  "arrow", "arrowhead",
-  "overflow", "scrollX", "scrollY", "scrollLeft", "scrollTop", "scrollBehavior", "overflowX", "overflowY", "boxSizing", "flex", "layoutGrow", "flexGrow", "padding",
-  // A free-placement frame's own statement that its children may sit on top of
-  // each other; read by `check`, never by layout.
-  "overlap",
-  // The flat CSS auto-layout keys: this IS the stored vocabulary, not an alias.
-  "display", "flex-direction", "justify-content", "align-items", "align-content", "flex-wrap",
-  "row-gap", "column-gap", "grid-template-columns", "grid-template-rows", "grid-auto-flow",
-  "masonry", "columns-mode", "column-width-min",
-  "minWidth", "maxWidth", "minHeight", "maxHeight", "boxShadow",
-  "backdrop-filter",
-  "componentId", "overrides", "setId", "variantProperties", "variantGroupProperties",
-  "fillStyleId", "strokeStyleId", "effectStyleId", "textStyleId", // Read by a per-type branch above, so the value always lands on the base
-  // element — but the gate did not know that, and an unrecognised key that was
-  // still handled reports a `dropped-property` repair naming a property the
-  // engine had not dropped. Repairs are the agent-facing signal (p5a), so a
-  // false one costs the same as a silent drop.
-  "strokes", "blendMode", "blend", "mix-blend-mode", "fillEnabled", "onPath", "link", "href", "linkUrl", "slide",
-  "sides", "sweep", "innerRadius", "startAngle", "gap",
-  "points", "cornerSmoothing", "dx", "dy", "sizeOverride", "instanceScale", "collapsed", "section", "spans",
-  "autoplay", "loop", "muted", "controls", "posterAssetId", "src", "srcdoc", "cachedTitle", "cachedFavicon", "alwaysLive"
-]);
-
-/**
- * `CANONICAL_KEYS` through `canonicalKey`, so a spelling the normalizer reads by
- * canonical name (`flexDirection` → `flex-direction`, `alignSelf` →
- * `align-self`) is not also reported as an unknown key the engine dropped. The
- * flat CSS layout surface is read that way, so a camel spelling the reader
- * honoured must not produce a `dropped-property` repair.
- */
 const CANONICAL_KEY_SET: ReadonlySet<string> = new Set([...CANONICAL_KEYS].map(canonicalKey));
 
-/**
- * Whether the element reader knows this key.
- *
- * A key is known when it is listed exactly, or when it is a camel/kebab variant
- * of a listed key. A key carrying an UNDERSCORE is only known if it is listed
- * exactly, and none are: `canonicalKey` folds `_` to `-`, so `flip_x` would
- * otherwise collapse onto `flipX` and be accepted by a gate that has no reader
- * for it — a key that reports nothing and does nothing. Since the dialect's two
- * spellings are camelCase (DSL) and kebab-case (CSS), `snake_case` is neither,
- * and the honest answer is the loud one: `unknown property`.
- */
 const isKnownElementKey = (key: string): boolean =>
   CANONICAL_KEYS.has(key) || (!key.includes("_") && CANONICAL_KEY_SET.has(canonicalKey(key)));
 
-/**
- * One insertion, deletion, substitution or adjacent swap apart. Used only to
- * guess what a misspelt key was reaching for.
- */
-function oneEditApart(a: string, b: string): boolean {
-  if (a === b || Math.abs(a.length - b.length) > 1) return false;
-  let i = 0;
-  while (i < a.length && i < b.length && a[i] === b[i]) i++;
-  if (a.length === b.length) {
-    if (a.slice(i + 1) === b.slice(i + 1)) return true;
-    return a[i] === b[i + 1] && a[i + 1] === b[i] && a.slice(i + 2) === b.slice(i + 2);
-  }
-  return a.length > b.length ? a.slice(i + 1) === b.slice(i) : a.slice(i) === b.slice(i + 1);
-}
-
-/**
- * The vocabulary entry a misspelt key was reaching for, if one is one edit away.
- *
- * `flatKeyHint` answers "this key belongs at Y", which needs the key to exist in
- * a relocation table. A TYPO exists nowhere, and it is the commonest way an
- * unknown property arrives — `widht` is one swap from a key the dialect has, and
- * naming it turns a refusal into a one-step fix. Bounded to a single edit and to
- * keys of four characters or more, so a genuinely foreign key (`foo`,
- * `data-role`) is not told it resembles something.
- */
-function nearestKey(key: string): string | undefined {
-  const c = canonicalKey(key);
-  if (c.length < 4 || c.includes("_")) return undefined;
-  for (const candidate of CANONICAL_KEYS) {
-    if (candidate.length < 4 || candidate.includes("_")) continue;
-    if (oneEditApart(c, candidate)) return candidate;
-  }
-  return undefined;
-}
-
-/**
- * Why the element vocabulary cannot read `key`, or null when it can.
- *
- * Exported so the patch surface refuses with the SAME sentence the normalizer
- * reports: `apply` writes what it is handed, so a typo it accepted (`patched
- * widht`, exit 0) only became visible on the next `check` — after the key was in
- * the file. One predicate, two callers, no second opinion to drift.
- *
- * Input-only aliases do not appear here: `left` / `top` are folded before this
- * runs (see `POSITION_ALIASES`), and the patch surface asks `isPositionAlias`
- * itself because it has to answer before any folding can happen.
- */
-export function unknownElementKey(key: string, type: ElementType): string | null {
+export function unknownElementKey(key: string, type?: ElementType): string | null {
   if (isKnownElementKey(key)) return null;
-  const target = flatKeyHint(key, type) ?? nearestKey(key);
-  return `unknown property "${key}" is unsupported${target ? ` (did you mean ${target}?)` : ""}`;
+  const hint = type ? flatKeyHint(key, type) : undefined;
+  return hint
+    ? `unknown property "${key}" is unsupported (did you mean ${hint}?)`
+    : `unknown property "${key}" is unsupported`;
 }
 
-/**
- * Copies each authored key onto the other spelling the vocabulary lists for it.
- *
- * The gate accepts any camel/kebab variant of a listed key, but readers read one
- * literal spelling, so an unread variant was neither applied nor reported:
- * `gridColumn` stacked a child in the first free track in silence, and CSS's own
- * `stroke-width` lost the stroke the DSL's `strokeWidth` kept. Filling both
- * directions once, here, is what makes "accepted by the gate" mean "consumed by
- * a reader" without editing every reader — and it holds for keys added later.
- *
- * A key carrying an underscore is left alone: snake_case is refused by name
- * rather than folded onto a key the gate has no reader for.
- */
 function withAliasSpellings(
   raw: Record<string, unknown>,
   path: string,
@@ -240,8 +75,7 @@ function withAliasSpellings(
 }
 
 export function inferElementType(el: Record<string, unknown>): ElementType | undefined {
-  // A children array with no usable type is a container, and the only container
-  // type is `frame`.
+
   if (Array.isArray(el.children)) return "frame";
   if (
     typeof el.content === "string" ||
@@ -256,12 +90,7 @@ export function inferElementType(el: Record<string, unknown>): ElementType | und
     typeof el.dx === "number" || typeof el.dy === "number" ||
     isPlainObject(el.from) || isPlainObject(el.to)
   ) {
-    // Only `arrow` / `arrowhead` name what the engine draws: one head at the far
-    // end, in one shape. `marker-end` / `marker-start` are refused with the gate
-    // saying so — a `marker-start` would promise a head at the start and get one
-    // at the end, and a `marker-end: url(#…)` would promise a glyph nothing
-    // renders, the same dishonesty `arrowStart` / `arrowEnd` / `arrowSize` lost
-    // their fields to.
+
     const hasArrow = el.arrow || el.arrowhead;
     return hasArrow ? "arrow" : "line";
   }
@@ -270,24 +99,6 @@ export function inferElementType(el: Record<string, unknown>): ElementType | und
   return undefined;
 }
 
-/**
- * Ids are unique across the whole document, not per page: `findMasterComponent`
- * scans every page for a component id, and `validate` builds one `componentById`
- * map across all of them. A repeated id is therefore not merely untidy — the
- * second element becomes unreachable, and an instance silently binds to the
- * first one found.
- *
- * Two different remedies, because the two cases are not the same:
- *
- *  - An id *we* synthesize must be unique by construction. The fallback counter
- *    restarts on every page, so two pages each holding an id-less component
- *    both produced `el_1`. Nothing can have meant the synthesized id yet, so
- *    stepping past the collision costs no reference.
- *  - An id the author *wrote* is left exactly as written and reported instead.
- *    Renaming it would break whatever an instance was already pointing at, and
- *    "two elements share this id" is a fact about their file, not something
- *    normalization should silently resolve on their behalf.
- */
 function resolveElementId(
   raw: Record<string, unknown>,
   path: string,
@@ -323,31 +134,8 @@ function resolveElementId(
   return candidate;
 }
 
-/**
- * CSS's positioning pair, as the input spelling of the axis it names.
- *
- * `left` / `top` are READ, so they are not unknown — but they are not fields
- * either: the value belongs on `x` / `y` and the key must not survive into the
- * document. Folding them at the door, the way `withAliasSpellings` folds
- * kebab/camel, is what keeps the unknown-key gate honest — "if this key is still
- * here, nobody read it" — instead of teaching that gate a list of exceptions
- * that a second list then has to agree with.
- *
- * `right` / `bottom` / `inset` are deliberately absent. Resolving them needs the
- * parent box, and normalize has no parent box (same reason `x: "50%"` is refused
- * a few lines down). Accepting them here would be a key nobody can resolve,
- * which is the silent no-op this whole gate exists to remove: they stay unknown,
- * and `check` says so.
- */
 const POSITION_ALIASES: Readonly<Record<string, "x" | "y">> = { left: "x", top: "y" };
 
-/**
- * The axis an input-only positioning alias names, if it is one.
- *
- * The patch surface reads this BEFORE the fold can run, so a patch that writes
- * `left` can replace the stored `x` instead of merging beside it — both sides
- * read the one table above rather than keeping a spelling list each.
- */
 export const positionAxisOf = (key: string): "x" | "y" | undefined => POSITION_ALIASES[key];
 
 export const isPositionAlias = (key: string): boolean => positionAxisOf(key) !== undefined;
@@ -365,8 +153,7 @@ function absorbPositionAliases(
     const held = out[axis];
     if (held === undefined) out[axis] = raw[alias];
     else if (!deepEqual(held, raw[alias])) {
-      // Two spellings of one axis that disagree: the stored field wins, exactly
-      // as `withAliasSpellings` resolves the same collision for kebab/camel.
+
       repairs.push({
         kind: "dropped-property",
         path: `${path}/${alias}`,
@@ -388,7 +175,8 @@ export function normalizeElement(
   seenIds?: Set<string>,
   rawComponentBoxes?: RawComponentBoxes,
   parentSizing?: ElementSizing | null,
-  parentBox?: { width: number; height: number; contentWidth?: number; contentHeight?: number }
+  parentBox?: { width: number; height: number; contentWidth?: number; contentHeight?: number },
+  authoredHooks?: AuthoredNormalizeHooks
 ): DesignElement | null {
   if (!isPlainObject(raw)) {
     repairs.push({ kind: "dropped-property", path, message: "element is not an object; dropped" });
@@ -396,24 +184,20 @@ export function normalizeElement(
   }
 
   let el: Record<string, unknown> = absorbPositionAliases(
-    withAliasSpellings(raw, path, repairs),
+    authoredHooks ? withAliasSpellings(raw, path, repairs) : raw,
     path,
     repairs
   );
 
-  // --- type ---------------------------------------------------------------
   const declaredType = typeof el.type === "string" ? el.type.trim() : undefined;
-  // Matched case-insensitively and resolved to the canonical spelling, because
-  // the vocabulary is camelCase (`componentSet`) and lower-casing the author's
-  // word first would make that one type unrecognised and quietly turn a set into
-  // a frame — which is invisible, because a frame holds the same children.
+
   const canonicalType = declaredType
     ? ELEMENT_TYPES.find((t) => t.toLowerCase() === declaredType.toLowerCase())
     : undefined;
   let type: ElementType | undefined = canonicalType;
 
   if (!type) {
-    const inferred = inferElementType(el);
+    const inferred = authoredHooks ? inferElementType(el) : undefined;
     if (inferred) {
       repairs.push({
         kind: "type",
@@ -431,11 +215,6 @@ export function normalizeElement(
     }
   }
 
-  // --- geometry -----------------------------------------------------------
-  // `x`/`y` are px lengths like any other: `asNumber("5%")` is 5, so a
-  // percentage or em offset used to be placed as that many pixels with no
-  // repair. Nothing here can resolve a percentage (there is no parent box in the
-  // stored model), so the field is dropped and reported.
   const axisLength = (axis: string, value: unknown): number | undefined => {
     if (value === undefined) return undefined;
     const n = pxLength(value);
@@ -451,10 +230,7 @@ export function normalizeElement(
   };
   const x = axisLength("x", el.x) ?? 0;
   const y = axisLength("y", el.y) ?? 0;
-  // An instance has no box of its own until someone gives it one. Treating an
-  // omitted axis as 0 made a hand-authored instance vanish (only its children
-  // painted); the master's box is the only meaningful default. Only OMITTED
-  // axes inherit — an explicit 0 is still the author's answer.
+
   const authoredWidthRaw = el.width;
   const authoredHeightRaw = el.height;
   const masterBox =
@@ -467,10 +243,7 @@ export function normalizeElement(
   const heightDyn = pxLength(heightRaw) === undefined ? parseDynamicLength(heightRaw) : undefined;
   let width = Math.max(0, pxLength(widthRaw) ?? (!widthDyn?.hasPercent ? widthDyn?.constantPx : undefined) ?? 0);
   let height = Math.max(0, pxLength(heightRaw) ?? (!heightDyn?.hasPercent ? heightDyn?.constantPx : undefined) ?? 0);
-  // A non-length `width`/`height` (`"auto"`, `"100%"`, `"50%"`) used to be written as `0`
-  // with no repair: the axis default is a number, so a value CSS would derive was
-  // pinned to zero. Sizing modes and valid `%`/calc expressions are absorbed
-  // below, so only a value that is neither is reported here.
+
   for (const [axis, rawValue] of [["width", authoredWidthRaw], ["height", authoredHeightRaw]] as const) {
     if (rawValue === undefined) continue;
     const dyn = axis === "width" ? widthDyn : heightDyn;
@@ -514,23 +287,24 @@ export function normalizeElement(
   if (skewX !== undefined) base.skewX = skewX;
   const skewY = asNumber(rawAny.skewY);
   if (skewY !== undefined) base.skewY = skewY;
+  const offsetX = asNumber(rawAny.offsetX);
+  if (offsetX !== undefined) base.offsetX = offsetX;
+  const offsetY = asNumber(rawAny.offsetY);
+  if (offsetY !== undefined) base.offsetY = offsetY;
+  const scaleX = asNumber(rawAny.scaleX);
+  if (scaleX !== undefined && scaleX >= 0) base.scaleX = Math.min(100, scaleX);
+  const scaleY = asNumber(rawAny.scaleY);
+  if (scaleY !== undefined && scaleY >= 0) base.scaleY = Math.min(100, scaleY);
 
-  // A CSS `transform` / `rotate` / `scale` states the same geometry these
-  // fields do, so it is folded onto them; a field written in the DSL's own
-  // spelling wins over the one absorbed from CSS.
   absorbTransform(raw, base, path, repairs);
-  // The shear is the one pair: its two axes multiply into a determinant, so it
-  // is settled after both spellings have landed.
+
   settleSkew(base, path, repairs);
-  // Vertical text is not a field: it is the line turned a quarter turn, so it is
-  // folded onto the geometry the transform pass just settled.
+
   absorbWritingMode(el, base, type, path, repairs);
 
   const opacity = opacityValue(el.opacity);
   if (opacity !== undefined) base.opacity = opacity;
 
-  // `alpha` is whitelisted here but read only on a paint object, never on the
-  // element. An element-level `alpha: 0.5` looked authored and did nothing.
   if (el.alpha !== undefined) {
     repairs.push({
       kind: "element",
@@ -540,13 +314,12 @@ export function normalizeElement(
   }
 
   const visible = normalizeVisible(el, path, repairs);
-  if (visible !== undefined) base.visible = visible;
+  if (visible !== undefined) {
+    base.visible = visible;
+  } else if (typeof el.display === "string" && canonicalKey(el.display) === "none") {
+    base.visible = false;
+  }
 
-  // The engine measures every box with the border and padding INSIDE the width,
-  // i.e. CSS's `border-box`, so `box-sizing: border-box` is the one value it can
-  // honour and it is accepted silently. `content-box` asks for the other model,
-  // which the engine does not implement, so it must report rather than be
-  // silently overridden — a rename to the CSS name makes an author stop checking.
   const boxSizingRaw = el["box-sizing"] ?? (el as Record<string, unknown>).boxSizing;
   if (typeof boxSizingRaw === "string" && boxSizingRaw.trim()) {
     const boxSizing = canonicalKey(boxSizingRaw);
@@ -568,8 +341,6 @@ export function normalizeElement(
   const isMask = asBoolean(el.isMask);
   if (isMask !== undefined) base.isMask = isMask;
 
-  // The file writes CSS `mask-mode`; `maskMode` is the engine spelling and the
-  // older author spelling. The CSS key wins when both are present.
   const maskModeKey = el["mask-mode"] !== undefined ? "mask-mode" : "maskMode";
   const rawMaskMode = el[maskModeKey];
   const maskMode = normalizeMaskMode(rawMaskMode);
@@ -585,16 +356,6 @@ export function normalizeElement(
   const maskInvert = asBoolean(el["mask-invert"] ?? el.maskInvert);
   if (maskInvert !== undefined) base.maskInvert = maskInvert;
 
-  // Both are declared on the element (types.ts), both are read downstream —
-  // `resolveInstanceBox` decides whether an instance paints its own stack,
-  // `export` reads the same flag — and neither was read here. The property
-  // registry lists them, so a load that dropped them made the registry name a
-  // key that silently did nothing: the `autoLayout` mistake with the loss on
-  // our side of the file instead of the author's.
-  //
-  // The refusal is reported for the same reason `link`'s is: the author wrote a
-  // mode the DSL publishes, and getting back a layer that blends normally is a
-  // difference nothing in the document can explain.
   const blend = readBlendMode(el);
   if (blend.mode) base.blendMode = blend.mode;
   else reportRefusedBlendMode(blend, "element", `${path}/blendMode`, repairs);
@@ -602,24 +363,15 @@ export function normalizeElement(
   const fillEnabled = asBoolean(el.fillEnabled);
   if (fillEnabled !== undefined) base.fillEnabled = fillEnabled;
 
-  // A refused link is reported rather than dropped in silence: the value reached
-  // the field, so the author believes a layer is clickable when it is not — and
-  // the two refusals (a typo'd scheme, `javascript:`) are exactly the ones worth
-  // naming.
-  const rawLink = el.link ?? el.href ?? el.linkUrl;
-  const link = normalizeLink(rawLink);
-  if (link) base.link = link;
-  else if (typeof rawLink === "string" && rawLink.trim()) {
-    repairs.push({
-      kind: "element",
-      path: `${path}/link`,
-      message: `link "${rawLink}" is not an http(s), mailto: or tel: URL and was dropped`
-    });
+  const hasInteractions = el.interactions !== undefined && el.interactions !== null;
+  if (hasInteractions) {
+    const normalized = normalizeInteractions(el.interactions);
+    if (normalized.interactions) base.interactions = normalized.interactions;
+    for (const message of normalized.repairs) {
+      repairs.push({ kind: "element", path: `${path}/interactions`, message });
+    }
   }
 
-  // A section is a frame flag: every other type paints something with a
-  // meaning of its own, so the key is refused by name rather than stored on a
-  // rect that would then look like a region and behave like nothing.
   if (type !== "frame" && el.section !== undefined) {
     repairs.push({
       kind: "layout",
@@ -628,9 +380,6 @@ export function normalizeElement(
     });
   }
 
-  // Only a top-level slide host presents, so `slide` on anything else is
-  // reported: it looks authored and does nothing, which is worse than a
-  // dropped key the author never sees.
   if (el.slide !== undefined) {
     if (isSlideHostType(type)) {
       const slide = normalizeSlide(el.slide);
@@ -663,9 +412,17 @@ export function normalizeElement(
 
   if (isPlainObject(el.tokenBindings)) {
     const bindings: Record<string, string> = {};
+    const cssToRuntimeBinding: Record<string, string> = {};
+    for (const [runtime, css] of Object.entries(CSS_KEY_MAP)) {
+      if (css !== "(flattened)") cssToRuntimeBinding[css] = runtime;
+    }
+    for (const [runtime, css] of Object.entries(FLAT_STYLE_KEYS)) {
+      cssToRuntimeBinding[css] = runtime;
+    }
     for (const [k, v] of Object.entries(el.tokenBindings as Record<string, unknown>)) {
       if (typeof v === "string" && v.trim()) {
-        bindings[k] = v.trim();
+        const mapped = cssToRuntimeBinding[k] ?? (k.includes("-") ? camelCase(k) : k);
+        bindings[mapped] = v.trim();
       }
     }
     if (Object.keys(bindings).length > 0) base.tokenBindings = bindings;
@@ -679,20 +436,11 @@ export function normalizeElement(
     base.numberMode = el.numberMode.trim();
   }
 
-  // The flat CSS authored surface: fold top-level text keys into
-  // `style`, a `width`/`height` that names a sizing MODE (never a length) into
-  // `sizing`. Both helpers rewrite `el`; the absorbed keys are removed so the
-  // unknown-key pass below never sees them. The layout spellings are read flat
-  // by `readFlatAutoLayout` below, so there is no fold step for them.
   el = absorbFlatText(el, type, path, repairs);
 
-  // `ownLayout` is resolved here and becomes the `parentLayout` of children.
   const ownLayout = readFlatAutoLayout(el, path, repairs, type);
   const elRecord = el as Record<string, unknown>;
 
-  // Only "absolute" means out-of-flow. In-flow is absent: "relative", "static",
-  // "flow" from authors thinking in CSS are accepted as "in the flow" (omitted),
-  // without a noisy dropped-property repair. Any unrecognised value is reported.
   const rawLayoutPosition = typeof el.position === "string" ? el.position : "";
   const layoutPosition = canonicalKey(rawLayoutPosition);
   const isAbsolute = layoutPosition === "absolute";
@@ -706,7 +454,6 @@ export function normalizeElement(
     });
   }
 
-  // Read `align-self` before resolving `width: "auto"` / sizing defaults so stretch context is known.
   let alignSelfValue: AutoLayout["align"] | undefined;
   const rawAlignSelf = elRecord["align-self"] ?? elRecord.alignSelf;
   if (rawAlignSelf !== undefined) {
@@ -724,10 +471,18 @@ export function normalizeElement(
     }
   }
 
+  alignSelfValue = resolveElementMargin(el, base, {
+    parentLayout,
+    isAbsolute,
+    alignSelfValue,
+    path,
+    repairs
+  });
+
   const flatSizing: ElementSizing = {};
   for (const [axis, rawValue] of [["width", el.width], ["height", el.height]] as const) {
     if (rawValue === undefined) continue;
-    if (pxLength(rawValue) !== undefined) continue; // an authored pixel size stays where it is
+    if (pxLength(rawValue) !== undefined) continue;
     const canon = typeof rawValue === "string" ? canonicalKey(rawValue) : "";
     if (canon === "100%") {
       if (parentBox && (!parentLayout || isAbsolute)) {
@@ -788,7 +543,14 @@ export function normalizeElement(
 
   const parsedSizing = normalizeElementSizing(el.sizing, path, repairs);
   const sizing: ElementSizing = { ...flatSizing, ...(parsedSizing ?? {}) };
-  // Clear overridden expr/static pairs when `el.sizing` explicitly overrides a flat bound.
+
+  if (isPlainObject(el.sizing)) {
+    const legacyY = asCornerRadius(el.sizing.borderRadiusY);
+    if (legacyY !== undefined && base.borderRadiusY === undefined) base.borderRadiusY = legacyY;
+    const legacyExpr = typeof el.sizing.borderRadiusExpr === "string" ? el.sizing.borderRadiusExpr.trim() : undefined;
+    if (legacyExpr && base.borderRadiusExpr === undefined) base.borderRadiusExpr = legacyExpr;
+  }
+
   if (parsedSizing) {
     for (const boundKey of ["minWidth", "maxWidth", "minHeight", "maxHeight"] as const) {
       const exprKey = `${boundKey}Expr` as const;
@@ -834,6 +596,7 @@ export function normalizeElement(
   }
 
   const declaredWidthMode = sizing.width;
+  const declaredHeightMode = sizing.height;
   applySizingDefaults(sizing, {
     type,
     ownLayout,
@@ -845,9 +608,6 @@ export function normalizeElement(
     alignSelf: alignSelfValue
   });
 
-  // CSS's `white-space: nowrap` is a width statement here: a run that must not
-  // wrap is one measured by its content. An authored width still wins — in CSS
-  // that box simply overflows, and a box the author sized is the box they meant.
   if (type === "text" && declaredWidthMode === undefined && pxLength(el.width) === undefined) {
     const whiteSpace = el.whiteSpace ?? el["white-space"];
     if (typeof whiteSpace === "string" && canonicalKey(whiteSpace) === "nowrap") {
@@ -861,48 +621,54 @@ export function normalizeElement(
     }
   }
 
-  // `flexGrow` is the canonical spelling; `layoutGrow` (Figma) and `flex` (CSS)
-  // are read as aliases, keeping the first number of `flex: 2 1 0`. A positive
-  // grow means "fill along the PARENT's main axis", and that axis belongs to the
-  // parent, so it can only be resolved here with `parentLayout` in hand: writing
-  // a fixed `width` would stretch a child of a column along the wrong axis
-  // (LESSONS_LEARNED class: axis confusion). The share itself is kept as
-  // `flexGrow`, and only when it says more than the implicit equal `1`.
-  const growKey = elRecord["flex-grow"] !== undefined
-    ? "flex-grow"
-    : elRecord.flexGrow !== undefined
-      ? "flexGrow"
-      : elRecord.layoutGrow !== undefined
-        ? "layoutGrow"
-        : "flex";
-  const isCanonicalGrow = growKey === "flex-grow" || growKey === "flexGrow";
+  const growKey = elRecord["flex-grow"] !== undefined ? "flex-grow" : elRecord.flexGrow !== undefined ? "flexGrow" : "flex";
   const growRaw = elRecord[growKey];
-  const grow = typeof growRaw === "number" ? growRaw : typeof growRaw === "string" ? parseFloat(growRaw) : undefined;
-  // `flex: 1 1 0` and `layoutGrow: 1` both resolve to a positive grow; `0`
-  // (CSS `flex: 0`) means "do not grow" and is left alone.
+  let grow: number | undefined;
+  let flexBasisPx: number | undefined;
+  if (typeof growRaw === "number") {
+    grow = growRaw;
+  } else if (typeof growRaw === "string") {
+    const trimmedFlex = growRaw.trim().toLowerCase();
+    if (growKey === "flex" && trimmedFlex === "none") {
+      grow = 0;
+    } else if (growKey === "flex" && trimmedFlex === "auto") {
+      grow = 1;
+    } else {
+      const tokens = splitTopLevelWhitespace(growRaw.trim());
+      const firstNum = tokens[0] !== undefined ? Number(tokens[0]) : NaN;
+      if (Number.isFinite(firstNum)) grow = firstNum;
+      if (growKey === "flex" && tokens.length >= 3) {
+        const basisPx = pxLength(tokens[2]);
+        if (basisPx !== undefined && basisPx >= 0) flexBasisPx = basisPx;
+      }
+    }
+  }
   if (grow !== undefined && grow > 0) {
     if (parentLayout && parentLayout.mode !== "grid") {
       const axis: "width" | "height" = parentLayout.direction === "row" ? "width" : "height";
       sizing[axis] = "fill";
       if (grow !== 1) base["flex-grow"] = grow;
-      // Only an alias needs the normalization reported; an author who wrote
-      // `flexGrow` already said the canonical thing.
-      if (!isCanonicalGrow) {
-        repairs.push({ kind: "layout", path: `${path}/${growKey}`, severity: "info", message: `"${growKey}" normalized to sizing.${axis} = "fill"` });
-      }
     } else {
-      // Spelled either way. Reporting only the aliases left `flex-grow` and
-      // `flexGrow` silent in exactly the case the author most needs told —
-      // three spellings of one idea, two of them mute.
-      repairs.push({ kind: "layout", path: `${path}/${growKey}`, message: `"${growKey}" needs a flex parent to fill along; ignored` });
+      repairs.push({
+        kind: "layout",
+        path: `${path}/${growKey}`,
+        message: `"${growKey}" needs a flex parent to fill along; ignored`
+      });
+    }
+  } else if (grow === 0 && flexBasisPx !== undefined && parentLayout && parentLayout.mode !== "grid") {
+    const axis: "width" | "height" = parentLayout.direction === "row" ? "width" : "height";
+    const authoredMain = axis === "width" ? authoredWidthRaw : authoredHeightRaw;
+    const declaredMainMode = axis === "width" ? declaredWidthMode : declaredHeightMode;
+    if (authoredMain === undefined && declaredMainMode === undefined) {
+      base[axis] = round2(clampAxis({ sizing } as DesignElement, axis, flexBasisPx));
+      if (axis === "width") width = base.width as number;
+      else height = base.height as number;
+      sizing[axis] = "fixed";
     }
   }
 
   if (Object.keys(sizing).length > 0) base.sizing = sizing;
 
-  // Clamp fixed, free-canvas, root, or out-of-flow axes right at load time so
-  // `min-width` / `max-width` / `min-height` / `max-height` bound authored sizes
-  // even when no parent auto-layout pass runs over the element.
   const shouldClampAtNormalize = (axis: "width" | "height"): boolean => {
     const mode = sizing[axis];
     if (mode === "fixed") return true;
@@ -917,24 +683,82 @@ export function normalizeElement(
     base.height = round2(clampAxis({ sizing } as DesignElement, "height", Number(base.height ?? height)));
   }
 
+  const aspectRaw = elRecord["aspect-ratio"] ?? elRecord.aspectRatio;
+  if (authoredHooks && aspectRaw !== undefined) {
+    let ratio: number | undefined;
+    if (typeof aspectRaw === "number" && Number.isFinite(aspectRaw) && aspectRaw > 0) {
+      ratio = aspectRaw;
+    } else if (typeof aspectRaw === "string") {
+      const m = /^\s*(\d+(?:\.\d+)?)\s*(?:\/\s*(\d+(?:\.\d+)?))?\s*$/.exec(aspectRaw);
+      if (m) {
+        const a = Number(m[1]);
+        const b = m[2] !== undefined ? Number(m[2]) : 1;
+        if (a > 0 && b > 0) ratio = a / b;
+      }
+    }
+    if (ratio !== undefined) {
+      if (authoredWidthRaw !== undefined && authoredHeightRaw === undefined) {
+        sizing.height = "fixed";
+        base.sizing = sizing;
+        base.height = round2(clampAxis({ sizing } as DesignElement, "height", Number(base.width) / ratio));
+      } else if (authoredHeightRaw !== undefined && authoredWidthRaw === undefined) {
+        sizing.width = "fixed";
+        base.sizing = sizing;
+        base.width = round2(clampAxis({ sizing } as DesignElement, "width", Number(base.height) * ratio));
+      }
+      base.constraints = { ...((base.constraints as Record<string, unknown> | undefined) ?? {}), preserveAspectRatio: true };
+    }
+  }
+
+  const insetRaw = elRecord.inset;
+  const rightRaw = elRecord.right;
+  const bottomRaw = elRecord.bottom;
+  if (authoredHooks && (isAbsolute || !parentLayout) && (insetRaw !== undefined || rightRaw !== undefined || bottomRaw !== undefined)) {
+    const parseInset = (rawVal: unknown): [number | undefined, number | undefined, number | undefined, number | undefined] => {
+      if (typeof rawVal === "number" && Number.isFinite(rawVal)) return [rawVal, rawVal, rawVal, rawVal];
+      if (typeof rawVal !== "string") return [undefined, undefined, undefined, undefined];
+      const parts = rawVal.trim().split(/\s+/).map((p) => pxLength(p));
+      if (parts.some((p) => p === undefined)) return [undefined, undefined, undefined, undefined];
+      if (parts.length === 1) return [parts[0], parts[0], parts[0], parts[0]];
+      if (parts.length === 2) return [parts[0], parts[1], parts[0], parts[1]];
+      if (parts.length === 3) return [parts[0], parts[1], parts[2], parts[1]];
+      if (parts.length === 4) return [parts[0], parts[1], parts[2], parts[3]];
+      return [undefined, undefined, undefined, undefined];
+    };
+    const [inTop, inRight, inBottom, inLeft] = parseInset(insetRaw);
+    const rawLeft = raw.left ?? raw.x;
+    const rawTop = raw.top ?? raw.y;
+    const leftPx = rawLeft !== undefined ? pxLength(rawLeft) : inLeft;
+    const topPx = rawTop !== undefined ? pxLength(rawTop) : inTop;
+    const rightPx = rightRaw !== undefined ? pxLength(rightRaw) : inRight;
+    const bottomPx = bottomRaw !== undefined ? pxLength(bottomRaw) : inBottom;
+    const nextConstraints: Record<string, unknown> = { ...((base.constraints as Record<string, unknown> | undefined) ?? {}) };
+
+    if (leftPx !== undefined) base.x = round2(leftPx);
+    if (topPx !== undefined) base.y = round2(topPx);
+    if (parentBox) {
+      if (leftPx !== undefined && rightPx !== undefined) {
+        if (authoredWidthRaw === undefined) base.width = round2(Math.max(0, parentBox.width - leftPx - rightPx));
+        nextConstraints.horizontal = "stretch";
+      } else if (rightPx !== undefined) {
+        base.x = round2(parentBox.width - rightPx - Number(base.width ?? width));
+        nextConstraints.horizontal = "right";
+      }
+      if (topPx !== undefined && bottomPx !== undefined) {
+        if (authoredHeightRaw === undefined) base.height = round2(Math.max(0, parentBox.height - topPx - bottomPx));
+        nextConstraints.vertical = "stretch";
+      } else if (bottomPx !== undefined) {
+        base.y = round2(parentBox.height - bottomPx - Number(base.height ?? height));
+        nextConstraints.vertical = "bottom";
+      }
+    }
+    if (Object.keys(nextConstraints).length > 0) base.constraints = nextConstraints;
+  }
+
   const rawScrollBehavior = elRecord.scrollBehavior ?? elRecord["scroll-behavior"];
   if (rawScrollBehavior === "fixed" || rawScrollBehavior === "sticky" || rawScrollBehavior === "scroll") {
     if (rawScrollBehavior !== "scroll") {
       base.scrollBehavior = rawScrollBehavior;
-    }
-  }
-
-  const rawMargin = el.margin;
-  if (rawMargin !== undefined) {
-    const margin = normalizeMarginShape(rawMargin);
-    if (margin !== undefined) {
-      base.margin = margin;
-    } else {
-      repairs.push({
-        kind: "layout",
-        path: `${path}/margin`,
-        message: `margin ${JSON.stringify(rawMargin)} is not a supported shape (px | "t r b l" | {t,r,b,l})`
-      });
     }
   }
 
@@ -947,18 +771,16 @@ export function normalizeElement(
   });
   if (placedCell) base["grid-area"] = placedCell;
 
-  // --- effects ------------------------------------------------------------
   const effects = normalizeEffects(el.effects);
-  // CSS `backdrop-filter` is the same blur applied to what is BEHIND the layer,
-  // which is exactly `backdrop-blur`. Only the blur half maps: the colour
-  // adjustments act on the backdrop and have no field, so they are named.
+
   const backdropFilterRaw = el["backdrop-filter"];
   if (
+    authoredHooks &&
     typeof backdropFilterRaw === "string" &&
     backdropFilterRaw.trim() &&
     backdropFilterRaw.trim() !== "none"
   ) {
-    const parsed = parseFilterValue(backdropFilterRaw);
+    const parsed = authoredHooks.parseFilterValue(backdropFilterRaw);
     if (parsed.blur !== undefined && parsed.blur > 0) {
       effects.push({ type: "backdrop-blur", blur: parsed.blur, enabled: true });
       repairs.push({
@@ -977,40 +799,35 @@ export function normalizeElement(
       });
     }
   }
-  // CSS `box-shadow` string → effects. The DSL stack is bottom-first, so the
-  // CSS first-listed (front-most) shadow is reversed to the end of the array.
+
   const boxShadowRaw = el.boxShadow ?? (el as Record<string, unknown>)["box-shadow"];
-  if (typeof boxShadowRaw === "string" && boxShadowRaw.trim() && boxShadowRaw.trim() !== "none") {
-    const bsEffects = normalizeBoxShadow(boxShadowRaw);
+  if (authoredHooks && typeof boxShadowRaw === "string" && boxShadowRaw.trim() && boxShadowRaw.trim() !== "none") {
+    const bsEffects = authoredHooks.normalizeBoxShadow(boxShadowRaw);
     if (bsEffects && bsEffects.length) {
       effects.push(...bsEffects);
-      repairs.push({
-        kind: "effect",
-        path: `${path}/boxShadow`,
-        severity: "info",
-        message: 'CSS "boxShadow" expanded into effects[] (stored bottom-first)'
-      });
+      if (raw.boxShadow !== undefined || bsEffects.length > 1) {
+        repairs.push({
+          kind: "effect",
+          path: `${path}/boxShadow`,
+          severity: "info",
+          message: 'CSS "boxShadow" expanded into effects[] (stored bottom-first)'
+        });
+      }
     }
   }
   if (effects.length > 0) base.effects = effects;
 
-  // `adjust` is the canonical key. A CSS `filter:` STRING is parsed by
-  // `parseFilterValue` — its colour-adjustment subset merges into `adjust`,
-  // while `blur()` and `drop-shadow()` become effects.
   const rawAdjust = el.adjust ?? (typeof el.filter === "string" ? el.filter : undefined);
   const colorFilter = normalizeColorFilter(rawAdjust, `${path}/adjust`, repairs, "element");
   let baseAdjust = colorFilter;
   const filterRaw = typeof rawAdjust === "string" ? rawAdjust.trim() : "";
-  if (filterRaw && filterRaw !== "none") {
-    const parsed = parseFilterValue(filterRaw);
+  if (authoredHooks && filterRaw && filterRaw !== "none") {
+    const parsed = authoredHooks.parseFilterValue(filterRaw);
     if (parsed.filter) {
-      // Re-read through the normalizer: a CSS string carries values that have
-      // never been clamped, and `Math.max(0, …)` in the renderer is the only
-      // other thing standing between `contrast(-2)` and a stored negative.
       baseAdjust = normalizeColorFilter({ ...(baseAdjust || {}), ...parsed.filter }, `${path}/adjust`, repairs, "element");
     }
     if (parsed.blur !== undefined) effects.push({ type: "layer-blur", blur: parsed.blur, enabled: true });
-    for (const sh of parsed.shadows) effects.push(shadowToEffect(sh));
+    for (const sh of parsed.shadows) effects.push(authoredHooks.shadowToEffect(sh));
     if (parsed.unsupported.length) {
       repairs.push({
         kind: "effect",
@@ -1022,12 +839,6 @@ export function normalizeElement(
   }
   if (baseAdjust) base.adjust = baseAdjust;
 
-  // A style id is a string when it is bound and an explicit `null` when an
-  // instance has DETACHED from its master's binding. Both are answers; only the
-  // missing key means "no opinion, inherit" — and on an instance the missing key
-  // is the one that hands the binding back. Dropping the `null` here is what made
-  // a detach survive the click and then come back on the next load, for the same
-  // reason `fills: []` and `effects: []` are kept below.
   const readStyleId = (k: string) => {
     const v = el[k];
     return typeof v === "string" ? v.trim() || undefined : v === null ? null : undefined;
@@ -1038,11 +849,7 @@ export function normalizeElement(
   if (strokeStyleId !== undefined) base.strokeStyleId = strokeStyleId;
   const effectStyleId = readStyleId("effectStyleId");
   if (effectStyleId !== undefined) base.effectStyleId = effectStyleId;
-  // The ruler's binding, which `layoutGuides` beside it materialises. A set has
-  // no stable box to measure — `normalizeContainer` refuses its guides for that
-  // reason — so the id would let `syncDualStorage` write them back on load.
-  // No `null` form: `unbindLayoutGuideStyle` DELETES the key, so absence is the
-  // one spelling of "detached" and the schema declares this a string.
+
   const layoutGuideStyleId = readStyleId("layoutGuideStyleId");
   if (typeof layoutGuideStyleId === "string") {
     if (type === "componentSet") {
@@ -1057,11 +864,6 @@ export function normalizeElement(
     }
   }
 
-  // A container hands its children back to this function with its own id as the
-  // prefix and its own layout as theirs, so a nested frame inherits the parent's
-  // auto-layout without the branch knowing how recursion is wired.
-  // Computed lazily on first child so `normalizeContainer` can normalize `base.strokes` first,
-  // deducting `inside` borders from the content box before resolving percentage child sizes.
   let cachedChildParentBox:
     | { width: number; height: number; contentWidth: number; contentHeight: number }
     | undefined;
@@ -1091,14 +893,10 @@ export function normalizeElement(
       seenIds,
       rawComponentBoxes,
       Object.keys(sizing).length > 0 ? sizing : null,
-      getChildParentBox()
+      getChildParentBox(),
+      authoredHooks
     );
 
-  // --- per-type payload ---------------------------------------------------
-  // Dispatched, not switched: the arms live in `element-branches/`, one entry
-  // per `ElementType`, and a new type has to be registered there — where the
-  // record's type makes a missing member a compile error rather than the silent
-  // no-op a `default` used to be (LESSONS_LEARNED §38).
   ELEMENT_BRANCHES[type]({
     el,
     base,
@@ -1113,13 +911,33 @@ export function normalizeElement(
     },
     sizing,
     ownLayout,
-    normalizeChild
+    normalizeChild,
+    authoredHooks
   });
   if (Object.keys(sizing).length > 0) base.sizing = sizing;
 
-  /* `outline` is the text glyph's own geometry, kept only as `{ d }`. CSS's
-     `outline` is a ring drawn outside the box, which has no field here, and an
-     author writing it got nothing back — no ring, and no word. */
+  const hoverBox = {
+    width: Number(base.width ?? width),
+    height: Number(base.height ?? height)
+  };
+  if (isPlainObject(el.hover)) {
+    const hoverInput = authoredHooks ? withAliasSpellings(el.hover, `${path}/hover`, repairs) : el.hover;
+    const hover = normalizeElementStateStyle(hoverInput, `${path}/hover`, repairs, hoverBox, authoredHooks);
+    if (hover) base.hover = hover;
+  }
+  if (isPlainObject(el.pressed)) {
+    const pressedInput = authoredHooks ? withAliasSpellings(el.pressed, `${path}/pressed`, repairs) : el.pressed;
+    const pressed = normalizeElementStateStyle(pressedInput, `${path}/pressed`, repairs, hoverBox, authoredHooks);
+    if (pressed) base.pressed = pressed;
+  }
+  if (el.stateTransition !== undefined && el.stateTransition !== null) {
+    const stateTransition = normalizeElementStateTransition(el.stateTransition);
+    if (stateTransition) base.stateTransition = stateTransition;
+  }
+  if (asBoolean(el.followParentState) === true) {
+    base.followParentState = true;
+  }
+
   if (el.outline !== undefined && (base as Record<string, unknown>).outline === undefined) {
     repairs.push({
       kind: "dropped-property",
@@ -1128,8 +946,6 @@ export function normalizeElement(
     });
   }
 
-  // Report canonical properties we intentionally dropped, so a schema tightening
-  // never fails silently and the model can be told what it got wrong.
   if (preserveUnknown) {
     for (const key of Object.keys(el)) {
       if (!isKnownElementKey(key) && (base as any)[key] === undefined) {
@@ -1140,11 +956,7 @@ export function normalizeElement(
     for (const key of Object.keys(el)) {
       const problem = unknownElementKey(key, type);
       if (!problem) continue;
-      // The hint is derived from the vocabulary tables (`LAYOUT_FIELDS`,
-      // `FLAT_TEXT_KEYS`), so a spelling they teach is one the hint knows; the
-      // old hard-coded lists named five layout keys that are now folded before
-      // this pass ever sees them, and offered `style.*` on frames that have no
-      // style at all.
+
       repairs.push({ kind: "dropped-property", path: `${path}/${key}`, message: problem });
     }
   }

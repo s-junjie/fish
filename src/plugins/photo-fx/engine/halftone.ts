@@ -5,13 +5,10 @@ import type { RetroPrintOptions } from "./types";
 interface SampleGridPoint {
   x: number;
   y: number;
-  intensity: number; // 0 = dark (max ink), 1 = light (no ink)
+  intensity: number;
   color: { r: number; g: number; b: number };
 }
 
-/**
- * Samples the image data along an angled regular grid.
- */
 function sampleGrid(
   imageData: ImageData,
   gridSize: number,
@@ -23,7 +20,6 @@ function sampleGrid(
   const cos = Math.cos(angleRad);
   const sin = Math.sin(angleRad);
 
-  // Diagonal bound to cover the whole image regardless of rotation
   const diagonal = Math.ceil(Math.hypot(width, height));
   const cx = width / 2;
   const cy = height / 2;
@@ -33,13 +29,11 @@ function sampleGrid(
 
   for (let y = -diagonal; y <= diagonal; y += gridSize) {
     for (let x = -diagonal; x <= diagonal; x += gridSize) {
-      // Rotate grid coordinate around center
       const imgX = Math.round(cx + x * cos - y * sin);
       const imgY = Math.round(cy + x * sin + y * cos);
 
       if (imgX < 0 || imgX >= width || imgY < 0 || imgY >= height) continue;
 
-      // Area sample around the point for smoother anti-aliasing
       let totalR = 0;
       let totalG = 0;
       let totalB = 0;
@@ -62,7 +56,7 @@ function sampleGrid(
 
       if (sampleCount === 0) continue;
       const avgA = totalA / sampleCount;
-      if (avgA < 16) continue; // Skip near-transparent pixels
+      if (avgA < 16) continue;
 
       const avgR = totalR / sampleCount;
       const avgG = totalG / sampleCount;
@@ -83,9 +77,6 @@ function sampleGrid(
   return points;
 }
 
-/**
- * Render Halftone Dots to Canvas
- */
 export function renderHalftoneDots(
   ctx: CanvasRenderingContext2D,
   imageData: ImageData,
@@ -113,7 +104,6 @@ export function renderHalftoneDots(
     const fade = computeFadeFactor(pt.x, pt.y, width, height, options);
     if (fade <= 0.01) continue;
 
-    // 0 intensity (dark) -> max radius; 1 intensity (bright) -> 0 radius
     const radius = (1 - pt.intensity) * maxRadius * fade;
     if (radius <= 0.4) continue;
 
@@ -123,7 +113,6 @@ export function renderHalftoneDots(
     if (options.colorMode === "original") {
       ctx.fillStyle = `rgb(${pt.color.r},${pt.color.g},${pt.color.b})`;
     } else {
-      // Slight ink bleeding / tone mapping
       const c = lerpRgb(darkRgb, lightRgb, pt.intensity * 0.25);
       ctx.fillStyle = `rgb(${Math.round(c.r)},${Math.round(c.g)},${Math.round(c.b)})`;
     }
@@ -131,9 +120,6 @@ export function renderHalftoneDots(
   }
 }
 
-/**
- * Render Engraving Lines / Crosshatch to Canvas
- */
 export function renderHalftoneLines(
   ctx: CanvasRenderingContext2D,
   imageData: ImageData,
@@ -165,8 +151,6 @@ export function renderHalftoneLines(
     const sin = Math.sin(ang);
 
     for (let d = -diagonal; d <= diagonal; d += step) {
-      // Line perpendicular offset
-      // Trace line from t = -diagonal to +diagonal
       const sampleDist = Math.max(2, Math.floor(step / 2));
       let isDrawing = false;
       let lastW = 0;
@@ -191,7 +175,6 @@ export function renderHalftoneLines(
         const intensity = applyContrast(lum, options.contrast, options.invert);
 
         const fade = computeFadeFactor(x, y, width, height, options);
-        // Dark = thicker line, light = thin or zero, modulated by fade
         const lineW = (1 - intensity) * step * 0.95 * fade;
 
         if (lineW > 0.4) {

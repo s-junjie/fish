@@ -51,24 +51,29 @@ describe("lines", () => {
     expect(layoutTextRun(run({ content: "a\n\nb" })).lines).toEqual(["a", "", "b"]);
   });
 
-  it("strips the whitespace a hard break left at the start of a line", () => {
-    // `pre-line` removes leading whitespace before laying the line out, so the
-    // canvas paints " thing" with no space advance. Laying the raw paragraph
-    // out exported one space of ink the canvas never had, and the line sat a
-    // space width right of where the editor put it.
-    expect(layoutTextRun(run({ content: "a\n b" })).lines).toEqual(["a", "b"]);
+  it("keeps the whitespace a hard break leaves at the start of a line", () => {
+    expect(layoutTextRun(run({ content: "a\n b" })).lines).toEqual(["a", " b"]);
     const ranged = layoutTextRun(run({ content: "aa\n bbb" }));
-    expect(ranged.lines).toEqual(["aa", "bbb"]);
+    expect(ranged.lines).toEqual(["aa", " bbb"]);
     expect(ranged.lineRanges).toEqual([
       { start: 0, end: 2 },
-      { start: 4, end: 7 }
+      { start: 3, end: 7 }
     ]);
-    // The trimmed line is what wraps: the space does not spend box width.
     expect(layoutTextRun(run({ content: "a\n bbbb cccc", width: 42 })).lines).toEqual([
       "a",
-      "bbbb ",
+      " bbbb ",
       "cccc"
     ]);
+  });
+
+  it("keeps indentation copied into a multi-line snippet", () => {
+    const content = '{\n  "type": "frame",\n  "width": "1920px"\n}';
+    const laid = layoutTextRun(run({ content, width: 600 }));
+    expect(laid.lines).toEqual(['{', '  "type": "frame",', '  "width": "1920px"', '}']);
+    for (let i = 0; i < laid.lines.length; i++) {
+      const start = laid.lineRanges[i].start;
+      expect(content.slice(start, start + laid.lines[i].length)).toBe(laid.lines[i]);
+    }
   });
 
   /**
@@ -137,8 +142,45 @@ describe("lines", () => {
     expect(measureText("a\n\n", spans(["a\n\n"])).lines).toBe(2);
   });
 
+  /**
+   * The browser sets every run in its own face, so a bold or larger run inside a
+   * paragraph runs out of room earlier than the paragraph's own metrics say.
+   * Measuring each candidate line with the base spec broke later than the canvas
+   * — the worse the run's size, the further the two drifted.
+   */
+  it("wraps with the metrics of the run each character belongs to", () => {
+    // 6px per glyph at 10px; the second run is 20px, so 12px per glyph.
+    const spans = [
+      { text: "aaaa ", style: {} },
+      { text: "bbbb cc", style: { fontSize: 20 } }
+    ];
+    expect(layoutTextRun(run({ content: "aaaa bbbb", width: 60 })).lines).toEqual(["aaaa bbbb"]);
+    expect(layoutTextRun(run({ content: "aaaa bbbb", width: 60, spanMetrics: spans })).lines).toEqual([
+      "aaaa ",
+      "bbbb"
+    ]);
+  });
+
   it("applies text-transform before it measures", () => {
     expect(layoutTextRun(run({ content: "ab", textTransform: "uppercase" })).lines).toEqual(["AB"]);
+  });
+
+  /**
+   * A `max-content` text was measured to hold its longest line, and the canvas
+   * paints it with `text-wrap: nowrap`. A narrower box here — a `maxWidth`, a
+   * frozen font — is the renderer's, not a licence to break lines the canvas
+   * never broke. Hard newlines still break.
+   */
+  it("does not soft-wrap a no-soft-wrap run, and still breaks at a newline", () => {
+    expect(layoutTextRun(run({ content: "aaaa bbbb", width: 20, noSoftWrap: true })).lines).toEqual([
+      "aaaa bbbb"
+    ]);
+    expect(layoutTextRun(run({ content: "aaaa\nbbbb", width: 20, noSoftWrap: true })).lines).toEqual([
+      "aaaa",
+      "bbbb"
+    ]);
+    // Without the flag the same box wraps, which is what every other text does.
+    expect(layoutTextRun(run({ content: "aaaa bbbb", width: 20 })).lines).toEqual(["aaaa", "bbbb"]);
   });
 });
 
@@ -149,6 +191,19 @@ describe("the clamp", () => {
 
     const fits = layoutTextRun(run({ content: "hello", width: 60, maxLines: 1, textOverflow: "ellipsis" }));
     expect(fits.lines).toEqual(["hello"]);
+  });
+
+  /**
+   * `maxLines: 1` paints a COLLAPSED string — the canvas gets there through
+   * `white-space: nowrap`, which turns the newlines into single spaces — while
+   * the run offsets are offsets into the uncollapsed content. Without the
+   * per-character map every run after a newline exported on the wrong glyphs.
+   */
+  it("says where each painted character of a single-line clamp came from", () => {
+    const clamped = layoutTextRun(run({ content: "aa\n\nbb", width: 100, maxLines: 1 }));
+    expect(clamped.lines).toEqual(["aa bb"]);
+    expect(clamped.lineRanges).toEqual([{ start: 0, end: 6 }]);
+    expect(clamped.lineSources?.[0]).toEqual([0, 1, 2, 4, 5]);
   });
 
   it("drops nothing when no clamp is asked for", () => {

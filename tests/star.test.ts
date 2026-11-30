@@ -153,18 +153,15 @@ describe("corner radius and corner smoothing are separate axes", () => {
     expect(closedOutlineToPathData(verts, 0, 0)).toBe("M 0 0 L 10 0 L 10 10 Z");
     // Smoothing with nothing to smooth is not an error and not a rounding.
     expect(closedOutlineToPathData(verts, 0, 1)).toBe("M 0 0 L 10 0 L 10 10 Z");
-    expect(starToPathData(star({ cornerRadius: 0, cornerSmoothing: 1 }))).not.toMatch(/C/);
+    expect(starToPathData(star({ borderRadius: 0, cornerSmoothing: 1 }))).not.toMatch(/C/);
   });
 
   it("the RADIUS sets how deep the corner is cut, and smoothing does not move it", () => {
-    // This is the whole point of the split. The earlier single control cut the
-    // corner AND rounded it, so smoothing silently resized the shape.
-    const at = (s: number) => firstCut(starToPathData(star({ cornerRadius: 12, cornerSmoothing: s })));
+    const at = (s: number) => firstCut(starToPathData(star({ borderRadius: 12, cornerSmoothing: s })));
     const shallow = at(0);
     expect(at(0.6)).toEqual(shallow);
     expect(at(1)).toEqual(shallow);
-    // A deeper radius really does cut further, so the field is not inert.
-    expect(firstCut(starToPathData(star({ cornerRadius: 24 })))).not.toEqual(shallow);
+    expect(firstCut(starToPathData(star({ borderRadius: 24 })))).not.toEqual(shallow);
   });
 
   it("smoothing sets how ROUND the corner is, leaving the depth alone", () => {
@@ -183,23 +180,19 @@ describe("corner radius and corner smoothing are separate axes", () => {
   });
 
   it("rounds every corner once the radius is set", () => {
-    const d = starToPathData(star({ cornerRadius: 10, cornerSmoothing: 0 }));
+    const d = starToPathData(star({ borderRadius: 10, cornerSmoothing: 0 }));
     expect(d.match(/C/g)).toHaveLength(10);
     expect(d.match(/L/g)).toHaveLength(10);
   });
 
   it("uses an angle-aware factor, so every polygon is a real arc", () => {
-    // 0.5523 is the circular factor at 90 degrees ONLY. Hardcoding it drew a
-    // visibly wrong corner on every polygon and star that was not a square.
     expect(circularHandleFactor(Math.PI / 2)).toBeCloseTo(0.5523, 4);
     expect(circularHandleFactor((60 * Math.PI) / 180)).toBeCloseTo(0.4444, 4);
     expect(circularHandleFactor((108 * Math.PI) / 180)).toBeCloseTo(0.5963, 4);
     expect(circularHandleFactor((120 * Math.PI) / 180)).toBeCloseTo(0.6188, 4);
 
-    // The real assertion: the outline's curvature is CONSTANT at smoothing 0 for
-    // every vertex count, which is what "circular" means.
     for (const sides of [3, 4, 5, 6, 8]) {
-      const d = polygonToPathData({ id: "p", type: "polygon", x: 0, y: 0, width: 200, height: 200, sides, cornerRadius: 20 });
+      const d = polygonToPathData({ id: "p", type: "polygon", x: 0, y: 0, width: 200, height: 200, sides, borderRadius: 20 });
       expect(curvatureSpread(d), `${sides}-gon is not a circular arc`).toBeLessThan(1.06);
     }
   });
@@ -253,13 +246,13 @@ describe("star as a path-shaped element", () => {
     const sharp = convertShapeToPathElement(star());
     expect(sharp?.type).toBe("path");
     expect(sharp?.d).not.toMatch(/C/);
-    const rounded = convertShapeToPathElement(star({ cornerRadius: 12, cornerSmoothing: 0.6 }));
+    const rounded = convertShapeToPathElement(star({ borderRadius: 12, cornerSmoothing: 0.6 }));
     expect(rounded?.d).toMatch(/C/);
   });
 
   it("gives booleans a ring that follows the smoothed outline, not a spike", () => {
-    const sharp = elementToRings(star({ cornerRadius: 16 }));
-    const smooth = elementToRings(star({ cornerRadius: 16, cornerSmoothing: 1 }));
+    const sharp = elementToRings(star({ borderRadius: 16 }));
+    const smooth = elementToRings(star({ borderRadius: 16, cornerSmoothing: 1 }));
     expect(sharp).toHaveLength(1);
     expect(smooth).toHaveLength(1);
     const maxRadius = (ring: [number, number][]): number =>
@@ -307,5 +300,13 @@ describe("star normalization", () => {
   it("backfills fills like the other closed shapes", () => {
     const { repairs } = normalize({ id: "s", type: "star" });
     expect(repairs.some((r) => (r as { message?: string }).message?.includes("star"))).toBe(true);
+  });
+
+  it("normalizes borderRadius and border-radius on polygon and star", () => {
+    const starRes = normalize({ id: "s", type: "star", borderRadius: 12, fills: ["#000"] });
+    expect(starRes.el.borderRadius).toBe(12);
+
+    const polyRes = normalize({ id: "p", type: "polygon", "border-radius": 8, fills: ["#000"] });
+    expect(polyRes.el.borderRadius).toBe(8);
   });
 });

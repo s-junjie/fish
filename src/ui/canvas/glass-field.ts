@@ -1,12 +1,6 @@
 import { glassEllipseSdf, glassRoundedRectSdf } from "../../core/dsl/liquid-glass";
 import { CANVAS_MASK_KEEP } from "./canvas-colors";
 
-/**
- * The raster/SDF half of the glass bake: everything between "a shape and a grid
- * size" and "a signed distance, an outward normal and a coverage per texel".
- * Nothing here knows what the numbers mean to a filter — that reading lives in
- * `liquid-glass.ts`.
- */
 
 export type AnalyticShape =
   | { kind: "rect"; radii: [number, number, number, number]; smoothing: number }
@@ -28,10 +22,6 @@ export function evalAnalyticSdf(x: number, y: number, width: number, height: num
   return glassRoundedRectSdf(x, y, width, height, shape.radii, shape.smoothing);
 }
 
-/**
- * Signed distance, outward normal and coverage over a grid for arbitrary
- * non-analytic vector paths (`<path>`, `<polygon>`, `<star>`).
- */
 export function samplePathField(
   width: number,
   height: number,
@@ -53,8 +43,6 @@ export function samplePathField(
   const signed = signedDistance(mask, w, h);
   if (!signed) return null;
 
-  // Six separable binomial passes (~1.73 texels of Gaussian sigma) eliminate
-  // pixel-staircase Voronoi ridges along shallow curves on rasterised paths.
   let smooth = signed;
   for (let pass = 0; pass < 6; pass++) {
     smooth = blurTexels(smooth, w, h);
@@ -66,8 +54,6 @@ export function samplePathField(
       const k = i + j * w;
       const c = mask.coverage[k];
       cov[k] = c;
-      // Preserve exact subpixel boundary distance on the edge texels, and use
-      // the smoothed distance inside to prevent staircase kinks in `u = -d/depth`.
       d[k] = (c > 0 && c < 1 ? signed[k] : distSmooth[k]) / scale;
       const xm = i > 0 ? smooth[k - 1] : smooth[k];
       const xp = i < w - 1 ? smooth[k + 1] : smooth[k];
@@ -85,7 +71,6 @@ export function samplePathField(
   return { d, nx, ny, cov, w, h };
 }
 
-/** One separable `[1,2,1]/4` pass over a grid. */
 function blurTexels(src: Float32Array, w: number, h: number): Float32Array {
   const tmp = new Float32Array(src.length);
   const out = new Float32Array(src.length);
@@ -107,7 +92,6 @@ function blurTexels(src: Float32Array, w: number, h: number): Float32Array {
   return out;
 }
 
-/* ------------------------------------------------------------------- masks */
 
 interface MaskRaster {
   inside: Uint8Array;

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { useMemo, useRef, useState } from "preact/hooks";
 import { createPortal } from "preact/compat";
 import type { ComponentChildren } from "preact";
 import { Link2Off, Plus } from "lucide-react";
@@ -9,22 +9,20 @@ import { TEXT_FIELD_CLASS } from "../ScrubInput";
 import { POPOVER_SURFACE_CLASS } from "../menu-style";
 import { useAnchoredPosition, placementStyle, sidePanelCompute } from "../hooks/useAnchoredPosition";
 import { useDismiss } from "../hooks/useDismiss";
+import { focusOnMount } from "../hooks/lifecycle";
 import { POPOVER_WIDTH } from "./StylePickerPopover";
 import { StyleCard } from "./StyleCard";
 
-/** One list row, resolved: both axes differ only inside this shape. */
 export interface TokenPickerRow {
   id: string;
   name: string;
   subtitle: string;
   preview: ComponentChildren;
-  /** The bound tick, a hover-revealed edit button, or nothing. */
   trailing?: ComponentChildren;
 }
 
 interface TokenPickerPopoverProps<T> {
   tokens: T[];
-  /** What the search box accepts — the two axes match on different fields. */
   matches: (token: T, query: string) => boolean;
   row: (token: T) => TokenPickerRow;
 
@@ -34,44 +32,27 @@ interface TokenPickerPopoverProps<T> {
   createTitle?: string;
   searchPlaceholder: string;
   emptyLabel: string;
-  /** Data attributes and scopes the rigs name differently per axis. */
   rootAttr: Record<string, string>;
   searchAttr: Record<string, string>;
   createAttr?: Record<string, string>;
   detachAttr?: Record<string, string>;
   optionAttr: string;
   fieldScope: string;
-  /** A nested panel this one must prepend to the default host chain. */
   hostSelector?: string;
 
   boundTokenId?: string;
   onDetach?: () => void;
-  /** The `+` in the header. Omit when creation is disabled (e.g. alias picker). */
   onCreate?: () => void;
-  /** The category filter, when the axis has one. */
   extraControls?: ComponentChildren;
-  /** Re-measure when these change (the category selection). */
   extraDeps?: unknown[];
 
   onSelect: (token: T) => void;
   onClose: () => void;
-  /** Selectors a press must not dismiss on — the editor this picker hosts. */
   keepOpenFor?: string[];
-  /** Whether that editor is up, so Escape unwinds one layer at a time. */
   nestedOpen?: () => boolean;
-  /**
-   * The editor, portalled by this picker. It is handed the picker's own panel
-   * ref, because an editor opened from inside the list anchors to the popover —
-   * not to the row that opened it.
-   */
   editor?: (panelRef: { current: HTMLElement | null }) => ComponentChildren;
 }
 
-/**
- * The per-property token picker both axes wear: header with create/detach, search,
- * an optional filter row, the list, an editor slot. What stays per-axis is how a
- * token reads as a row and what its search matches.
- */
 export function TokenPickerPopover<T>({
   tokens,
   matches,
@@ -104,8 +85,6 @@ export function TokenPickerPopover<T>({
   const panelRef = useRef<HTMLDivElement | null>(null);
   const anchorRef = useRef<HTMLElement | null>(anchor);
   anchorRef.current = anchor;
-  const searchRef = useRef<HTMLInputElement | null>(null);
-  const focusedOnceRef = useRef(false);
 
   const filtered = useMemo(() => {
     const q = filter.trim().toLowerCase();
@@ -122,17 +101,11 @@ export function TokenPickerPopover<T>({
     compute: sidePanelCompute(POPOVER_WIDTH, 280, hostSelector)
   });
 
-  useDismiss(true, onClose, panelRef, anchorRef, keepOpenFor, nestedOpen);
-
-  useEffect(() => {
-    if (focusedOnceRef.current || !pos) return;
-    focusedOnceRef.current = true;
-    searchRef.current?.focus();
-  }, [pos]);
+  const panelHost = useDismiss(onClose, panelRef, anchorRef, keepOpenFor, nestedOpen);
 
   return createPortal(
     <div
-      ref={panelRef}
+      ref={panelHost}
       role="dialog"
       aria-label={ariaLabel}
       {...rootAttr}
@@ -176,7 +149,7 @@ export function TokenPickerPopover<T>({
 
       <div className="mt-2">
         <input
-          ref={searchRef}
+          ref={focusOnMount}
           {...searchAttr}
           value={filter}
           onInput={(e) => setFilter((e.currentTarget as HTMLInputElement).value)}

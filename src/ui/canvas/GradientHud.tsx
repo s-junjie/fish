@@ -1,27 +1,15 @@
 import { CANVAS_BADGE_INK, CANVAS_BADGE_RIDGE, CANVAS_BADGE_SURFACE } from "./canvas-colors";
 import { CANVAS_CHROME_TEXT } from "./canvas-text";
 
-/**
- * The number that follows the pointer while a gradient grip is dragged.
- *
- * A badge rather than a caption on the panel because the eyes are on the grip:
- * the colour panel can be under the pointer or on another screen edge, and a
- * value you have to look away to read arrives after the drag is already wrong.
- * It is drawn in the overlay's units (everything divided by `zoom`) so it keeps
- * the same screen size at every magnification, and it never takes the pointer —
- * the drag it describes is still in flight.
- */
 export interface GradientHudProps {
   x: number;
   y: number;
   text: string;
   zoom: number;
-  /** The element's box, so the badge can flip instead of leaving the layer. */
   box?: { width: number; height: number };
 }
 
 const FONT_SIZE = 11;
-/** Advance of 11px monospace, plus the degree sign's extra room. */
 const CHAR_ADVANCE = 6.9;
 
 export function GradientHud({ x, y, text, zoom, box }: GradientHudProps) {

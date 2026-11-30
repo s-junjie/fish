@@ -65,7 +65,6 @@ const only = (children: unknown[], extra: Record<string, unknown> = {}) => {
   };
 };
 
-/** A layout container that every number slot can live on. */
 const frame = (extra: Record<string, unknown>) => ({ id: "card", type: "frame", display: "flex", ...extra });
 
 describe("parseTokenRef", () => {
@@ -103,7 +102,7 @@ describe("colour slots", () => {
   it("keeps a text layer's style.color on the same colour as its fill", () => {
     const { element: out } = only([{ id: "e", type: "text", content: "Hi", color: "$color/ink" }]);
     expect(out.fills).toEqual([{ type: "solid", color: "#111111", tokenId: "tok_ink" }]);
-    expect(out.style?.color).toBe("#111111");
+    expect(out.style?.color).toBeUndefined();
   });
 
   it("binds a colour named inside a paint stack entry", () => {
@@ -162,8 +161,6 @@ describe("colour slots", () => {
 });
 
 describe("number slots", () => {
-  // Derived from the table: a key added there without a case here fails this
-  // loop's own coverage assertion below.
   const covered = new Set<string>();
 
   for (const key of TOKEN_SHORTHAND_KEYS.number) {
@@ -180,16 +177,15 @@ describe("number slots", () => {
       const prop = bound[0];
       expect(out.tokenBindings![prop]).toBe(isType ? "tok_type" : "tok_space");
 
-      // …and the value is materialised, not left as a placeholder.
       if (prop === "fontSize") expect(out.style.fontSize).toBe(14);
       else if (prop === "lineHeight") expect(out.style.lineHeight).toBe("14px");
       else if (prop === "letterSpacing") expect(out.style.letterSpacing).toBe(14);
       else if (prop === "strokeWidth") expect(out.strokes?.[0]?.width).toBe(16);
       else if (prop === "borderRadius" || prop.endsWith("Radius")) expect(out.borderRadius).toBeDefined();
+      else if (prop === "rowGap") expect(out["row-gap"]).toBe(16);
+      else if (prop === "columnGap") expect(out["column-gap"]).toBe(16);
       else expect(out[prop]).toBe(16);
 
-      // The author's spelling is gone: one statement, one slot. (A slot whose
-      // stored property is the key itself now holds the value, not the ref.)
       expect(String(out[key] ?? "")).not.toMatch(/^\$/);
     });
   }
@@ -863,8 +859,6 @@ describe("the published dialect keeps up", () => {
   const dsl = fs.readFileSync(path.join(root, "agent-kit/references/dsl.md"), "utf-8");
 
   it("documents every property the shorthand can bind", () => {
-    // Every bindable slot in `TOKEN_SHORTHAND_BINDINGS` must be named in `dsl.md`
-    // so an agent authoring by the specification can discover all supported targets.
     const row = dsl
       .split("\n")
       .find((line) => line.trimStart().startsWith("| `tokenBindings: { prop: tokenId }`"));
@@ -873,9 +867,11 @@ describe("the published dialect keeps up", () => {
     expect(cell, "the row still lists the properties").toBeTruthy();
     const documented = new Set([...cell!.matchAll(/`([A-Za-z-]+)`/g)].map((match) => match[1]));
 
+    const toKebab = (s: string) => s.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);
     for (const key of TOKEN_SHORTHAND_KEYS.number) {
       const prop = TOKEN_SHORTHAND_BINDINGS[key];
-      expect(documented.has(prop), `${prop} is bindable but not documented`).toBe(true);
+      const ok = documented.has(prop) || documented.has(toKebab(prop));
+      expect(ok, `${prop} is bindable but not documented`).toBe(true);
     }
   });
 });

@@ -2,9 +2,6 @@ import { chromium } from "playwright";
 import { pathToFileURL } from "url";
 import path from "path";
 
-// The right-click menu, the clipboard command the menu makes easy to get wrong — a
-// CUT of a main component has to come back under its own id, or every instance of it
-// is orphaned for good — and the one row the menu offers only for one kind of layer.
 const html = path.resolve(process.cwd(), process.argv[2] ?? "dist/index.html");
 const results = [];
 const check = (name, actual, expected) =>
@@ -91,10 +88,6 @@ const select = async (id) => {
   await settle();
 };
 
-// ------------------------------------------------------------ the menu itself opens
-// `inst1` is here to make the menu's one conditional row testable: an instance gets
-// a "Detach instance" row, nothing else does, so the two menus below can be told
-// apart without either layer carrying a name.
 await applySetup([
   rect("a", 300, 300, 120, 80, { fills: [{ type: "solid", color: "#FF0000" }], borderRadius: 12 }),
   rect("b", 600, 300, 120, 80, { fills: [{ type: "solid", color: "#00FF00" }] }),
@@ -129,6 +122,7 @@ check(
     "pasteStyle:off",
     "group",
     "ungroup:off",
+    "createSection",
     "flatten",
     "bringToFront",
     "sendToBack",
@@ -146,7 +140,6 @@ await page.keyboard.press("Escape");
 await settle();
 check("escape closes the menu", await page.locator("[data-context-menu]").count(), 0);
 
-// Empty canvas is still our menu, and with nothing selected it may only paste.
 await page.evaluate(() => window.__FISH_BRIDGE__.selectElement(""));
 await settle();
 await rightClickWorld(200, 520);
@@ -155,8 +148,6 @@ check("and with nothing selected it offers paste only", await menuItems(), ["pas
 await page.keyboard.press("Escape");
 await settle();
 
-// The menu belongs to the selection, and a right-click is not a selection gesture:
-// right-clicking another layer must not move the selection out from under the menu.
 await select("a");
 await rightClickWorld(960, 540);
 check("a right-click does not change the selection", await page.evaluate(() => window.__FISH_BRIDGE__.getSelectedIds()), ["a"]);
@@ -168,9 +159,6 @@ check(
 await page.keyboard.press("Escape");
 await settle();
 
-// Detach instance is the menu's only conditional row: it appears for an instance and
-// nothing else, because it is the one command whose subject — this layer is a link,
-// not a definition — is a property of the layer rather than of the selection.
 await select("inst1");
 await rightClickWorld(960, 540);
 check("selecting an instance offers detach", (await menuItems()).includes("detachInstance"), true);
@@ -178,12 +166,8 @@ await clickItem("detachInstance");
 const detached = await findIn("inst1");
 check("detaching from the menu turned the instance into a frame", detached.type, "frame");
 check("keeping the id the instance had", detached.id, "inst1");
-// Detaching a subtree is only worth anything if the nodes are editable afterwards,
-// without clone markers that would refuse gestures.
 check("and the children it hands over are real nodes, not derived clones", detached.children.map((c) => c.__instanceId ?? null), [null]);
 
-// The Layers panel opens the same menu, under the same rule: the row under the
-// pointer is not what the commands act on.
 await select("a");
 await page.locator('[data-layer-id="b"]').click({ button: "right" });
 await settle();
@@ -192,7 +176,6 @@ check("and it does not select the row", await page.evaluate(() => window.__FISH_
 await page.keyboard.press("Escape");
 await settle();
 
-// ---------------------------------------------------------- copy / paste properties
 await select("a");
 await rightClickWorld(360, 340);
 await clickItem("copyStyle");
@@ -207,10 +190,6 @@ check("pasted properties carry the fill", painted.fills, [{ type: "solid", color
 check("pasted properties carry the corner radius", painted.borderRadius, 12);
 check("pasted properties leave the geometry alone", [painted.x, painted.y, painted.width, painted.height], [600, 300, 120, 80]);
 
-// The same pair from the keyboard, which is where Figma puts them. The event is
-// dispatched with the CHARACTER macOS produces for Option+C ("ç") rather than the
-// plain letter: matching `e.key` there is matching a character the keyboard layout
-// invented, which is why these shortcuts used to do nothing at all on a Mac.
 await applySetup([
   rect("a", 300, 300, 120, 80, { fills: [{ type: "solid", color: "#FF0000" }], borderRadius: 12 }),
   rect("b", 600, 300, 120, 80, { fills: [{ type: "solid", color: "#00FF00" }] }),
@@ -219,7 +198,6 @@ await applySetup([
 await settle();
 await select("a");
 await select("a");
-// What the page really receives for ⌥⌘C / ⌥⌘V on a US layout.
 const pressOptionCmd = (letter, dead) =>
   page.evaluate(
     ({ l, k }) => window.dispatchEvent(
@@ -237,30 +215,35 @@ check("the ⌥⌘C / ⌥⌘V shortcuts work with the characters macOS sends", (a
 ]);
 check("and the corner radius came with it", (await findIn("c")).borderRadius, 12);
 
-// A locked layer is not hit-testable on the canvas (a lock protects against
-// accidental edits), so its menu comes from the Layers panel — and the structural
-// commands on it are exactly the edits a lock forbids, so they grey out.
-await applySetup([rect("a", 300, 300, 120, 80), rect("locked", 600, 300, 120, 80, { locked: true })]);
+await applySetup([
+  rect("a", 300, 300, 120, 80),
+  rect("locked", 600, 300, 120, 80, { locked: true }),
+  rect("lockedByKey", 900, 300, 120, 80, { locked: true })
+]);
 await settle();
-await select("locked");
+await page.locator('[data-layer-id="locked"]').click();
+await settle();
 await page.locator('[data-layer-id="locked"]').click({ button: "right" });
 await settle();
 const onLocked = await menuItems();
 check("a locked layer still gets a menu", onLocked.includes("copy"), true);
 check("copy stays available on it", onLocked.includes("copy:off"), false);
 check("cut is off on a locked layer", onLocked.includes("cut:off"), true);
-check("delete is off on a locked layer", onLocked.includes("delete:off"), true);
-// The label is a leaf inside the row: `textContent` of the row concatenates the
-// shortcut hint onto it.
+check("delete is available on a locked layer", onLocked.includes("delete:off"), false);
 check(
   "the lock command offers the unlock",
   (await page.locator('[data-context-item="lock"] span').first().textContent()).trim(),
   "Unlock"
 );
-await page.keyboard.press("Escape");
+await clickItem("delete");
+check("deleting a locked layer from the panel removes it", await findIn("locked"), null);
+check("the unlocked neighbour stays", Boolean(await findIn("a")), true);
+await page.locator('[data-layer-id="lockedByKey"]').click();
 await settle();
+await page.keyboard.press("Delete");
+await settle();
+check("the Delete key removes a locked layer selected in the panel", await findIn("lockedByKey"), null);
 
-// ------------------------------------------- cutting a main component keeps it alive
 await applySetup([
   {
     id: "comp1",
@@ -281,14 +264,9 @@ await select("comp1");
 await rightClickWorld(400, 640);
 await clickItem("cut");
 check("the cut removed the master from the document", await findIn("comp1"), null);
-// The definition is only in the clipboard for the seconds between the cut and the
-// paste, and an instance has no children of its own — so the renderer falls back to
-// the last known definition instead of blanking the layer.
 check("the instance keeps painting its master through the cut", await page.locator('[data-element-id="inst1_comp1_label"]').count(), 1);
 check("and never shows the missing-master placeholder", await page.locator('rect[fill="rgba(239, 68, 68, 0.08)"]').count(), 0);
 
-// Paste it back with nothing selected: a cut is a move, so the master returns
-// under its own id and the instance heals.
 await page.keyboard.press("Meta+V");
 await settle();
 const back = await findIn("comp1");
@@ -298,9 +276,6 @@ check("at the position it was cut from", [back.x, back.y], [300, 600]);
 check("the instance paints its master again", await page.locator('[data-element-id="inst1_comp1_label"]').count(), 1);
 check("and the placeholder is gone", await page.locator('rect[fill="rgba(239, 68, 68, 0.08)"]').count(), 0);
 
-// A second paste of the same cut can no longer be verbatim — the ids are taken by
-// the first paste — so it falls back to a copy, which is Figma's answer for pasting
-// a main component: an instance of it, never a second definition.
 await page.keyboard.press("Meta+V");
 await settle();
 const afterRepeat = await page.evaluate(() => {
@@ -320,8 +295,6 @@ check("and the document still has one id per node", await page.evaluate(() => {
   return new Set(ids).size === ids.length;
 }), true);
 
-// Deleting a master is the same tolerance, said out loud: the instances render the
-// last known definition for this session, and the hint is what tells the user so.
 await applySetup([
   {
     id: "comp1",
@@ -346,12 +319,6 @@ check(
 );
 check("and the instances really still paint", await page.locator('[data-element-id="inst1_comp1_label"]').count(), 1);
 
-// ------------------------------- a layer INSIDE an instance is still a selection
-// It is painted but never stored, so the menu looked for it in the document tree,
-// found nothing, and collapsed to the two rows that do not read the selection at
-// all. The rows that READ the layer the canvas painted stay on; the rows that write
-// back by id have nowhere to put an edit and grey out. This section replaces the
-// document, so it runs last.
 await applySetup([
   {
     id: "comp1",
@@ -381,10 +348,6 @@ check("copy as PNG is on for it", insideInstance.includes("copyAsPng:off"), fals
 check("copy properties is on for it", insideInstance.includes("copyStyle:off"), false);
 check("tracing it back to the master is on for it", insideInstance.includes("goToMainComponent"), true);
 check("and it is not offered as a new main component", insideInstance.includes("createComponent"), false);
-// Each of these writes back by id with NO instance route at all, so the row is
-// greyed rather than offered and doing nothing. Lock and Delete are deliberately
-// NOT among them: both are expressible as an override on the instance, and the
-// panel's own padlock and Delete key have always written them that way.
 for (const id of ["cut", "duplicate", "group", "ungroup", "bringToFront", "sendToBack"]) {
   check(`nothing offers ${id} on a layer the instance places`, insideInstance.includes(`${id}:off`), true);
 }
@@ -406,8 +369,6 @@ const overrideFor = (property) =>
     return ov ? [ov.targetId, ov.property, ov.value] : null;
   }, property);
 
-// Lock has to agree with the layer panel's padlock, which has always locked a
-// projected layer by writing the lock onto the instance.
 await select("inst1_comp1_label");
 await rightClickWorld(200, 520);
 check("lock is on for it", (await menuItems()).includes("lock:off"), false);
@@ -426,10 +387,6 @@ check("the second click releases it instead of locking again", await overrideFor
   false
 ]);
 
-// Paste properties, which is the pair that works in BOTH directions across the
-// instance boundary: the source is an ordinary layer, the target is one only the
-// canvas paints. `src` and `dst` are different sizes from the master's child so the
-// copy assertions further down cannot pick them up by accident.
 await applySetup([
   rect("src", 300, 900, 88, 24, { fills: [{ type: "solid", color: "#F97316" }], opacity: 0.4 }),
   rect("dst", 500, 900, 64, 20, { fills: [{ type: "solid", color: "#10B981" }] }),
@@ -465,8 +422,6 @@ check("and so does the opacity that came with it", await overrideFor("opacity"),
   "opacity",
   0.4
 ]);
-// The write went to the instance, not to the definition: every other instance of
-// this master — and the master itself — keeps the paint it had.
 check(
   "the master's own child keeps its fill",
   await page.evaluate(() => {
@@ -478,8 +433,6 @@ check(
 const projectedPaint = await page.evaluate(() => {
   const host = document.querySelector('[data-element-id="inst1_comp1_label"]');
   if (!host) return null;
-  // The first `<path>` in the group is the hit-area ghost — `data-hit` marks it and
-  // its fill is `transparent` on purpose — so the paint is the one without it.
   const paint = host.querySelector("path:not([data-hit])");
   return {
     fill: paint ? getComputedStyle(paint).fill : null,
@@ -489,9 +442,6 @@ const projectedPaint = await page.evaluate(() => {
 check("the canvas repaints it in the source's colour", projectedPaint.fill, "rgb(249, 115, 22)");
 check("and carries the pasted opacity", projectedPaint.opacity, "0.4");
 
-// Copying properties back OUT of an instance reads the layer the canvas painted —
-// including the override the paste above just wrote — which is what makes the pair
-// symmetric rather than one-way. `dst` is a third colour so the write is visible.
 await select("inst1_comp1_label");
 await rightClickWorld(200, 520);
 await clickItem("copyStyle");
@@ -503,14 +453,6 @@ check("and copies back out of the instance", await page.evaluate(() => {
   return { fills: el.fills, opacity: el.opacity };
 }), { fills: [{ type: "solid", color: "#F97316" }], opacity: 0.4 });
 
-// Copying one carries the layer the canvas painted: a real node, at the master
-// child's own size (120x40 — the instance's own subtree is 200x80 with no children
-// to copy at all), not the page origin.
-//
-// The POSITION is no longer readable here: `cb9886a` made a paste with nothing
-// selected land on the centre of the view, so a copy's source coordinates are
-// normalized away on the way out. Asserting the painted spot would now be
-// asserting the drop rule, not the copy.
 await select("inst1_comp1_label");
 await rightClickWorld(200, 520);
 await clickItem("copy");
@@ -537,9 +479,6 @@ check(
   1
 );
 
-// The panel opens the same menu under the identical rule. Selecting the derived row
-// is what reveals it — the panel expands the instance projecting it — so no twisty
-// has to be found first.
 await select("inst1_comp1_label");
 await settle();
 await page.locator('[data-layer-id="inst1_comp1_label"]').click({ button: "right" });
@@ -548,10 +487,6 @@ check("the layer-panel row offers copy too", (await menuItems()).includes("copy:
 await page.keyboard.press("Escape");
 await settle();
 
-// Delete is the other write an instance can express, so it stays on: the layer is
-// hidden inside this instance as an override, while the master and every other
-// instance keep it. The rule the menu applies is "the tree has nowhere to put the
-// write", not "the layer is inside an instance".
 await select("inst1_comp1_label");
 await rightClickWorld(200, 520);
 check("delete is on for it", (await menuItems()).includes("delete:off"), false);

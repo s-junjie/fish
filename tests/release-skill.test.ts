@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
-import { renderSkill, skillVariables, SKILL_REFERENCES } from "../scripts/lib/skill-render.mjs";
+import { renderSkill, skillVariables, stampSkillVersions, SKILL_REFERENCES } from "../scripts/lib/skill-render.mjs";
 
 /**
  * `SKILL.md` is both an archive member and a published page, and only the page
@@ -94,5 +94,28 @@ describe("the skill page is the entry point an agent can @", () => {
       expect(text).toContain(`${origin}/stable/fish-agent-kit.zip`);
       expect(text).toContain(`${origin}/skill.md`);
     }
+  });
+});
+
+describe("a local build stamps the versions without a release URL", () => {
+  const local = stampSkillVersions(source, { version, docVersion });
+
+  it("carries both version axes in the frontmatter and prose", () => {
+    const frontmatter = /^---\n([\s\S]*?)\n---/.exec(local)?.[1] ?? "";
+    expect(frontmatter).toContain(`version: "${version}"`);
+    expect(frontmatter).toContain(`documentDialect: "${docVersion}"`);
+    expect(local).toContain(`for FISH ${version}`);
+    expect(local).not.toContain("{{SKILL_VERSION}}");
+    expect(local).not.toContain("{{DOC_VERSION}}");
+  });
+
+  it("leaves release-only placeholders for the pack step to refuse", () => {
+    expect(local).toContain("{{KIT_URL}}");
+    expect(local).toContain("{{KIT_STABLE_URL}}");
+  });
+
+  it("refuses a version-less stamp", () => {
+    expect(() => stampSkillVersions(source, { version: "", docVersion })).toThrow(/app version/);
+    expect(() => stampSkillVersions(source, { version, docVersion: "" })).toThrow(/document dialect/);
   });
 });

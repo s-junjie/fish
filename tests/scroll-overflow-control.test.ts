@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { DesignElement, FrameElement, InstanceElement } from "../src/core/dsl/types";
 import { childScrollOffset, computeContainerScrollBounds } from "../src/core/geometry/scroll-bounds";
-import { withOverflow } from "../src/ui/inspector/ScrollOverflowControl";
+import {
+  overflowModeOf,
+  scrollDirectionOf,
+  withOverflow,
+  withScrollDirection
+} from "../src/ui/inspector/ScrollOverflowControl";
 import { clipsContent, overflowAxes, type OverflowFields } from "../src/core/dsl/overflow";
 
 const fields = (el: DesignElement): OverflowFields => el as unknown as OverflowFields;
@@ -126,5 +131,57 @@ describe("a container that does not clip does not offset its children", () => {
 
     const unclipped = { ...master, overflow: "visible", overflowX: undefined, overflowY: undefined } as DesignElement;
     expect(childScrollOffset(child, instance, 0, 60, unclipped)).toEqual({ offsetX: 0, offsetY: 0 });
+  });
+});
+
+describe("scroll direction maps x/y/both to CSS overflow axes", () => {
+  const bothScrolled = (): DesignElement =>
+    ({
+      id: "f",
+      type: "frame",
+      x: 0,
+      y: 0,
+      width: 100,
+      height: 100,
+      overflow: "auto",
+      scrollX: 40,
+      scrollY: 60,
+      children: []
+    }) as unknown as DesignElement;
+
+  it("derives mode and direction from resolved axes", () => {
+    expect(overflowModeOf({ x: "visible", y: "visible" })).toBe("visible");
+    expect(scrollDirectionOf({ x: "visible", y: "visible" })).toBeNull();
+    expect(overflowModeOf({ x: "hidden", y: "hidden" })).toBe("hidden");
+    expect(scrollDirectionOf({ x: "hidden", y: "hidden" })).toBeNull();
+    expect(overflowModeOf({ x: "hidden", y: "auto" })).toBe("auto");
+    expect(scrollDirectionOf({ x: "hidden", y: "auto" })).toBe("y");
+    expect(overflowModeOf({ x: "auto", y: "hidden" })).toBe("auto");
+    expect(scrollDirectionOf({ x: "auto", y: "hidden" })).toBe("x");
+    expect(overflowModeOf({ x: "auto", y: "auto" })).toBe("auto");
+    expect(scrollDirectionOf({ x: "auto", y: "auto" })).toBe("both");
+  });
+
+  it("writes y-only scroll as overflowX: hidden, overflowY: auto and clears only scrollX", () => {
+    const next = withScrollDirection(bothScrolled(), "y");
+    expect(overflowAxes(fields(next))).toEqual({ x: "hidden", y: "auto" });
+    expect(next.type === "frame" && next.overflow).toBeUndefined();
+    expect(offsetOf(next)).toEqual([undefined, 60]);
+  });
+
+  it("writes x-only scroll as overflowX: auto, overflowY: hidden and clears only scrollY", () => {
+    const next = withScrollDirection(bothScrolled(), "x");
+    expect(overflowAxes(fields(next))).toEqual({ x: "auto", y: "hidden" });
+    expect(next.type === "frame" && next.overflow).toBeUndefined();
+    expect(offsetOf(next)).toEqual([40, undefined]);
+  });
+
+  it("collapses both-axis scroll back to shorthand overflow: auto", () => {
+    const yOnly = withScrollDirection(bothScrolled(), "y");
+    const next = withScrollDirection(yOnly, "both");
+    expect(overflowAxes(fields(next))).toEqual({ x: "auto", y: "auto" });
+    expect(next.type === "frame" && next.overflow).toBe("auto");
+    expect(next.type === "frame" && next.overflowX).toBeUndefined();
+    expect(next.type === "frame" && next.overflowY).toBeUndefined();
   });
 });

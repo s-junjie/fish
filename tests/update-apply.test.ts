@@ -100,8 +100,8 @@ describe("buildUpdatedFile", () => {
     const fakeHandle = {
       name: "dashboard.fish.html",
       createWritable: async () => ({
-        write: async (content: string) => {
-          writes.push(content);
+        write: async (content: string | Blob) => {
+          writes.push(typeof content === "string" ? content : await content.text());
         },
         close: async () => undefined
       })

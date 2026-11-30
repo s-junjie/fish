@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { runCheck, withFindings } from "../src/core/check-report";
+import { runCheckWith, withFindings, type RunCheckOptions } from "../src/core/check-report-core";
+import { normalizeDesignDocument } from "../src/core/dsl/normalize";
 import { flattenLayout } from "../src/core/dsl/layout-flat";
+
+const runCheck = (input: unknown, options: RunCheckOptions = {}) =>
+  runCheckWith(input, options, normalizeDesignDocument);
 
 const authored = (elements: unknown[]) => ({
   version: "0.1",

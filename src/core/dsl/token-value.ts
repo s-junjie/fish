@@ -1,17 +1,3 @@
-/**
- * A token's value for the mode in scope — the one rule, for both tables.
- *
- * `doc.tokens[]` holds one base value plus a `modes` entry per mode, and two
- * readers need to answer "what is this token worth RIGHT NOW": the editor's sync
- * pass (`syncDualStorage`) and, since `$token` shorthands exist, the reader that
- * turns an author's reference into a stored value at normalize time. They must
- * answer the same, or a document renders one colour on load and another the
- * moment something re-syncs it.
- *
- * When a slot holds an alias (`{ ref: targetId }`), resolution walks the chain
- * within the same mode scope and the same token type, guarded against cycles
- * and dangling targets.
- */
 
 import type {
   ColorToken,
@@ -22,7 +8,6 @@ import type {
   TokenAliasRef
 } from "./types";
 
-/** The default mode id if none is specified on the document. */
 export const DEFAULT_THEME = "default";
 
 const MAX_ALIAS_DEPTH = 16;
@@ -52,7 +37,6 @@ export function toTokenMap(tokens?: TokenLookup): ReadonlyMap<string, DesignToke
   if (!tokens) return undefined;
   if (tokens instanceof Map) return tokens;
   if (Array.isArray(tokens)) {
-    // doc.tokens is only replaced immutably; array identity remains valid even when duplicate ids collapse size.
     const cached = arrayMapCache.get(tokens);
     if (cached) return cached;
     const built = new Map<string, DesignToken>();
@@ -149,7 +133,6 @@ export function resolveNumberTokenValue(
   );
 }
 
-/** Resolves a colour token's value in `theme`, returning `undefined` when an alias is broken. */
 export function tryColorTokenValue(
   token: ColorToken,
   theme?: string,
@@ -159,7 +142,6 @@ export function tryColorTokenValue(
   return res.ok ? res.value : undefined;
 }
 
-/** Resolves a number token's value in `mode`, returning `undefined` when an alias is broken. */
 export function tryNumberTokenValue(
   token: NumberToken,
   mode?: string,
@@ -169,7 +151,6 @@ export function tryNumberTokenValue(
   return res.ok ? res.value : undefined;
 }
 
-/** `modes[theme] ?? value` — a colour token's resolved hex for the mode in scope. */
 export function colorTokenValue(
   token: ColorToken,
   theme?: string,
@@ -178,7 +159,6 @@ export function colorTokenValue(
   return tryColorTokenValue(token, theme, tokens) ?? "#000000";
 }
 
-/** `modes[mode] ?? value` — a number token's resolved px value for the mode in scope. */
 export function numberTokenValue(
   token: NumberToken,
   mode?: string,
@@ -187,7 +167,6 @@ export function numberTokenValue(
   return tryNumberTokenValue(token, mode, tokens) ?? 0;
 }
 
-/** All `targetId`s that `token` directly references across its base value and modes. */
 export function directTokenRefs(token: DesignToken): string[] {
   const refs: string[] = [];
   if (isTokenAliasRef(token.value)) refs.push(token.value.ref);
@@ -199,7 +178,6 @@ export function directTokenRefs(token: DesignToken): string[] {
   return refs;
 }
 
-/** True if pointing `sourceId` at `targetId` would introduce a reference cycle. */
 export function wouldTokenAliasCycle(
   tokens: TokenLookup,
   sourceId: string,
@@ -224,10 +202,6 @@ export function wouldTokenAliasCycle(
   return false;
 }
 
-/**
- * Returns `seedId` plus every token that directly or transitively aliases it.
- * Used when editing a primitive token so dependent semantic tokens cascade too.
- */
 export function collectDependentTokenIds(
   tokens: readonly DesignToken[],
   seedId: string
@@ -254,7 +228,6 @@ export function collectDependentTokenIds(
   return affected;
 }
 
-/** Helpers for inspecting a raw slot value without resolving aliases. */
 export function rawTokenSlot(
   token: ColorToken,
   modeId?: string,
@@ -281,7 +254,6 @@ export function rawTokenSlot(
   return token.value;
 }
 
-/** The parts of a document that decide which mode a token resolves in. */
 interface ModeSource {
   activeTheme?: unknown;
   activeNumberMode?: unknown;
@@ -289,13 +261,6 @@ interface ModeSource {
   numberModes?: unknown;
 }
 
-/**
- * The first declared mode id, or nothing.
- *
- * Malformed entries are skipped rather than read: a mode whose `id` is not a
- * string cannot key a token's `modes` table anyway, and answering with it would
- * put a number where every caller expects a table key.
- */
 function firstModeId(raw: unknown): string | undefined {
   if (!Array.isArray(raw)) return undefined;
   for (const entry of raw) {
@@ -306,24 +271,11 @@ function firstModeId(raw: unknown): string | undefined {
   return undefined;
 }
 
-/**
- * The colour mode in scope. Falls back to the first declared mode, then to
- * `DEFAULT_THEME` — a token may file a value under "default" in a document that
- * declares no mode list at all.
- */
 export function themeOf(doc: ModeSource): string {
   if (typeof doc.activeTheme === "string" && doc.activeTheme) return doc.activeTheme;
   return firstModeId(doc.modes) ?? DEFAULT_THEME;
 }
 
-/**
- * The NUMBER mode in scope.
- *
- * Never the colour mode: brightness and density are independent, and a colour
- * switch that moved every radius is the defect the split exists to remove. The
- * element-level override is the one place the two are allowed to meet, and that
- * rule lives at the call site (`syncDualStorage`), not here.
- */
 export function numberModeOf(doc: ModeSource): string {
   if (typeof doc.activeNumberMode === "string" && doc.activeNumberMode) return doc.activeNumberMode;
   return firstModeId(doc.numberModes) ?? DEFAULT_THEME;

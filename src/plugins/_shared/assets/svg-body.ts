@@ -1,26 +1,12 @@
 import { parsePathData, serializePathData } from "../../../core/geometry/path-data";
 
-/**
- * Iconify's wire format is a string of SVG markup, not path data: an icon body
- * is a `<g>` carrying the paint attributes with bare `<path>` / `<circle>` /
- * `<rect>` children inside it. FISH stores one `path` element, so a body has to
- * become a single `d` plus a statement of how the set paints it.
- *
- * The two sets this ships are single-mode by construction — Remix Icon bodies
- * are `fill="currentColor"`, Lucide's are `fill="none" stroke="currentColor"` —
- * so one element with one paint stack covers both. A body that mixes them, or
- * that uses a shape nobody has converted, returns null: an icon drawn slightly
- * wrong is worse than an icon the panel does not offer.
- */
 
-/** Which stack a body paints into. Decided by whether anything carries a stroke. */
 export type IconMode = "stroke" | "fill";
 
 export type IconLineCap = "butt" | "round" | "square";
 export type IconLineJoin = "miter" | "round" | "bevel";
 
 export interface IconGeometry {
-  /** Subpaths joined into one `d`, absolute, in the set's own viewBox units. */
   d: string;
   mode: IconMode;
   fillRule?: "nonzero" | "evenodd";
@@ -29,7 +15,6 @@ export interface IconGeometry {
   join?: IconLineJoin;
 }
 
-/** Paint attributes a `<g>` hands down to the shapes inside it. */
 interface Paint {
   fill?: string;
   stroke?: string;
@@ -39,7 +24,6 @@ interface Paint {
   strokeLinejoin?: string;
 }
 
-/** Tags that carry no geometry of their own. */
 const STRUCTURAL = new Set(["g", "svg", "defs", "title", "desc", "metadata", "style"]);
 
 const SHAPE_TAGS = new Set(["path", "circle", "ellipse", "rect", "line", "polyline", "polygon"]);
@@ -49,7 +33,6 @@ const num = (v: string | undefined, fallback = 0): number => {
   return Number.isFinite(n) ? n : fallback;
 };
 
-/** Rounded harder than the 2dp the path serializer uses: these are 24-unit glyphs. */
 const f = (v: number) => String(Math.round(v * 10000) / 10000);
 
 const CAPS: readonly string[] = ["butt", "round", "square"];
@@ -71,7 +54,6 @@ function readAttrs(source: string): Record<string, string> {
   return attrs;
 }
 
-/** One element's worth of geometry, in the coordinate system it was written in. */
 function shapeToD(tag: string, a: Record<string, string>): string | null {
   switch (tag) {
     case "path":
@@ -104,7 +86,6 @@ function shapeToD(tag: string, a: Record<string, string>): string | null {
     }
     case "polyline":
     case "polygon": {
-      // `points` is a flat number list — "x1 y1 x2 y2" — not pairs of "x,y".
       const coords = (a.points ?? "").trim().split(/[\s,]+/).map(Number);
       if (coords.length < 4 || coords.some((v) => !Number.isFinite(v))) return null;
       let d = `M${f(coords[0])} ${f(coords[1])}`;
@@ -116,11 +97,6 @@ function shapeToD(tag: string, a: Record<string, string>): string | null {
   }
 }
 
-/**
- * Attribute name to field name. They are not the same string: SVG spells these
- * with a dash and the fields do not, so reading the paint by key alone silently
- * finds nothing and the icon falls back to the default stroke.
- */
 const PAINT_ATTRS: ReadonlyArray<readonly [keyof Paint, string]> = [
   ["fill", "fill"],
   ["stroke", "stroke"],
@@ -130,7 +106,6 @@ const PAINT_ATTRS: ReadonlyArray<readonly [keyof Paint, string]> = [
   ["strokeLinejoin", "stroke-linejoin"]
 ];
 
-/** Attributes a shape inherits from every open `<g>` plus its own. */
 function effective(inherited: Paint[], own: Record<string, string>): Paint {
   const merged: Paint = { ...inherited[inherited.length - 1] };
   for (const [field, attr] of PAINT_ATTRS) {
@@ -140,17 +115,6 @@ function effective(inherited: Paint[], own: Record<string, string>): Paint {
   return merged;
 }
 
-/**
- * Body markup to one path element's worth of data.
- *
- * Relative commands are resolved by handing each shape to the engine's own
- * parser and serializing it back, which is also what a save does. That is the
- * point: icon geometry then round-trips through the same code as hand-drawn
- * geometry, and joining the results cannot shift a subpath.
- */
-/** Paint values a body may use. Anything else names a paint server, a gradient
- * or a hard-coded colour, none of which survives being flattened into one
- * element with one paint stack — so the icon is refused rather than recoloured. */
 const FILLABLE = new Set(["", "none", "currentColor"]);
 const STROKEABLE = new Set(["", "none", "currentColor"]);
 
@@ -184,8 +148,6 @@ export function parseIconBody(body: string): IconGeometry | null {
     const tag = name.toLowerCase();
 
     if (STRUCTURAL.has(tag)) {
-      // `<g>` and `<svg>` hand down stroke/fill attributes to bare shapes inside
-      // them (both Iconify `<g>` bodies and standalone Lucide `<svg>` files).
       if ((tag === "g" || tag === "svg") && !selfClosing) {
         stack.push(effective(stack, readAttrs(raw)));
       }
@@ -203,11 +165,6 @@ export function parseIconBody(body: string): IconGeometry | null {
       unsupported = true;
       continue;
     }
-    // Normalized per shape, never on the joined string: a body is a list of
-    // independent subpaths and its `<path>` entries often open with a *relative*
-    // moveto, which resolves from (0,0) on its own but from whatever the
-    // previous shape ended at once two are concatenated. That is not a
-    // rendering bug, it moves the geometry.
     const parsed = parsePathData(shape);
     const d = parsed ? serializePathData(parsed) : shape;
     if (!d) {
@@ -217,8 +174,6 @@ export function parseIconBody(body: string): IconGeometry | null {
     parts.push(d);
     styles.push(paint);
 
-    // A paint this converter cannot reproduce marks the whole icon, which is
-    // refused below rather than inserted in the wrong colour.
     if (!FILLABLE.has(paint.fill ?? "") || !STROKEABLE.has(paint.stroke ?? "")) unsupported = true;
   }
 
@@ -226,9 +181,6 @@ export function parseIconBody(body: string): IconGeometry | null {
 
   const d = parts.join("");
 
-  // A stroke anywhere in the body decides the mode for the whole icon, so a set
-  // that paints its container with a stroke and its children with a fill still
-  // arrives as the stroke-style icon it reads as.
   const stroked = styles.some((s) => !!s.stroke && s.stroke !== "none");
   const width = styles.map((s) => s.strokeWidth).find((v) => v !== undefined);
   const cap = styles.map((s) => s.strokeLinecap).find((v) => v !== undefined);
@@ -252,7 +204,6 @@ export interface ParsedSvgIcon extends IconGeometry {
 
 const round2 = (n: number): number => Math.round(n * 100) / 100;
 
-/** Scale an already-normalized `d` string between boxes, rounding to 2dp. */
 export function scaleSvgPathData(
   d: string,
   from: { x: number; y: number; width: number; height: number },
@@ -276,10 +227,6 @@ export function scaleSvgPathData(
   });
 }
 
-/**
- * Flatten a standalone `<svg>` icon file into one FISH `path` geometry,
- * scaling coordinates and stroke width proportionally when `targetSize` is set.
- */
 export function parseSvgIconDocument(
   svgMarkup: string,
   opts: { size?: number; strokeWidth?: number } = {}

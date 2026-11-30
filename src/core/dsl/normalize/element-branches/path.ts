@@ -8,7 +8,6 @@ const FILL_RULES: readonly string[] = ["nonzero", "evenodd"];
 
 type ViewBox = { x: number; y: number; width: number; height: number };
 
-/** `viewBox` as SVG writes it: `"0 0 24 24"`, a four-number array, or an object. */
 function readViewBox(raw: unknown): ViewBox | undefined {
   const fromNumbers = (values: unknown): ViewBox | undefined => {
     if (!Array.isArray(values) || values.length !== 4) return undefined;
@@ -29,15 +28,6 @@ function readViewBox(raw: unknown): ViewBox | undefined {
 
 const round2 = (n: number): number => Math.round(n * 100) / 100;
 
-/**
- * Bake a `viewBox` into the path's own coordinates.
- *
- * Unlike an SVG `<svg viewBox>`, a `path` element's `d` is drawn exactly as
- * written — `width`/`height` are its box, not a scale — so an icon copied from a
- * library at 24×24 landed tiny in a 48px box with nothing said. The box is the
- * target; without one the viewBox's own extent is the target, so the path keeps
- * its natural size.
- */
 function bakeViewBox(d: string, box: ViewBox, width: number, height: number): string | undefined {
   const parsed = parsePathData(d);
   if (!parsed) return undefined;
@@ -54,8 +44,7 @@ function bakeViewBox(d: string, box: ViewBox, width: number, height: number): st
   return serializePathData(baked);
 }
 
-export const normalizePath: ElementBranch = ({ el, base, path, repairs }) => {
-  // SVG path data; `path` / `pathData` are common alternative spellings.
+export const normalizePath: ElementBranch = ({ el, base, path, repairs, authoredHooks }) => {
   const d =
     (typeof el.d === "string" && el.d.trim()) ||
     (typeof el.pathData === "string" && el.pathData.trim()) ||
@@ -64,7 +53,6 @@ export const normalizePath: ElementBranch = ({ el, base, path, repairs }) => {
   if (d) {
     base.d = d;
   } else {
-    // A path without data draws nothing; keep the element but say why.
     base.d = "";
     repairs.push({ kind: "element", path: `${path}/d`, severity: "info", message: 'path had no "d" data; renders nothing' });
   }
@@ -83,11 +71,6 @@ export const normalizePath: ElementBranch = ({ el, base, path, repairs }) => {
       const baked = bakeViewBox(base.d, box, width, height);
       if (baked) {
         base.d = baked;
-        // The box IS the target the viewBox was baked against, so an axis the
-        // author omitted has to be written down. `base` was initialised from
-        // `pxLength(el.width)` and kept 0, which left a 24×24 drawing inside a
-        // 0×0 element: nothing painted, and `check --geometry` called it
-        // zero-size in a document that looked authored.
         base.width = round2(width);
         base.height = round2(height);
         repairs.push({
@@ -100,21 +83,12 @@ export const normalizePath: ElementBranch = ({ el, base, path, repairs }) => {
     }
   }
 
-  const fills = normalizeFillStack(el, path, repairs);
+  const fills = normalizeFillStack(el, path, repairs, authoredHooks);
   if (fills && fills.length > 0) base.fills = fills;
-  // No fill backfill: a stroke-only path (outline icon) is a legitimate
-  // primary use of the type, unlike a fill-less rect which is a mistake.
 
   const strokes = normalizeStrokes(el, path, repairs);
   if (strokes) base.strokes = strokes;
 
-  // No backfill of "nonzero": an absent key already means that, so writing
-  // it would put a paint rule on every path in every document. Only a value
-  // that changes the rendering is worth storing.
-  // `fill-rule` is the spelling the file uses; `fillRule` is still read so an
-  // existing document is not dropped for being old. The gate already accepted
-  // the kebab form — `canonicalKey` folds it onto `fillRule` — so without a
-  // reader here it was accepted and then silently discarded.
   const fillRuleRaw = el.fillRule ?? el["fill-rule"];
   if (typeof fillRuleRaw === "string" && FILL_RULES.includes(fillRuleRaw)) {
     base.fillRule = fillRuleRaw as "nonzero" | "evenodd";

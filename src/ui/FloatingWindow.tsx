@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useRef, useState } from "preact/hooks";
+import { useRefEffect } from "./hooks/lifecycle";
 import { createPortal } from "preact/compat";
 import type { ComponentChildren } from "preact";
 import { X } from "lucide-react";
@@ -9,7 +10,6 @@ import {
   clampWindowSize,
   resizeWindowRect,
   type ResizeDirection,
-  type WindowRect,
   type WindowViewport
 } from "./floating-window-geometry";
 
@@ -33,17 +33,6 @@ function getViewport(): WindowViewport {
   return { width: window.innerWidth, height: window.innerHeight };
 }
 
-/**
- * Shared draggable & resizable workbench floating window.
- *
- * Stacking: docks/rails (20) < toolbars/notices (40) < plugin windows (45) <
- * tokens table (46) < titlebar & context/popover menus (50) < inspector panels
- * (60) < pickers (70-90) < presenting (100).
- *
- * Portaled to `document.body` so windows opened from inside docked rails (e.g.
- * TokensTablePanel inside the z-20 inspector) share the exact same root stacking
- * layer as plugin windows, always below ContextMenu and TitleBar.
- */
 export function FloatingWindow({
   title,
   icon,
@@ -62,16 +51,33 @@ export function FloatingWindow({
   const targetWidth = width || 340;
   const targetHeight = height || 480;
 
-  const [size, setSize] = useState(() =>
-    clampWindowSize({ width: targetWidth, height: targetHeight }, getViewport(), { minWidth, minHeight })
-  );
-  const [pos, setPos] = useState(() =>
-    clampWindowPosition(
-      { x: initialX, y: initialY },
-      { width: size.width, height: hasExplicitHeight ? size.height : undefined },
-      getViewport(),
-      { fitHeight: hasExplicitHeight }
-    )
+  const targetKey = `${targetWidth}|${targetHeight}|${minWidth}|${minHeight}|${hasExplicitHeight}`;
+  const [edited, setEdited] = useState<{
+    key: string;
+    size: { width: number; height: number };
+    pos: { x: number; y: number };
+  } | null>(null);
+  const [resizeEpoch, setResizeEpoch] = useState(0);
+  void resizeEpoch;
+
+  const size =
+    edited && edited.key === targetKey
+      ? edited.size
+      : clampWindowSize({ width: targetWidth, height: targetHeight }, getViewport(), { minWidth, minHeight });
+  const posRaw =
+    edited && edited.key === targetKey
+      ? edited.pos
+      : clampWindowPosition(
+          { x: initialX, y: initialY },
+          { width: size.width, height: hasExplicitHeight ? size.height : undefined },
+          getViewport(),
+          { fitHeight: hasExplicitHeight }
+        );
+  const pos = clampWindowPosition(
+    posRaw,
+    { width: size.width, height: hasExplicitHeight ? size.height : undefined },
+    getViewport(),
+    { fitHeight: hasExplicitHeight }
   );
 
   const posRef = useRef(pos);
@@ -81,22 +87,7 @@ export function FloatingWindow({
   const boundsRef = useRef({ minWidth, minHeight });
   boundsRef.current = { minWidth, minHeight };
 
-  useEffect(() => {
-    const nextSize = clampWindowSize(
-      { width: targetWidth, height: targetHeight },
-      getViewport(),
-      { minWidth, minHeight }
-    );
-    setSize(nextSize);
-    setPos((prev) =>
-      clampWindowPosition(
-        prev,
-        { width: nextSize.width, height: hasExplicitHeight ? nextSize.height : undefined },
-        getViewport(),
-        { fitHeight: hasExplicitHeight }
-      )
-    );
-  }, [targetWidth, targetHeight, minWidth, minHeight, hasExplicitHeight]);
+  const setPos = (next: { x: number; y: number }) => setEdited({ key: targetKey, size, pos: next });
 
   const isDraggingRef = useRef(false);
   const dragStartRef = useRef({ mouseX: 0, mouseY: 0, startX: 0, startY: 0 });
@@ -106,7 +97,7 @@ export function FloatingWindow({
     mouseX: number;
     mouseY: number;
     direction: ResizeDirection;
-    startRect: WindowRect;
+    startRect: { x: number; y: number; width: number; height: number };
   }>({
     mouseX: 0,
     mouseY: 0,
@@ -114,7 +105,13 @@ export function FloatingWindow({
     startRect: { x: 0, y: 0, width: 0, height: 0 }
   });
 
-  useEffect(() => {
+  const rootHost = useRefEffect<HTMLDivElement>(() => {
+    const onWindowResize = () => setResizeEpoch((n) => n + 1);
+    window.addEventListener("resize", onWindowResize);
+    return () => window.removeEventListener("resize", onWindowResize);
+  });
+
+  const bindGesture = () => {
     const onPointerMove = (e: PointerEvent) => {
       if (isDraggingRef.current) {
         const dx = e.clientX - dragStartRef.current.mouseX;
@@ -139,37 +136,31 @@ export function FloatingWindow({
           getViewport(),
           boundsRef.current
         );
-        setPos({ x: nextRect.x, y: nextRect.y });
-        setSize({ width: nextRect.width, height: nextRect.height });
+        setEdited({
+          key: targetKey,
+          size: { width: nextRect.width, height: nextRect.height },
+          pos: { x: nextRect.x, y: nextRect.y }
+        });
       }
     };
-
     const endGesture = () => {
       isDraggingRef.current = false;
       isResizingRef.current = false;
-    };
-
-    const onWindowResize = () => {
-      setPos((prev) => clampWindowPosition(prev, sizeRef.current, getViewport()));
-    };
-
-    window.addEventListener("pointermove", onPointerMove);
-    window.addEventListener("pointerup", endGesture);
-    window.addEventListener("pointercancel", endGesture);
-    window.addEventListener("resize", onWindowResize);
-    return () => {
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("pointerup", endGesture);
       window.removeEventListener("pointercancel", endGesture);
-      window.removeEventListener("resize", onWindowResize);
     };
-  }, []);
+    window.addEventListener("pointermove", onPointerMove);
+    window.addEventListener("pointerup", endGesture);
+    window.addEventListener("pointercancel", endGesture);
+  };
 
   const handleHeaderPointerDown = (e: PointerEvent) => {
     if (e.button !== 0) return;
     if ((e.target as HTMLElement).closest("button, input, select, a, [data-no-drag]")) return;
     e.preventDefault();
     isDraggingRef.current = true;
+    bindGesture();
     dragStartRef.current = {
       mouseX: e.clientX,
       mouseY: e.clientY,
@@ -183,6 +174,7 @@ export function FloatingWindow({
     e.stopPropagation();
     e.preventDefault();
     isResizingRef.current = true;
+    bindGesture();
     resizeStartRef.current = {
       mouseX: e.clientX,
       mouseY: e.clientY,
@@ -202,6 +194,7 @@ export function FloatingWindow({
 
   return createPortal(
     <div
+      ref={rootHost}
       data-floating-window="true"
       style={{
         left: `${pos.x}px`,
@@ -211,7 +204,7 @@ export function FloatingWindow({
       }}
       className={`fixed ${zIndexClass} bg-panel border border-rule-strong shadow-popover rounded-panel flex flex-col overflow-hidden font-sans select-none animate-pop-in`}
     >
-      {/* Header with drag handle */}
+      {}
       <div
         data-floating-window-header="true"
         onPointerDown={handleHeaderPointerDown}
@@ -232,12 +225,12 @@ export function FloatingWindow({
         </button>
       </div>
 
-      {/* Isolate internal sticky/content z-indexes from the window resize chrome */}
+      {}
       <div className="flex-1 flex flex-col min-h-0 overflow-hidden relative z-0">
         {children}
       </div>
 
-      {/* Vertical edges */}
+      {}
       {canResizeV && (
         <>
           <div
@@ -266,7 +259,6 @@ export function FloatingWindow({
         </>
       )}
 
-      {/* Horizontal edges */}
       {canResizeH && (
         <>
           <div
@@ -284,7 +276,6 @@ export function FloatingWindow({
         </>
       )}
 
-      {/* Corners */}
       {canResizeCorners && (
         <>
           <div

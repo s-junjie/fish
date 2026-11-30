@@ -1,19 +1,6 @@
-import { commandsToPathData, GlyphCommand } from "./glyph-path";
+import { GlyphCommand } from "./glyph-path";
 import { SfntFont, requireTable } from "./sfnt";
 
-/**
- * `glyf` + `loca`: one glyph's outline, as SVG path commands in font units.
- *
- * Coordinates stay on the font's own axes (y up). Flipping into SVG's downward
- * y is a rendering decision, so it belongs to the caller rather than here.
- *
- * TrueType points are either on the curve or control points, and two adjacent
- * control points imply an on-curve point exactly halfway between them. That
- * implied point is stored nowhere, so it is synthesised while walking.
- *
- * Composite glyphs — accented letters, most of CJK — are references carrying a
- * transform, expanded by recursion.
- */
 
 const ON_CURVE = 0x01;
 const X_SHORT = 0x02;
@@ -63,20 +50,10 @@ class Cursor {
   }
 }
 
-export function glyphOutline(font: SfntFont, glyphId: number): string | null {
-  const commands = glyphCommands(font, glyphId);
-  return commands.length === 0 ? null : commandsToPathData(commands);
-}
-
 export function glyphCommands(font: SfntFont, glyphId: number): GlyphCommand[] {
   return contoursToCommands(glyphContours(font, glyphId));
 }
 
-/**
- * The raw contours, for a caller that has to move them before serialising —
- * placing a glyph at a pen position and flipping the y axis cannot be done on
- * the path string without parsing it again.
- */
 export function glyphContours(font: SfntFont, glyphId: number): GlyphContour[] {
   return collectContours(font, glyphId, 0);
 }
@@ -91,7 +68,6 @@ function collectContours(font: SfntFont, glyphId: number, depth: number): GlyphC
     : simpleContours(font, start + 10, numContours);
 }
 
-/** Absolute offset of the glyph record in `glyf`, or null when it is empty. */
 function glyphStart(font: SfntFont, glyphId: number): number | null {
   const loca = requireTable(font.tables, font.bytes, "loca");
   const glyf = requireTable(font.tables, font.bytes, "glyf");

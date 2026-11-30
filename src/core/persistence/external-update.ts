@@ -9,13 +9,6 @@ interface ReadableFileHandle {
   queryPermission?: (opts: { mode: "read" | "readwrite" }) => Promise<string>;
 }
 
-/**
- * Inspect whether the backing file moved on disk since `baselineStamp`.
- *
- * Focus checks must stay silent: read permission alone is checked when the
- * handle provides `queryPermission`, so returning to the tab never opens a
- * browser permission prompt or replaces edits behind the user's back.
- */
 export async function inspectExternalUpdate(opts: {
   handle: unknown;
   baselineStamp: number | undefined;

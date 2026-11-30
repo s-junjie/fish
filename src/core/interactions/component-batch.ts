@@ -3,16 +3,6 @@ import { findParentById } from "../geometry/tree-ops";
 import { canCreateComponentHere } from "./component-inventory";
 import { createComponentFromElement } from "./component-ops";
 
-/**
- * "Create multiple components" as a document transform.
- *
- * It was written inline in the inspector, which meant the right-click menu could
- * not offer it without a second copy — and a second copy is how the two entry
- * points come to disagree about which layers count. A selected element nested
- * inside another selected one is dropped here, once, for both: promoting the
- * outer one already carries it, and promoting both would nest a definition in a
- * definition.
- */
 export function promotionTargets(elements: DesignElement[], selected: DesignElement[]): DesignElement[] {
   if (selected.length < 2) return [];
   const ids = new Set(selected.map((el) => el.id));
@@ -29,19 +19,10 @@ export function promotionTargets(elements: DesignElement[], selected: DesignElem
 
 export interface PromotionResult {
   doc: DesignDocument;
-  /** The components the selection became, in the order they were promoted. */
   created: string[];
-  /** True when a promotion moved a main component out of the page it was on. */
   hoisted: boolean;
 }
 
-/**
- * Promotes each target into its own component, one step per target.
- *
- * Each step consumes the document the previous one produced: a promotion that
- * hoists a master out of a frame cannot leave a later target resolving against a
- * tree that no longer exists.
- */
 export function promoteSelectionToComponents(
   doc: DesignDocument,
   targets: DesignElement[]

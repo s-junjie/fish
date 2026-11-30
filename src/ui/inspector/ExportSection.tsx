@@ -37,62 +37,16 @@ export function ExportSection({
   const [mirrorMounted, setMirrorMounted] = useState(false);
   const mirrorHostRef = useRef<HTMLDivElement | null>(null);
 
-  /**
-   * The crop, computed from the document as it was when it last held still.
-   *
-   * `exportBounds` measures: it resolves instances and re-runs their layout to
-   * find the box a node actually paints into. That measurement used to run on
-   * every render of this panel, and the inspector re-renders once per drag frame
-   * — so dragging a layer paid a document-wide measurement per frame, and the
-   * FIRST one (cold text metrics) blocked the frame for ~60 ms. That was the
-   * pause before an element started following the pointer.
-   *
-   * A crop size is read, never acted on mid-gesture: nobody clicks Export with a
-   * button held down. Trailing the camera by one settle is invisible here, and it
-   * is the same rule the stage alignment and the defs already follow.
-   */
   const settledDoc = useSettledValue(doc, 120);
-  /**
-   * What this press writes out: one file per selected layer.
-   *
-   * The panel used to crop the whole selection into a single image, which for two
-   * frames meant a file the size of the empty gap between them. `bounds` is only
-   * the size of ONE unit, so a multi-selection has no single number to show and
-   * the header says how many files there are instead.
-   *
-   * Read LIVE while the crop below is read settled: the unit list is a tree walk
-   * over the selection, not a measurement, and a stale one would name the wrong
-   * SET of files — a different failure from a crop that trails a drag by a beat.
-   */
   const units = useMemo(() => exportUnits(doc, selectedElements), [doc, selectedElements]);
   const bounds: ExportBounds | null = useMemo(
     () => (units.length > 1 ? null : exportBounds(settledDoc, units)),
     [settledDoc, units]
   );
 
-  /**
-   * The live canvas is missing part of what was asked for.
-   *
-   * Culling drops anything outside the viewport, and a selection is exempt from
-   * it, so this is false for every selection export and true for nearly every
-   * full-page export of a page taller than the window. That asymmetry is the
-   * point: the mirror costs a full tree build, and this is what keeps that cost
-   * off the path where it would buy nothing.
-   *
-   * Asked per unit. A single box around the whole batch is the union of boxes
-   * that can be far apart, and a culled layer in the gap between two exported
-   * frames is not missing from EITHER file — it used to arm the mirror for a
-   * batch that the live canvas could have served whole.
-   *
-   * A layer the canvas never painted proves nothing about culling, so the walk
-   * below runs over `paintedElements` — it drops hidden subtrees for exactly the
-   * reason the renderer does.
-   */
   const liveCanvasIsShort = (crops: readonly ExportBounds[]): boolean => {
     const live = canvasContainerRef.current?.querySelector("svg");
     if (!live) return true;
-    // Measured once for the batch: the boxes do not depend on the crop, and a
-    // batch of fifty units would otherwise walk the page fifty times.
     const probes = paintedElements(getActivePage(doc).children).map((el) => {
       const box = elementAABB(el);
       const origin = worldOriginOf(doc, el);
@@ -110,7 +64,6 @@ export function ExportSection({
     );
   };
 
-  /** Every id a unit paints through — the export keeps these and drops the rest. */
   const subtreeIds = (el: DesignElement): Set<string> => {
     const ids = new Set<string>();
     const walk = (node: DesignElement) => {
@@ -138,7 +91,6 @@ export function ExportSection({
     setIsExporting(true);
     let needsMirror = false;
     try {
-      // No selection is the whole canvas: one picture, named after the page.
       const batch: (DesignElement | null)[] = units.length > 0 ? [...units] : [null];
       const names =
         units.length > 0
@@ -203,9 +155,7 @@ export function ExportSection({
           <option value={2}>2x</option>
           <option value={3}>3x</option>
         </Select>
-        {/* The same 25px field box the two selects beside it wear — it used to
-            be `py-1.5` with a `ctl` border, ~30px of button between two 25px
-            fields, which is why it read as oversized. */}
+        {}
         <button
           onClick={handleExport}
           disabled={isExporting}

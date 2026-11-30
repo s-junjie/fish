@@ -20,7 +20,6 @@ const all = [];
 (function walk(els) { for (const e of els) { all.push(e); if (e.children) walk(e.children); } })(activePage?.children || []);
 const byId = new Map(all.map((e) => [e.id, e]));
 
-// pick target instance
 const inst = targetId ? byId.get(targetId) : all.find((e) => e.type === "instance");
 if (!inst || inst.type !== "instance") { console.error("no instance found"); process.exit(1); }
 const master = byId.get(inst.componentId);
@@ -68,9 +67,9 @@ const probe = await page.evaluate((instId) => {
 console.log("=== DOM probe ===");
 console.log(JSON.stringify(probe, null, 1));
 
-// screenshot the instance region (clipped)
 const out = `figma-imports/probe-${inst.id}.png`;
 if (probe.found) {
+  fs.mkdirSync("figma-imports", { recursive: true });
   await page.screenshot({ path: out, clip: { x: Math.max(0, probe.box.x - 20), y: Math.max(0, probe.box.y - 20), width: Math.min(1800, probe.box.w + 40), height: Math.min(1600, probe.box.h + 40) } });
   console.log("screenshot:", out);
 }

@@ -1,5 +1,6 @@
 import { Fragment } from "preact";
 import {
+  BaseElement,
   DesignElement,
   InstanceElement,
   ContainerElement,
@@ -23,6 +24,7 @@ import {
   type InstanceBox
 } from "../../core/interactions/instance-inherit";
 import { resolveInstanceContent } from "../../core/interactions/instance-resolve";
+import { scopedDefUrl } from "./defs-prefix";
 import { getActiveNumberMode, getActiveTheme } from "../../core/interactions/mode-ops";
 import { styleTables } from "../../core/interactions/style-tables";
 import { InstanceNode } from "./InstanceNode";
@@ -32,12 +34,14 @@ import { cssPaintOrder, paintLayerIndex, topPaint } from "../../core/dsl/paint-s
 import { bakeGlass, glassBackdropCss } from "./liquid-glass";
 import { backdropShapeStyle } from "./backdrop-shape";
 import { deviceScale } from "./device-scale";
+import { elementStateAttribute } from "../../core/prototype/element-states";
 import { subtreeBounds } from "../../core/geometry/element-bounds";
 import { isElementInViewport, areViewportBoxesEqual } from "../../core/geometry/cull";
 import { resolveFrameTitles, FrameTitleName } from "./frame-titles";
 import { FrameTitleOverlay } from "./FrameTitleOverlay";
 import { findMasterComponentFast } from "./reference-registry";
 import { memo } from "../memo";
+import { serializeInteractionsAttr } from "../../core/dsl/interactions";
 import { elementPivot, elementTransform, elementTransform3d } from "../../core/geometry/transforms";
 import { ComponentSetFrame } from "./ComponentSetFrame";
 import {
@@ -54,6 +58,9 @@ import { SvgHtmlEmbedNode } from "./SvgHtmlEmbedNode";
 import { SvgTextNode } from "./SvgTextNode";
 import { EdgeShell } from "./EdgeLayer";
 import { selectionTouchesSubtree } from "./selection-scope";
+import { paintsTilt3d, tiltFlatTransform } from "./tilt-lod";
+import { subtreeHasTilt3d, subtreeReadsZoom } from "./zoom-lod";
+import { isContainerFillOccluded, isSiblingOccluded } from "./fill-occlusion";
 
 export function areSvgNodePropsEqual(prev: SvgNodeProps, next: SvgNodeProps): boolean {
   if (prev.el !== next.el) return false;
@@ -61,7 +68,6 @@ export function areSvgNodePropsEqual(prev: SvgNodeProps, next: SvgNodeProps): bo
   if (prev.isSelected !== next.isSelected) return false;
   if (prev.isDragOver !== next.isDragOver) return false;
   if (prev.isEditingText !== next.isEditingText) return false;
-  // Compared as ids so closing an editor on a descendant still re-renders the ancestor subtree.
   if (prev.ctx.editingCanvasTextId !== next.ctx.editingCanvasTextId) return false;
   if (prev.ctx.editingPathId !== next.ctx.editingPathId) return false;
   if (next.isEditingText && prev.ctx.canvasTextDraft !== next.ctx.canvasTextDraft) return false;
@@ -76,12 +82,14 @@ export function areSvgNodePropsEqual(prev: SvgNodeProps, next: SvgNodeProps): bo
     return false;
   }
   if (prev.el.type === "text" && prev.ctx.onPathGuides !== next.ctx.onPathGuides) return false;
-  // `zoom` and `viewportBox` are intentionally omitted: viewport culling runs in `renderNodeList`
-  // and zoom-scaled chrome uses `--fish-zoom` CSS variables outside node markup.
   if (prev.ctx.rasterScale !== next.ctx.rasterScale) return false;
+  if (prev.ctx.uriRevision !== next.ctx.uriRevision) return false;
   if (prev.ctx.theme !== next.ctx.theme) return false;
   if (prev.ctx.numberMode !== next.ctx.numberMode) return false;
   if (prev.ctx.activeTool !== next.ctx.activeTool) return false;
+  if (prev.ctx.presentMode !== next.ctx.presentMode) return false;
+  if (prev.ctx.zoom !== next.ctx.zoom && subtreeReadsZoom(next.el, next.ctx)) return false;
+  if (prev.ctx.tiltGesture !== next.ctx.tiltGesture && subtreeHasTilt3d(next.el)) return false;
   if (prev.el.type === "instance") {
     const prevInst = prev.el as InstanceElement;
     const nextInst = next.el as InstanceElement;
@@ -101,7 +109,8 @@ const MASK_STENCIL_FILLS: Paint[] = [{ type: "solid", color: CANVAS_ON_SELECT }]
 function buildBackdropFilterCss(
   el: DesignElement,
   activeEffects: any[],
-  glass: ReturnType<typeof bakeGlass>
+  glass: ReturnType<typeof bakeGlass>,
+  defsPrefix = ""
 ): string | undefined {
   if (activeEffects.length === 0) return undefined;
   const parts: string[] = [];
@@ -109,7 +118,7 @@ function buildBackdropFilterCss(
     if (ef.type === "backdrop-blur" && el.type !== "text") {
       parts.push(cssBlurFilter((ef as BackdropBlurEffect).blur));
     } else if (ef.type === "liquid-glass" && glass) {
-      const chain = glassBackdropCss(el.id, glass);
+      const chain = glassBackdropCss(el.id, glass, defsPrefix);
       if (chain) parts.push(chain);
     }
   }
@@ -120,7 +129,8 @@ function resolveElementEffects(
   el: DesignElement,
   rawEffects: any[],
   isMaskStencil: boolean,
-  rasterScale?: number
+  rasterScale?: number,
+  defsPrefix = ""
 ) {
   if (isMaskStencil || rawEffects.length === 0) {
     return {
@@ -163,14 +173,11 @@ function resolveElementEffects(
       ? bakeGlass(el, activeEffects, undefined, rasterScale)
       : null;
   const backdropFilterCss = hasBackdropEffect
-    ? buildBackdropFilterCss(el, activeEffects, glass)
+    ? buildBackdropFilterCss(el, activeEffects, glass, defsPrefix)
     : undefined;
   return { svgFilterEffects, edgeEffects, glass, backdropFilterCss };
 }
 
-// Exported for the double-application guard in tests/instance-effects.test.ts:
-// `InstanceNode` is unit-tested as a plain function, and the wrapper that used to
-// shadow it is only reachable through this one.
 export function SvgNodeRenderer({
   el,
   isSelected,
@@ -179,6 +186,7 @@ export function SvgNodeRenderer({
   isMaskStencil,
   ctx
 }: SvgNodeProps) {
+  const defsPrefix = ctx.defsPrefix ?? "";
   if (el.visible === false && !isMaskStencil) return null;
 
   const instanceMaster =
@@ -224,27 +232,37 @@ export function SvgNodeRenderer({
     el,
     rawEffects,
     isMaskStencil,
-    ctx.rasterScale
+    ctx.rasterScale,
+    defsPrefix
   );
   const colorFilter = isMaskStencil || isNeutralColorFilter(el.adjust) ? undefined : el.adjust;
   const filterAttr =
-    svgFilterEffects.length > 0 || colorFilter ? `url(#filter_${el.id})` : undefined;
+    svgFilterEffects.length > 0 || colorFilter ? scopedDefUrl(defsPrefix, `filter_${el.id}`) : undefined;
   const shadowMarks = filterAttr
     ? shadowLodMarks(filterAttr, svgFilterEffects, colorFilter)
     : EMPTY_SHADOW_MARKS;
 
-  // Fade only leaf mask stencils; container stencils fade their own frame group so children keep alpha.
   const stencilFadesSelf = isMaskStencil && !isContainer(el);
   const elOpacity = stencilFadesSelf ? 0.001 : typeof el.opacity === "number" ? el.opacity : 1;
-  // `InstanceNode` applies its own filter/backdrop stack; applying it here would double-composite.
   const ownsEffects = el.type === "instance";
 
   const hasBackdrop =
     !ownsEffects && backdropFilterCss !== undefined && el.type !== "line" && el.type !== "arrow" && el.type !== "text";
 
-  const { x: cx, y: cy } = elementPivot(el, instanceBox ? instanceBox.width : el.width, instanceBox ? instanceBox.height : el.height);
-  const transform = elementTransform(el, cx, cy);
-  const transform3d = elementTransform3d(el);
+  const boxW = instanceBox ? instanceBox.width : el.width;
+  const boxH = instanceBox ? instanceBox.height : el.height;
+  const { x: cx, y: cy } = elementPivot(el, boxW, boxH);
+  const rawTransform3d = elementTransform3d(el);
+  const isPresent = ctx.presentMode ?? ctx.frameTitles === false;
+  const transform3d =
+    rawTransform3d &&
+    (isPresent || (!ctx.tiltGesture && paintsTilt3d(boxW, boxH, ctx.zoom)))
+      ? rawTransform3d
+      : undefined;
+  const transform =
+    rawTransform3d && !transform3d
+      ? tiltFlatTransform(el, cx, cy)
+      : elementTransform(el, cx, cy);
 
   let activeFills = isMaskStencil
     ? MASK_STENCIL_FILLS
@@ -291,9 +309,6 @@ export function SvgNodeRenderer({
       el.type !== "instance" &&
       el.type !== "componentSet");
   const shapeLocalD = needsShapePath ? getShapeLocalPath(el) : "";
-  // Only a path can carry an interior rule, and it is read on the fill layers
-  // AND on the transparent hit target: with `evenodd` the hole is not part of
-  // the shape, so a hit path that ignored the rule would swallow clicks on it.
   const fillRule = el.type === "path" ? (el as any).fillRule : undefined;
 
   const fillLayerIndex = (f: Paint, fallback: number): number =>
@@ -308,15 +323,16 @@ export function SvgNodeRenderer({
 
   const handleDoubleClickToSelect = (e: MouseEvent) => {
     e.stopPropagation();
-    // Frame/component/instance double-click must NOT drill into a child: deep
-    // frame selection is governed by click-count + parent-scope rules in
-    // useCanvasGestures (single click moves a selected frame, double click
-    // pierces in). Only plain shapes/leaves self-select here.
     if (isContainer(el) || el.type === "instance" || Boolean((el as any).__instanceId)) return;
     ctx.setSelectedIds(new Set([el.id]));
   };
 
-  const renderShapePaintGroup = (hitFill: string, pointerEvents: "all" | "stroke", opacity?: number) => (
+  const renderShapePaintGroup = (
+    hitFill: string,
+    pointerEvents: "all" | "stroke",
+    opacity?: number,
+    skipFills = false
+  ) => (
     <g
       transform={`translate(${el.x}, ${el.y})`}
       onMouseDown={(e) => ctx.onElementMouseDown(e, el)}
@@ -332,12 +348,12 @@ export function SvgNodeRenderer({
         style={{ "--hit-stroke": `${activeStrokes[0]?.width || 0}px` }}
         pointerEvents={pointerEvents}
       />
-      {renderFills(el, activeFills, shapeLocalD, fillRule, fillLayerIndex, resolveAssetUri, isMaskStencil, Boolean(glass))}
-      {renderStrokes(el, activeStrokes, shapeLocalD, strokeLayerIndex)}
+      {!skipFills &&
+        renderFills(el, activeFills, shapeLocalD, fillRule, fillLayerIndex, resolveAssetUri, isMaskStencil, Boolean(glass), defsPrefix)}
+      {renderStrokes(el, activeStrokes, shapeLocalD, strokeLayerIndex, defsPrefix)}
     </g>
   );
 
-  // Only wrap when another element is path-editing to avoid an extra <g> on every node.
   const contentBody = (
     <>
       {(el.type === "rect" || el.type === "ellipse" || el.type === "polygon" || el.type === "star" || el.type === "path") &&
@@ -375,42 +391,52 @@ export function SvgNodeRenderer({
         />
       )}
 
-      {(el.type === "frame" || el.type === "component") && (
-        <>
-          {renderShapePaintGroup(activeFills.length > 0 ? "transparent" : "none", "all", isMaskStencil ? 0.001 : undefined)}
+      {(el.type === "frame" || el.type === "component") && (() => {
+        const containerEl = el as ContainerElement;
+        const sx = containerEl.scrollX || 0;
+        const sy = containerEl.scrollY || 0;
+        const clipped = clipsContent(containerEl);
+        const clipUrl = clipped ? scopedDefUrl(defsPrefix, `clip_${el.id}`) : undefined;
+        const hasScroll = (sx !== 0 || sy !== 0) && clipped;
+        const children = containerEl.children || [];
+        const skipContainerFills =
+          clipped &&
+          !isMaskStencil &&
+          !glass &&
+          !hasBackdrop &&
+          isContainerFillOccluded(el.width, el.height, children, sx, sy, resolveAssetUri);
 
-          {isDragOver && (
-            <rect
-              data-overlay="true"
-              data-drag-over-ring="true"
-              x={el.x}
-              y={el.y}
-              width={el.width}
-              height={el.height}
-              fill="none"
-              stroke={el.type === "component" ? CANVAS_COMPONENT : CANVAS_SELECT}
-              pointerEvents="none"
-            />
-          )}
+        return (
+          <>
+            {renderShapePaintGroup(
+              activeFills.length > 0 ? "transparent" : "none",
+              "all",
+              isMaskStencil ? 0.001 : undefined,
+              skipContainerFills
+            )}
 
-          {(() => {
-            const containerEl = el as ContainerElement;
-            const sx = containerEl.scrollX || 0;
-            const sy = containerEl.scrollY || 0;
-            const clipped = clipsContent(containerEl);
-            const clipUrl = clipped ? `url(#clip_${el.id})` : undefined;
-            const hasScroll = (sx !== 0 || sy !== 0) && clipped;
-            return (
+            {isDragOver && (
+              <rect
+                data-overlay="true"
+                data-drag-over-ring="true"
+                x={el.x}
+                y={el.y}
+                width={el.width}
+                height={el.height}
+                fill="none"
+                stroke={el.type === "component" ? CANVAS_COMPONENT : CANVAS_SELECT}
+                pointerEvents="none"
+              />
+            )}
+
+            {children.length > 0 && (
               <g
                 transform={`translate(${el.x}, ${el.y})`}
                 clipPath={clipUrl}
-                data-clip-chain={clipUrl}
-                data-clip-span={clipped ? String(Math.max(el.width, el.height)) : undefined}
               >
                 {(() => {
-                  const children = containerEl.children || [];
                   if (!hasScroll) {
-                    return renderNodeList(children, themeCtx, false);
+                    return renderNodeList(children, themeCtx, false, defsPrefix);
                   }
                   const hasPinned = children.some((c) => {
                     const { offsetX, offsetY } = childScrollOffset(c, el as any, sx, sy);
@@ -419,27 +445,27 @@ export function SvgNodeRenderer({
                   if (!hasPinned) {
                     return (
                       <g transform={`translate(${-sx}, ${-sy})`}>
-                        {renderNodeList(children, themeCtx, false)}
+                        {renderNodeList(children, themeCtx, false, defsPrefix)}
                       </g>
                     );
                   }
                   return children.map((c, i) => {
                     const { offsetX, offsetY } = childScrollOffset(c, el as any, sx, sy);
                     if (offsetX === 0 && offsetY === 0) {
-                      return renderNodeList([c], themeCtx, false);
+                      return renderNodeList([c], themeCtx, false, defsPrefix);
                     }
                     return (
                       <g key={c.id || i} transform={`translate(${offsetX}, ${offsetY})`}>
-                        {renderNodeList([c], themeCtx, false)}
+                        {renderNodeList([c], themeCtx, false, defsPrefix)}
                       </g>
                     );
                   });
                 })()}
               </g>
-            );
-          })()}
-        </>
-      )}
+            )}
+          </>
+        );
+      })()}
 
       {el.type === "componentSet" && (
         <ComponentSetFrame
@@ -459,7 +485,9 @@ export function SvgNodeRenderer({
           isMaskStencil={isMaskStencil}
           ctx={themeCtx}
           onDoubleClick={handleDoubleClickToSelect}
-          renderChildren={(els) => renderNodeList(els, themeCtx, false)}
+          renderChildren={(els) =>
+            renderNodeList(ctx.applyRuntimeStates ? ctx.applyRuntimeStates(els) : els, themeCtx, false, defsPrefix)
+          }
         />
       )}
 
@@ -483,7 +511,6 @@ export function SvgNodeRenderer({
     contentBody
   );
 
-  // Tear clip uses flat local coordinates; skip on 3D-tilted foreignObject layers.
   const flatContent = edgeEffects.length && !transform3d ? (
     <EdgeShell
       el={el}
@@ -491,6 +518,7 @@ export function SvgNodeRenderer({
       w={instanceBox ? instanceBox.width : el.width}
       h={instanceBox ? instanceBox.height : el.height}
       fills={activeFills}
+      defsPrefix={defsPrefix}
     >
       {content}
     </EdgeShell>
@@ -515,11 +543,9 @@ export function SvgNodeRenderer({
     </>
   ) : null;
 
-  // CSS 3D runs on an HTML div inside foreignObject because Chromium mis-projects 3D transforms on SVG <g>.
   const tiltBody = transform3d ? (() => {
     const w = Math.max(1, instanceBox ? instanceBox.width : el.width);
     const h = Math.max(1, instanceBox ? instanceBox.height : el.height);
-    // Filter inside the nested svg so the projection transforms the shadow instead of clipping against flat bounds.
     return (
       <foreignObject
         data-tilt-fo="true"
@@ -527,11 +553,20 @@ export function SvgNodeRenderer({
         y={el.y}
         width={w}
         height={h}
-        style={{ overflow: "visible" }}
+        style={{ overflow: "visible", pointerEvents: "none" }}
       >
-        <div style={{ width: w, height: h, transform: transform3d }}>
-          <svg width={w} height={h} viewBox={`${el.x} ${el.y} ${w} ${h}`} style={{ display: "block", overflow: "visible" }}>
-            <g filter={ownsEffects ? undefined : filterAttr} {...(ownsEffects ? {} : shadowMarks)}>
+        <div style={{ width: w, height: h, transform: transform3d, pointerEvents: "none" }}>
+          <svg
+            width={w}
+            height={h}
+            viewBox={`${el.x} ${el.y} ${w} ${h}`}
+            style={{ display: "block", overflow: "visible", pointerEvents: "none" }}
+          >
+            <g
+              filter={ownsEffects ? undefined : filterAttr}
+              {...(ownsEffects ? {} : shadowMarks)}
+              style={{ pointerEvents: "auto" }}
+            >
               {content}
               {glassRim}
             </g>
@@ -546,12 +581,25 @@ export function SvgNodeRenderer({
     </>
   );
 
+  const interactionsAttr = serializeInteractionsAttr(
+    instanceMaster?.interactions?.length
+      ? el.interactions?.length
+        ? [...el.interactions, ...instanceMaster.interactions]
+        : instanceMaster.interactions
+      : el.interactions
+  );
+  const elementStatesAttr = elementStateAttribute(el, instanceMaster);
+  const followParentAttr =
+    (el as BaseElement).followParentState || instanceMaster?.followParentState ? "true" : undefined;
+
   if (hasBackdrop) {
     return (
       <g
         key={el.id}
         data-element-id={el.id}
-        data-link={el.link || undefined}
+        data-interactions={interactionsAttr}
+        data-element-states={elementStatesAttr}
+        data-follow-parent-state={followParentAttr}
         data-locked={el.locked ? "true" : undefined}
         transform={transform}
       >
@@ -591,7 +639,9 @@ export function SvgNodeRenderer({
     <g
       key={el.id}
       data-element-id={el.id}
-      data-link={el.link || undefined}
+      data-interactions={interactionsAttr}
+      data-element-states={elementStatesAttr}
+      data-follow-parent-state={followParentAttr}
       data-locked={el.locked ? "true" : undefined}
       transform={transform}
       filter={!transform3d && !ownsEffects ? filterAttr : undefined}
@@ -611,7 +661,6 @@ function isZeroAlphaMask(el: DesignElement): boolean {
   return fills.length > 0 && fills.every((f) => typeof f.opacity === "number" && f.opacity <= 0);
 }
 
-// Keep in sync with `computeVisibleElementIds` in defs culling.
 function isCulledTopLevel(el: DesignElement, ctx: NodeRenderContext, isSelected: boolean, isMaskStencil: boolean): boolean {
   if (!ctx.viewportBox) return false;
   if (isSelected || isMaskStencil) return false;
@@ -635,7 +684,8 @@ export const MemoizedSvgNode = memo(SvgNodeRenderer, areSvgNodePropsEqual);
 export function renderNodeList(
   list: DesignElement[],
   ctx: NodeRenderContext,
-  isTopLevel = false
+  isTopLevel = false,
+  defsPrefix = ""
 ): preact.VNode[] {
   const titles =
     isTopLevel && ctx.frameTitles !== false
@@ -680,11 +730,17 @@ export function renderNodeList(
       />
     );
 
+    const resolveListAssetUri = (assetId: string): string | undefined =>
+      (ctx.registry ? ctx.registry.getAsset(assetId) : ctx.docRef.current.assets?.find((a) => a.id === assetId))?.uri;
+
     const renderedItems: preact.VNode[] = [];
     for (let i = 0; i < grp.items.length; i++) {
       const item = grp.items[i];
       const isSelected = ctx.selectedIds.has(item.id);
       if (isTopLevel && isCulledTopLevel(item, ctx, isSelected, false)) continue;
+      if (!isSelected && i + 1 < grp.items.length && isSiblingOccluded(item, grp.items, resolveListAssetUri, i + 1)) {
+        continue;
+      }
       renderedItems.push(renderNode(item, false, isSelected));
     }
 
@@ -694,12 +750,11 @@ export function renderNodeList(
         return maskNode;
       }
       const maskBox = maskLayerBox(grp.maskEl, ctx);
-      // Pure-geometry masks use clipPath because `<mask>` acts as a backdrop root and blanks backdrop-filter.
       if (maskIsClip(grp.maskEl, maskBox)) {
         return (
           <Fragment key={`mask_grp_${grp.maskEl.id}`}>
             {maskNode}
-            <g clipPath={`url(#clip_mask_${grp.maskEl.id})`}>{renderedItems}</g>
+            <g clipPath={scopedDefUrl(defsPrefix, `clip_mask_${grp.maskEl.id}`)}>{renderedItems}</g>
           </Fragment>
         );
       }
@@ -708,7 +763,7 @@ export function renderNodeList(
         <Fragment key={`mask_grp_${grp.maskEl.id}`}>
           {maskNode}
           {maskedBackdrops}
-          <g data-masked-group="true" mask={`url(#mask_layer_${grp.maskEl.id})`}>{renderedItems}</g>
+          <g data-masked-group="true" mask={scopedDefUrl(defsPrefix, `mask_layer_${grp.maskEl.id}`)}>{renderedItems}</g>
         </Fragment>
       );
     }
@@ -729,15 +784,11 @@ export function renderNodeList(
   ];
 }
 
-/** The resolved box of an instance used as a mask, or null for anything else. */
 function maskLayerBox(el: DesignElement, ctx: NodeRenderContext): InstanceBox | null {
   if (el.type !== "instance") return null;
   const inst = el as InstanceElement;
   const master = findMasterComponentFast(ctx.docRef.current, inst.componentId, ctx.registry);
   if (!master) return null;
-  // The same resolved pair the node's own `instanceBox` used. A mask read under
-  // the document's active modes drew its corner (and therefore its silhouette)
-  // from a different number mode than the instance standing in for it.
   const theme = resolveInstanceTheme(inst, master, ctx.theme || getActiveTheme(ctx.docRef.current));
   const numberMode = resolveInstanceNumberMode(
     inst,
@@ -748,7 +799,6 @@ function maskLayerBox(el: DesignElement, ctx: NodeRenderContext): InstanceBox | 
   return resolveInstanceBox(inst, master, resolveInstanceContent(inst, master, options), options);
 }
 
-// Emit backdrop-filter hosts outside `<g mask>` so soft masks don't blank backdrop blur in Chromium.
 function renderMaskedBackdrops(
   maskEl: DesignElement,
   items: DesignElement[],
@@ -765,7 +815,7 @@ function renderMaskedBackdrops(
     const activeEffects = rawEffects.filter((ef) => ef.enabled !== false);
     if (activeEffects.length === 0) continue;
     const glass = el.type === "instance" ? null : bakeGlass(el, activeEffects, undefined, ctx.rasterScale);
-    const backdropFilterCss = buildBackdropFilterCss(el, activeEffects, glass);
+    const backdropFilterCss = buildBackdropFilterCss(el, activeEffects, glass, ctx.defsPrefix ?? "");
     if (!backdropFilterCss) continue;
     out.push(
       <foreignObject

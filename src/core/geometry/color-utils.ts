@@ -1,12 +1,3 @@
-/**
- * Color and Alpha parsing/composition utilities.
- * Handles hex3, hex6, hex8, `rgb()`, `rgba()`, `transparent`, and every CSS
- * Color 4 spelling the colour-space converter knows (`oklch`, `lab`, `lch`,
- * `color(display-p3 …)`, …).
- *
- * STORED format is hex only (`composeColorAlpha` is the single writer). The
- * other notations exist as READOUTS — see `src/ui/color-model.ts`.
- */
 
 import { parseCssWideColor } from "./css-color-space";
 import { rgbToHex } from "./hex";
@@ -37,32 +28,24 @@ export function parseColorAlpha(value: string | undefined): ParsedColorAlpha {
     v = "#" + v;
   }
 
-  // The keyword the engine ITSELF writes for "no fill" (`normalize/element.ts`).
-  // Reading it as opaque black turned every no-fill layer into a black swatch and
-  // every transparent ink colour into a contrast failure, while `#00000000` — the
-  // same colour — read correctly.
   if (v.toLowerCase() === "transparent") return { hex6: "#000000", alphaPct: 0 };
 
-  // #RGB
   if (/^#[0-9a-fA-F]{3}$/.test(v)) {
     const hex6 = "#" + v[1] + v[1] + v[2] + v[2] + v[3] + v[3];
     return { hex6: hex6.toLowerCase(), alphaPct: 100 };
   }
 
-  // #RGBA
   if (/^#[0-9a-fA-F]{4}$/.test(v)) {
     const hex6 = "#" + v[1] + v[1] + v[2] + v[2] + v[3] + v[3];
     const alphaPct = Math.round((parseInt(v[4] + v[4], 16) / 255) * 100);
     return { hex6: hex6.toLowerCase(), alphaPct };
   }
 
-  // #RRGGBB or #RRGGBBAA
   if (/^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$/.test(v)) {
     const alphaPct = v.length === 9 ? Math.round((parseInt(v.slice(7, 9), 16) / 255) * 100) : 100;
     return { hex6: v.slice(0, 7).toLowerCase(), alphaPct };
   }
 
-  // rgb(...) or rgba(...)
   const m = v.match(/^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*(?:,\s*([\d.]+)\s*)?\)$/i);
   if (m) {
     const hex6 =
@@ -74,12 +57,6 @@ export function parseColorAlpha(value: string | undefined): ParsedColorAlpha {
     return { hex6: hex6.toLowerCase(), alphaPct: Math.min(100, Math.max(0, alphaPct)) };
   }
 
-  // Everything else the engine can PAINT but this reader did not enumerate.
-  // Returning `#000000` for these was a WRONG answer, not a missing one: the
-  // canvas painted the real colour while every readout, swatch, picker and
-  // contrast check saw black, and an `oklch()` gradient stop imported as a
-  // black ramp. A spelling this cannot read either (`color-mix()`, a colour
-  // keyword) still falls through, which is the gap the importer reports.
   const wide = parseCssWideColor(v);
   if (wide) {
     const alphaPct = wide.opacity === undefined ? 100 : Math.round(wide.opacity * 100);
@@ -97,28 +74,12 @@ export function composeColorAlpha(hex6: string, alphaPct: number): string {
   return (cleanHex + a.toString(16).padStart(2, "0")).toLowerCase();
 }
 
-/**
- * Splits CSS color into floodColor and floodOpacity for SVG filter primitives.
- */
 export function parseFloodColor(color: string | undefined): { floodColor: string; floodOpacity: number } {
   if (!color) return { floodColor: "#000000", floodOpacity: 1 };
   const { hex6, alphaPct } = parseColorAlpha(color);
   return { floodColor: hex6, floodOpacity: Math.round((alphaPct / 100) * 100) / 100 };
 }
 
-/**
- * Resolves a paint/shadow color and opacity for blend modes whose intensity is
- * encoded in the RGB channels (Figma's `LINEAR_DODGE` -> `plus-lighter` and
- * `LINEAR_BURN` -> `color-burn`).
- *
- * In an SVG filter or isolated compositor layer where the backdrop is
- * transparent (`alpha = 0`), a `plus-lighter` shadow/fill of `#282828` at
- * `opacity = 1` would otherwise output premultiplied `(0.157, 0.157, 0.157, 1.0)`,
- * which composites over the canvas as 100% opaque dark charcoal instead of a
- * 15.7% additive white highlight. Similarly, a `color-burn` (`LINEAR_BURN`)
- * shadow of `#e6e6e6` at `opacity = 1` over transparent `SourceGraphic` would
- * output 100% opaque light gray instead of a 9.8% subtractive dark shadow.
- */
 export function parseBlendFlood(
   color: string | undefined,
   blendMode?: string
@@ -167,9 +128,9 @@ export interface RGB {
 }
 
 export interface HSV {
-  h: number; // 0 - 360
-  s: number; // 0 - 100
-  v: number; // 0 - 100
+  h: number;
+  s: number;
+  v: number;
 }
 
 export function hexToRgb(hex: string): RGB {
@@ -199,11 +160,6 @@ function chromaToRgb(hue: number, c: number, m: number): RGB {
   };
 }
 
-/**
- * HSV conversions stay unrounded on purpose: rounding `s`/`v` to whole percent
- * loses up to 1/255 per channel, so a hex -> HSV -> hex round trip (run on
- * every picker render) would drift the stored colour by one step each time.
- */
 export function rgbToHsv({ r, g, b }: RGB): HSV {
   const rn = r / 255, gn = g / 255, bn = b / 255;
   const max = Math.max(rn, gn, bn), min = Math.min(rn, gn, bn), delta = max - min;
@@ -227,12 +183,11 @@ export function hsvToHex(hsv: HSV): string {
 }
 
 export interface HSL {
-  h: number; // 0 - 360
-  s: number; // 0 - 100
-  l: number; // 0 - 100
+  h: number;
+  s: number;
+  l: number;
 }
 
-/** Unrounded for the same reason `rgbToHsv` is — see the note above it. */
 export function rgbToHsl({ r, g, b }: RGB): HSL {
   const rn = r / 255, gn = g / 255, bn = b / 255;
   const max = Math.max(rn, gn, bn), min = Math.min(rn, gn, bn), delta = max - min;
@@ -257,7 +212,6 @@ export function hslToHex(hsl: HSL): string {
   return rgbToHex(r, g, b);
 }
 
-/** WCAG 2.1 relative luminance, 0 (black) … 1 (white). */
 export function relativeLuminance(color: string): number {
   const { r, g, b } = hexToRgb(color);
   const channel = (v: number) => {
@@ -267,7 +221,6 @@ export function relativeLuminance(color: string): number {
   return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b);
 }
 
-/** WCAG contrast ratio, 1 (identical) … 21 (black on white). Order-independent. */
 export function contrastRatio(a: string, b: string): number {
   const la = relativeLuminance(a);
   const lb = relativeLuminance(b);
@@ -276,7 +229,6 @@ export function contrastRatio(a: string, b: string): number {
   return (hi + 0.05) / (lo + 0.05);
 }
 
-/** CSS `rgba(...)` string for preview rails, from a stored color of any format. */
 export function toCssRgba(color: string, alphaOverride?: number): string {
   const { r, g, b } = hexToRgb(color);
   const alpha = alphaOverride ?? parseColorAlpha(color).alphaPct / 100;

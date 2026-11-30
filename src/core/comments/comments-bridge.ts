@@ -7,13 +7,6 @@ const DOC_BLOCK_RE = /<script\s+id=["']design-doc["'][^>]*>([\s\S]*?)<\/script>/
 
 let activeCommentsDoc: FishCommentsDocument | null = null;
 
-/**
- * Thread ids this session deleted.
- *
- * A merge cannot read a deletion out of a timestamp: the file still has the
- * thread, with no marker saying it went away here. Remembering the ids is what
- * stops a write from resurrecting a comment the user just removed.
- */
 const deletedCommentIds = new Set<string>();
 
 const commentsReplacedListeners = new Set<(comments: FishCommentsDocument) => void>();
@@ -34,24 +27,11 @@ export function clearDeletedCommentIds(): void {
   deletedCommentIds.clear();
 }
 
-/**
- * Told when a write pulled a newer comment block out of the file.
- *
- * The writer is not a React component, so this is how the adopted threads reach
- * the UI: without it the merge would be correct on disk and invisible on
- * screen until the next reload.
- */
 export function onCommentsReplaced(listener: (comments: FishCommentsDocument) => void): () => void {
   commentsReplacedListeners.add(listener);
   return () => commentsReplacedListeners.delete(listener);
 }
 
-/**
- * `JSON.parse` already decodes `\u003c`, which is how a `</script>` inside a
- * string is allowed to survive the block. Rewriting the escapes before parsing
- * turns a literal `\u003c` in a comment body into `\<` — invalid JSON — and the
- * whole thread list is then dropped as unreadable.
- */
 function readCommentsJson(text: string): FishCommentsDocument | null {
   try {
     const parsed = JSON.parse(text);
@@ -108,26 +88,24 @@ export function spliceCommentsBlock(html: string, comments: FishCommentsDocument
   return html;
 }
 
-/**
- * Reconcile the live comment block with the one the file holds, just before it
- * is overwritten.
- *
- * `writeFileSafely` replaces the whole container, including `#fish-comments`.
- * An agent running `fish comments suggest` has meanwhile written that block by
- * itself — and the document's identity check cannot see it, because the comment
- * block is deliberately outside `#design-doc`. This is the one place that knows
- * both sides, so it is where the two are merged (`mergeCommentsDocuments`).
- *
- * Only the file this tab opened is reconciled: a save-as target is a different
- * document, and adopting its threads would import a stranger's conversation.
- */
 export function reconcileCommentsWithFile(text: string | undefined): FishCommentsDocument | undefined {
   if (!text) return undefined;
   const targetId = fileIdFromHtml(text);
   const ownId = readFileIdFromShell();
   if (!targetId || !ownId || targetId !== ownId) return undefined;
+  return adoptRemoteComments(parseCommentsBlock(text));
+}
 
-  const remote = parseCommentsBlock(text);
+export function reconcileCommentsBlock(
+  fileId: string | undefined,
+  commentsJson: string | undefined
+): FishCommentsDocument | undefined {
+  const ownId = readFileIdFromShell();
+  if (!fileId || !ownId || fileId !== ownId) return undefined;
+  return adoptRemoteComments(readCommentsJson(commentsJson ?? "") ?? createEmptyCommentsDocument());
+}
+
+function adoptRemoteComments(remote: FishCommentsDocument): FishCommentsDocument | undefined {
   const local = activeCommentsDoc;
   if (!local) {
     if (remote.threads.length === 0) return undefined;
@@ -137,8 +115,6 @@ export function reconcileCommentsWithFile(text: string | undefined): FishComment
 
   const { document, changed } = mergeCommentsDocuments(local, remote, deletedCommentIds);
   if (!changed) return local;
-  // The file's answer to a comment is a state the user asked for: adopt it here
-  // so the card and the rail show it, instead of holding it on disk only.
   setActiveComments(document);
   for (const listener of commentsReplacedListeners) listener(document);
   return document;

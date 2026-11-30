@@ -16,31 +16,14 @@ import { parseBlendFlood, parseColorAlpha } from "../../core/geometry/color-util
 interface GradientDefProps {
   id: string;
   paint: Paint;
-  /** Element box in local px — the coordinate space the pieces are drawn in. */
   width: number;
   height: number;
-  /** Tile inflation: 0 for fills, the stroke width for strokes. */
   pad?: number;
-  /**
-   * Canvas zoom. A conic is not an SVG paint server, so it is a fan of sectors,
-   * and how many it needs is a function of how big it is being DRAWN — see
-   * `angularSectors`. Callers that paint at 1:1 (an export, a thumbnail) leave it
-   * alone.
-   */
   viewScale?: number;
+  userSpace?: boolean;
 }
 
-/**
- * One gradient paint server, under whatever id the caller asks for.
- *
- * Linear and radial are native SVG. Angular and diamond are not — neither is
- * affine, and SVG has no third paint server — so each is emitted as a
- * `<pattern>` holding the pieces the decomposition in `gradient-decomposition`
- * produces: four quadrant rectangles for a diamond, a fan of sectors for a
- * conic. Keeping them behind the same `url(#id)` reference is what lets the
- * renderer, the exporter and the def-pruner stay unaware that they exist.
- */
-export function GradientDef({ id, paint, width, height, pad = 0, viewScale = 1 }: GradientDefProps) {
+export function GradientDef({ id, paint, width, height, pad = 0, viewScale = 1, userSpace = false }: GradientDefProps) {
   if (!isGradientPaint(paint)) return null;
   const w = Math.max(1, width);
   const h = Math.max(1, height);
@@ -67,14 +50,51 @@ export function GradientDef({ id, paint, width, height, pad = 0, viewScale = 1 }
   };
 
   if (paint.type === "linear-gradient") {
+    const coords = calcLinearGradientCoords(paint, { width: w, height: h });
+    if (userSpace) {
+      const px = (pctStr: string, size: number) => Math.round((parseFloat(pctStr) / 100) * size * 100) / 100;
+      return (
+        <linearGradient
+          id={id}
+          gradientUnits="userSpaceOnUse"
+          x1={px(coords.x1, w)}
+          y1={px(coords.y1, h)}
+          x2={px(coords.x2, w)}
+          y2={px(coords.y2, h)}
+        >
+          {stopsFor(getGradientStops(paint))}
+        </linearGradient>
+      );
+    }
     return (
-      <linearGradient id={id} {...calcLinearGradientCoords(paint, { width: w, height: h })}>
+      <linearGradient id={id} {...coords}>
         {stopsFor(getGradientStops(paint))}
       </linearGradient>
     );
   }
 
   if (paint.type === "radial-gradient") {
+    if (userSpace) {
+      const radial = paint as Extract<Paint, { type: "radial-gradient" }>;
+      const num = (n: number): number => Math.round(n * 10000) / 10000;
+      const rx = radial.rx ?? radial.radius ?? 0.75;
+      const ry = radial.ry ?? radial.radius ?? 0.75;
+      const angle = radial.angle ?? 0;
+      const cx = num((radial.center?.x ?? 0.5) * w);
+      const cy = num((radial.center?.y ?? 0.5) * h);
+      return (
+        <radialGradient
+          id={id}
+          gradientUnits="userSpaceOnUse"
+          cx={cx}
+          cy={cy}
+          r={0.5}
+          gradientTransform={`translate(${cx} ${cy}) rotate(${angle}) scale(${num(rx * 2 * w)} ${num(ry * 2 * h)}) translate(${-cx} ${-cy})`}
+        >
+          {stopsFor(getGradientStops(paint))}
+        </radialGradient>
+      );
+    }
     return (
       <radialGradient id={id} {...calcRadialGradientCoords(paint)}>
         {stopsFor(getGradientStops(paint))}
@@ -97,8 +117,7 @@ export function GradientDef({ id, paint, width, height, pad = 0, viewScale = 1 }
         width={tile.width}
         height={tile.height}
       >
-        {/* The quadrants are drawn axis-aligned and rotated as one: the whole
-            diamond turns, and `userSpaceOnUse` carries each ramp with it. */}
+        {}
         <g transform={rotation ? `rotate(${rotation} ${cx} ${cy})` : undefined}>
           {quadrants.map((q, i) => (
             <Fragment key={i}>

@@ -10,13 +10,6 @@ import {
 import { DesignElement, PathElement } from "../dsl/types";
 import { convertShapeToPathElement, isConvertibleToPath } from "./path-convert";
 
-/**
- * Whole-path operations that rewrite the editable model rather than move one
- * point: splitting a path into its subpaths, subdividing a segment, and
- * flattening curves. They share the anchor/segment bookkeeping that
- * `parsePathData` and `serializePathData` agree on, which is why they sit
- * beside that model instead of in the UI that triggers them.
- */
 
 export function cubicAt(p0: Pt, ca: Pt, cb: Pt, p1: Pt, t: number): Pt {
   const s = 1 - t;
@@ -39,13 +32,6 @@ const lerpPt = (a: Pt, b: Pt, t: number): Pt => ({
   y: a.y + (b.y - a.y) * t
 });
 
-/**
- * The path cut at every anchor marked `m`, so each result is one subpath.
- *
- * A compound path — an outline with a hole in it — is a single `d` string but
- * several separate rings to anything geometric. Reading it as one ring welds
- * the hole to the outline and destroys both.
- */
 export function splitSubpaths(path: EditablePath): EditablePath[] {
   const parts: EditablePath[] = [];
   const partOf: number[] = [];
@@ -65,18 +51,10 @@ export function splitSubpaths(path: EditablePath): EditablePath[] {
     if (pa === undefined || pb === undefined || pa !== pb) continue;
     parts[pa].segments.push({ ...seg, a: localOf[seg.a], b: localOf[seg.b] } as EditableSegment);
   }
-  // `closed` only ever described the last subpath, so that is where it lands.
   if (parts.length > 0) parts[parts.length - 1].closed = path.closed;
   return parts.filter((p) => p.anchors.length > 0);
 }
 
-/**
- * Inserts an anchor partway along a segment, splitting it in two.
- *
- * de Casteljau rather than a fresh handle guess: the original curve's control
- * polygon is halved, so the drawn shape is bit-for-bit unchanged and the new
- * anchor arrives already smooth — its two handles are collinear by construction.
- */
 export function insertAnchorAt(path: EditablePath, segIdx: number, t: number): EditablePath {
   const seg = path.segments[segIdx];
   if (!seg) return path;
@@ -85,10 +63,6 @@ export function insertAnchorAt(path: EditablePath, segIdx: number, t: number): E
   if (!a || !b) return path;
   const u = Math.min(1, Math.max(0, t));
 
-  // The new anchor goes where the segment starts, not at the end of the array.
-  // Anchors are ordered by traversal — `serializePathData` reads them in segment
-  // order and the `m` flag means "begins a subpath" — so appending would leave
-  // the walk pointing backwards through the tail of the path.
   const at = seg.a + 1;
   const bump = (i: number) => (i >= at ? i + 1 : i);
   let mid: Pt;
@@ -104,8 +78,6 @@ export function insertAnchorAt(path: EditablePath, segIdx: number, t: number): E
     const q1 = lerpPt(seg.c, b, u);
     mid = lerpPt(q0, q1, u);
     left = { kind: "quad", a: seg.a, b: at, c: q0 };
-    // `zc` marks a real segment that ENDS at the subpath start, so it travels onto
-    // the half that still lands there.
     right = { kind: "quad", a: at, b: bump(seg.b), c: q1, ...(seg.zc ? { zc: true as const } : {}) };
   } else {
     const q0 = lerpPt(a, seg.ca, u);
@@ -114,8 +86,6 @@ export function insertAnchorAt(path: EditablePath, segIdx: number, t: number): E
     const r0 = lerpPt(q0, q1, u);
     const r1 = lerpPt(q1, q2, u);
     mid = lerpPt(r0, r1, u);
-    // The left half keeps the HALVED first handle, not the original: its endpoint
-    // slid to `mid`, so the handle beside it has to slide with it.
     left = { kind: "cubic", a: seg.a, b: at, ca: q0, cb: r0 };
     right = { kind: "cubic", a: at, b: bump(seg.b), ca: r1, cb: q2, ...(seg.zc ? { zc: true as const } : {}) };
   }
@@ -133,17 +103,9 @@ const controlPolygonLength = (a: Pt, b: Pt, c: Pt, d: Pt): number =>
   Math.hypot(c.x - b.x, c.y - b.y) +
   Math.hypot(d.x - c.x, d.y - c.y);
 
-/**
- * Sample count from the curve's own size, so a 3px curve does not get 48 anchors
- * and a 600px one does not get 4.
- */
 const samplesFor = (len: number, maxSegmentLength: number): number =>
   Math.min(48, Math.max(4, Math.ceil(len / maxSegmentLength)));
 
-/**
- * Replaces every curve with straight segments. Line segments are left alone, so
- * a path that is already polygonal round-trips unchanged.
- */
 export function flattenPathData(path: EditablePath, maxSegmentLength = 6): EditablePath {
   const anchors: Array<Pt & { m?: true }> = [];
   const segments: EditableSegment[] = [];
@@ -156,7 +118,6 @@ export function flattenPathData(path: EditablePath, maxSegmentLength = 6): Edita
 
   const pushEdge = (p: Pt): boolean => {
     const prev = anchors[cur];
-    // A sample that lands on the previous point would emit a zero-length edge.
     if (prev && Math.hypot(prev.x - p.x, prev.y - p.y) < 1e-6) return false;
     const from = cur;
     anchors.push({ x: p.x, y: p.y });
@@ -171,7 +132,6 @@ export function flattenPathData(path: EditablePath, maxSegmentLength = 6): Edita
     if (!a || !b) continue;
     if ((seg.a !== 0 && a.m) || cur === -1) beginSubpath(a);
 
-    // A synthetic closepath is drawn by Z alone — there is no edge to flatten.
     if (seg.kind === "line" && seg.z) {
       segments.push({ kind: "line", a: cur, b: cur, z: true });
       continue;
@@ -198,8 +158,6 @@ export function flattenPathData(path: EditablePath, maxSegmentLength = 6): Edita
             : cubicAt(a, seg.ca, seg.cb, b, t);
       if (pushEdge(p)) pushed = true;
     }
-    // `zc` marks a real segment that ENDS at the subpath start, so it belongs on
-    // the half that still lands there — the one just emitted.
     if (seg.zc && pushed && segments.length > 0) {
       (segments[segments.length - 1] as EditableSegment).zc = true;
     }
@@ -215,7 +173,6 @@ export interface PathHit {
   dist: number;
 }
 
-/** Coarse sweep then ternary refinement — no derivative, so no Newton blowup. */
 function closestOnSegment(seg: EditableSegment, a: Pt, b: Pt, target: Pt): { t: number; point: Pt; dist: number } {
   const at = (t: number): Pt =>
     seg.kind === "line"
@@ -253,10 +210,6 @@ function closestOnSegment(seg: EditableSegment, a: Pt, b: Pt, target: Pt): { t: 
   return { t, point, dist: Math.hypot(point.x - target.x, point.y - target.y) };
 }
 
-/**
- * Closest spot on the path to `target`, in the path's own coordinates. Turns a
- * click anywhere near a segment into "insert an anchor right here".
- */
 export function nearestPointOnPath(path: EditablePath, target: Pt): PathHit | null {
   let best: PathHit | null = null;
   for (let segIdx = 0; segIdx < path.segments.length; segIdx++) {
@@ -270,31 +223,18 @@ export function nearestPointOnPath(path: EditablePath, target: Pt): PathHit | nu
   return best;
 }
 
-/** Flattens a `d` string; null when it does not parse or has no geometry. */
 export function flattenPathString(d: string, maxSegmentLength?: number): string | null {
   const path = parsePathData(d);
   if (!path || path.anchors.length === 0) return null;
   return serializePathData(flattenPathData(path, maxSegmentLength)) || null;
 }
 
-/**
- * Flatten's whole-selection entry point: every curve becomes straight segments,
- * and a shape that only draws itself parametrically is converted to a path first
- * because otherwise there is no curve in it to flatten.
- *
- * Flattening shifts the box — a polyline's vertex bounds are a hair inside the
- * curve's — so the path is re-normalized rather than left claiming the old one.
- * Elements with no path geometry (frames, text, images) pass through untouched.
- */
 export function flattenElement(el: DesignElement): DesignElement {
   if (el.type !== "path" && !isConvertibleToPath(el)) return el;
   const asPath = el.type === "path" ? (el as PathElement) : convertShapeToPathElement(el);
   if (!asPath) return el;
   const model = parsePathData(asPath.d);
   if (!model || model.anchors.length === 0) return el;
-  // Asked of the INPUT, not the output: after flattening every segment is a line,
-  // which is the success condition, so testing the result made the check fire on
-  // exactly the paths it was meant to act on and Flatten did nothing at all.
   if (model.segments.every((s) => s.kind === "line")) return asPath;
   const flat = flattenPathData(model);
   const { normalized, offsetX, offsetY, width, height } = normalizePathOrigin(flat);
@@ -310,17 +250,9 @@ export function flattenElement(el: DesignElement): DesignElement {
 
 const round2 = (n: number): number => Math.round(n * 100) / 100;
 
-/**
- * What the pen's add / remove modes can act on at one spot on a path.
- *
- * Shared by both places that offer the gesture — the pen tool's own overlay and
- * the vector-edit overlay — so "one handle's reach" means the same number in both.
- */
 export interface PenTarget {
   model: EditablePath;
-  /** Nearest point along the outline. */
   hit: PathHit | null;
-  /** Nearest anchor, and how far the cursor sits from it. */
   anchorIdx: number;
   anchorDist: number;
 }
@@ -339,11 +271,6 @@ export function resolvePenTarget(model: EditablePath, local: Pt, reach: number):
   return target;
 }
 
-/**
- * The new path for one click, or null when the click was not close enough to
- * anything. `remove` only takes an anchor — there is no such thing as removing a
- * point that was never placed — and it never strips a path below two anchors.
- */
 export function applyPenTarget(
   target: PenTarget,
   mode: "add" | "remove",

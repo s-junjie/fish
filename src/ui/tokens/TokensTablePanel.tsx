@@ -36,7 +36,6 @@ interface TokensTablePanelProps {
   doc: DesignDocument;
   docRef: { current: DesignDocument };
   commitSnapshot: (newDoc: DesignDocument) => void;
-  /** Drag frames of a cell value: written without history, closed by the pair below. */
   setDoc: (updater: (doc: DesignDocument) => DesignDocument) => void;
   onDragStart: () => void;
   onDragEnd: () => void;
@@ -62,10 +61,6 @@ export function TokensTablePanel({
 
   if (!isOpen) return null;
 
-  // The panel shows ONE axis at a time, so the mode columns come from the axis
-  // the active tab belongs to: `Dark` is a colour question and `Compact` a
-  // spatial one, and a table that offered both in both views is the defect the
-  // split exists to remove.
   const colorModes = getDocumentModes(doc);
   const numberModes = getDocumentNumberModes(doc);
   const modes = activeTab === "colors" ? colorModes : numberModes;
@@ -126,11 +121,11 @@ export function TokensTablePanel({
         resize="both"
         zIndexClass="z-[46]"
       >
-        {/* Body: Left Tabs + Right Matrix Table */}
+        {}
         <div className="flex-1 flex min-h-0 overflow-hidden">
-          {/* Left Sidebar Tabs & Category Tree */}
+          {}
           <div className="w-44 bg-surface/40 border-r border-rule flex flex-col p-2 space-y-1 shrink-0 overflow-y-auto">
-            {/* Colors Tab */}
+            {}
             <button
               type="button"
               onClick={() => setActiveTab("colors")}
@@ -148,7 +143,7 @@ export function TokensTablePanel({
               <span className="text-micro text-ink-muted">{colorCount}</span>
             </button>
 
-            {/* Numbers Tab (represents all numbers) */}
+            {}
             <button
               type="button"
               onClick={() => {
@@ -171,7 +166,7 @@ export function TokensTablePanel({
               <span className="text-micro text-ink-muted">{numberCount}</span>
             </button>
 
-            {/* Sub-categories */}
+            {}
             <div className="flex flex-col pl-3 space-y-0.5 border-l border-rule/50 ml-3">
               {NUMBER_TOKEN_CATEGORIES.map((cat) => {
                 const isSelected = activeTab === "numbers" && activeCategory === cat;
@@ -204,11 +199,11 @@ export function TokensTablePanel({
             </div>
           </div>
 
-          {/* Right Matrix Table View */}
+          {}
           <div className="flex-1 flex flex-col min-h-0 overflow-hidden bg-panel">
-            {/* Table Sub-Toolbar */}
+            {}
             <div className="flex items-center justify-between px-3 h-10 border-b border-rule bg-surface/30 gap-2 shrink-0">
-              {/* Search Input */}
+              {}
               <div className="relative flex items-center w-56 min-w-0">
                 <Search size={12} className="absolute left-2.5 text-ink-muted pointer-events-none" />
                 <input
@@ -220,7 +215,7 @@ export function TokensTablePanel({
                 />
               </div>
 
-              {/* Actions: Create Token */}
+              {}
               <div className="flex items-center gap-1.5 shrink-0">
                 <Button
                   variant="primary"
@@ -238,8 +233,6 @@ export function TokensTablePanel({
             </div>
 
             <TokensTable
-              // Remount per axis so collapse/column state resets when the tab
-              // flips, matching the behaviour of the original split tables.
               key={activeTab}
               variant={activeTab === "colors" ? "color" : "number"}
               doc={doc}

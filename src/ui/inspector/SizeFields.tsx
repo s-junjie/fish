@@ -1,13 +1,18 @@
 import { AutoLayoutFields, DesignElement, DesignDocument, SizeMode } from "../../core/dsl/types";
 import { getActivePage } from "../../core/dsl/document-ops";
-import { isLineElement } from "../../core/geometry/element-bounds";
+import { isLineElement, elementAABB } from "../../core/geometry/element-bounds";
 import { setLineSize } from "../../core/interactions/line-ops";
 import { findParentById } from "../../core/geometry/tree-ops";
 import { layoutOf } from "../../core/dsl/layout-flat";
 import { containerSizesAxis, resolveAxis, withAxisMode, SizingAxis } from "../../core/geometry/resolve-axis";
 import { resizeElementWithConstraints } from "../../core/geometry/constraints";
 import { isAspectLocked as elementIsAspectLocked, withAspectLock } from "../../core/geometry/aspect-lock";
-import { sizeModeLabel, sizeModeOptions, sizeModeShortLabel } from "../size-modes";
+import {
+  isAxisModeEffective,
+  sizeModeLabel,
+  sizeModeOptionsForElements,
+  sizeModeShortLabel
+} from "../size-modes";
 import { ScrubInput, FIELD_BUTTON_CLASS } from "../ScrubInput";
 import { bindNumberTokenToElement, unbindNumberTokenFromElement, findNumberToken } from "../../core/interactions/number-token-ops";
 import { addTokenToDoc } from "../../core/interactions/style-ops";
@@ -32,7 +37,15 @@ import {
   Check
 } from "lucide-react";
 import { ROW_TIGHT_CLASS } from "../row-style";
-import { resolveAcross } from "./mixed";
+import { MIXED_LABEL, resolveAcross, resolveValues } from "./mixed";
+import { formatFieldNumber } from "../field-number";
+import {
+  TRANSFORM_DEFAULTS,
+  formatScaleReadout,
+  hasVisualScale,
+  resetVisualScale
+} from "./transform-defaults";
+import { TransformHintRow } from "./TransformHintRow";
 
 type BoundKind = "min" | "max";
 type BoundKey = "minWidth" | "maxWidth" | "minHeight" | "maxHeight";
@@ -40,7 +53,6 @@ type BoundKey = "minWidth" | "maxWidth" | "minHeight" | "maxHeight";
 const boundKey = (kind: BoundKind, axis: SizingAxis): BoundKey =>
   `${kind}${axis === "width" ? "Width" : "Height"}` as BoundKey;
 
-/** `0` is the absent spelling: a bound of zero bounds nothing. */
 const boundOf = (el: DesignElement, kind: BoundKind, axis: SizingAxis): number =>
   el.sizing?.[boundKey(kind, axis)] ?? 0;
 
@@ -55,34 +67,35 @@ function withBound(el: DesignElement, kind: BoundKind, axis: SizingAxis, value: 
   return { ...el, sizing: empty ? undefined : sizing };
 }
 
+export function resizeSelectedMember(
+  el: DesignElement,
+  axis: SizingAxis,
+  value: number
+): DesignElement {
+  const bound = unbindNumberTokenFromElement(el, axis);
+  if (!elementIsAspectLocked(el)) {
+    return axis === "width" ? { ...bound, width: value } : { ...bound, height: value };
+  }
+  const ratio = el.width / Math.max(1, el.height);
+  const width = axis === "width" ? value : Math.max(1, Math.round(value * ratio));
+  const height = axis === "height" ? value : Math.max(1, Math.round(value / ratio));
+  if (isLineElement(el)) return setLineSize(bound as any, width, height);
+  return resizeElementWithConstraints(bound, { width, height });
+}
+
 interface SizeFieldsProps {
   primarySelected: DesignElement | null;
   selectedElements: DesignElement[];
   docRef: { current: DesignDocument };
   multiBounds: { minX: number; minY: number; width: number; height: number } | null;
   onMutate: (updater: (el: DesignElement) => DesignElement, commitImmediately?: boolean) => void;
-  /** The undo stream for a token edit saved from its token picker. */
   onCommitSnapshot?: (newDoc: DesignDocument) => void;
   onDragStart: () => void;
   onDragEnd: () => void;
-  /** The box belongs to the main component — a resolved instance child. The
-   *  fields stay, drawn at the size the clone resolved to, and refuse the edit. */
+  onOpenTransformMore?: (anchor: HTMLElement) => void;
   locked?: boolean;
 }
 
-/**
- * The size fields — W / H with their sizing-mode menus, the aspect lock, the
- * min/max bounds and the shape-geometry rows — as headerless content.
- *
- * They render at the top of the LAYOUT section (`AutoLayoutSection` draws the
- * one header): how big a box is and how its container may resize it are one
- * subject, and a second "SIZE" heading between the layout controls and W/H
- * split the subject in two. The Scale tool owns the size while it is on, so
- * the panel simply does not render this block then (`showSize`).
- *
- * `data-inspector-section="size"` keeps the block's historical marker so
- * probes can still address the fields.
- */
 export function SizeFields({
   primarySelected,
   selectedElements,
@@ -92,24 +105,24 @@ export function SizeFields({
   onCommitSnapshot,
   onDragStart,
   onDragEnd,
+  onOpenTransformMore,
   locked = false
 }: SizeFieldsProps) {
   const [openAxis, setOpenAxis] = useState<SizingAxis | null>(null);
   const [showBounds, setShowBounds] = useState(false);
   const [tokenPicker, setTokenPicker] = useState<{ axis: "width" | "height"; anchor: HTMLElement } | null>(null);
   const menuHost = useRef<HTMLDivElement | null>(null);
-  useDismiss(openAxis !== null, useCallback(() => setOpenAxis(null), []), menuHost);
+  const menuHostHost = useDismiss(useCallback(() => setOpenAxis(null), []), menuHost);
 
+  const pageChildren = getActivePage(docRef.current).children;
+  const parentOf = (el: DesignElement) => findParentById(pageChildren, el.id);
   const singleSelected = !multiBounds && primarySelected ? primarySelected : null;
-  const parent = singleSelected ? findParentById(getActivePage(docRef.current).children, singleSelected.id) : null;
-  // A bound qualifies the size a layout pass WRITES, so it is only offered where
-  // such a pass exists — for every member of the selection, not just one. A
-  // control that silently no-ops for part of a selection is worse than no control.
+  const parent = singleSelected ? parentOf(singleSelected) : null;
   const boundsEveryMember =
     selectedElements.length > 0 &&
     selectedElements.every(
       (el) =>
-        Boolean(layoutOf(findParentById(getActivePage(docRef.current).children, el.id))) ||
+        Boolean(layoutOf(parentOf(el))) ||
         Boolean(layoutOf(el as AutoLayoutFields)) ||
         el.sizing?.minWidth !== undefined ||
         el.sizing?.maxWidth !== undefined ||
@@ -117,63 +130,40 @@ export function SizeFields({
         el.sizing?.maxHeight !== undefined
     );
   const sizingHint = t("stack.sizingControlled");
-  // The proportion lock rides on the element, so the button reads the selection
-  // rather than a session flag — which is what lets a newly drawn shape start
-  // unlocked even when whatever was selected last was locked.
   const isAspectLocked = elementIsAspectLocked(primarySelected);
   const aspectLockedCount = selectedElements.filter(elementIsAspectLocked).length;
   const aspectMixed = aspectLockedCount > 0 && aspectLockedCount < selectedElements.length;
-  /**
-   * X / Y / W / H are ONE OBJECT'S geometry, so a selection of several has no
-   * value for them — not even the union's, which is a number about the group
-   * wearing a label that claims to be about a layer.
-   *
-   * They read Mixed and refuse the edit rather than disappearing: the fields are
-   * where a reader looks to find out what is selected and how big, and a panel
-   * that loses four fields the moment a second layer is picked reads as broken.
-   * Moving and resizing a group stays where it belongs — the canvas: drag it, nudge
-   * it with the arrow keys, pull its eight handles.
-   */
   const multi = multiBounds !== null;
-  /**
-   * W and H are one LAYER's length, and they stay editable: a selection can be
-   * given one. Typing a number writes it to every member, so the edit is the same
-   * edit whether one layer or five are selected — which is why this is a `Mixed`
-   * field and not a disabled one.
-   *
-   * The value shown is the one the LAYERS share, not the union's: a selection of
-   * three 90px boxes reads 90, not 350, because 350 is the width of nothing in
-   * the document. Scaling the group stays on the canvas's eight handles and on the
-   * Scale tool.
-   */
   const sharedWidth = resolveAcross(selectedElements, (el) => el.width);
   const sharedHeight = resolveAcross(selectedElements, (el) => el.height);
-  const menuOptions = openAxis ? sizeModeOptions(singleSelected, parent, openAxis) : [];
-  const menuMode = openAxis && singleSelected ? resolveAxis(singleSelected, parent, openAxis) : null;
+  const hasScale = selectedElements.some(hasVisualScale);
+  const scaleX = resolveAcross(selectedElements, (el) => el.scaleX ?? TRANSFORM_DEFAULTS.scaleX);
+  const scaleY = resolveAcross(selectedElements, (el) => el.scaleY ?? TRANSFORM_DEFAULTS.scaleY);
+  const menuTargets = openAxis ? selectedElements.map((el) => ({ el, parent: parentOf(el) })) : [];
+  const menuOptions = openAxis ? sizeModeOptionsForElements(menuTargets, openAxis) : [];
+  const menuModeState =
+    openAxis && selectedElements.length > 0
+      ? resolveValues(selectedElements.map((el) => resolveAxis(el, parentOf(el), openAxis)))
+      : null;
 
-  // The document is the truth: every mutation re-measures `fit-content` boxes
-  // and bakes them in, and the renderer paints from those same numbers.
   const axisValue = (axis: SizingAxis, fallback: number): number => {
     if (!singleSelected) return fallback;
     return axis === "width" ? singleSelected.width : singleSelected.height;
   };
 
-  /**
-   * A typed size is a claim about this axis, so the axis is pinned to say so.
-   * Without it the number is only stored: a grid cell — and `align-self: stretch`
-   * in a stack — sizes every axis a child left unsaid, and the next pass writes
-   * the cell over what was just typed.
-   */
   const pinResizedAxis = (el: DesignElement, axis: SizingAxis): DesignElement =>
     containerSizesAxis(el, parent, axis) ? withAxisMode(el, axis, "fixed") : el;
 
   const renderSizeField = (axis: SizingAxis, label: string, onResize: (v: number) => void) => {
-    const mode: SizeMode = singleSelected ? resolveAxis(singleSelected, parent, axis) : "fixed";
-    // `readOnly` is the same treatment either way — the number is shown, the
-    // field refuses the edit — so a master-owned box borrows it rather than
-    // growing a second disabled style beside it.
-    const readOnly = locked || (!!singleSelected && mode !== "fixed");
-    const selectable = !locked && !!singleSelected && openAxis !== null;
+    const modeState =
+      selectedElements.length > 0
+        ? resolveValues(selectedElements.map((el) => resolveAxis(el, parentOf(el), axis)))
+        : { value: "fixed" as SizeMode, mixed: false };
+    const mode: SizeMode = modeState.value ?? "fixed";
+    const modeMixed = modeState.mixed;
+    const modeReadOnly = !modeMixed && mode !== "fixed";
+    const readOnly = locked || modeReadOnly;
+    const selectable = !locked && selectedElements.length > 0 && openAxis !== null;
     const boundTokenId = singleSelected?.tokenBindings?.[axis];
     const boundToken = boundTokenId ? findNumberToken(docRef.current.tokens ?? [], boundTokenId) : undefined;
     return (
@@ -204,26 +194,25 @@ export function SizeFields({
         onChange={onResize}
         title={locked ? t("component.geometryFromMain") : readOnly ? sizingHint : undefined}
         trailing={
-          singleSelected ? (
-            /* No divider on the caret's left. The well already ends in a 7px
-               gutter, and a hairline there cut the field into "number" and
-               "button" — the demo's `.fld` is one recessed box holding a key and
-               a right-aligned value, with nothing ruled off. The badge is the
-               mode's SHORT name (`fit` / `max` / `fill`) at the value's own size,
-               because the full translated label does not fit beside a number and
-               the menu repeats it in full anyway. */
+          selectedElements.length > 0 ? (
             <button
               type="button"
               disabled={locked}
               onClick={() => setOpenAxis(openAxis === axis ? null : axis)}
               className={`flex-none h-full pl-1 pr-[7px] flex items-center gap-0.5 text-row leading-none transition-colors ${
-                readOnly
+                modeReadOnly
                   ? "text-brand hover:text-brand"
                   : "text-ink-muted hover:text-ink"
               } ${locked ? "opacity-50 cursor-not-allowed" : ""} ${selectable && openAxis === axis ? "bg-raised" : ""}`}
-              title={locked ? t("component.geometryFromMain") : sizeModeLabel(mode)}
+              title={
+                locked
+                  ? t("component.geometryFromMain")
+                  : modeMixed
+                    ? MIXED_LABEL
+                    : sizeModeLabel(mode)
+              }
             >
-              {readOnly ? sizeModeShortLabel(mode) : <ChevronDown size={10} />}
+              {modeReadOnly ? sizeModeShortLabel(mode) : <ChevronDown size={10} />}
             </button>
           ) : undefined
         }
@@ -233,11 +222,11 @@ export function SizeFields({
 
   return (
     <div className="space-y-2" data-inspector-section="size">
-      <div className="relative flex items-center gap-1.5" ref={menuHost}>
+      <div className="relative flex items-center gap-1.5" ref={menuHostHost}>
         <div className="grid grid-cols-2 gap-1 flex-1">
           {renderSizeField("width", "W", (newW) => {
               if (multiBounds) {
-                onMutate((el) => unbindNumberTokenFromElement({ ...el, width: newW }, "width"));
+                onMutate((el) => resizeSelectedMember(el, "width", newW));
               } else if (primarySelected) {
                 const targetId = primarySelected.id;
                 const curW = primarySelected.width;
@@ -267,7 +256,7 @@ export function SizeFields({
             })}
             {renderSizeField("height", "H", (newH) => {
               if (multiBounds) {
-                onMutate((el) => unbindNumberTokenFromElement({ ...el, height: newH }, "height"));
+                onMutate((el) => resizeSelectedMember(el, "height", newH));
               } else if (primarySelected) {
                 const targetId = primarySelected.id;
                 const curW = primarySelected.width;
@@ -342,10 +331,10 @@ export function SizeFields({
             </button>
           )}
 
-          {openAxis && menuMode && (
+          {openAxis && menuModeState && (
             <FieldDropdown>
               {menuOptions.map((opt) => {
-                const active = menuMode === opt.mode;
+                const active = !menuModeState.mixed && menuModeState.value === opt.mode;
                 const detail = !opt.effective ? (opt.reason ?? opt.note) : opt.note;
                 return (
                   <button
@@ -355,7 +344,13 @@ export function SizeFields({
                     title={opt.reason ?? opt.note}
                     onClick={() => {
                       const axis = openAxis;
-                      onMutate((el) => withAxisMode(el, axis, opt.mode), true);
+                      onMutate(
+                        (el) =>
+                          opt.mode === "fixed" || isAxisModeEffective(el, parentOf(el), axis, opt.mode).effective
+                            ? withAxisMode(el, axis, opt.mode)
+                            : el,
+                        true
+                      );
                       setOpenAxis(null);
                     }}
                     className={`${MENU_OPTION_CLASS} ${
@@ -384,8 +379,26 @@ export function SizeFields({
           )}
       </div>
 
-      {/* Min / Max bounds apply to derived (`fill`, `hug`, stretched) and fixed
-          sizes; `0` means no bound. */}
+      {hasScale && (
+        <TransformHintRow
+          kind="scale"
+          label={t("properties.scale")}
+          readout={formatScaleReadout(scaleX, scaleY)}
+          title={
+            singleSelected
+              ? t("properties.scaleActiveDetail", {
+                  w: formatFieldNumber(elementAABB(singleSelected).width * scaleX.value),
+                  h: formatFieldNumber(elementAABB(singleSelected).height * scaleY.value)
+                })
+              : t("properties.scaleActiveMulti")
+          }
+          resetTitle={t("properties.resetScale")}
+          locked={locked}
+          onOpen={onOpenTransformMore}
+          onReset={() => onMutate(resetVisualScale, true)}
+        />
+      )}
+
       {boundsEveryMember && showBounds && (
         <div className="space-y-1.5" data-inspector-bounds="true">
           {(["min", "max"] as const).map((kind) => (

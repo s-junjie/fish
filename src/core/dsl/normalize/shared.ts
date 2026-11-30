@@ -33,9 +33,6 @@ export const ALIGN_ALIASES: Record<string, TextStyle["align"]> = {
   middle: "center",
   right: "right",
   end: "right",
-  // Not a synonym for `left`. It IS the CSS `text-align: justify`, and mapping it
-  // there is what made an author's request for flush-to-both-edges silently
-  // render as a ragged right — with no repair, since "left" is a legal value.
   justify: "justify"
 };
 
@@ -61,12 +58,6 @@ export const FIT_ALIASES: Record<string, "cover" | "contain" | "fill" | "crop"> 
   "fill-box": "fill"
 };
 
-/**
- * CSS-ish spellings the model reaches for, mapped onto the four canonical
- * sizing modes. ONE table: the `width`/`height` axis reader (`text-sizing.ts`)
- * and the compact sizing shorthand (`shorthand.ts`) both resolve through it —
- * two copies drifted the moment one learned a spelling the other did not.
- */
 export const SIZE_MODE_ALIASES: Record<string, SizeMode> = {
   fixed: "fixed",
   manual: "fixed",
@@ -105,26 +96,16 @@ export type RepairKind =
 
 export interface NormalizationRepair {
   kind: RepairKind;
-  /** JSON-pointer-ish path, e.g. `/elements/2/children/0/role`. */
   path: string;
   message: string;
-  /**
-   * `"info"` when nothing the author wrote was discarded: the engine renamed a
-   * key it understood, relocated a value it kept, or supplied a default for
-   * something left unsaid. Absent means the author's input was dropped, ignored
-   * or reinterpreted, which is what `fish check` must fail on — a document that
-   * merely omits `canvas` is not a document that dropped anything.
-   */
   severity?: "info";
 }
 
 export interface NormalizeContext {
-  /** Requested canvas size; when present it wins over whatever the model said. */
   canvas?: { width: number; height: number };
   preserveUnknown?: boolean;
 }
 
-/** A master's authored box, before normalisation turns a missing axis into 0. */
 export interface RawComponentBox {
   width?: unknown;
   height?: unknown;
@@ -137,9 +118,6 @@ export interface NormalizeResult {
   repairs: NormalizationRepair[];
 }
 
-// ---------------------------------------------------------------------------
-// small value helpers
-// ---------------------------------------------------------------------------
 
 export const isPlainObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
@@ -148,7 +126,6 @@ export const asNumber = (v: unknown): number | undefined => {
   if (typeof v === "number" && Number.isFinite(v)) return v;
   if (typeof v === "string") {
     const trimmed = v.trim();
-    // Tolerate "24", "24px", "1.2rem"-style suffixes the model likes to add.
     const match = trimmed.match(/^-?\d*\.?\d+/);
     if (match) {
       const parsed = Number(match[0]);
@@ -158,16 +135,6 @@ export const asNumber = (v: unknown): number | undefined => {
   return undefined;
 };
 
-/**
- * The unit a length-like value carries, or `""` for a bare number.
- * `undefined` when the value is not length-like at all.
- *
- * `asNumber` is deliberately unit-blind — it strips any suffix — which is right
- * for the many fields that only ever hold px, but wrong for the ones a CSS author
- * reaches for with `%`, `rem` or `em`: `"90%"` silently became `90`. This is how a
- * caller that must not do that asks what the author actually wrote, so it can
- * report instead of guessing.
- */
 export const lengthUnit = (v: unknown): string | undefined => {
   if (typeof v === "number") return Number.isFinite(v) ? "" : undefined;
   if (typeof v !== "string") return undefined;
@@ -178,7 +145,6 @@ export const lengthUnit = (v: unknown): string | undefined => {
   return match ? match[1].toLowerCase() : undefined;
 };
 
-/** A px-or-bare length. Any other unit (%, em, rem, …) is `undefined` so the caller can report it. */
 export const pxLength = (v: unknown): number | undefined => {
   const unit = lengthUnit(v);
   if (unit === "" || unit === "px") return asNumber(v);
@@ -188,22 +154,6 @@ export const pxLength = (v: unknown): number | undefined => {
 export const asBoolean = (v: unknown): boolean | undefined =>
   typeof v === "boolean" ? v : v === "true" ? true : v === "false" ? false : undefined;
 
-/**
- * The overflow block: one shorthand, two optional longhands, in CSS's own
- * vocabulary minus what this engine cannot mean (`clip` reads as `hidden`,
- * `scroll` as `auto`). Both of those are accepted so a real stylesheet imports
- * unchanged; neither is ever written back.
- *
- * `visible` is never stored — it is CSS's initial value, so an axis nobody
- * mentioned stays absent and the presence of the key keeps meaning "someone
- * decided this". The result is canonical: a shorthand when both axes agree, two
- * longhands only when they must differ.
- *
- * A `visible` axis beside a clipping one is repaired to `hidden`. CSS promotes
- * that axis to `auto`; we paint no scrollbar, so `auto` would advertise a
- * control the engine never draws, and `hidden` is the same picture without the
- * promise.
- */
 export function normalizeOverflow(
   el: Record<string, unknown>,
   path: string,
@@ -274,7 +224,6 @@ function readOverflowValue(
   return undefined;
 }
 
-/** CSS's shorthand order: one value for both axes, or two meaning x then y. */
 function readOverflowShorthand(
   raw: unknown,
   path: string,
@@ -311,11 +260,6 @@ export function normalizeScrollOffset(raw: unknown): number | undefined {
   return Math.max(0, n);
 }
 
-/**
- * The visibility flag, written either as CSS's `visibility` or as the DSL's
- * boolean `visible`. Same rule as `normalizeOverflow`: both spellings are
- * silent, and only a disagreement is reported.
- */
 export function normalizeVisible(
   el: Record<string, unknown>,
   path: string,
@@ -347,14 +291,6 @@ export function normalizeVisible(
 
 export const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v));
 
-/**
- * A 0..1 opacity from a number or CSS's percentage.
- *
- * `asNumber` is unit-blind by design, so `"50%"` reached the clamp as 50 and
- * came out fully opaque — a layer asked to be half transparent was drawn solid,
- * and nothing reported it. The percentage is the one unit CSS writes this
- * property in, so it is the one unit that has to be read here.
- */
 export const opacityValue = (v: unknown): number | undefined => {
   if (typeof v === "string") {
     const percent = /^([+-]?\d*\.?\d+)\s*%$/.exec(v.trim());
@@ -364,29 +300,13 @@ export const opacityValue = (v: unknown): number | undefined => {
   return n === undefined ? undefined : clamp(n, 0, 1);
 };
 
-/**
- * `Hero Image` / `hero_image` / `hero-image` / `heroImage` all collapse to
- * `hero-image`.
- *
- * This is the one canonicaliser for keys AND values, so teaching it camelCase
- * splits both: it is how `alignItems` reaches `align-items`
- * and how a value written `scaleDown` reaches `scale-down`. Widening it is a
- * contract change, not a free alias — every table keyed by its output
- * (`FIT_ALIASES`, `SIZE_MODE_ALIASES`, blend / effect / decoration tables,
- * `slide.ts`) re-canonicalises with it, and `tests/canonical-key.test.ts` holds
- * the value side.
- */
 export const canonicalKey = (v: string) =>
   v
     .trim()
-    // Insert the separator at a lower→upper boundary BEFORE lower-casing,
-    // otherwise the boundary is gone. An acronym run (`oklch`, `RGB`) has no
-    // such boundary and stays intact.
     .replace(/([a-z0-9])([A-Z])/g, "$1-$2")
     .toLowerCase()
     .replace(/[\s_]+/g, "-");
 
-/** The other direction: `border-radius` → `borderRadius`, the DSL's own spelling. */
 export const camelCase = (v: string): string =>
   canonicalKey(v).replace(/-([a-z0-9])/g, (_, c: string) => c.toUpperCase());
 

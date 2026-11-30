@@ -1,4 +1,5 @@
-import { useState, useRef, useEffect, useMemo, useCallback, StateUpdater, Dispatch } from "preact/hooks";
+import { useState, useRef, useMemo, useCallback, StateUpdater, Dispatch } from "preact/hooks";
+import { focusAndSelectOnMount, mergeRefs, useRefEffect } from "../hooks/lifecycle";
 import type { ComponentChildren } from "preact";
 import { DesignElement, DesignDocument, PaintStack } from "../../core/dsl/types";
 import { firstImagePaint } from "../../core/dsl/image-fill";
@@ -6,6 +7,7 @@ import { findElementById, findParentById, flattenElements, isContainer } from ".
 import { isDerivedNode } from "../../core/interactions/component-inventory";
 import { resolveInstanceSelection } from "../../core/interactions/instance-resolve";
 import { layerRangeSelection, visibleLayerRowIds } from "./range-select";
+import { filterLayerTree } from "./layer-search";
 import { derivedRowPath, hasRows, layerRowsOf } from "./instance-rows";
 import { isOutOfFlow, rowOrderOf } from "./row-order";
 import {
@@ -57,8 +59,8 @@ export interface LayerTreeProps {
   setCollapsedIds: Dispatch<StateUpdater<Set<string>>>;
   expandedInstances: Set<string>;
   setExpandedInstances: Dispatch<StateUpdater<Set<string>>>;
-  /** Bumped by the header's locate button to re-reveal an unchanged selection. */
   revealToken?: number;
+  searchQuery?: string;
 }
 
 export function LayerTree({
@@ -80,40 +82,61 @@ export function LayerTree({
   setCollapsedIds,
   expandedInstances,
   setExpandedInstances,
-  revealToken = 0
+  revealToken = 0,
+  searchQuery = ""
 }: LayerTreeProps) {
   const [selectionAnchorId, setSelectionAnchorId] = useState<string | null>(null);
   const [dragOverInfo, setDragOverInfo] = useState<{ id: string; position: LayerDropSlot } | null>(null);
   const [dragStack, setDragStack] = useState<{ depth: number; x: number; y: number; width: number; height: number } | null>(null);
   const [embeddingAssetIds, setEmbeddingAssetIds] = useState<Set<string>>(new Set());
-  const [renameDraft, setRenameDraft] = useState("");
   const renameSettledRef = useRef(false);
+  const [renameDraftAt, setRenameDraftAt] = useState<{ id: string | null; text: string } | null>(null);
+  const renameSeededRef = useRef<string | null>(null);
   const [activeMenu, setActiveMenu] = useState<{ assetId: string; isVideo?: boolean; anchor: HTMLElement } | null>(null);
   const [scrollTop, setScrollTop] = useState(0);
 
-  const renameInputRef = useRef<HTMLInputElement>(null);
+  if (renamingId && renameSeededRef.current !== renamingId) {
+    renameSeededRef.current = renamingId;
+    renameSettledRef.current = false;
+    if (renameDraftAt !== null) setRenameDraftAt(null);
+  } else if (!renamingId && renameSeededRef.current !== null) {
+    renameSeededRef.current = null;
+  }
+  const renameSeed = renamingId
+    ? flattenElements(elements).find((el) => el.id === renamingId)
+    : undefined;
+  const renameDraft =
+    renameDraftAt && renameDraftAt.id === (renamingId ?? null)
+      ? renameDraftAt.text
+      : (renameSeed?.name || renameSeed?.type || "");
+  const setRenameDraft = (text: string) => setRenameDraftAt({ id: renamingId ?? null, text });
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const revealedSelectionRef = useRef<string | null>(null);
   const revealTokenRef = useRef(revealToken);
-  /** The rows the current drag carries, so a row inside it can refuse the drop. */
   const dragBlockRef = useRef<string[] | null>(null);
-  /** Where the drag image sat at the press, and the pointer it started from. */
   const dragOriginRef = useRef<{ startX: number; startY: number; x: number; y: number } | null>(null);
 
   const activeSelectedId = primarySelectedId ?? selectedIds.values().next().value ?? null;
 
-  const rowsOf = (el: DesignElement) => layerRowsOf(docRef?.current, el);
-  const rowOrder = (parent: DesignElement) => rowOrderOf(docRef?.current, parent);
-  const isRowCollapsed = useCallback(
-    (el: DesignElement) => (el.type === "instance" ? !expandedInstances.has(el.id) : collapsedIds.has(el.id)),
-    [collapsedIds, expandedInstances]
+  const searchFilter = useMemo(
+    () => filterLayerTree(elements, searchQuery, docRef?.current),
+    [elements, searchQuery, docRef]
   );
 
-  /**
-   * One set standing for "collapsed", covering both kinds of row. An instance row
-   * is closed until opened and a frame row is open until closed, so anything
-   * asking which rows exist has to union the two first.
-   */
+  const visibleElements = useMemo(
+    () => (searchFilter ? elements.filter((el) => searchFilter.includeIds.has(el.id)) : elements),
+    [elements, searchFilter]
+  );
+
+  const rowsOf = useCallback(
+    (el: DesignElement) => {
+      const kids = layerRowsOf(docRef?.current, el);
+      return searchFilter ? kids.filter((kid) => searchFilter.includeIds.has(kid.id)) : kids;
+    },
+    [docRef, searchFilter]
+  );
+  const rowOrder = (parent: DesignElement) => rowOrderOf(docRef?.current, parent);
+
   const hiddenIds = useMemo(() => {
     const hidden = new Set(collapsedIds);
     for (const el of flattenElements(elements)) {
@@ -122,44 +145,41 @@ export function LayerTree({
     return hidden;
   }, [elements, collapsedIds, expandedInstances]);
 
-  /**
-   * The whole list laid out, including the rows that are off-screen.
-   *
-   * This is what makes windowing possible: a collapsed subtree's height has to be
-   * known before it is rendered, and the only honest source for that is the same
-   * walk that would otherwise have rendered it. It is a plain O(n) pass with no
-   * DOM in it — the 3120 rows it replaces cost 129 ms of Preact diff each, and
-   * this costs a fraction of a millisecond.
-   */
-  const plan = useMemo(
-    () => measureSpan("fish.layerPlan", () =>
-      planRows(elements, { collapsedIds: hiddenIds, rowsOf, rowOrderOf: rowOrder })
-    ),
-    [elements, hiddenIds]
+  const effectiveHiddenIds = useMemo(() => {
+    if (!searchFilter) return hiddenIds;
+    const next = new Set(hiddenIds);
+    for (const id of searchFilter.expandIds) next.delete(id);
+    return next;
+  }, [hiddenIds, searchFilter]);
+
+  const isRowCollapsed = useCallback(
+    (el: DesignElement) => effectiveHiddenIds.has(el.id),
+    [effectiveHiddenIds]
   );
 
-  /** The subtree wash: derived from the selection, looked up per rendered row. */
+  const plan = useMemo(
+    () => measureSpan("fish.layerPlan", () =>
+      planRows(visibleElements, { collapsedIds: effectiveHiddenIds, rowsOf, rowOrderOf: rowOrder })
+    ),
+    [visibleElements, effectiveHiddenIds, rowsOf]
+  );
+
   const selectedSubtree = useMemo(() => selectedSubtreeIds(elements, selectedIds), [elements, selectedIds]);
 
-  const viewport = useElementSize(scrollContainerRef);
+  const [viewport, viewportHost] = useElementSize<HTMLDivElement>();
   const win = visibleRowWindow(scrollTop, viewport.height);
 
   const scrollSinkRef = useRef<ReturnType<typeof createRafCoalescer<number>> | null>(null);
   if (!scrollSinkRef.current) {
     scrollSinkRef.current = createRafCoalescer<number>((top) => setScrollTop(top));
   }
-  // A wheel over the list fires far faster than the display, and every write
-  // re-runs the window — so the position is collapsed to one read per frame.
   const onScroll = (e: Event) => scrollSinkRef.current!.push((e.currentTarget as HTMLDivElement).scrollTop);
 
-  // The reveal is armed by the selection, not by every document edit. Reading the
-  // latest layout at fire time keeps `elements`/`plan` out of the effect's deps:
-  // listing them let an unrelated edit re-run the effect and cancel the pending
-  // scroll, dropping the reveal.
   const revealLayoutRef = useRef({ elements, plan });
   revealLayoutRef.current = { elements, plan };
 
-  useEffect(() => {
+  const revealHost = useRefEffect<HTMLDivElement>((el) => {
+    scrollContainerRef.current = el;
     const forceReveal = revealTokenRef.current !== revealToken;
     if (forceReveal) {
       revealTokenRef.current = revealToken;
@@ -190,8 +210,6 @@ export function LayerTree({
           if (collapsedIds.has(rowId) || !expandedInstances.has(rowId)) toReveal.push(rowId);
         }
       } else if (forceReveal && hasRows(docRef?.current, selected)) {
-        // Only an explicit locate unfolds the selected layer itself: doing it on
-        // every selection change would undo the collapse the user just clicked.
         const collapsed =
           selected.type === "instance" ? !expandedInstances.has(selected.id) : collapsedIds.has(selected.id);
         if (collapsed) toReveal.push(selected.id);
@@ -211,32 +229,20 @@ export function LayerTree({
     if (revealedSelectionRef.current === activeSelectedId) return;
 
     const rafId = requestAnimationFrame(() => {
-      // Marked only when the frame actually runs: a render that cancels this RAF
-      // must leave the selection unrevealed so the next pass can still scroll.
       revealedSelectionRef.current = activeSelectedId;
 
-      const container = scrollContainerRef.current;
+      const container = el;
       const row = revealLayoutRef.current.plan.byId.get(activeSelectedId);
       if (!container || !row || container.clientHeight <= 0) return;
 
-      // Scroll only when the row is out of view. A row that is already (even
-      // partly) visible needs no reveal — re-centring it would move the list out
-      // from under a pointer that just clicked it, which reads as a flicker.
       const rowTop = row.top;
       const rowBottom = row.top + LAYER_ROW_HEIGHT;
       const viewTop = container.scrollTop;
       const viewBottom = viewTop + container.clientHeight;
 
-      // Scroll by the planned offset, never by the row's box: a row outside the
-      // window has no box to measure, which is exactly the case worth revealing.
-      // `instant`, not `smooth`: a selection moving through the canvas (arrow
-      // keys, a drag) re-arms this every step, and an animated scroll would
-      // spend that whole run chasing a target that keeps leaving.
       if (rowBottom <= viewTop) {
         container.scrollTo({ top: Math.max(0, rowTop - LAYER_LIST_PADDING), behavior: "instant" });
       } else if (rowTop >= viewBottom) {
-        // Scroll the target towards the vertical center of the container so it is
-        // not flush against the bottom edge or obscured by bottom chrome.
         const centeredTop = rowTop - Math.round((container.clientHeight - LAYER_ROW_HEIGHT) / 2);
         container.scrollTo({
           top: Math.max(0, centeredTop),
@@ -248,48 +254,7 @@ export function LayerTree({
     return () => cancelAnimationFrame(rafId);
   }, [activeSelectedId, collapsedIds, expandedInstances, revealToken]);
 
-  useEffect(() => {
-    if (renamingId) {
-      const target = flattenElements(elements).find((el) => el.id === renamingId);
-      renameSettledRef.current = false;
-      setRenameDraft(target?.name || target?.type || "");
-      requestAnimationFrame(() => {
-        renameInputRef.current?.focus();
-        renameInputRef.current?.select();
-      });
-    }
-  }, [renamingId]);
-
-  /**
-   * The stack has no mouse to listen to: a native drag reports motion through
-   * `dragover` on whatever sits under the pointer, and the drag can end on a
-   * drop, on a `dragend`, or on Escape — so all three clear it, and the effect's
-   * teardown is the backstop for a panel that unmounts mid-drag.
-   */
   const dragging = dragStack !== null;
-  useEffect(() => {
-    if (!dragging) return;
-    const move = (e: DragEvent) => {
-      const origin = dragOriginRef.current;
-      if (!origin) return;
-      const x = origin.x + (e.clientX - origin.startX);
-      const y = origin.y + (e.clientY - origin.startY);
-      setDragStack((cur) => (cur && (cur.x !== x || cur.y !== y) ? { ...cur, x, y } : cur));
-    };
-    const end = () => {
-      dragBlockRef.current = null;
-      dragOriginRef.current = null;
-      setDragStack(null);
-    };
-    document.addEventListener("dragover", move);
-    document.addEventListener("drop", end, true);
-    document.addEventListener("dragend", end, true);
-    return () => {
-      document.removeEventListener("dragover", move);
-      document.removeEventListener("drop", end, true);
-      document.removeEventListener("dragend", end, true);
-    };
-  }, [dragging]);
 
   const toggleCollapse = (el: DesignElement, e: MouseEvent) => {
     e.stopPropagation();
@@ -305,7 +270,7 @@ export function LayerTree({
   const handleRowSelect = (el: DesignElement, e: MouseEvent) => {
     if (e.shiftKey) {
       const ranged = layerRangeSelection(
-        visibleLayerRowIds(elements, hiddenIds, rowsOf, rowOrder),
+        visibleLayerRowIds(visibleElements, effectiveHiddenIds, rowsOf, rowOrder),
         selectionAnchorId,
         el.id,
         selectedIds
@@ -326,7 +291,6 @@ export function LayerTree({
     setSelectionAnchorId(el.id);
   };
 
-  /** The embed affordance exists only for a row whose media is a remote asset. */
   const externalAssetFor = (el: DesignElement) => {
     const isVideoEl = el.type === "video";
     const assetId = isVideoEl ? (el as any).assetId : firstImagePaint(el as { fills?: PaintStack })?.assetId;
@@ -347,13 +311,6 @@ export function LayerTree({
     };
   };
 
-  /**
-   * A run of rows the window missed, standing in for itself at its exact height.
-   *
-   * `space-y-*` puts a margin BETWEEN siblings, so one spacer owes the gaps of the
-   * run it swallowed — without that the list shortens as you scroll and the
-   * scrollbar stops meaning anything.
-   */
   const renderRun = (rows: PlannedRow[], depth: number, gap: number): ComponentChildren[] => {
     const out: ComponentChildren[] = [];
     let pendingFrom = -1;
@@ -388,16 +345,12 @@ export function LayerTree({
     const isDerived = isDerivedNode(el);
     const derivedCanOverride =
       isDerived && docRef?.current ? Boolean(resolveInstanceSelection(docRef.current, el.id)?.overridable) : false;
-    const hasChildren = hasRows(docRef?.current, el);
+    const hasChildren = searchFilter ? rowsOf(el).length > 0 : hasRows(docRef?.current, el);
     const isRenaming = renamingId === el.id;
 
     const children =
       row.children.length > 0 ? renderRun(row.children, depth + 1, LAYER_ROW_GAP_NESTED) : null;
 
-    /* The field unmounts the moment the rename ends, and unmounting a focused
-       input fires its `blur` — so Enter and Escape both re-enter here with the
-       draft still in hand. This flag marks the exit as already decided, which is
-       what keeps Escape a discard rather than a late commit. */
     const commitRename = () => {
       if (renameSettledRef.current) return;
       renameSettledRef.current = true;
@@ -428,7 +381,7 @@ export function LayerTree({
           showRowActions={!isDerived || derivedCanOverride}
           dropPosition={dragOverInfo?.id === el.id ? dragOverInfo.position : null}
           renameDraft={renameDraft}
-          renameInputRef={renameInputRef}
+          renameInputRef={focusAndSelectOnMount}
           externalAsset={externalAsset}
           isEmbedding={Boolean(externalAsset && embeddingAssetIds.has(externalAsset.assetId))}
           themeModeLabel={
@@ -464,9 +417,6 @@ export function LayerTree({
             },
             onDragStart: (e) => {
               if (isDerived) return;
-              // The payload is the BLOCK, not the pressed row: a multi-selection
-              // reorders as one, and the drop cannot know which rows were
-              // selected if this only names one.
               const block = layerDragBlock(selectedIds, el.id);
               dragBlockRef.current = block;
               e.dataTransfer?.setData(LAYER_DRAG_MIME, JSON.stringify(block));
@@ -474,19 +424,34 @@ export function LayerTree({
               const rowBox = (e.currentTarget as HTMLElement).getBoundingClientRect();
               if (e.dataTransfer) {
                 e.dataTransfer.effectAllowed = "move";
-                /* The row's OWN image, anchored at the point it was grabbed, so it
-                   sits under the cursor the way the row did — and so the cards
-                   stacked behind it line up with its box rather than with a corner
-                   of the panel. */
                 e.dataTransfer.setDragImage(
                   e.currentTarget as HTMLElement,
                   e.clientX - rowBox.left,
                   e.clientY - rowBox.top
                 );
               }
-              /* The stack starts where that image will sit and follows the same
-                 delta the pointer takes from here. */
               dragOriginRef.current = { startX: e.clientX, startY: e.clientY, x: rowBox.left, y: rowBox.top };
+              const move = (moveEv: DragEvent) => {
+                const origin = dragOriginRef.current;
+                if (!origin) return;
+                const x = origin.x + (moveEv.clientX - origin.startX);
+                const y = origin.y + (moveEv.clientY - origin.startY);
+                setDragStack((cur) => (cur && (cur.x !== x || cur.y !== y) ? { ...cur, x, y } : cur));
+              };
+              const release = () => {
+                document.removeEventListener("dragover", move);
+                document.removeEventListener("drop", end, true);
+                document.removeEventListener("dragend", end, true);
+              };
+              const end = () => {
+                release();
+                dragBlockRef.current = null;
+                dragOriginRef.current = null;
+                setDragStack(null);
+              };
+              document.addEventListener("dragover", move);
+              document.addEventListener("drop", end, true);
+              document.addEventListener("dragend", end, true);
               setDragStack({
                 depth: stackDepthFor(block.length),
                 x: rowBox.left,
@@ -497,9 +462,6 @@ export function LayerTree({
             },
             onDragOver: (e) => {
               if (isDerived) return;
-              // A row that travels with the block is not a place to put it: the
-              // drop would be reading a position the block is about to vacate, and
-              // a line drawn there promises a move the tree will refuse.
               if (dragBlockRef.current?.includes(el.id)) {
                 if (dragOverInfo?.id === el.id) setDragOverInfo(null);
                 return;
@@ -535,10 +497,6 @@ export function LayerTree({
         />
 
         {children && (
-          /* `selection-subtree` (4%), not `brand-wash` (12%): the subtree must
-             sit clearly BELOW the selected row it belongs to, or the two read as
-             one flat amber block. Only the root of the selection tints its
-             container — nested child scopes never stack tints. */
           <div
             data-layer-scope={el.id}
             className={`relative space-y-0.5 mt-0.5 rounded-ctl ${
@@ -559,14 +517,16 @@ export function LayerTree({
 
   return (
     <>
-      <div ref={scrollContainerRef} onScroll={onScroll} className="flex-1 overflow-auto p-2">
-        {/* `min-w-full` only: `w-max` let a long label size the list instead of
-            truncating, so a row grew past the rail and its own marks (theme mode,
-            mask, the lock/eye) were the parts that fell off the end. A name that
-            does not fit elides; the rail is resizable. */}
-        <div className="min-w-full space-y-1">
-          {renderRun(plan.roots, 0, LAYER_ROW_GAP_ROOT)}
-        </div>
+      <div ref={mergeRefs(revealHost, viewportHost)} onScroll={onScroll} className="flex-1 overflow-auto p-2">
+        {searchFilter && plan.roots.length === 0 ? (
+          <div className="px-2 py-6 text-center text-row leading-snug text-ink-muted select-none">
+            {t("layers.noSearchResults")}
+          </div>
+        ) : (
+          <div className="min-w-full space-y-1">
+            {renderRun(plan.roots, 0, LAYER_ROW_GAP_ROOT)}
+          </div>
+        )}
       </div>
       {activeMenu && (
         <ExternalImageMenu

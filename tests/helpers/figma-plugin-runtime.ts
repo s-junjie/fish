@@ -11,7 +11,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
-import { buildPlugin, buildUi, PLUGIN_OUTPUT, PLUGIN_OUTPUT_DIR, PLUGIN_SOURCES, UI_OUTPUT } from "../../scripts/build-figma-plugin.mjs";
+import { buildPlugin, buildUi, PLUGIN_OUTPUT, PLUGIN_OUTPUT_DIR, PLUGIN_SOURCES, UI_OUTPUT, writeFigmaPlugin } from "../../scripts/build-figma-plugin.mjs";
 
 const ROOT = path.resolve(import.meta.dirname, "..", "..");
 export const PLUGIN_DIR = path.join(ROOT, "figma-plugin");
@@ -140,4 +140,4 @@ export function generatedUi(): string {
 
 export { buildUi };
 
-export { buildPlugin };
+export { buildPlugin, writeFigmaPlugin };

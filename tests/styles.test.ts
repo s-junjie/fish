@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { getActivePage } from "../src/core/dsl/document-ops";
 import { DesignDocument, DesignStyle, PaintStyle, StrokeStyle, TextStyleDefinition, RectElement, TextElement, InstanceElement } from "../src/core/dsl/types";
-import { createPaintStyle, createStrokeStyle, createTextStyle, createEffectStyle, addStyleToDoc, updateStyleInDoc, removeStyleFromDoc, removeTokenFromDoc, updateTokenInDoc, reorderStyles, bindFillStyle, unbindFillStyle, bindCompositeStrokeStyle, unbindCompositeStrokeStyle, bindTextStyle, unbindEffectStyle } from "../src/core/interactions/style-ops";
+import { createPaintStyle, createStrokeStyle, createTextStyle, createEffectStyle, addStyleToDoc, updateStyleInDoc, removeStyleFromDoc, removeTokenFromDoc, updateTokenInDoc, reorderStyles, bindFillStyle, unbindFillStyle, bindCompositeStrokeStyle, unbindCompositeStrokeStyle, bindTextStyle, unbindEffectStyle, syncDocumentBindings } from "../src/core/interactions/style-ops";
 import { buildReferenceRegistry } from "../src/ui/canvas/reference-registry";
 import { normalizeDesignDocument } from "../src/core/dsl/normalize";
 import { resolveInstanceBox } from "../src/core/interactions/instance-inherit";
@@ -143,6 +143,40 @@ describe("Figma Styles Capability", () => {
     expect(nextText.textStyleId).toBe(h1Style.id);
     expect(nextText.style.fontSize).toBe(36);
     expect(nextText.style.fontWeight).toBe(800);
+  });
+
+  it("clears a declaration the text style stops owning", () => {
+    let doc = createMockDoc();
+    const lede = createTextStyle("lede", {
+      fontFamily: "Inter, sans-serif",
+      fontSize: 24,
+      fontWeight: 400,
+      fontStyle: "italic",
+      lineHeight: 1.65
+    });
+    doc = addStyleToDoc(doc, lede);
+    const boundText = bindTextStyle(getActivePage(doc).children[1] as TextElement, lede);
+    doc.pages[0].children[1] = boundText;
+    expect(boundText.style.fontStyle).toBe("italic");
+
+    const { fontStyle: _dropped, ...uprightStyle } = lede.style;
+    const nextDoc = updateStyleInDoc(doc, { ...lede, style: uprightStyle });
+
+    const nextText = getActivePage(nextDoc).children[1] as TextElement;
+    expect(nextText.style.fontStyle).toBeUndefined();
+    expect(nextText.style.fontSize).toBe(24);
+  });
+
+  it("drops a stale declaration when a bound document is loaded", () => {
+    const doc = createMockDoc();
+    const lede = createTextStyle("lede", { fontFamily: "Inter, sans-serif", fontSize: 24, fontWeight: 400 });
+    doc.styles = [lede];
+    const text = getActivePage(doc).children[1] as TextElement;
+    text.textStyleId = lede.id;
+    text.style = { ...text.style, fontStyle: "italic" };
+
+    const loaded = syncDocumentBindings(normalizeDesignDocument({ ...doc, version: "0.1" }).document);
+    expect((getActivePage(loaded).children[1] as TextElement).style.fontStyle).toBeUndefined();
   });
 
   it("unbinding styles detaches link while preserving local evaluated styles", () => {

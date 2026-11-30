@@ -1,9 +1,10 @@
-import { useState, useRef, useEffect, useMemo } from "preact/hooks";
+import { useState, useRef, useMemo } from "preact/hooks";
 import { createPortal } from "preact/compat";
 import { ChevronDown, Check, Search, Loader2, AlertCircle } from "lucide-react";
 import { t } from "../../i18n";
 import { useAnchoredPosition, placementStyle } from "../hooks/useAnchoredPosition";
 import { useDismiss } from "../hooks/useDismiss";
+import { focusOnMount } from "../hooks/lifecycle";
 import { POPOVER_SURFACE_CLASS } from "../menu-style";
 import { readLocalFonts, supportsLocalFonts } from "../../core/fonts/local-font-access";
 import { FontOption, buildFontOptions, currentLabel, firstFamily } from "./fonts";
@@ -13,17 +14,8 @@ import { MIXED_LABEL } from "./mixed";
 interface FontFamilyPickerProps {
   value: string;
   onChange: (fontFamily: string) => void;
-  /** The selection disagrees: the trigger says so and opens the list with nothing
-   *  pre-highlighted, because no family in the list is the one on screen. */
   mixed?: boolean;
-  /**
-   * Overrides what the trigger SAYS, for a caller that is not showing a current
-   * family. The missing-fonts row is that caller: the family it would display is
-   * the one being replaced, so it says "Replace…" instead — and, for the same
-   * reason, does not set the trigger in that family's face, which is a face this
-   * machine does not have.
-   */
-  label?: string;
+label?: string;
 }
 
 const PANEL_WIDTH = 252;
@@ -44,37 +36,27 @@ export function FontFamilyPicker({ value, onChange, mixed = false, label }: Font
   const triggerRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
   const closeRef = useRef<() => void>(() => {});
   closeRef.current = () => {
     setOpen(false);
     setQuery("");
-    // Every way out returns the caret to the trigger: the list replaced it in the
-    // tab order, and leaving focus on a button that is no longer in the document
-    // drops the user at the top of the panel.
     triggerRef.current?.focus();
   };
 
   const supported = supportsLocalFonts();
   const loading = supported && localFamilies === null && !noList;
 
-  // Opening the list is the request. Mounting the field is not: a text layer is
-  // selected far more often than a font is chosen, and the platform's font
-  // access prompt is not something a selection may spend on its own.
-  useEffect(() => {
-    if (!open) return;
-    let cancelled = false;
+const loadLocalFamilies = () => {
     void readLocalFonts().then((res) => {
-      if (cancelled) return;
-      // An empty list is not "no fonts installed": the platform returned nothing
-      // to show, so the presets below are the whole menu and the user is told so.
       setLocalFamilies(res.ok ? res.families : []);
       setNoList(!res.ok || res.families.length === 0);
     });
-    return () => {
-      cancelled = true;
-    };
-  }, [open]);
+  };
+
+  const openList = () => {
+    setOpen(true);
+    if (localFamilies === null && !noList) loadLocalFamilies();
+  };
 
   const pos = useAnchoredPosition({
     anchorRef: triggerRef,
@@ -98,15 +80,7 @@ export function FontFamilyPicker({ value, onChange, mixed = false, label }: Font
     }
   });
 
-  // The panel is mounted exactly while it is open, so mounting is the moment it
-  // takes the keyboard focus.
-  useEffect(() => {
-    if (!open) return;
-    const focusTimer = window.setTimeout(() => inputRef.current?.focus(), 0);
-    return () => clearTimeout(focusTimer);
-  }, [open]);
-
-  useDismiss(open, () => closeRef.current(), panelRef, triggerRef);
+const panelHost = useDismiss(() => closeRef.current(), panelRef, triggerRef);
 
   const options = useMemo(() => buildFontOptions(value, localFamilies), [value, localFamilies]);
   const triggerLabel = label ?? currentLabel(options, value);
@@ -117,15 +91,13 @@ export function FontFamilyPicker({ value, onChange, mixed = false, label }: Font
     return options.filter((o) => o.label.toLowerCase().includes(q));
   }, [options, query]);
 
-  useEffect(() => {
-    if (highlight >= filtered.length) setHighlight(Math.max(0, filtered.length - 1));
-  }, [filtered, highlight]);
+  const active = Math.min(highlight, Math.max(0, filtered.length - 1));
 
-  useEffect(() => {
-    if (!open || !listRef.current) return;
-    const row = listRef.current.children[highlight] as HTMLElement | undefined;
+  const moveHighlight = (next: number) => {
+    setHighlight(next);
+    const row = listRef.current?.children[next] as HTMLElement | undefined;
     row?.scrollIntoView({ block: "nearest" });
-  }, [open, highlight, filtered]);
+  };
 
   const commit = (id: string) => {
     onChange(id);
@@ -140,13 +112,13 @@ export function FontFamilyPicker({ value, onChange, mixed = false, label }: Font
     const count = filtered.length;
     if (e.key === "ArrowDown") {
       e.preventDefault();
-      setHighlight((h) => (count === 0 ? 0 : (h + 1) % count));
+      moveHighlight(count === 0 ? 0 : (active + 1) % count);
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
-      setHighlight((h) => (count === 0 ? 0 : (h - 1 + count) % count));
+      moveHighlight(count === 0 ? 0 : (active - 1 + count) % count);
     } else if (e.key === "Enter") {
       e.preventDefault();
-      const opt = filtered[highlight];
+      const opt = filtered[active];
       if (opt) commit(opt.id);
     }
   };
@@ -157,7 +129,7 @@ export function FontFamilyPicker({ value, onChange, mixed = false, label }: Font
         ref={triggerRef}
         type="button"
         data-font-trigger="1"
-        onClick={() => setOpen((v) => !v)}
+        onClick={() => (open ? closeRef.current() : openList())}
         onDblClick={(e) => e.stopPropagation()}
         style={label ? undefined : { fontFamily: fontPreview(triggerLabel) }}
         className={`${TEXT_FIELD_CLASS} flex items-center justify-between gap-2 cursor-default`}
@@ -169,7 +141,7 @@ export function FontFamilyPicker({ value, onChange, mixed = false, label }: Font
       {open &&
         createPortal(
           <div
-            ref={panelRef}
+            ref={panelHost}
             data-font-panel="1"
             role="dialog"
             style={placementStyle(pos, PANEL_WIDTH)}
@@ -178,8 +150,7 @@ export function FontFamilyPicker({ value, onChange, mixed = false, label }: Font
             <div className="flex items-center gap-1.5 px-2 py-1.5 border-b border-rule-strong">
               <Search size={12} className="text-ink-dim shrink-0" />
               <input
-                ref={inputRef}
-                autoFocus
+                ref={focusOnMount}
                 name="font-search"
                 value={query}
                 placeholder={t("typography.searchFonts")}
@@ -198,7 +169,7 @@ export function FontFamilyPicker({ value, onChange, mixed = false, label }: Font
                   onMouseMove={() => setHighlight(i)}
                   style={{ fontFamily: fontPreview(opt.label) }}
                   className={`w-full flex items-center justify-between gap-2 px-3 py-1 text-row text-left truncate ${
-                    i === highlight
+                    i === active
                       ? "bg-raised text-ink"
                       : "text-ink-dim hover:bg-raised hover:text-ink"
                   }`}

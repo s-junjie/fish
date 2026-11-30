@@ -220,4 +220,56 @@ describe("contrast backdrop", () => {
     };
     expect(contrastFindings([card])).toEqual([]);
   });
+
+  it("does not grade white text against the far end of a gradient it sits away from", () => {
+    // The reported case: a white label on the deep-purple end of a purple→orange
+    // band. Every stop was a surface, so the orange end won the minimum and the
+    // text was called unreadable at 1.1:1 while it sat on ~10:1.
+    const band = {
+      id: "band",
+      type: "rect",
+      name: "Band",
+      x: 0,
+      y: 0,
+      width: 375,
+      height: 400,
+      fills: [
+        {
+          type: "linear-gradient",
+          angle: 90,
+          stops: [
+            { color: "#4B0F6B", offset: 0 },
+            { color: "#FF9A34", offset: 1 }
+          ]
+        }
+      ]
+    };
+    expect(contrastFindings([band, label()])).toEqual([]);
+  });
+
+  it("reports text that fails on every stop of a gradient, once", () => {
+    const band = {
+      id: "band",
+      type: "rect",
+      name: "Band",
+      x: 0,
+      y: 0,
+      width: 375,
+      height: 400,
+      fills: [
+        {
+          type: "linear-gradient",
+          angle: 90,
+          stops: [
+            { color: "#FFE7C2", offset: 0 },
+            { color: "#FFD180", offset: 1 }
+          ]
+        }
+      ]
+    };
+    const out = contrastFindings([band, label()]);
+    expect(out).toHaveLength(1);
+    expect(out[0].message).toContain("at best across the backdrop gradient");
+    expect(out[0].message).not.toContain("Recommended readable color");
+  });
 });

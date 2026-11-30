@@ -137,7 +137,7 @@ describe("pattern normalization", () => {
   it("accepts the motif's other spellings", () => {
     expect((normalizePaint({ type: "pattern", motif: "Diagonal Stripes", foreground: "#000" }) as PatternPaint).motif)
       .toBe("diagonal-stripes");
-    expect((normalizePaint({ type: "pattern", motif: "checkerboard", foreground: "#000" }) as PatternPaint).motif)
+    expect((normalizePaint({ type: "pattern", motif: "Checker", foreground: "#000" }) as PatternPaint).motif)
       .toBe("checker");
   });
 

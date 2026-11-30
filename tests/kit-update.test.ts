@@ -160,6 +160,10 @@ describe("the build stamps what the kit needs to check itself", () => {
     expect(reinstallCommand(INSTALL)).toBe(`npx skills add "${INSTALL}" --skill fish-design -y`);
     expect(reinstallCommand("")).toContain("SKILL.md");
   });
+
+  it("stamps both version axes even when the build has no release URL", () => {
+    expect(script).toContain("stampSkillVersions(skillSource, { version: pkg.version, docVersion })");
+  });
 });
 
 /**

@@ -7,11 +7,9 @@ interface PaintDragGhostProps {
   width: number;
   swatch: string;
   label: string;
-  /** Paint rows show a hex, which reads as code; named rows (styles) must not. */
   mono?: boolean;
 }
 
-/** Floating row replica that follows the pointer during paint-stack reorder. */
 export function PaintDragGhost({ x, y, width, swatch, label, mono = true }: PaintDragGhostProps) {
   return createPortal(
     <div

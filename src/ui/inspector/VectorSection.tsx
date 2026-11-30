@@ -34,7 +34,6 @@ interface VectorSectionProps {
   onExitPathEdit: () => void;
   penMode: PenMode;
   onPenModeChange: (mode: PenMode) => void;
-  /** Frames an X/Y scrub so a drag is one undo step, not one per pixel. */
   onDragStart?: () => void;
   onDragEnd?: () => void;
   onCommitPathTransient?: (newD: string) => void;
@@ -55,8 +54,6 @@ export function VectorSection({
   const editable = parsePathData(pathElement.d);
   if (!editable) return null;
 
-  // Sorted so "the" primary anchor of a multi-selection is stable across renders
-  // — otherwise the X/Y fields jump between the first and last index.
   const selected = [...selectedAnchorIdxs]
     .filter((i) => i < editable.anchors.length)
     .sort((a, b) => a - b);
@@ -88,16 +85,12 @@ export function VectorSection({
     });
 
     const next = { ...editable, anchors: nextAnchors, segments: nextSegments };
-    // Transient, so dragging X lays down one undo step rather than one per pixel.
     (onCommitPathTransient ?? onCommitPath)(serializePathData(next));
   };
 
   const handleDeleteAnchors = () => {
     if (selected.length === 0) return;
     let next = editable;
-    // Highest first: removeAnchor renumbers everything above the one it drops.
-    // And it empties a path rather than strip it below two anchors, so the loop
-    // has to stop there — otherwise deleting three of four points wipes the shape.
     for (const i of [...selected].sort((a, b) => b - a)) {
       if (next.anchors.length <= 2) break;
       next = removeAnchor(next, i);
@@ -114,10 +107,7 @@ export function VectorSection({
   return (
     <Section id="vector" title={t("vector.title")}>
 
-      {/* The pen's mode switch and the commit action sit BELOW the header, on
-          their own row. In the header's trailing slot they were ~150px of
-          chrome in a 31px row: the leader rule was squeezed to a stub, and this
-          was the only section whose header carried a toolbar. */}
+      {}
       <div className={ROW_SPREAD_GAP_CLASS}>
         <SegmentedControl<PenMode>
           value={penMode}
@@ -128,8 +118,7 @@ export function VectorSection({
             { value: "remove", title: t("pen.modeRemove"), icon: <Minus size={11} /> }
           ]}
         />
-        {/* The commit action, so it is the `primary` variant — solid amber with
-            `brand-ink` on it, not `ink`: white on #E8A33D is 2.2:1. */}
+        {}
         <Button
           variant="primary"
           size="field"
@@ -143,8 +132,7 @@ export function VectorSection({
         </Button>
       </div>
 
-      {/* Nothing is drawn while no anchor is picked: an empty state that says
-          "select an anchor point" is a caption for controls that are absent. */}
+      {}
       {selected.length > 0 && (
         <>
           <div className={`${SUB_LABEL_CLASS} flex items-center justify-between`}>
@@ -182,7 +170,7 @@ export function VectorSection({
                 />
               </div>
 
-              {/* Figma-style Mirroring Segmented Control */}
+              {}
               <div className="pt-2">
                 <div className={`${SUB_LABEL_CLASS} mb-1.5`}>{t("vector.mirroring")}</div>
                 <SegmentedControl<string>

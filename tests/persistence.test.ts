@@ -12,7 +12,7 @@ import {
 } from "../src/core/persistence/assets";
 import { createTimelineStore } from "../src/core/persistence/timeline";
 import { AutosaveController, type AutosaveStatus, type AutosaveControllerOptionsInput } from "../src/core/persistence/autosave-controller";
-import { clearFileHandle, setFileHandle } from "../src/core/data-bridge";
+import { clearFileHandle, loadInitialDocument, setFileHandle } from "../src/core/data-bridge";
 import { stubDocument } from "./helpers/fake-document";
 import { documentToPlainObject, foldHtmlSources } from "../src/core/document-json";
 import { normalizeDesignDocument } from "../src/core/dsl/normalize";
@@ -282,7 +282,7 @@ describe("session identity", () => {
 function makeController(
   initial: DesignDocument,
   extra: AutosaveControllerOptionsInput = {},
-  sharedBackend?: MemoryBackend
+  sharedBackend?: KVBackend
 ) {
   const backend = sharedBackend ?? new MemoryBackend();
   const recovery = createRecoveryStore(backend);
@@ -486,6 +486,53 @@ describe("autosave controller", () => {
     }
     const versions = await c.timeline.list("fish_test");
     expect(versions.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("answers the merge window from memory instead of re-reading the history", async () => {
+    // The window is decided by the record that opened it, so re-deriving it from
+    // the store once per edit read every version of the document — each carrying
+    // its whole snapshot — to conclude that nothing should be recorded.
+    let versionReads = 0;
+    const inner = new MemoryBackend();
+    const counting: KVBackend = {
+      put: (s2, v) => inner.put(s2, v),
+      get: (s2, k) => inner.get(s2, k),
+      getAll: (s2) => {
+        if (s2 === "versions") versionReads++;
+        return inner.getAll(s2);
+      },
+      getAllBy: (s2, i, k) => {
+        if (s2 === "versions") versionReads++;
+        return inner.getAllBy!(s2, i, k);
+      },
+      delete: (s2, k) => inner.delete(s2, k),
+      clearStore: (s2) => inner.clearStore(s2)
+    };
+    const c = makeController(makeDoc("s0"), { mergeWindowMs: 60_000 }, counting);
+    await c.controller.commitVersion();
+    const afterFirst = versionReads;
+
+    for (let i = 1; i <= 4; i++) {
+      c.set(makeDoc(`s${i}`));
+      await c.controller.commitVersion();
+    }
+
+    expect(versionReads, "the burst never went back to the store").toBe(afterFirst);
+    expect(await c.timeline.list("fish_test")).toHaveLength(1);
+  });
+
+  it("records again after a named version, inside the same window", async () => {
+    // The gate is refreshed by the read a name/delete already performs, and a
+    // named record is not one the window may collapse into — so the next edit
+    // still gets a record of its own.
+    const c = makeController(makeDoc("s0"), { mergeWindowMs: 60_000 });
+    await c.controller.commitVersion();
+    await c.controller.commitVersion({ named: true, label: "Keeper" });
+    c.set(makeDoc("s1"));
+    await c.controller.commitVersion();
+
+    const versions = await c.timeline.list("fish_test");
+    expect(versions.filter((v) => v.kind === "auto")).toHaveLength(2);
   });
 
   it("does not postpone the max-wait flush while changes keep arriving", async () => {
@@ -723,6 +770,95 @@ describe("write-back serialisation", () => {
       restoreDocument();
     }
   });
+
+  it("holds the file write until the document has been quiet for the write-back window", async () => {
+    // A snapshot is one row; a write-back reads the whole file back for its
+    // backup and then replaces the whole file. Running both on the same
+    // two-second debounce rewrote a file per couple of words typed.
+    const restoreDocument = stubDocument();
+    let writes = 0;
+    const doc = makeDoc("A");
+    setFileHandle(fakeWriteHandle(() => writes++));
+    try {
+      const c = makeController(doc, { idleMs: 10, writebackIdleMs: 5000, writebackEnabled: true });
+      c.controller.enable();
+      await c.controller.ready();
+      await c.controller.noteFileSaved(doc, "payload-of-A");
+
+      c.set(makeDoc("B"));
+      c.trigger();
+      await sleep(60);
+
+      expect(await c.recovery.meta("fish_test"), "the snapshot landed").toBeDefined();
+      expect(writes, "the file was left alone").toBe(0);
+      // …and the file is still owed, so closing now writes it instead of
+      // dropping the last edit on the floor.
+      expect(c.controller.hasPendingWork()).toBe(true);
+
+      await c.controller.flushNow();
+      expect(writes).toBe(1);
+      expect(c.controller.hasPendingWork()).toBe(false);
+      c.controller.disable();
+    } finally {
+      clearFileHandle();
+      restoreDocument();
+    }
+  });
+
+  it("writes nothing for a commit that lands the document already stored", async () => {
+    // A gesture closes by committing the document it already painted, and the
+    // close of a run of typing re-commits what the last frame wrote. Both used
+    // to arm a flush that re-serialised bytes the store already held.
+    let recoveryPuts = 0;
+    const inner = new MemoryBackend();
+    const counting: KVBackend = {
+      put: async (store, value) => {
+        if (store === "recovery") recoveryPuts++;
+        return inner.put(store, value);
+      },
+      get: (s2, k) => inner.get(s2, k),
+      getAll: (s2) => inner.getAll(s2),
+      delete: (s2, k) => inner.delete(s2, k),
+      clearStore: (s2) => inner.clearStore(s2)
+    };
+    const doc = makeDoc("A");
+    const c = makeController(doc, { idleMs: 10 }, counting);
+    c.controller.enable();
+    await c.controller.flushNow();
+    const before = recoveryPuts;
+
+    c.trigger();
+    await sleep(40);
+
+    expect(recoveryPuts).toBe(before);
+    expect(c.controller.hasPendingWork()).toBe(false);
+    c.controller.disable();
+  });
+
+  it("writes the file again when only the comment block moved", async () => {
+    // Comments sit beside `#design-doc`, so their edit leaves the document
+    // object identical — the one change the identity test cannot see.
+    const restoreDocument = stubDocument();
+    let writes = 0;
+    const doc = makeDoc("A");
+    setFileHandle(fakeWriteHandle(() => writes++));
+    try {
+      const c = makeController(doc, { idleMs: 10, writebackIdleMs: 10, writebackEnabled: true });
+      c.controller.enable();
+      await c.controller.ready();
+      await c.controller.noteFileSaved(doc, "payload-of-A");
+
+      c.controller.markDirty();
+      c.trigger();
+      await sleep(80);
+
+      expect(writes, "the document never changed, the file still had to").toBe(1);
+      c.controller.disable();
+    } finally {
+      clearFileHandle();
+      restoreDocument();
+    }
+  });
 });
 
 describe("pooled html in snapshots", () => {
@@ -756,5 +892,137 @@ describe("pooled html in snapshots", () => {
 
     const restored = await fromSnapshotAssets(snap, assets);
     expect(hasMissingAssets(restored)).toBe(true);
+  });
+});
+
+function bootDocumentStub(doc: unknown, assets: Record<string, string>) {
+  const blocks: Record<string, { textContent: string }> = {
+    "design-doc": { textContent: JSON.stringify(doc) },
+    "fish-assets": { textContent: JSON.stringify(assets) }
+  };
+  return { blocks, getElementById: (id: string) => blocks[id] ?? null };
+}
+
+describe("boot releases the payload it has read", () => {
+  it("empties the payload blocks once the document is live", () => {
+    const { blocks, getElementById } = bootDocumentStub(makeDoc("release"), { a1: "data:image/png;base64,CCCC" });
+    const previousDoc = (globalThis as any).document;
+    const previousWin = (globalThis as any).window;
+    (globalThis as any).window = { location: { search: "", pathname: "/deck.html" } };
+    (globalThis as any).document = { getElementById };
+    try {
+      const loaded = loadInitialDocument();
+      expect(loaded.name).toBe("release");
+      expect(blocks["design-doc"].textContent).toBe("");
+      expect(blocks["fish-assets"].textContent).toBe("");
+    } finally {
+      (globalThis as any).document = previousDoc;
+      (globalThis as any).window = previousWin;
+    }
+  });
+
+  it("keeps them for a report page that reads the authored block", () => {
+    const { blocks, getElementById } = bootDocumentStub(makeDoc("report"), {});
+    const previousDoc = (globalThis as any).document;
+    const previousWin = (globalThis as any).window;
+    (globalThis as any).window = { location: { search: "?report=1", pathname: "/deck.html" } };
+    (globalThis as any).document = { getElementById };
+    try {
+      loadInitialDocument();
+      expect(blocks["design-doc"].textContent).not.toBe("");
+    } finally {
+      (globalThis as any).document = previousDoc;
+      (globalThis as any).window = previousWin;
+    }
+  });
+});
+
+describe("boot parses the assets block in place", () => {
+  it("never serialises the whole document element to find it", () => {
+    const doc = makeDoc("boot");
+    const designDoc = JSON.stringify({
+      ...doc,
+      assets: [{ id: "a1", name: "img", width: 10, height: 10 }]
+    });
+    const assetsBlock = JSON.stringify({ a1: "data:image/png;base64,BBBB" });
+    const previous = (globalThis as any).document;
+    (globalThis as any).document = {
+      documentElement: {
+        get outerHTML(): string {
+          throw new Error("boot serialised the document element");
+        }
+      },
+      getElementById: (id: string) =>
+        id === "design-doc" ? { textContent: designDoc } : id === "fish-assets" ? { textContent: assetsBlock } : null
+    };
+    try {
+      const loaded = loadInitialDocument();
+      expect(loaded.assets?.[0].uri).toBe("data:image/png;base64,BBBB");
+    } finally {
+      (globalThis as any).document = previous;
+    }
+  });
+});
+
+describe("autosave controller lifecycle and serialization", () => {
+  it("marks the controller disposed in disable() so flushNow and auto commits stop", async () => {
+    const c = makeController(makeDoc("A"));
+    c.controller.enable();
+    c.controller.disable();
+
+    await c.controller.flushNow();
+    await c.controller.commitVersion();
+    expect(await c.recovery.load("fish_test")).toBeUndefined();
+    expect(await c.timeline.list("fish_test")).toHaveLength(0);
+  });
+
+  it("serializes concurrent recovery and version operations so asset refCounts stay accurate", async () => {
+    const backend = new MemoryBackend();
+    const slowBackend: KVBackend = {
+      put: async (store, value) => {
+        await new Promise((r) => setTimeout(r, 5));
+        return backend.put(store, value);
+      },
+      get: async (store, key) => {
+        await new Promise((r) => setTimeout(r, 5));
+        return backend.get(store, key);
+      },
+      getAll: (store) => backend.getAll(store),
+      getAllBy: backend.getAllBy ? (store, idx, key) => backend.getAllBy!(store, idx, key) : undefined,
+      delete: (store, key) => backend.delete(store, key),
+      clearStore: (store) => backend.clearStore(store)
+    };
+    const c = makeController(makeDoc("A"), { mergeWindowMs: 0 }, slowBackend);
+    await c.controller.ready();
+
+    await Promise.all([
+      c.controller.flushNow(),
+      c.controller.commitVersion(),
+      c.controller.flushNow()
+    ]);
+
+    const assetRows = (await backend.getAll("assets")) as Array<{ refCount: number }>;
+    expect(assetRows).toHaveLength(1);
+    expect(assetRows[0].refCount).toBe(2);
+
+    const [v] = await c.timeline.list("fish_test");
+    await Promise.all([c.controller.deleteVersion(v.id), c.controller.discardRecovery()]);
+    expect(await backend.getAll("assets")).toHaveLength(0);
+  });
+
+  it("refreshes versionGate in nameVersion even without an onTimeline listener", async () => {
+    const c = makeController(makeDoc("s0"), { mergeWindowMs: 60_000 });
+    await c.controller.commitVersion();
+    const [first] = await c.timeline.list("fish_test");
+    expect(first.kind).toBe("auto");
+
+    await c.controller.nameVersion(first.id, "Checkpoint");
+    c.set(makeDoc("s1"));
+    await c.controller.commitVersion();
+
+    const versions = await c.timeline.list("fish_test");
+    expect(versions).toHaveLength(2);
+    expect(versions.some((v) => v.kind === "auto")).toBe(true);
+    expect(versions.some((v) => v.kind === "named" && v.label === "Checkpoint")).toBe(true);
   });
 });

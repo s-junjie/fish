@@ -1,18 +1,4 @@
-/**
- * `fish inspect <elementId> <doc>` — what the engine thinks one node IS.
- *
- * The other readers answer about a document: `check` grades it, `brief` lists what
- * is in it, `shot` photographs it. Editing by id needs the third question — which
- * box did this node actually get, which of its properties survived the layer it
- * came from, and what may be written on it — and until this existed the answer was
- * a 1.4 MB `compact`, a screenshot and an experiment.
- *
- * Everything below reads the SAME prepared document `check` grades
- * (`laidOutDocument`), so a box reported here and a box graded there cannot be two
- * different boxes. The one thing it adds is the file's own coordinates: after the
- * layout pass they are gone, and "you wrote x/y and the flow ignored it" is the
- * finding an author needs most.
- */
+
 
 import { readDocument } from "./doc-source";
 import { normalizeDesignDocument } from "../dsl/normalize";
@@ -30,6 +16,7 @@ import { textSpec } from "../layout/text-sizing";
 import { textFontStatus } from "../fonts/font-status";
 import { colorTokenColor } from "../interactions/token-ops";
 import { getActivePage } from "../dsl/document-ops";
+import { toCssElementView } from "../dsl/css-view";
 import type { ComponentElement, ContainerElement, DesignDocument, DesignElement, Paint, TextStyle } from "../dsl/types";
 
 export interface InspectedSlot {
@@ -44,6 +31,7 @@ export interface Inspection {
   name: string;
   type: string;
   page: string;
+  css?: Record<string, unknown>;
   box: {
     local: { x: number; y: number; width: number; height: number };
     canvas: { x: number; y: number; width: number; height: number };
@@ -58,7 +46,7 @@ export interface Inspection {
     align?: string;
     gap?: number;
     absolute: boolean;
-    /** What the file said, when the flow is what placed the node. */
+
     ignored?: { x: number | null; y: number | null };
   };
   text?: {
@@ -105,7 +93,6 @@ function tokenName(doc: DesignDocument, tokenId: unknown): string {
   return ` ← ${token.name}${value ? ` (${value})` : ""}`;
 }
 
-/** One line per paint, naming where its value came from. */
 function paintsOf(doc: DesignDocument, el: DesignElement): string[] {
   const out: string[] = [];
   const rows = (list: Paint[] | undefined, role: string) => {
@@ -179,9 +166,7 @@ export function inspectElement(
 ): Inspection | null {
   const measured = measureElement(doc, id);
   const located = chainOf(doc, id);
-  // A resolved clone has no place in the stored tree: it is what the canvas shows
-  // when you click inside an instance, so `inspect` has to answer for it too —
-  // through the same function the editor resolves that click with.
+
   const selection = located ? null : resolveInstanceSelection(doc, id);
   if (!measured || (!located && !selection)) return null;
 
@@ -191,10 +176,7 @@ export function inspectElement(
   const parentLayout = parent ? layoutOf(parent as never) : null;
   const inFlow = Boolean(parentLayout) && (element as { position?: string }).position !== "absolute";
   const authored = opts.authored?.get(id);
-  // The pair is reported as the author wrote it, and only when the flow did not
-  // reproduce it: half a pixel of cross-axis centring is not a mistake, but a
-  // coordinate that MOVED is, and then both halves of what they wrote are the
-  // useful thing to see.
+
   const moved = (value: number | null, placed: number) => value !== null && Math.abs(value - placed) > 0.5;
   const ignored =
     authored && (moved(authored.x, measured.local.x) || moved(authored.y, measured.local.y))
@@ -216,6 +198,7 @@ export function inspectElement(
       }
     },
     paints: paintsOf(doc, element),
+    css: toCssElementView(element, doc),
     parents: chain.slice(0, -1).map((el) => ({ id: el.id, type: el.type, label: labelOf(el) }))
   };
 
@@ -298,7 +281,6 @@ export function inspectElement(
   return inspection;
 }
 
-/** Six names and a count: the full list is `--all`'s job. */
 function propertySummary(properties: readonly string[]): string {
   if (properties.length <= 6) return properties.join(", ");
   return `${properties.slice(0, 6).join(", ")} +${properties.length - 6} more`;

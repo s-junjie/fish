@@ -16,17 +16,10 @@ interface LogoMenuProps {
   status: UpdateStatus;
 }
 
-/**
- * Top-left application menu anchored on the FISH brand logo.
- *
- * Houses app-level metadata, versioning, and the update engine.
- * When an update is detected, the logo cells rotate with a subtle, gentle
- * marquee wave to announce the availability without interrupting canvas work.
- */
 export function LogoMenu({ status }: LogoMenuProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
-  useDismiss(status.panelOpen, status.closePanel, panelRef, containerRef);
+  const panelHost = useDismiss(status.closePanel, panelRef, containerRef);
 
   const release = status.check?.status === "update" ? status.check.release : null;
   const pending = release !== null && status.applied === null;
@@ -65,11 +58,10 @@ export function LogoMenu({ status }: LogoMenuProps) {
 
       {status.panelOpen && (
         <div
-          ref={panelRef}
+          ref={panelHost}
           data-update-popover="true"
           className={`absolute left-0 top-full mt-1.5 w-72 origin-top-left ${POPOVER_SURFACE_CLASS} font-sans px-3 py-3 text-ui text-ink flex flex-col gap-2.5 animate-pop-in z-50`}
         >
-          {/* Brand header */}
           <div className="flex items-center justify-between gap-2 pb-2 border-b border-rule">
             <div className="flex items-center gap-2 select-none">
               <FishLogo size={16} lod={false} highlight={pending} />
@@ -80,7 +72,6 @@ export function LogoMenu({ status }: LogoMenuProps) {
             </span>
           </div>
 
-          {/* Update announcement / Action card */}
           {pending ? (
             <div className="flex flex-col gap-2.5 pb-2.5 border-b border-rule">
               <p data-update-status="true" className="text-displaySm font-medium text-ink leading-tight">
@@ -133,7 +124,6 @@ export function LogoMenu({ status }: LogoMenuProps) {
             </div>
           )}
 
-          {/* Background launch check setting */}
           <div className="border-t border-rule pt-2">
             <CheckRow
               testId="update-auto-check"
@@ -143,7 +133,6 @@ export function LogoMenu({ status }: LogoMenuProps) {
             />
           </div>
 
-          {/* App Links */}
           <div className="border-t border-rule pt-1.5 -mx-1 flex flex-col gap-0.5">
             <a
               href="https://github.com/s-junjie/fish/releases"

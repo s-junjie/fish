@@ -10,15 +10,6 @@ import { normalizeContainer } from "./container";
 import { normalizeInstance } from "./instance";
 import type { ElementBranch } from "./shared";
 
-/**
- * The per-type payload of `normalizeElement`, one entry per `ElementType`.
- *
- * Keys are QUOTED because `tests/type-coverage.test.ts` grades this file by
- * looking for `"<member>"` in its source: a member with no arm here used to
- * fall through a `default` into a silent no-op — an unpainted box that kept its
- * place in the tree and reported nothing (LESSONS_LEARNED §38). The
- * `Record<ElementType, …>` turns that same gap into a compile error.
- */
 export const ELEMENT_BRANCHES: Record<ElementType, ElementBranch> = {
   "frame": normalizeContainer,
   "component": normalizeContainer,

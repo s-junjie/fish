@@ -1,4 +1,4 @@
-import { useState } from "preact/hooks";
+import { useRef, useState } from "preact/hooks";
 import { TextElement, DesignElement, DesignDocument, TextStyleDefinition, TextStyle, TextDecorationLine } from "../../core/dsl/types";
 import { ScrubInput } from "../ScrubInput";
 import { SegmentedControl } from "../SegmentedControl";
@@ -17,7 +17,8 @@ import {
   unbindNumberTokenFromElement
 } from "../../core/interactions/number-token-ops";
 import { NumberTokenPicker } from "./NumberTokenPicker";
-import { applySpanStyleToRange, spanRangeHasDecoration, spanRangeIsItalic, spanStyleAt, toggleSpanDecoration } from "../../core/interactions/text-spans";
+import { applySpanStyleToRange, spanRangeHasDecoration, spanRangeIsItalic, spanRangeMixed, spanStyleAt, toggleSpanDecoration } from "../../core/interactions/text-spans";
+import { anchorTextBoxRightEdge } from "../../core/layout/text-edit-box";
 import type { ActiveTextRange } from "../hooks/useInlineEditing";
 import { DECORATION_LINES, hasDecoration, toggledDecoration } from "../../core/dsl/text-decoration";
 import { useStyleBindAction } from "../hooks/useStyleBindAction";
@@ -26,19 +27,20 @@ import { TEXT_FIELD_CLASS } from "../ScrubInput";
 import { SUB_LABEL_CLASS } from "../label-tier";
 import { MIXED_LABEL, resolveAcross } from "./mixed";
 import { ROW_SPREAD_CLASS } from "../row-style";
+import type { ElementEditState } from "../../core/prototype/element-states";
 
 interface TypographySectionProps {
   textElement: TextElement;
-  /** A live run selection, bound to the text it was made in. */
   activeSelection?: ActiveTextRange | null;
   docRef: { current: DesignDocument };
-  /** The whole selection: every field below is resolved across all of it. */
   elements: DesignElement[];
-  /** Narrowed to the text variant on the way in: the section only renders for one. */
   onMutate: (updater: (el: DesignElement) => DesignElement, commitImmediately?: boolean) => void;
   onCommitSnapshot: (newDoc: DesignDocument) => void;
   onDragStart: () => void;
   onDragEnd: () => void;
+  stateEditing?: boolean;
+  stateModified?: boolean;
+  editingState?: ElementEditState;
 }
 
 export function TypographySection({
@@ -49,13 +51,21 @@ export function TypographySection({
   onMutate,
   onCommitSnapshot,
   onDragStart,
-  onDragEnd
+  onDragEnd,
+  stateEditing = false,
+  stateModified = false,
+  editingState = "default"
 }: TypographySectionProps) {
   const [tokenPicker, setTokenPicker] = useState<{
     prop: "fontSize" | "lineHeight" | "letterSpacing";
     anchor: HTMLElement;
   } | null>(null);
   const [moreAnchor, setMoreAnchor] = useState<HTMLElement | null>(null);
+  const moreOwnerRef = useRef<string | undefined>(undefined);
+  if (moreOwnerRef.current !== textElement?.id) {
+    moreOwnerRef.current = textElement?.id;
+    if (moreAnchor) setMoreAnchor(null);
+  }
 
   const boundStyle = (docRef.current.styles || []).find(
     (s) => s.id === textElement?.textStyleId && s.styleType === "text"
@@ -82,6 +92,7 @@ export function TypographySection({
     unbind: (el, bound) => unbindTextStyle(el as TextElement, bound) as DesignElement,
     onMutate,
     onCommitSnapshot,
+    editingState,
     triggerProps: { "data-text-style-trigger": "1" }
   });
 
@@ -91,7 +102,6 @@ export function TypographySection({
   let currentSize = textStyle.fontSize || 24;
   let currentLetterSpacing = textStyle.letterSpacing || 0;
 
-  /** The bound number token's name, for the field's token tag. */
   const tokenName = (prop: "fontSize" | "lineHeight" | "letterSpacing") => {
     const boundId = textElement.tokenBindings?.[prop];
     return boundId ? findNumberToken(docRef.current.tokens ?? [], boundId)?.name : undefined;
@@ -99,29 +109,12 @@ export function TypographySection({
 
   const hasRangeSelection = Boolean(
     activeSelection &&
-    // The id is the whole guard: a range is only ever a range of ONE text, and
-    // the panel is showing this one. Without it, a range the author made in
-    // another text — which now outlives its editor on purpose — would be read
-    // here as a live selection for a text it has nothing to do with.
     activeSelection.elementId === textElement?.id &&
     typeof activeSelection.start === "number" &&
     typeof activeSelection.end === "number" &&
     activeSelection.start < activeSelection.end
   );
 
-  /**
-   * The selection, bound once, as the thing every read and write below narrows on.
-   *
-   * It exists so the three style toggles cannot disagree with themselves about
-   * whether a selection is in play: reading the element while writing the range (or
-   * the other way round) is a control that shows one state and produces another,
-   * and the write path is a different function from the read path here.
-   *
-   * Clamped to what the text holds NOW. The panel outlives the keystroke that made
-   * the range, so a range whose text has since got shorter would otherwise arm
-   * run-scoped controls that write past the end and change nothing — a panel
-   * offering an edit that silently does not happen.
-   */
   const contentLength = (textElement.content || "").length;
   const clampedRange = hasRangeSelection
     ? {
@@ -132,9 +125,6 @@ export function TypographySection({
     : null;
   const rangeSelection = clampedRange && clampedRange.start < clampedRange.end ? clampedRange : null;
 
-  // What the fields SHOW, read the same way the writes are scoped: a run that
-  // declares a key overrides the paragraph's, and a run that says nothing shows
-  // the paragraph's — which is what the canvas paints there.
   const runStyle = rangeSelection ? spanStyleAt(textElement, rangeSelection.start) : undefined;
   if (runStyle) {
     if (runStyle.fontFamily) currentFont = runStyle.fontFamily;
@@ -146,28 +136,8 @@ export function TypographySection({
   const currentAlign = textStyle.align || "left";
   const currentVAlign = textStyle.verticalAlign || "top";
 
-  /**
-   * A bound text style owns the TYPE, and that is a fixed set (`TEXT_STYLE_KEYS`)
-   * — not "whatever this style happens to declare". Per-key gating made the same
-   * field move between the two panels from one style to the next, so nobody could
-   * tell which panel owned a value.
-   *
-   * What the style does not own stays here: alignment, figures, truncation. What
-   * it does not own is also refused by `normalizeStyles`, so a hand-written style
-   * cannot quietly take one of them back.
-   */
   const styleOwnsType = Boolean(boundStyle);
 
-  /**
-   * Per-field agreement across a multi-selection — Figma's rule.
-   *
-   * Every typography field resolves INDEPENDENTLY: a selection of two runs where
-   * only the size differs shows Mixed on the size and a real number everywhere
-   * else. Treating the block as one thing and blanking all of it — or, worse,
-   * showing the primary's values for all of it — throws away the edits the panel
-   * can actually make. A run selection is not in play across several layers, so
-   * these only apply when there is more than one.
-   */
   const multi = elements.length > 1;
   const styleOf = (el: DesignElement) => ((el as TextElement).style || {}) as TextStyle;
   const agreed = <T,>(pick: (st: TextStyle) => T) =>
@@ -177,13 +147,23 @@ export function TypographySection({
   const mixedSize = agreed((st) => st.fontSize || 24);
   const mixedLineHeight = agreed((st) => st.lineHeight);
   const mixedLetterSpacing = agreed((st) => st.letterSpacing || 0);
+  const rangeMixedFont = rangeSelection
+    ? spanRangeMixed(textElement, rangeSelection, (st) => st?.fontFamily ?? currentFont)
+    : false;
+  const rangeMixedWeight = rangeSelection
+    ? spanRangeMixed(textElement, rangeSelection, (st) => st?.fontWeight ?? (textStyle.fontWeight || 400))
+    : false;
+  const rangeMixedSize = rangeSelection
+    ? spanRangeMixed(textElement, rangeSelection, (st) => st?.fontSize ?? (textStyle.fontSize || 24))
+    : false;
+  const rangeMixedLetterSpacing = rangeSelection
+    ? spanRangeMixed(textElement, rangeSelection, (st) => st?.letterSpacing ?? (textStyle.letterSpacing || 0))
+    : false;
   const mixedAlign = agreed((st) => st.align || "left");
   const mixedVAlign = agreed((st) => st.verticalAlign || "top");
   const mixedDecoration = (line: string) =>
     agreed((st) => hasDecoration(st.textDecoration, line as TextDecorationLine));
   const mixedFigures = agreed((st) => st.fontVariantNumeric || "normal");
-  // Off is the absence of a line count, not a third value of it: `maxLines`
-  // unset is the only spelling of "show everything".
   const truncateMode =
     textStyle.maxLines === undefined
       ? "off"
@@ -196,23 +176,19 @@ export function TypographySection({
 
   const applyStyleUpdate = (partial: Partial<TextStyle>, commitImmediately = true) => {
     if (rangeSelection) {
-      onMutate((el) => applySpanStyleToRange(el as TextElement, rangeSelection, partial), commitImmediately);
+      onMutate(
+        (el) =>
+          anchorTextBoxRightEdge(
+            el as TextElement,
+            applySpanStyleToRange(el as TextElement, rangeSelection, partial)
+          ),
+        commitImmediately
+      );
     } else {
       setStyle(partial, commitImmediately);
     }
   };
 
-  /**
-   * Which of the three style toggles are armed.
-   *
-   * Read from the RANGE when there is one, not from the element. With a selection
-   * live the element's own style is only the base a run overrides, so showing a
-   * toggle as armed because the paragraph is italic — while pressing it would write
-   * `normal` onto the selected run — is a button that lies about what it is about
-   * to do. `spanRangeIsItalic` / `spanRangeHasDecoration` answer for the selection
-   * and fall through to the element for runs that say nothing, so the read and the
-   * write come from the same definition of "the range".
-   */
   const armedStyleValues: string[] = DECORATION_LINES.filter((l) =>
     rangeSelection ? spanRangeHasDecoration(textElement, rangeSelection, l) : hasDecoration(textStyle.textDecoration, l)
   );
@@ -220,14 +196,6 @@ export function TypographySection({
     armedStyleValues.push("italic");
   }
 
-  /**
-   * A toggle that only SOME of the selection has is drawn unarmed.
-   *
-   * `ToggleGroup` has no Mixed state, and unarmed is the honest one: pressing an
-   * unarmed toggle turns it ON for everyone, which is the direction that resolves
-   * the disagreement. Drawing it armed would offer the press that switches it OFF
-   * on half the selection — a button whose second press is a different button.
-   */
   const allHave = (line: TextDecorationLine) =>
     rangeSelection
       ? spanRangeHasDecoration(textElement, rangeSelection, line)
@@ -245,35 +213,23 @@ export function TypographySection({
   }
 
   const toggleFontStyle = (next: boolean) => {
-    // Normal on a run overrides paragraph italics; on element, undefined is normal.
     applyStyleUpdate({ fontStyle: next ? "italic" : rangeSelection ? "normal" : undefined }, true);
   };
 
   const toggleDecoration = (line: TextDecorationLine, next: boolean) => {
     if (rangeSelection) {
-      // Straight to the interaction rather than through a partial style: setting a
-      // partial would replace the whole list, so turning one line on over a range
-      // that is half struck through would spread the strikethrough onto the half
-      // that never had it. A toggle has to know what is there first.
       onMutate((el) => toggleSpanDecoration(el as TextElement, rangeSelection, line), true);
       return;
     }
-    // An empty list on the element is the same state as the absent key — there is
-    // no situation-derived default for a decoration — so it is written as the
-    // absent key. Only a RUN keeps `[]`, where it means "no lines here" against a
-    // paragraph that draws one.
     const lines = toggledDecoration(textStyle.textDecoration, line, next);
     applyStyleUpdate({ textDecoration: lines.length > 0 ? lines : undefined }, true);
   };
 
   return (
-    /* `data-typography-section`: the section-level hook the e2e suite reads to
-       prove the STANDARD typography block is what an instance child gets. It was
-       reading a `data-typography-content` field that no longer exists — text
-       content is edited on the canvas, not in this panel. */
     <Section
       id="typography"
       title={t("properties.typography")}
+      modified={stateModified}
       data-typography-section="true"
       trailing={
         <>
@@ -283,7 +239,6 @@ export function TypographySection({
       }
     >
 
-      {/* Bound Style Pill */}
       {boundStyle && (
         <StylePill
           rowProps={{ "data-text-style-pill": boundStyle.id }}
@@ -297,11 +252,6 @@ export function TypographySection({
         />
       )}
 
-      {/* The TYPE controls belong to the bound style — the next sync copies the
-          style's value over whatever was typed here, so a control for one would be
-          a button that undoes itself. The set is fixed (`TEXT_STYLE_KEYS`), not
-          "whatever this style declares": a per-key rule moved the same field
-          between the two panels from one style to the next. */}
       {!styleOwnsType && (
         <TypographyFields
           fontFamily={currentFont}
@@ -310,38 +260,40 @@ export function TypographySection({
           lineHeight={textElement.style?.lineHeight}
           letterSpacing={currentLetterSpacing}
           mixed={{
-            fontFamily: mixedFont,
-            fontWeight: mixedWeight,
-            fontSize: mixedSize,
+            fontFamily: mixedFont || rangeMixedFont,
+            fontWeight: mixedWeight || rangeMixedWeight,
+            fontSize: mixedSize || rangeMixedSize,
             lineHeight: mixedLineHeight,
-            letterSpacing: mixedLetterSpacing
+            letterSpacing: mixedLetterSpacing || rangeMixedLetterSpacing
           }}
-          tokens={{
-            fontSize: {
-              name: tokenName("fontSize"),
-              onDetach: textElement.tokenBindings?.fontSize
-                ? () => onMutate((el) => unbindNumberTokenFromElement(el, "fontSize"), true)
-                : undefined
-            },
-            lineHeight: {
-              name: tokenName("lineHeight"),
-              onDetach: textElement.tokenBindings?.lineHeight
-                ? () => onMutate((el) => unbindNumberTokenFromElement(el, "lineHeight"), true)
-                : undefined
-            },
-            letterSpacing: {
-              name: tokenName("letterSpacing"),
-              onDetach: textElement.tokenBindings?.letterSpacing
-                ? () => onMutate((el) => unbindNumberTokenFromElement(el, "letterSpacing"), true)
-                : undefined
-            }
-          }}
-          onOpenTokenPicker={(prop, anchor) => setTokenPicker({ prop, anchor })}
+          tokens={
+            stateEditing
+              ? {}
+              : {
+                  fontSize: {
+                    name: tokenName("fontSize"),
+                    onDetach: textElement.tokenBindings?.fontSize
+                      ? () => onMutate((el) => unbindNumberTokenFromElement(el, "fontSize"), true)
+                      : undefined
+                  },
+                  lineHeight: {
+                    name: tokenName("lineHeight"),
+                    onDetach: textElement.tokenBindings?.lineHeight
+                      ? () => onMutate((el) => unbindNumberTokenFromElement(el, "lineHeight"), true)
+                      : undefined
+                  },
+                  letterSpacing: {
+                    name: tokenName("letterSpacing"),
+                    onDetach: textElement.tokenBindings?.letterSpacing
+                      ? () => onMutate((el) => unbindNumberTokenFromElement(el, "letterSpacing"), true)
+                      : undefined
+                  }
+                }
+          }
+          onOpenTokenPicker={stateEditing ? undefined : (prop, anchor) => setTokenPicker({ prop, anchor })}
           onDragStart={onDragStart}
           onDragEnd={onDragEnd}
           onChange={(patch, commit) =>
-            /* Line height is the paragraph's alone: writing it on a run would
-               need span ranges, which is a different interaction. */
             "lineHeight" in patch
               ? setStyle(patch as Partial<TextStyle>, commit)
               : applyStyleUpdate(patch as Partial<TextStyle>, commit)
@@ -349,8 +301,6 @@ export function TypographySection({
         />
       )}
 
-      {/* Alignment: Horizontal & Vertical. The layer's — a style places type, not
-          the box — so these stay even when a style is bound. */}
       <div className="grid grid-cols-2 gap-2">
         <SegmentedControl<string>
           className="w-full"
@@ -375,13 +325,13 @@ export function TypographySection({
         />
       </div>
 
-      {/* Secondary type controls (decoration, case, numerals, truncation) */}
       <Button
         variant="bar"
         data-typography-more="true"
         title={t("typography.more")}
         aria-label={t("typography.more")}
         aria-expanded={Boolean(moreAnchor)}
+        onMouseDown={(e) => e.preventDefault()}
         onClick={(e) => setMoreAnchor((prev) => (prev ? null : e.currentTarget))}
       >
         <MoreHorizontal size={12} />
@@ -424,14 +374,10 @@ export function TypographySection({
         />
       )}
 
-      {/* Text on Path */}
-      {textElement.onPath && (
+      {!stateEditing && textElement.onPath && (
         <div className="pt-2 border-t border-rule-strong space-y-1.5">
           <div className={ROW_SPREAD_CLASS}>
             <span className={SUB_LABEL_CLASS}>{t("typography.pathOffset")}</span>
-            {/* A row's control is an icon button, like the instance's own detach:
-                a `text-ui` label beside a 9.5px sub-label read as a heading, and
-                `danger` is hover-only — coral at rest is a panel of errors. */}
             <Button
               variant="danger"
               size="icon"

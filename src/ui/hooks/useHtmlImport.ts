@@ -31,11 +31,8 @@ export interface HtmlImportProgress {
   onCancel: () => void;
 }
 
-/** Bitmaps an import asked for and could not read, waiting for a folder. */
 export interface PendingAssets {
-  /** The name of the import they belong to, for the notice's wording. */
   name: string;
-  /** What the import produced, so the notice can stand in for the summary toast. */
   elements: number;
   missing: MissingAsset[];
 }
@@ -51,9 +48,6 @@ interface UseHtmlImportOptions {
 
 const MIN_ZOOM = 0.05;
 
-/**
- * Turning a `.html` file or clipboard clip into native elements on the active page.
- */
 export function useHtmlImport({
   docRef,
   commitSnapshot,
@@ -73,8 +67,6 @@ export function useHtmlImport({
         showHint?.(t("htmlImport.alreadyImporting"));
         return;
       }
-      // Before `file.text()`, which reads the whole thing into one string: the
-      // refusal has to cost nothing, or it is the freeze it exists to prevent.
       const oversize = refuseFile(file.size);
       if (oversize) {
         showHint?.(describeImportRefusal(oversize));
@@ -146,8 +138,6 @@ export function useHtmlImport({
         ].filter(Boolean);
         const summary = notes.length > 0 ? `${message} · ${notes.join(" · ")}` : message;
         if (result.missing.length > 0) {
-          // One banner, not two: the notice says what arrived AND what is
-          // missing, so the summary toast would only repeat it.
           setPendingAssets({ name, elements: elementCount, missing: result.missing });
         } else {
           showHint?.(summary);
@@ -189,8 +179,6 @@ export function useHtmlImport({
         showHint?.(t("htmlImport.alreadyImporting"));
         return;
       }
-      // A clip arrives as a string, so there is no `File.size` to ask: measured
-      // before `parseHtmlClip` and before the document is mounted.
       const oversize = refuseClipboardText(payloadText);
       if (oversize) {
         showHint?.(describeImportRefusal(oversize));
@@ -312,15 +300,6 @@ export function useHtmlImport({
     [docRef, commitSnapshot, select, showHint, setPan, setZoom]
   );
 
-  /**
-   * Fill in the bitmaps the import could not read, from a folder the user picks.
-   *
-   * Only the files a missing URL actually matches are read, and only the paint
-   * is written — the elements keep their position, their edits and their ids, so
-   * this is not a second import. A folder that matches nothing leaves the notice
-   * up rather than closing the door: the user may simply have picked the wrong
-   * level of the tree.
-   */
   const attachAssetFolder = useCallback(
     async (files: FileList | readonly File[]) => {
       const pending = pendingAssets;
@@ -370,15 +349,6 @@ export function useHtmlImport({
   return { importHtmlFile, importHtmlClip, importProgress, pendingAssets, attachAssetFolder, dismissPendingAssets };
 }
 
-/**
- * Centre the imported page in the canvas strip at a zoom that fits it.
- *
- * `screen = world * zoom + pan` is the app's own transform, so this is the same
- * arithmetic `placeMediaElement` does in reverse. Measured between the two
- * panels rather than across the window: they cover a few hundred pixels each
- * side, and centring on the window parks a wide import underneath the layer
- * tree, which is indistinguishable from an import that did nothing.
- */
 function focusOn(page: Page, setPan: (pan: { x: number; y: number }) => void, setZoom: (zoom: number) => void): void {
   const frame = page.children[0];
   if (!frame) return;
@@ -402,7 +372,6 @@ function focusOn(page: Page, setPan: (pan: { x: number; y: number }) => void, se
   });
 }
 
-/** Every id the document owns. Element ids are unique document-wide, not per page. */
 function documentIds(doc: DesignDocument): string[] {
   return doc.pages.flatMap((page) => page.children.flatMap((el) => [el.id, ...collectDescendantIds(el)]));
 }

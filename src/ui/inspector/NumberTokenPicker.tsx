@@ -34,7 +34,6 @@ interface NumberTokenPickerProps {
   onDetach?: () => void;
   onClose: () => void;
   onDocChange?: (newDoc: DesignDocument) => void;
-  /** The undo stream for an edit saved from here, so the host sections re-render. */
   onCommitSnapshot?: (newDoc: DesignDocument) => void;
 }
 
@@ -55,10 +54,8 @@ export function NumberTokenPicker({
     initialCategory ?? "all"
   );
   const [creating, setCreating] = useState(false);
-  /** The token whose editor is over the list. Null while creating. */
   const [editingTokenId, setEditingTokenId] = useState<string | null>(null);
 
-  // The NUMBER axis decides which value a number token shows here.
   const activeTheme = getActiveNumberMode(doc);
   const tokens = (doc.tokens || []).filter(isNumberToken);
   const filteredByCategory =
@@ -99,10 +96,6 @@ export function NumberTokenPicker({
           name: tok.name,
           subtitle: `${valSummary} · ${t("tokens.uses", { n: uses })}`,
           preview: renderNumberTokenPreview(tok.category),
-          /* The edit button wears `STYLE_CARD_TRAILING_BG` and hides until hover
-             exactly like the style list's card trailing; the bound check beside
-             it stays up so the binding state is never mistaken for the
-             affordance. */
           trailing: docRef ? (
             <>
               <Button
@@ -206,8 +199,6 @@ export function NumberTokenPicker({
                   draft.description,
                   getDocumentNumberModes(current)[0]?.id
                 );
-                // The cascade (styles, dual storage, relayout) is why the save
-                // routes through the core op rather than a raw token swap.
                 const nextDoc = updateTokenInDoc(current, updated);
                 if (onCommitSnapshot) onCommitSnapshot(nextDoc);
                 else docRef.current = nextDoc;

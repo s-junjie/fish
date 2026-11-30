@@ -11,7 +11,6 @@ import { GridLayoutControls, type GridLayoutControlsProps } from "./grid-layout-
 export type { FlexLayoutControlsProps, GridLayoutControlsProps };
 export type { LayoutMode, PadMode, PadTuple };
 
-/** The mode switch, and the padding-mode segment both flex and grid reuse. */
 export function LayoutModeSegmented({
   value,
   onChange
@@ -50,11 +49,9 @@ export interface AutoLayoutControlsProps {
     commit?: boolean,
     tokenBindingsPatch?: Record<string, string | undefined>
   ) => void;
-  /** The undo stream for a token edit saved from the gap/pad token pickers. */
   onCommitSnapshot?: (newDoc: DesignDocument) => void;
 }
 
-/** Both layout modes, one component, so the panel reads as a mode switch. */
 export function AutoLayoutControls(props: AutoLayoutControlsProps) {
   const { frame, layoutMode } = props;
   const layout = layoutOf(frame);

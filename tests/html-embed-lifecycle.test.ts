@@ -6,6 +6,7 @@ import { injectSnapshotHelper } from "../src/core/interactions/html-embed-snapsh
 import { useCanvasGestures } from "../src/ui/hooks/useCanvasGestures";
 import { DesignDocument, HtmlEmbedElement } from "../src/core/dsl/types";
 import { normalizeDesignDocument } from "../src/core/dsl/normalize";
+import { SvgHtmlEmbedNode } from "../src/ui/canvas/SvgHtmlEmbedNode";
 
 function makeNode(nodeType: number, nodeName: string) {
   const children: any[] = [];
@@ -251,6 +252,50 @@ describe("HTML embed preview lifecycle in canvas gestures", () => {
     // the drag that can move it.
     expect(setSelectedIds).toHaveBeenCalledWith(new Set(["html_target_1"]));
     expect(startDragGesture).toHaveBeenCalled();
+
+    render(null, container);
+  });
+
+  it("gates alwaysLive iframe behind low-zoom LOD in editor mode while keeping present mode live", () => {
+    const hasTag = (node: any, tag: string): boolean => {
+      if (!node) return false;
+      if (typeof node.nodeName === "string" && node.nodeName.toLowerCase() === tag) return true;
+      return Array.isArray(node.children) && node.children.some((c: any) => hasTag(c, tag));
+    };
+
+    const el: HtmlEmbedElement = {
+      id: "html_lod_1",
+      type: "html",
+      x: 0,
+      y: 0,
+      width: 1920,
+      height: 1080,
+      srcdoc: "<p>hello</p>",
+      alwaysLive: true
+    };
+    const shapeLocalD = "M0 0 H1920 V1080 H0 Z";
+    const makeCtx = (zoom: number, frameTitles?: boolean) =>
+      ({
+        zoom,
+        frameTitles,
+        selectedIds: new Set<string>(),
+        docRef: { current: {} },
+        worldBounds: new Map(),
+        rasterScale: 1,
+        onElementMouseDown: () => {},
+        setSelectedIds: () => {}
+      }) as any;
+
+    const container = (globalThis as any).document.createElement("div");
+
+    render(h(SvgHtmlEmbedNode, { el, shapeLocalD, ctx: makeCtx(0.02), onDoubleClick: () => {} }), container);
+    expect(hasTag(container, "iframe")).toBe(false);
+
+    render(h(SvgHtmlEmbedNode, { el, shapeLocalD, ctx: makeCtx(0.5), onDoubleClick: () => {} }), container);
+    expect(hasTag(container, "iframe")).toBe(true);
+
+    render(h(SvgHtmlEmbedNode, { el, shapeLocalD, ctx: makeCtx(0.02, false), onDoubleClick: () => {} }), container);
+    expect(hasTag(container, "iframe")).toBe(true);
 
     render(null, container);
   });

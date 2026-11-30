@@ -1,4 +1,4 @@
-import type { DesignElement } from "../../types";
+import type { DesignElement, SlideFrameSpec } from "../../types";
 import { FLAT_LAYOUT_KEYS, flattenLayout } from "../../layout-flat";
 import { asBoolean, isPlainObject, normalizeOverflow, normalizeScrollOffset } from "../shared";
 import { normalizeFillStack } from "../paint";
@@ -6,7 +6,7 @@ import { normalizeLayoutGuides } from "../layout-guides";
 import { applyNormalizedBorderRadius, normalizeStrokes } from "../stroke";
 import { normalizeCornerControls, type ElementBranch } from "./shared";
 
-export const normalizeContainer: ElementBranch = ({ el, base, sizing, path, repairs, type, ownLayout, normalizeChild, box }) => {
+export const normalizeContainer: ElementBranch = ({ el, base, sizing, path, repairs, type, ownLayout, normalizeChild, box, authoredHooks }) => {
   const strokes = normalizeStrokes(el, path, repairs);
   if (strokes) base.strokes = strokes;
 
@@ -18,19 +18,11 @@ export const normalizeContainer: ElementBranch = ({ el, base, sizing, path, repa
   });
   base.children = children;
 
-  // Frames take a fill stack too (CSS `background` is absorbed by the same
-  // helper); an absent stack keeps the frame a structural wrapper.
-  const fills = normalizeFillStack(el, path, repairs);
+  const fills = normalizeFillStack(el, path, repairs, authoredHooks);
   if (fills && fills.length > 0) base.fills = fills;
 
-  // Absent means visible: a frame may be a purely structural wrapper, and a
-  // default that hides overflowing children is the more destructive guess. A
-  // box that MEANS to clip says so, which is what makes `grep overflow` honest.
   Object.assign(base, normalizeOverflow(el, path, repairs));
 
-  // "Children of this box may overlap on purpose." A square of the check that
-  // cannot be inferred from geometry: the author says it once, on the container.
-  // A set holds variants rather than a composition, so it has nothing to allow.
   if (type === "componentSet") {
     if (el.overlap !== undefined) {
       repairs.push({
@@ -48,22 +40,17 @@ export const normalizeContainer: ElementBranch = ({ el, base, sizing, path, repa
       message: `overlap ${JSON.stringify(el.overlap)} is not a supported value; only "allowed" is read`
     });
   }
-  const sx = normalizeScrollOffset(el.scrollX ?? el.scrollLeft ?? el["scroll-x"] ?? el["scroll-left"]);
+  const sx = normalizeScrollOffset(el.scrollX ?? el["scroll-x"]);
   if (sx !== undefined && sx > 0) base.scrollX = sx;
-  const sy = normalizeScrollOffset(el.scrollY ?? el.scrollTop ?? el["scroll-y"] ?? el["scroll-top"]);
+  const sy = normalizeScrollOffset(el.scrollY ?? el["scroll-y"]);
   if (sy !== undefined && sy > 0) base.scrollY = sy;
 
-  applyNormalizedBorderRadius(el, base, sizing, path, repairs, box);
-  // Smoothing rides along with the radius; a componentSet is a group of
-  // definitions and paints nothing, so it has no corners to smooth.
+  applyNormalizedBorderRadius(el, base, path, repairs, box);
+
   if (type !== "componentSet") normalizeCornerControls(el, base, true);
 
   if (ownLayout) Object.assign(base, flattenLayout(ownLayout));
 
-  // A section is a named REGION of the page: it groups screens that were placed
-  // by hand, so it neither places nor clips its children. Both are repairs
-  // rather than silent drops — an author who wrote either believed it applied,
-  // and the sentence says which key to delete to get it back.
   if (type === "frame" && asBoolean(el.section) === true) {
     base.section = true;
     const dropped: string[] = [];
@@ -91,19 +78,25 @@ export const normalizeContainer: ElementBranch = ({ el, base, sizing, path, repa
       }
     }
     if (base.slide !== undefined) {
-      delete base.slide;
-      repairs.push({
-        kind: "layout",
-        path: `${path}/slide`,
-        message: 'a section is a named region, not a screen — it does not present, so the slide keys were dropped'
-      });
+      const slide = base.slide as SlideFrameSpec;
+      const keepSkip = slide.skip === true;
+      const hadMotion =
+        slide.transition !== undefined ||
+        slide.durationMs !== undefined ||
+        slide.easing !== undefined ||
+        slide.direction !== undefined;
+      if (keepSkip) base.slide = { skip: true };
+      else delete base.slide;
+      if (hadMotion || !keepSkip) {
+        repairs.push({
+          kind: "layout",
+          path: `${path}/slide`,
+          message: 'a section is a named region, not a screen — it does not present, so the slide keys were dropped'
+        });
+      }
     }
   }
 
-  // Guides are the author's ruler over this box, so they belong to the two types
-  // that HAVE a box the author lays out in. A componentSet is fitted to its
-  // variants on every load, so a guide on it would point at a size that is about
-  // to change under it — reported, not dropped, and not stored.
   if (type === "componentSet") {
     if (el.layoutGuides !== undefined || el["layout-guides"] !== undefined) {
       repairs.push({
@@ -120,10 +113,7 @@ export const normalizeContainer: ElementBranch = ({ el, base, sizing, path, repa
 
   if (type === "componentSet") {
     if (asBoolean(el.collapsed) === true) base.collapsed = true;
-    // A bare string for one value is coerced rather than dropped: it reads as
-    // an axis with a single option, which is what an author who wrote
-    // `{"State": "Hover"}` meant, and dropping it would leave a set whose
-    // members carry coordinates nothing can read.
+
     const rawTable = el.variantGroupProperties;
     if (isPlainObject(rawTable)) {
       const table: Record<string, string[]> = {};

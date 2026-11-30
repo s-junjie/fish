@@ -1,12 +1,3 @@
-/**
- * Figma `TEXT` → a DSL text element.
- *
- * Split out of `figma-node.ts` because text is the one Figma node type with its
- * own SECOND layer — a per-run override table on top of the node's own style —
- * and because it is the only branch whose output is a document style object
- * rather than geometry. Keeping it here leaves the walk in `figma-node.ts`
- * reading as one switch over node types.
- */
 
 import type { LineHeight, TextDecorationLine, TextElement, TextStyle } from "../dsl/types";
 import { figmaColor } from "./figma-paint";
@@ -30,17 +21,6 @@ const TEXT_CASE: Record<string, NonNullable<TextStyle["textTransform"]>> = {
   TITLE: "capitalize"
 };
 
-/**
- * Figma's `textDecoration` → the DSL's lines.
- *
- * Figma names the line differently from CSS: `STRIKETHROUGH` is CSS's
- * `line-through`. Lowercasing the enum produced `"strikethrough"`, which is not a
- * member of `TextDecorationLine` and not a CSS keyword either — it survived the
- * `as TextDecorationLine[]` cast and was then dropped by `normalizeTextDecoration`
- * with nothing recorded, so a struck-through label imported as a plain one. The
- * cast is what made it silent, which is why the mapping is a table of the two
- * names rather than a spelling rule.
- */
 const DECORATION: Record<string, TextDecorationLine> = {
   UNDERLINE: "underline",
   STRIKETHROUGH: "line-through"
@@ -48,19 +28,6 @@ const DECORATION: Record<string, TextDecorationLine> = {
 
 const round2 = (n: number): number => Math.round(n * 100) / 100;
 
-/**
- * Figma's `lineHeight` as the DSL's tagged value, unit preserved.
- *
- * `PIXELS` is an absolute length → `"<n>px"`; `PERCENT` is a share of the font
- * size → a bare multiplier (`150%` → `1.5`), which is the DSL's spelling for a
- * ratio and what CSS itself means by a unitless line height. `AUTO` carries
- * neither field, and the two doors agree on that: the plugin's `lineHeight` is
- * `{ unit: "PIXELS" | "PERCENT" }` when set, and the shim transports the REST
- * `lineHeightPx` / `lineHeightPercent` under the same names. Reading only the px
- * field dropped a percentage entirely and the text imported at the default
- * leading — so both are read, and the percentage is no longer collapsed to a px
- * that would stop following a font-size change.
- */
 function figmaLineHeight(style: FigmaTypeStyle): LineHeight | undefined {
   if (typeof style.lineHeightPx === "number" && style.lineHeightPx > 0) {
     return `${round2(style.lineHeightPx)}px` as LineHeight;
@@ -87,18 +54,11 @@ export function textStyleOf(style: FigmaTypeStyle, fillColor: string | undefined
   if (valign) out.verticalAlign = valign;
   const transform = TEXT_CASE[style.textCase ?? ""];
   if (transform) out.textTransform = transform;
-  // Figma's enum carries ONE decoration, so the DSL's list is at most one entry.
   const decoration = DECORATION[style.textDecoration ?? ""];
   if (decoration) out.textDecoration = [decoration];
   return out;
 }
 
-/**
- * `characterStyleOverrides` is Figma's per-run override table: index `i` is the
- * style for run `i`, and `0` means "the node's own `style`". Runs are carried as
- * `spans`, which is what the DSL already models — a bold word inside a heading is
- * the single most common thing a real file does to a text node.
- */
 function spansOf(node: FigmaNode): TextElement["spans"] {
   const overrides = node.characterStyleOverrides;
   const table = node.styleOverrideTable;
@@ -110,8 +70,6 @@ function spansOf(node: FigmaNode): TextElement["spans"] {
   const push = (from: number, to: number, key: string | number) => {
     const text = chars.slice(from, to);
     if (!text) return;
-    // A run's colour comes from the override's own fill where it has one, and
-    // from the node's fill otherwise — the override table carries type only.
     const override = table[String(key)];
     spans.push(
       key === 0 || !override
@@ -125,8 +83,6 @@ function spansOf(node: FigmaNode): TextElement["spans"] {
   }
   push(runStart, chars.length, overrides[overrides.length - 1] ?? 0);
 
-  // One run is not mixed content; emitting a single span would make the DSL
-  // re-wrap the text through the override path for no gain.
   return spans.length <= 1 ? undefined : spans;
 }
 
@@ -136,22 +92,6 @@ function firstSolidColor(fills: FigmaPaint[] | undefined): string | undefined {
   return figmaColor(paint.color, paint.opacity ?? 1);
 }
 
-/**
- * The glyph outline Figma already measured for this text, in the node's own
- * coordinates — `fillGeometry`, the same field a `path` node is built from.
- *
- * It is carried so a text can act as GEOMETRY. That is not a nicety: a mask can
- * only hold a path (a `foreignObject`, which is how every text node here is
- * drawn, paints nothing inside a `<mask>`), so a fill-less mask frame holding
- * words had nothing to clip to and fell back to masking by its own box —
- * Figma's standard "tint an icon" idiom arriving as a coloured block over the
- * icon.
- *
- * Two caps, because the cost is per character and a paragraph is not an icon:
- * a long text's outline is tens of kilobytes of path data for something no mask
- * in a real file uses. Both drops are reported — a silently absent outline is
- * indistinguishable from Figma not having one.
- */
 const OUTLINE_MAX_CHARS = 64;
 const OUTLINE_MAX_PATH_CHARS = 12000;
 
@@ -185,10 +125,6 @@ function outlineOf(node: FigmaNode, state?: NodeWalkState): TextElement["outline
   };
 }
 
-/**
- * Build the element from an already-built base, so this module owns only what is
- * specific to text and the walk keeps owning geometry, ids and the measured box.
- */
 export function fillTextElement(out: Draft, node: FigmaNode, state?: NodeWalkState): Draft {
   out.type = "text";
   out.content = node.characters ?? "";
@@ -197,21 +133,8 @@ export function fillTextElement(out: Draft, node: FigmaNode, state?: NodeWalkSta
   if (spans) out.spans = spans;
   const outline = outlineOf(node, state);
   if (outline) out.outline = outline;
-  // Figma auto-width text re-measures to its content; without this the DSL
-  // treats the authored box as fixed and a later edit wraps where Figma did not.
   if (node.textAutoResize === "WIDTH_AND_HEIGHT") out.sizing = { width: "fit-content", height: "fit-content" };
 
-  // Truncation is two Figma fields that mean one DSL thing. `TRUNCATE` is the
-  // mode, `maxLines` is the count, and `textTruncation: "ENDING"` is the
-  // ellipsis. Figma clips at the box with no marker by default, so the ellipsis
-  // has to be asked for separately or every truncated label arrives cut mid-glyph.
-  //
-  // Both fields are read from the node AND from its `style`, because the two APIs
-  // put them in different places: REST carries them in `TypeStyle` (beside the
-  // font), while the plugin API carries them on the text node itself, and the
-  // shim transports them where its own API has them. Reading only the style
-  // dropped the ellipsis and the line count on the plugin door — a truncated
-  // label arrived as one clipped line — with nothing in the report.
   const style = node.style ?? {};
   const truncation = node.textTruncation ?? style.textTruncation;
   const lineCount = node.maxLines ?? style.maxLines;

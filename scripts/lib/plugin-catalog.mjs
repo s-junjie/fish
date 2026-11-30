@@ -3,14 +3,6 @@ import path from "node:path";
 import { sha256 } from "./release-layout.mjs";
 import { splitSigned } from "./plugin-sign.mjs";
 
-/**
- * Read the signed plugin bundles the build produced and describe them.
- *
- * The trailer is the source of truth, not `plugin.json`: the whole point of a
- * self-vouching file is that the bytes that ship carry the manifest and the hash
- * that signature covers. Reading the source metadata here would let the catalog
- * describe a file that was never built.
- */
 export function readPlugins(dir) {
   if (!fs.existsSync(dir)) throw new Error(`plugin build directory not found: ${dir}`);
   const plugins = [];
@@ -53,14 +45,6 @@ export function readPlugins(dir) {
   return plugins;
 }
 
-/**
- * Every id appears once, at its newest version.
- *
- * `readPlugins` reads what is on disk, and a build directory that was never
- * cleared keeps older versions next to the new one. The resources popover keys
- * its rows by id, so a second row for the same plugin is a duplicate key and an
- * install button that would fetch an old bundle.
- */
 export function buildCatalog(appVersion, plugins) {
   const newest = new Map();
   for (const entry of plugins) {

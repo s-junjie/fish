@@ -189,7 +189,7 @@ export function getStrings(locale: string = "en"): MyPluginStrings {
 ### Step 3: Implement Plugin View (`MyPluginView.tsx`)
 ```tsx
 // src/plugins/my-plugin/MyPluginView.tsx
-import { useState } from "preact/hooks";
+import { useState } from "../_host";
 import type { PluginHostContext } from "../../core/plugins/plugin-contract";
 import { getStrings } from "./i18n";
 

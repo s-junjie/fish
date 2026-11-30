@@ -5,27 +5,10 @@ const clamp01 = (n: number) => Math.max(0, Math.min(1, n));
 const rad = (deg: number) => (deg * Math.PI) / 180;
 
 export interface StopAxisGeometry {
-  /** Where the stop at `t` sits, in the overlay's coordinate space. */
   pointAt(t: number): { x: number; y: number };
-  /** The stop offset a point corresponds to — the inverse of `pointAt`. */
   paramAt(point: { x: number; y: number }): number;
 }
 
-/**
- * Where a gradient's stops live on the canvas, per dialect.
- *
- * Every kind has ONE drawing axis its stops run along — the line, the first
- * radius, or the sweep circle — and the lever already draws that axis. Deriving
- * the positions here, once, is what lets a marker sit exactly where the paint
- * changes colour and lets a pointer be read back to the same number: two copies
- * of this geometry would drift, and the drift is invisible until a marker stops
- * tracking the pointer.
- *
- * All four are linear in PX between their two ends, which is why the inverse is
- * a projection (or, for the sweep, an angle) rather than an interpolation of
- * fractions: a radial's ellipse is defined in box fractions, but its rim is
- * drawn in px, and the marker has to sit on what is drawn.
- */
 export function stopAxisOf(
   el: DesignElement,
   paint: Paint,
@@ -78,8 +61,6 @@ export function stopAxisOf(
     return linearLike({ x: cx, y: cy }, { x: cx + ax * Math.cos(ang), y: cy + ax * Math.sin(ang) });
   }
 
-  // Angular: the sweep is a true circle in px, and offset 0 is where the turn
-  // starts (`dirFromTop`). Its stops wrap, so t = 1 and t = 0 are one point.
   const radius = Math.min(el.width, el.height) / 2;
   const start = gradient.angle ?? 0;
   return {

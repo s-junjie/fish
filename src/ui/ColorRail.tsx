@@ -6,7 +6,6 @@ import { PAINT_SWATCH_CHECKER } from "./inspector/paint-row-style";
 
 const clamp01 = (n: number) => Math.max(0, Math.min(1, n));
 
-/** The alpha checkerboard: the paint swatch's, not a second copy of it. */
 const CHECKERBOARD_CSS = PAINT_SWATCH_CHECKER.backgroundImage!;
 
 export const HUE_TRACK =
@@ -21,16 +20,6 @@ interface RailProps {
   onScrubEnd: () => void;
 }
 
-/**
- * A gradient that IS its value — hue, or opacity.
- *
- * The 12px row is the HIT AREA, not the mark: the pointer has to find a hue
- * without aiming, but the track itself is a thin line. 12px painted read as a
- * filled bar rather than a rail, so it is 6px — NOT the 3px slider line: a rail's
- * gradient is its value, and at 3px there is not enough of it left to read a hue
- * from. No border either: a 1px hairline on a 6px track eats a third of the
- * gradient, and the reference draws the track bare.
- */
 export function Rail({ name, pct, trackStyle, onScrubStart, onScrub, onScrubEnd }: RailProps) {
   const ref = useRef<HTMLDivElement | null>(null);
   const dragging = useRef(false);
@@ -72,7 +61,6 @@ export function Rail({ name, pct, trackStyle, onScrubStart, onScrub, onScrubEnd 
   );
 }
 
-/** The opacity rail's track: the colour fading out over the alpha checkerboard. */
 export const alphaTrackStyle = (hex6: string): JSX.CSSProperties => ({
   backgroundImage: `linear-gradient(to right, ${toCssRgba(hex6, 0)}, ${toCssRgba(hex6, 1)}), ${CHECKERBOARD_CSS}`,
   backgroundSize: `auto, ${PAINT_SWATCH_CHECKER.backgroundSize}`

@@ -6,12 +6,6 @@ import {
 } from "../src/ui/canvas/pixel-align";
 import { DesignElement, FrameElement, RectElement, TextElement } from "../src/core/dsl/types";
 
-/**
- * The reported defect: a photo rect and a gradient overlay sharing the edge
- * y=292 inside a phone frame at (328, 57), at the zoom the editor happened to
- * be at. (57 + 292) * 0.8 = 279.2 — mid-pixel, so the two fills antialiased the
- * shared edge a fraction apart and the sky ghosted a one-pixel hairline.
- */
 const SEAM_ZOOM = 0.8;
 
 function rect(id: string, x: number, y: number, width: number, height: number): RectElement {
@@ -22,15 +16,10 @@ function frame(id: string, x: number, y: number, children: DesignElement[]): Fra
   return { id, type: "frame", x, y, width: 390, height: 844, children };
 }
 
-/** Absolute document coordinates of an element, walking the frame chain. */
 function absoluteY(el: DesignElement, parentY: number): number {
   return parentY + el.y;
 }
 
-/**
- * Whether a device coordinate landed on a whole pixel. The alignment is exact
- * in the reals; doubles leave ~1e-14 behind, and no rasteriser cares.
- */
 function wholePixel(device: number): boolean {
   return Math.abs(device - Math.round(device)) < 1e-9;
 }
@@ -46,19 +35,13 @@ describe("pixel-align", () => {
 
       const phone = aligned[0] as FrameElement;
       const [aPhoto, aOverlay] = phone.children as RectElement[];
-      // Both children describe the same edge, so both must land on the same
-      // pixel — and that pixel must be a whole one at this zoom.
       expect(aPhoto.y).toBe(aOverlay.y);
       const edge = absoluteY(aPhoto, phone.y) * SEAM_ZOOM;
       expect(wholePixel(edge)).toBe(true);
-      // Half a pixel of movement, no more.
       expect(Math.abs(aPhoto.y - 292)).toBeLessThanOrEqual(0.5 / SEAM_ZOOM);
     });
 
     it("aligns in absolute space, not per level", () => {
-      // 292 inside a frame at 57 is 349 on the page; 349 * 0.8 = 279.2.
-      // Snapping the child's local 292 on its own (292 * 0.8 = 233.6 -> 233.75)
-      // while the frame snaps to 45 would leave 278.75 — still mid-pixel.
       const tree = [frame("phone", 328, 57, [rect("photo", 0, 292, 390, 552)])];
 
       const aligned = alignTreeToDeviceGrid(tree, SEAM_ZOOM);
@@ -72,8 +55,6 @@ describe("pixel-align", () => {
     });
 
     it("keeps coincident edges coincident after snapping", () => {
-      // A tile grid: four rects edge to edge. Whatever the zoom, neighbours
-      // must not open a sub-pixel gap between them.
       const tiles = [
         rect("t1", 0, 0, 100, 100),
         rect("t2", 100, 0, 100, 100),
@@ -98,7 +79,6 @@ describe("pixel-align", () => {
     });
 
     it("hands back the same array when nothing moved", () => {
-      // Integer geometry at a zoom where every edge already lands whole.
       const tree = [frame("phone", 100, 50, [rect("photo", 0, 100, 200, 200)])];
       expect(alignTreeToDeviceGrid(tree, 0.5)).toBe(tree);
     });
@@ -111,10 +91,6 @@ describe("pixel-align", () => {
     });
 
     it("keeps an untouched sibling's snapped object across a drag commit", () => {
-      // A drag replaces the page array and the elements on the path to the one
-      // being dragged. Everything else is the same object it was last frame and
-      // must come back as the same SNAPPED object — a fresh `{...el, y: 292.5}`
-      // fails every node memo even though the element did not move.
       const sibling = rect("sky", 0, 292, 390, 210);
       const commit = (hero: DesignElement): DesignElement[] => [
         frame("phone", 328, 57, [hero, sibling])
@@ -163,10 +139,6 @@ describe("pixel-align", () => {
     });
 
     it("leaves instance and component subtrees untouched", () => {
-      // A master's children are painted through InstanceNode, which never sees
-      // this pass, and `<defs>` reads the same tree — so the children keep
-      // their geometry exactly, object for object. The master itself is not
-      // exempt: it sits on the canvas like any other element.
       const inner = rect("inner", 10, 10, 50, 50);
       const master = {
         id: "master",
@@ -183,10 +155,8 @@ describe("pixel-align", () => {
       const phone = aligned[0] as FrameElement;
       const aMaster = phone.children[0] as FrameElement;
 
-      // The master moved (13, 29 inside the frame lands mid-pixel at 0.8)...
       expect(aMaster).not.toBe(master);
       expect(aMaster.x).not.toBe(13);
-      // ...and its child did not, not even by identity.
       expect(aMaster.children[0]).toBe(inner);
     });
 
@@ -264,9 +234,6 @@ describe("pixel-align", () => {
     });
 
     it("hands the renderer and <defs> the same object for one element", () => {
-      // The two halves are what a clip path and the content it clips are built
-      // from, so "they agree" has to be a fact about the data, not about two
-      // call sites happening to compute the same numbers.
       const photo = rect("photo", 0, 292, 390, 552);
       const phone = frame("phone", 328, 57, [photo]);
       const flat: DesignElement[] = [phone, photo];
@@ -287,6 +254,25 @@ describe("pixel-align", () => {
       const staged = alignStageToDeviceGrid([phone], flat, 1);
       expect(staged.tree).toEqual([phone]);
       expect(staged.flat).toBe(flat);
+    });
+
+    it("skips alignment below MIN_PIXEL_ALIGN_ZOOM so small elements do not collapse", () => {
+      const tiny = rect("tiny", 10, 10, 12, 12);
+      const tree = [frame("phone", 328, 57, [tiny])];
+      const flat: DesignElement[] = [tree[0], tiny];
+
+      for (const zoom of [0.02, 0.1]) {
+        const alignedTree = alignTreeToDeviceGrid(tree, zoom);
+        const alignedFlat = alignFlatToDeviceGrid(flat, zoom);
+        const staged = alignStageToDeviceGrid(tree, flat, zoom);
+
+        expect(alignedTree).toBe(tree);
+        expect(alignedFlat).toBe(flat);
+        expect(staged.tree).toBe(tree);
+        expect(staged.flat).toBe(flat);
+        expect(((alignedTree[0] as FrameElement).children[0] as RectElement).width).toBe(12);
+        expect(((alignedTree[0] as FrameElement).children[0] as RectElement).height).toBe(12);
+      }
     });
   });
 });

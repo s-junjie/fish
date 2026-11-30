@@ -29,12 +29,6 @@ interface ColorTokenPickerProps {
   onClose: () => void;
 }
 
-/**
- * The per-property picker behind a colour field. It lists colour tokens only —
- * a Color Style is a whole stack and belongs in the section's Library picker.
- * It is anchored and sized like StylePickerPopover so the two fields read as the
- * same kind of control.
- */
 export function ColorTokenPicker({
   doc,
   docRef,

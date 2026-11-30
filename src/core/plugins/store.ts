@@ -1,21 +1,10 @@
-/**
- * The plugin list as the UI sees it: what is installed, nothing else.
- *
- * This replaces the module-level `Map` that `plugin-registry.ts` filled at import
- * time. That form could not answer a question the UI now asks — "did the copy I
- * just installed show up?" — because it was written once, before anything the user
- * does, and nothing subscribed to it.
- *
- * There is deliberately no "available" list here. The shell does not know which
- * plugins exist; it learns one at a time, from a file that proves it.
- */
+import { signal } from "@preact/signals";
 import { installedRecords, installFromFile, uninstallPlugin } from "./loader";
 import { installPluginFromCatalog } from "./catalog";
 import type { PluginManifest } from "./manifest";
 
 export interface PluginListSnapshot {
   items: PluginManifest[];
-  /** False until the first read of the store has finished. */
   ready: boolean;
   error: string | null;
 }
@@ -23,27 +12,13 @@ export interface PluginListSnapshot {
 let installed: PluginManifest[] = [];
 let ready = false;
 let error: string | null = null;
-let snapshot: PluginListSnapshot = { items: [], ready: false, error: null };
 
-const listeners = new Set<() => void>();
+export const pluginList = signal<PluginListSnapshot>({ items: [], ready: false, error: null });
 
 function rebuild(): void {
-  snapshot = { items: installed, ready, error };
-  for (const fn of listeners) fn();
+  pluginList.value = { items: installed, ready, error };
 }
 
-export function getPluginList(): PluginListSnapshot {
-  return snapshot;
-}
-
-export function subscribePlugins(fn: () => void): () => void {
-  listeners.add(fn);
-  return () => {
-    listeners.delete(fn);
-  };
-}
-
-/** Called once at boot; a failed read is retried the next time it is asked for. */
 export async function hydratePlugins(): Promise<void> {
   if (ready && !error) return;
   try {
@@ -51,9 +26,7 @@ export async function hydratePlugins(): Promise<void> {
     installed = records.map((r) => r.manifest).sort((a, b) => a.id.localeCompare(b.id));
     error = null;
   } catch (err) {
-    // A storage failure is a state the panel can show, not a reason to leave the
-    // list stuck at "ready: false" forever.
-    error = err instanceof Error ? err.message : String(err);
+error = err instanceof Error ? err.message : String(err);
     installed = [];
   }
   ready = true;

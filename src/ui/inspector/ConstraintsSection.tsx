@@ -17,19 +17,6 @@ interface ConstraintsSectionProps {
   onMutate: (updater: (el: DesignElement) => DesignElement, commitImmediately?: boolean) => void;
 }
 
-/**
- * Per-child resize pinning. `resizeContainerWithConstraints` is the engine half and
- * it branches on exactly two things (src/core/geometry/constraints.ts): a parent
- * with no `layout` constrains EVERY child, a parent with one constrains only the
- * children that left the flow. This section mirrors those two branches and nothing
- * else — an availability test that asks a different question than the engine (a
- * `mode === "flex"` test does) hides the widget in exactly the case it exists for,
- * and offers it where the engine ignores the value.
- *
- * A layer inside an instance is the third answer, and it is not a constraint
- * question at all: that geometry is the master's, so the section keeps only the
- * scroll half for it. See `canConstrainChild`.
- */
 export function ConstraintsSection({ primarySelected, doc, onMutate }: ConstraintsSectionProps) {
   const parent = selectionParent(doc, primarySelected);
   if (!parent) return null;

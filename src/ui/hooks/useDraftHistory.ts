@@ -1,24 +1,22 @@
-import { useCallback, useEffect, useRef, useState } from "preact/hooks";
+import { useCallback, useRef, useState } from "preact/hooks";
+import { useRefEffect } from "./lifecycle";
 import { deepEqual } from "../../core/deep-equal";
 import { registerDraftUndo } from "./draft-undo";
 
 const DRAFT_HISTORY_LIMIT = 100;
 
-interface UseDraftHistoryOptions {
-  /** Register this draft stack as the active ⌘Z target while `true`. */
+interface UseDraftHistoryOptions<T> {
   active?: boolean;
+  onHistoryChange?: (value: T) => void;
 }
 
-/**
- * Local undo/redo history for modal draft editors that only commit to the
- * document on Save. Mirrors `EditorStore`'s gesture bracketing so a continuous
- * scrub or picker drag collapses into a single undo step.
- */
 export function useDraftHistory<T>(
   initial: T | (() => T),
-  options?: UseDraftHistoryOptions
+  options?: UseDraftHistoryOptions<T>
 ) {
   const active = options?.active ?? true;
+  const onHistoryChangeRef = useRef(options?.onHistoryChange);
+  onHistoryChangeRef.current = options?.onHistoryChange;
   const [value, setValue] = useState<T>(initial);
   const currentRef = useRef<T>(value);
   currentRef.current = value;
@@ -69,6 +67,7 @@ export function useDraftHistory<T>(
     futureRef.current.push(currentRef.current);
     currentRef.current = prev;
     setValue(prev);
+    onHistoryChangeRef.current?.(prev);
     return true;
   }, []);
 
@@ -79,6 +78,7 @@ export function useDraftHistory<T>(
     pastRef.current.push(currentRef.current);
     currentRef.current = next;
     setValue(next);
+    onHistoryChangeRef.current?.(next);
     return true;
   }, []);
 
@@ -90,10 +90,15 @@ export function useDraftHistory<T>(
     setValue(next);
   }, []);
 
-  useEffect(() => {
-    if (!active) return;
-    return registerDraftUndo({ undo, redo });
-  }, [active, undo, redo]);
+  const live = useRef({ active, undo, redo });
+  live.current = { active, undo, redo };
+  const undoHost = useRefEffect<Element>(() => {
+    if (!live.current.active) return;
+    return registerDraftUndo({
+      undo: () => live.current.undo(),
+      redo: () => live.current.redo()
+    });
+  }, [active]);
 
-  return { value, set, startGesture, endGesture, undo, redo, reset };
+  return { value, set, startGesture, endGesture, undo, redo, reset, undoHost };
 }

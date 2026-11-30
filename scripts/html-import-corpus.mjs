@@ -1,10 +1,3 @@
-// How common each layout form is in the corpus. Which import gap is worth
-// closing is a question about FREQUENCY, and a frequency nobody can re-derive is
-// an opinion — the §10.1 table used to be hand-counted, and two people counting
-// the same thing with two patterns got two different answers. This is the second
-// attempt at that number being a fact: `npm run html:corpus` prints it again.
-//
-// Usage: node scripts/html-import-corpus.mjs [dir]
 
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
@@ -12,7 +5,6 @@ import path from "node:path";
 const dir = process.argv[2] ?? "demo/design-directions";
 const files = readdirSync(dir).filter((f) => f.endsWith(".html")).sort();
 
-/** `@media (max-width: 900px)` is a query, not an element's own boundary. */
 const withoutMediaQueries = (src) => src.replace(/@media[^{]*\{/g, "{");
 
 const trackForms = { mixedPxFr: 0, autoFit: 0, equalFr: 0, fixedPx: 0 };
@@ -22,9 +14,6 @@ const declarations = { maxWidth: 0, minHeightZero: 0 };
 for (const file of files) {
   const src = withoutMediaQueries(readFileSync(path.join(dir, file), "utf8"));
 
-  // One `grid-template-columns` declaration, classified once by whether its
-  // tracks can follow a resize: `auto-fit` derives the count, a mixed px/fr list
-  // has proportions to redistribute, an all-fr list is already `columns: N`.
   for (const m of src.matchAll(/grid-template-columns\s*:\s*([^;}]+)/g)) {
     const value = m[1];
     if (/repeat\(\s*auto-(fit|fill)/i.test(value)) {

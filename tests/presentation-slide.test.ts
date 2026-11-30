@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { getActivePage } from "../src/core/dsl/document-ops";
 import { matchSlides } from "../src/core/presentation/morph";
 import { morphSlide, slidePaint, enterShift, leaveShift, CARRIED_FIELDS, NOT_CARRIED } from "../src/core/presentation/animate";
-import { createSlideClock, easeAt, resolveSlide, resolveStep, reverseDirection, DEFAULT_SLIDE_MS } from "../src/core/presentation/slide";
+import { createSlideClock, easeAt, resolveSlide, resolveStep, resolveJump, reverseDirection, DEFAULT_SLIDE_MS } from "../src/core/presentation/slide";
 import { normalizeDesignDocument, CANONICAL_KEYS } from "../src/core/dsl/normalize";
 import { SLIDE_HOST_TYPES } from "../src/core/dsl/slide";
 import { ELEMENT_TYPES } from "../src/core/dsl/schema-enums";
@@ -784,7 +784,8 @@ describe("morph carries every scalar", () => {
     // A guide is the author's ruler over the box, not something the layer
     // paints: morphing one into another would claim the columns moved, when the
     // two slides were simply measured against different grids.
-    layoutGuides: "editor chrome — carried, never interpolated"
+    layoutGuides: "editor chrome — carried, never interpolated",
+    interactions: "prototype behaviour — non-visual, carried, never interpolated"
   };
 
   it("classifies every structured element key too", () => {
@@ -854,8 +855,7 @@ describe("slide normalization", () => {
       updatedAt: "2026-01-01T00:00:00.000Z",
       canvas,
       pages: [{ id: "p", name: "P", canvas, children: elements }],
-      activePageId: "p",
-      elements
+      activePageId: "p"
     });
 
   const frameElement = (extra: Record<string, unknown>) => ({
@@ -887,6 +887,20 @@ describe("slide normalization", () => {
       docWith([frameElement({ slide: { transition: "MORPH", duration_ms: 400 } })])
     );
     expect((getActivePage(document).children[0] as { slide?: any }).slide).toEqual({ transition: "morph", durationMs: 400 });
+  });
+
+  it("keeps skip, and stores only the true case", () => {
+    const slideOf = (slide: unknown) =>
+      (getActivePage(normalizeDesignDocument(docWith([frameElement({ slide })])).document).children[0] as {
+        slide?: unknown;
+      }).slide;
+
+    expect(slideOf({ transition: "dissolve", skip: true })).toEqual({ transition: "dissolve", skip: true });
+    expect(slideOf({ skip: "true" })).toEqual({ skip: true });
+    // `false` is the absence of the key: a deck that skips nothing keeps
+    // writing the bytes it wrote before `skip` existed.
+    expect(slideOf({ skip: false })).toBeUndefined();
+    expect(slideOf({ skip: "maybe" })).toBeUndefined();
   });
 
   it("clamps an absurd duration instead of dropping it", () => {
@@ -969,5 +983,28 @@ describe("slide normalization", () => {
       expect(Boolean(stored?.slide), `${type} keeps its slide`).toBe(host);
       expect(repairs.some((r) => r.path.endsWith("/slide")), `${type} reports its slide`).toBe(!host);
     }
+  });
+});
+
+describe("resolveJump", () => {
+  it("plays the link's own spec forward, whatever the slides declare", () => {
+    const jump = resolveJump({ transition: "push", direction: "left", durationMs: 300 }, false);
+    expect(jump).toMatchObject({ transition: "push", direction: "left", durationMs: 300, reversed: false });
+  });
+
+  it("mirrors a push that lands on an earlier slide", () => {
+    expect(resolveJump({ transition: "push", direction: "left", durationMs: 300 }, true).direction).toBe("right");
+  });
+
+  it("reverses a slide-over so the departing surface moves out", () => {
+    expect(resolveJump({ transition: "slide", direction: "up" }, true)).toMatchObject({
+      transition: "slide",
+      direction: "up",
+      reversed: true
+    });
+  });
+
+  it("is a cut when the link declares nothing", () => {
+    expect(resolveJump(undefined, false).durationMs).toBe(0);
   });
 });

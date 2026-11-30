@@ -1,13 +1,5 @@
 import { FontParseError, SfntFont, requireTable } from "./sfnt";
 
-/**
- * `cmap`: code point -> glyph id.
- *
- * Formats 4 (BMP) and 12 (full Unicode) cover every font a design tool meets.
- * When neither is present the error names the formats the font did offer —
- * returning glyph 0 for everything is how a whole text layer becomes tofu
- * without anyone noticing.
- */
 
 const FORMAT_4 = 4;
 const FORMAT_12 = 12;
@@ -62,7 +54,6 @@ function lookupFormat4(view: DataView, offset: number, codePoint: number): numbe
     const delta = view.getInt16(deltas + i * 2);
     const rangeOffset = view.getUint16(rangeOffsets + i * 2);
     if (rangeOffset === 0) return (codePoint + delta) & 0xffff;
-    // idRangeOffset is measured from its own slot, not from the subtable start.
     const at = rangeOffsets + i * 2 + rangeOffset + (codePoint - start) * 2;
     const glyphId = view.getUint16(at);
     return glyphId === 0 ? 0 : (glyphId + delta) & 0xffff;

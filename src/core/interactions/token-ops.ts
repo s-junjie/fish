@@ -1,10 +1,3 @@
-/**
- * Colour tokens: one hex value per token, with one value per mode.
- *
- * A token is a VALUE and the `type` tag says what kind, so the document's colour
- * half is `doc.tokens.filter(t => t.type === "color")` — membership decides the
- * role, never the shape of the value.
- */
 
 import {
   ColorToken,
@@ -23,12 +16,10 @@ import { createId } from "../id";
 import { parseColorAlpha } from "../geometry/color-utils";
 import { resolveColorTokenHex } from "./style-sync";
 
-/** The `doc.tokens[]` entries that are colours. */
 export function colorTokensOf(tokens: readonly DesignToken[] | undefined): ColorToken[] {
   return (tokens ?? []).filter((token): token is ColorToken => token.type === "color");
 }
 
-/** The solid colour of a colour token for the given theme (or base), or default. */
 export function colorTokenColor(
   token: ColorToken,
   theme?: string,
@@ -51,7 +42,6 @@ export function createColorToken(
   };
 }
 
-/** Edit a token in place, keeping its id and its per-mode values. */
 export function updateColorToken(
   token: ColorToken,
   name: string,
@@ -70,7 +60,6 @@ export function updateColorToken(
   };
 }
 
-/** Put a reordered colour list back into place among the other token types. */
 export function mergeTokenOrder(
   tokens: readonly DesignToken[],
   reordered: readonly ColorToken[]
@@ -79,17 +68,6 @@ export function mergeTokenOrder(
   return tokens.map((token) => (token.type === "color" ? reordered[cursor++] ?? token : token));
 }
 
-/**
- * How many layer and style references name a token.
- *
- * A reference lives in one place per use: a paint's `tokenId`, a stroke's
- * `tokenId` (or its nested paint's), an effect's `tokenId`, or a `tokenBindings`
- * entry on the layer, its text style or its effect. `getActivePage(doc).children` mirrors the
- * active page, so counting it as well would report every use on page 1 twice —
- * hence a use is counted from `pages` only, and from the mirror only when the
- * document has no pages at all.
- */
-/** How many references to `tokenId` one paint holds: its own, plus its stops'. */
 const boundUses = (
   tokenId: string,
   own?: string,
@@ -120,9 +98,6 @@ export function countTokenUses(doc: DesignDocument, tokenId: string): number {
       }
     }
   }
-  // A style that follows a token is a use of it too: renaming or deleting a
-  // token the palette never names is exactly the mistake "Used by N" exists to
-  // prevent, and the styles are the half a layer walk cannot see.
   for (const style of doc.styles ?? []) {
     if (style.styleType === "paint") {
       for (const paint of style.paints) count += paintUses(paint, tokenId);
@@ -178,14 +153,6 @@ export function countTokenUses(doc: DesignDocument, tokenId: string): number {
   return count;
 }
 
-/**
- * How many layer and style references name a STYLE.
- *
- * The token-shaped references a one-solid paint style used to receive are no
- * longer counted here: after the split they belong to `countTokenUses`, and a
- * style's own id can only be named by the matching `*StyleId` — never by a
- * stroke row, which has no style pointer at all.
- */
 export function countStyleUses(doc: DesignDocument, styleId: string): number {
   let count = 0;
 
@@ -232,7 +199,6 @@ export function reorderColorTokens(
   return next;
 }
 
-/** The alpha a token's encoded hex carries, for readouts that still show a percentage. */
 export function tokenAlphaPct(token: ColorToken, theme?: string, tokens?: TokenLookup): number {
   return parseColorAlpha(colorTokenColor(token, theme, tokens)).alphaPct;
 }

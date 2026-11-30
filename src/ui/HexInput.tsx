@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useRef, useState } from "preact/hooks";
 import { parseColorAlpha, isValidHex } from "../core/geometry/color-utils";
 
 interface HexInputProps {
@@ -35,28 +35,26 @@ export function HexInput({
       : placeholder.replace("#", "")
     : undefined;
 
-  const [draft, setDraft] = useState(() => format(value));
-
-  useEffect(() => {
-    setDraft(format(value));
-  }, [value, prefixHash]);
+  const [editing, setEditing] = useState<string | null>(null);
+  const draft = editing ?? format(value);
+  const setDraft = (next: string | null) => setEditing(next);
 
   const commit = () => {
     const trimmed = draft.trim();
     if (!trimmed) {
-      setDraft("");
+      setDraft(null);
       onChange("");
       onCommit?.();
       return;
     }
     if (!isValidHex(trimmed)) {
-      setDraft(format(value));
+      setDraft(null);
       return;
     }
     const cleanWithHash = trimmed.startsWith("#") ? trimmed : "#" + trimmed;
     const nextParsed = parseColorAlpha(cleanWithHash);
     const hasExplicitAlpha = cleanWithHash.length === 5 || cleanWithHash.length === 9;
-    setDraft(format(nextParsed.hex6));
+    setDraft(null);
     onChange(nextParsed.hex6, hasExplicitAlpha ? nextParsed.alphaPct : undefined);
     onCommit?.();
   };
@@ -84,7 +82,7 @@ export function HexInput({
           commit();
           (e.currentTarget as HTMLInputElement).blur();
         } else if (e.key === "Escape") {
-          setDraft(format(value));
+          setDraft(null);
           (e.currentTarget as HTMLInputElement).blur();
         }
       }}

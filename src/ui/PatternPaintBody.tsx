@@ -11,11 +11,6 @@ import { t } from "../i18n";
 const NUMBER_ROW = "flex items-center gap-1.5 shrink-0";
 const NUMBER_FIELD = "w-full";
 
-/**
- * The body of a pattern layer: which motif, how big one cell is, and the two
- * colours. Every control writes the paint whole — a pattern has no sub-state
- * that could be edited in place without re-deriving the tile.
- */
 export function PatternPaintBody({
   paint,
   onChange,
@@ -44,11 +39,6 @@ export function PatternPaintBody({
 
   const backgroundOn = typeof paint.background === "string";
 
-  /**
-   * A staggered layout needs a tile to stagger. Stripes have none, and
-   * crosshatch's tile sides are its stripe lattice — offsetting it would open a
-   * seam — so those keep the rectangular layout and the control stays hidden.
-   */
   const hexCapable = paint.motif !== "diagonal-stripes" && paint.motif !== "crosshatch";
 
   return (
@@ -67,7 +57,6 @@ export function PatternPaintBody({
                 set(
                   {
                     motif,
-                    // A motif with no tile to stagger cannot keep a stale layout.
                     ...(motif === "diagonal-stripes" || motif === "crosshatch" ? { tileType: undefined } : {})
                   },
                   true
@@ -133,8 +122,7 @@ export function PatternPaintBody({
         </div>
       )}
 
-      {/* Scale and weight are one row: both scale the same tile, and two rows of
-          one field each read as two separate ideas. */}
+      {}
       <div className={NUMBER_ROW}>
         <span className={`${SUB_LABEL_CLASS} w-10 shrink-0`}>{t("pattern.scale")}</span>
         <ScrubInput
@@ -161,9 +149,7 @@ export function PatternPaintBody({
         />
       </div>
 
-      {/* The angle rides here rather than beside Weight: three wells and two
-          captions do not fit 220px, and a `30` clipped to `3(` is worse than an
-          angle next to the spacing it shares a lattice with. */}
+      {}
       <div className={NUMBER_ROW}>
         <span className={`${SUB_LABEL_CLASS} w-10 shrink-0`}>{t("pattern.spacing")}</span>
         <ScrubInput
@@ -215,8 +201,7 @@ export function PatternPaintBody({
         />
       </div>
 
-      {/* The colours are titled, not labelled in-row: a caption inside the row
-          spends the hex field's width on a word the title already says. */}
+      {}
       <div className="shrink-0 space-y-1.5">
         <span className={SUB_LABEL_CLASS}>{t("pattern.color")}</span>
         <ColorField

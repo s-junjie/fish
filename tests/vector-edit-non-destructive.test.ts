@@ -1,3 +1,4 @@
+import { editorHostRef } from "../src/ui/hooks/lifecycle";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { h, render, options } from "preact";
 import { useState, useRef, useEffect } from "preact/hooks";
@@ -129,6 +130,10 @@ function setupHarness(initialDoc: DesignDocument) {
   function Harness() {
     const [, setTick] = useState(0);
     useEffect(() => store.subscribe(() => setTick((t) => t + 1)), []);
+    useEffect(() => {
+      editorHostRef(document.createElement("div"));
+      return () => editorHostRef(null);
+    }, []);
     const [pan, setPan] = useState({ x: 0, y: 0 });
     updatePan = setPan;
     const docRef = useRef(store.getDoc());

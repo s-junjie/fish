@@ -1,11 +1,3 @@
-// Playwright is a peer of the verification scripts, not a bundled dependency: the
-// library plus one browser is ~215 MB, and an agent that only wants to read a
-// document in a browser tab should not have to pay that to learn it.
-//
-// A static `import` cannot be guarded — the module-resolution failure happens
-// before any of the script's own code runs, so the user sees a bare
-// ERR_MODULE_NOT_FOUND from Node's internals rather than the two commands that
-// would fix it. Hence the dynamic import.
 export async function loadPlaywright() {
   try {
     return await import("playwright");

@@ -1,9 +1,5 @@
 import type { RetroPrintOptions } from "./types";
 
-/**
- * Computes a normalized fade factor in [0, 1] for coordinate (x, y).
- * 1 = full halftone pattern, 0 = completely faded out (tapered to point / photo).
- */
 export function computeFadeFactor(
   x: number,
   y: number,
@@ -17,7 +13,6 @@ export function computeFadeFactor(
   let factor = 1.0;
 
   if (options.transitionMode === "horizontal") {
-    // Left-to-right linear transition
     const nx = x / width;
     const halfSpread = spread * 0.5;
     const x0 = Math.max(0, 0.5 - halfSpread);
@@ -32,7 +27,6 @@ export function computeFadeFactor(
       factor = t * t * (3 - 2 * t);
     }
   } else if (options.transitionMode === "vertical") {
-    // Top-to-bottom linear transition
     const ny = y / height;
     const halfSpread = spread * 0.5;
     const y0 = Math.max(0, 0.5 - halfSpread);
@@ -47,7 +41,6 @@ export function computeFadeFactor(
       factor = t * t * (3 - 2 * t);
     }
   } else if (options.transitionMode === "twoEnds") {
-    // Two-ended vertical taper (top & bottom fade out to 0, center retains pattern)
     const fadeDepth = spread * 0.5;
     const deadZone = fadeDepth * 0.4;
     const ny = y / height;
@@ -62,7 +55,6 @@ export function computeFadeFactor(
       factor = t * t * (3 - 2 * t);
     }
   } else if (options.transitionMode === "radial") {
-    // Radial center-outward transition
     const cx = width / 2;
     const cy = height / 2;
     const maxR = Math.hypot(cx, cy);
@@ -90,9 +82,6 @@ export function computeFadeFactor(
   return factor;
 }
 
-/**
- * Creates an offscreen mask canvas where alpha corresponds to computeFadeFactor.
- */
 export function createTransitionMask(
   width: number,
   height: number,

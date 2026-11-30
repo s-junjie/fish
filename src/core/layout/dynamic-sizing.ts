@@ -9,40 +9,28 @@ function evalBoxExpr(expr: string | undefined, ref: number | undefined): number 
   return v !== undefined && Number.isFinite(v) ? Math.max(0, round2(v)) : undefined;
 }
 
-/**
- * Keeps a `borderRadiusExpr` (`"50%"`, `"calc(50% - 4px)"`, `"50% / 25%"`) in
- * sync with an element's resolved `(width, height)`, returning `el` unchanged
- * (`===`) when nothing moved.
- */
 export function syncElementBorderRadius<T extends DesignElement>(el: T): T {
-  const sizing = (el as { sizing?: ElementSizing }).sizing;
-  const expr = sizing?.borderRadiusExpr;
-  if (typeof expr !== "string" || !sizing) return el;
+  const expr = el.borderRadiusExpr;
+  if (typeof expr !== "string") return el;
 
   const spec = resolveDynamicBorderRadius(expr, { width: el.width, height: el.height });
   if (!spec) return el;
 
   const prevR = (el as { borderRadius?: CornerRadius }).borderRadius;
-  const prevY = sizing.borderRadiusY;
+  const prevY = el.borderRadiusY;
   if (cornerRadiusEqual(prevR, spec.radius) && cornerRadiusEqual(prevY, spec.radiusY)) {
     return el;
   }
 
-  let nextSizing = sizing;
-  if (!cornerRadiusEqual(prevY, spec.radiusY)) {
-    nextSizing = { ...sizing };
-    if (spec.radiusY !== undefined) nextSizing.borderRadiusY = spec.radiusY;
-    else delete nextSizing.borderRadiusY;
-  }
-
-  return {
+  const next: T & { borderRadius?: CornerRadius; borderRadiusY?: CornerRadius } = {
     ...el,
-    borderRadius: spec.radius,
-    ...(nextSizing !== sizing ? { sizing: nextSizing } : {})
+    borderRadius: spec.radius
   };
+  if (spec.radiusY !== undefined) next.borderRadiusY = spec.radiusY;
+  else delete next.borderRadiusY;
+  return next;
 }
 
-/** Syncs dynamic `borderRadiusExpr` across direct children after layout sizing. */
 export function syncChildrenBorderRadius<T extends ContainerElement>(container: T): T {
   const children = container.children || [];
   let changed = false;
@@ -60,16 +48,17 @@ function resolveChildDynamicBox(
   refH: number | undefined
 ): DesignElement {
   const s = (child as { sizing?: ElementSizing }).sizing;
-  if (!s) return child;
+  if (!s && child.borderRadiusExpr === undefined) return child;
   const hasExpr =
-    s.widthExpr !== undefined ||
-    s.heightExpr !== undefined ||
-    s.minWidthExpr !== undefined ||
-    s.maxWidthExpr !== undefined ||
-    s.minHeightExpr !== undefined ||
-    s.maxHeightExpr !== undefined ||
-    s.borderRadiusExpr !== undefined;
+    s?.widthExpr !== undefined ||
+    s?.heightExpr !== undefined ||
+    s?.minWidthExpr !== undefined ||
+    s?.maxWidthExpr !== undefined ||
+    s?.minHeightExpr !== undefined ||
+    s?.maxHeightExpr !== undefined ||
+    child.borderRadiusExpr !== undefined;
   if (!hasExpr) return child;
+  if (!s) return syncElementBorderRadius(child);
 
   const minW = evalBoxExpr(s.minWidthExpr, refW);
   const maxW = evalBoxExpr(s.maxWidthExpr, refW);
@@ -118,11 +107,6 @@ function resolveChildDynamicBox(
   return syncElementBorderRadius(next);
 }
 
-/**
- * Re-evaluates `%` / mixed-`calc()` sizes, bounds, and corner radii on direct
- * children of `container` against its current box, keeping strict object
- * identity (`===`) when settled.
- */
 export function syncContainerDynamicChildren<T extends ContainerElement>(container: T, hasOwnLayout: boolean): T {
   const children = container.children || [];
   if (children.length === 0) return container;

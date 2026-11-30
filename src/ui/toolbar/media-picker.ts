@@ -1,7 +1,6 @@
 import { t } from "../../i18n";
 
 export type MediaKey = "image" | "video" | "html" | "html-code" | "html-import" | "figma-import";
-/** Every media key that is answered by a file picker rather than a URL form. */
 export type MediaFileKey = Exclude<MediaKey, "html-code">;
 export type MediaUrlKey = "image" | "video" | "html" | "html-code";
 

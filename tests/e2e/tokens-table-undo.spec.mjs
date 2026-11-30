@@ -55,12 +55,14 @@ const seed = async () => {
       bridge.setElements(JSON.parse(JSON.stringify(elements)), {
         tokens: JSON.parse(JSON.stringify(tokens))
       });
-      bridge.selectElement("rect_1");
+      // The tokens live in the Design tab's document block, which exists only
+      // while nothing is selected.
+      bridge.selectElements([]);
     },
     { tokens: TOKENS, elements: ELEMENTS }
   );
   await page.waitForTimeout(600);
-  await page.click('[data-testid="inspector-tab-design-system"]');
+  await page.click('[data-testid="inspector-tab-design"]');
   await page.waitForTimeout(200);
   await page.click('button[aria-label="Tokens Table"]');
   await page.waitForTimeout(500);
@@ -76,7 +78,7 @@ const tokenValue = (id) =>
 await seed();
 await page.click('button:has-text("Colors")');
 await page.waitForTimeout(300);
-const alphaHandle = page.locator('[data-scrub-label="%"]').first();
+const alphaHandle = page.locator('[data-floating-window="true"] [data-scrub-label="%"]').first();
 const alphaBox = await alphaHandle.boundingBox();
 check("the colour cell offers an alpha scrub handle", !!alphaBox);
 if (alphaBox) {
@@ -138,7 +140,7 @@ if (swatch) {
 await seed();
 await page.click('button:has-text("Numbers")');
 await page.waitForTimeout(300);
-const numberField = await page.$('input[name="scrub-input"]');
+const numberField = await page.$('[data-floating-window="true"] input[name="scrub-input"]');
 check("the number cell offers a field", !!numberField);
 if (numberField) {
   await numberField.click({ clickCount: 3 });

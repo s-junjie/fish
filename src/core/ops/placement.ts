@@ -11,7 +11,6 @@ import { flattenLayout } from "../dsl/layout-flat";
 import { pxLength } from "../dsl/normalize/shared";
 import { isObj, mintId, num, str } from "./op-primitives";
 
-/** Absolute origin of `parentId`'s own box, i.e. the frame children sit inside. */
 export function absoluteOriginOf(els: DesignElement[], parentId: string): { x: number; y: number } | null {
   const parent = findElementById(els, parentId);
   if (!parent) return null;

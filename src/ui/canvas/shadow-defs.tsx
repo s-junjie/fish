@@ -4,7 +4,6 @@ import { shadowSilhouette, SilhouetteImage } from "./shadow-silhouette";
 
 const MORPHOLOGY_MAX_DEVICE_PX = 256;
 
-/** Appends the dilate/erode chain for `radius`, returns the new chain output. */
 export function pushMorphology(
   primitives: any[],
   idx: number,
@@ -26,13 +25,6 @@ export function pushMorphology(
   return source;
 }
 
-/**
- * Pushes an `feImage` for a spread's silhouette and returns its result id.
- *
- * Preferred over `pushMorphology` for every reason in `shadow-silhouette`: an
- * exact rounded offset, no 256-device-pixel cap, and no per-pixel cost in the
- * radius. The caller falls back to the primitive when the outline is unknown.
- */
 export function pushSilhouetteImage(primitives: any[], result: string, image: SilhouetteImage): string {
   primitives.push(
     <feImage
@@ -49,7 +41,6 @@ export function pushSilhouetteImage(primitives: any[], result: string, image: Si
   return result;
 }
 
-/** Appends the standard inner-shadow primitive chain, returns the new chain output. */
 export function pushInnerShadow(
   primitives: any[],
   idx: number,
@@ -79,28 +70,12 @@ export function pushInnerShadow(
     pushSilhouetteImage(primitives, alphaResult, baseSilhouette);
   } else {
     primitives.push(
-      /* The silhouette has to be OPAQUE, and `SourceAlpha` is not. An element whose
-         own fill is a tint — `rgba(217,180,65,.12)`, a hairline inset ring — is
-         mostly transparent, so the largest alpha in its subtree is on its opaque
-         CHILDREN: every glyph and every bordered chip. `alpha out shiftedAlpha` is
-         then near 1 over each of them and the flood paints the shadow's colour on
-         top, so a `.row` with `box-shadow: inset 2px 0 0 <accent>` turned its own
-         label and its size chip the accent colour. Saturating first makes the
-         silhouette 1 wherever anything in the element covers, which is the
-         assumption the rest of the recipe is written against. */
       <feComponentTransfer key={alphaResult} in={alphaSource} result={alphaResult}>
         <feFuncA type="linear" slope="255" intercept="0" />
       </feComponentTransfer>
     );
   }
 
-  /* A positive `spread` pulls the un-shadowed hole in by that much, which is what
-     turns `inset 0 0 0 1px <colour>` into a 1px ring: with nothing eroding the
-     silhouette the hole is the whole shape and the shadow has nowhere to land.
-     Erosion happens before the offset and the blur, so the band is inset, then
-     displaced, then softened — the order CSS defines.
-     The hole is the element's own outline moved by `-spread`, which is exact
-     when that outline is known; the primitive is the fallback. */
   let hole = alphaResult;
   if (spread !== 0) {
     hole = silhouette

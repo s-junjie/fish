@@ -13,8 +13,9 @@ import type { EmbeddedImage } from "./image-embed";
 import type { AssetRef, DesignDocument, DesignElement, ImagePaint, Paint, PathElement } from "../dsl/types";
 import { getActivePage, updateActivePageElements } from "../dsl/document-ops";
 import { pageRoots, referencedAssetIds, unusedAssetIds } from "../dsl/asset-usage";
-import { DOC_BLOCK_RE, readDocument } from "./doc-source";
+import { injectDocumentBlock, readDocument, reportRepairs, REPAIRED_HINT } from "./doc-source";
 import type { Source } from "./doc-source";
+import type { NormalizationRepair } from "../dsl/normalize/shared";
 
 const message = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 
@@ -23,10 +24,7 @@ function writeDocBack(src: Source, doc: DesignDocument, outFile?: string, compac
   const target = outFile ?? src.file;
   const targetIsHtml = target.endsWith(".html");
   if (targetIsHtml && src.html) {
-    const next = src.source.replace(
-      DOC_BLOCK_RE,
-      () => `<script id="design-doc" type="application/json">\n${json}\n  </script>`
-    );
+    const next = injectDocumentBlock(src.source, json);
     fs.writeFileSync(target, next);
   } else {
     fs.writeFileSync(target, json);
@@ -35,7 +33,7 @@ function writeDocBack(src: Source, doc: DesignDocument, outFile?: string, compac
 }
 
 type LoadFailure = { code: number; message: string };
-type LoadedDoc = { src: Source; doc: DesignDocument };
+type LoadedDoc = { src: Source; doc: DesignDocument; repairs: NormalizationRepair[] };
 
 function isFailure(result: LoadedDoc | LoadFailure): result is LoadFailure {
   return "code" in result;
@@ -44,7 +42,8 @@ function isFailure(result: LoadedDoc | LoadFailure): result is LoadFailure {
 function loadDocument(file: string): LoadedDoc | LoadFailure {
   const read = readDocument(file);
   if ("error" in read) return { code: read.code, message: read.error };
-  return { src: read.src, doc: normalizeDesignDocument(read.value).document };
+  const normalized = normalizeDesignDocument(read.value);
+  return { src: read.src, doc: normalized.document, repairs: normalized.repairs };
 }
 
 function reportFailure(failure: LoadFailure): number {
@@ -52,13 +51,6 @@ function reportFailure(failure: LoadFailure): number {
   return failure.code;
 }
 
-/**
- * `./fish compact <doc.fish.html | doc.json> [-o|--out FILE]`
- *
- * Emits the same `compactDocumentJson(doc)` that the workbench's "Copy compact
- * JSON (for agents)" menu item produces: canonicalized, minified, and written
- * with the tree in `pages[]` only while keeping `assets` intact.
- */
 export function compactCommand(file: string, opts: { out?: string }): number {
   const read = readDocument(file);
   if ("error" in read) {
@@ -66,21 +58,27 @@ export function compactCommand(file: string, opts: { out?: string }): number {
     return read.code;
   }
   const { src, value: raw } = read;
-  const { document } = normalizeDesignDocument(raw);
-  const compact = compactDocumentJson(document);
+  const normalized = normalizeDesignDocument(raw);
+  const compact = compactDocumentJson(normalized.document);
 
   if (opts.out) {
     if (opts.out.endsWith(".html") && src.html) {
-      writeDocBack(src, document, opts.out, true);
+      writeDocBack(src, normalized.document, opts.out, true);
     } else {
       fs.writeFileSync(opts.out, compact);
     }
     console.log(`wrote compact JSON to ${opts.out} (${compact.length} bytes)`);
-    return 0;
+  } else {
+    console.log(compact);
   }
 
-  console.log(compact);
-  return 0;
+  const lossy = reportRepairs(
+    normalized.repairs,
+    src.file,
+    `Fix the source and compact again; \`fish check ${src.file}\` lists the same repairs.`,
+    { info: false }
+  );
+  return lossy > 0 ? 1 : 0;
 }
 
 export interface AssetsCommandOpts {
@@ -97,18 +95,11 @@ export interface AssetsCommandOpts {
   name?: string;
   to?: string;
   replace?: boolean;
+  trim?: boolean;
   creditName?: string;
   creditUrl?: string;
 }
 
-/**
- * `./fish assets <doc.fish.html | doc.json> [--json]`
- * `./fish assets search <query> [--source openverse|lucide|ri] [--limit N] [--size N] [--stroke-width N] [--add-to <doc>] [--pick N] [--embed] [--to <id>] [--replace] [--json]`
- * `./fish assets icon <svg...> [--size N] [--stroke-width N] [--name N] [--json]`
- * `./fish assets import <file|url...> <doc.fish.html> [--name N] [--credit-name N] [--credit-url U] [--to <id>] [--replace]`
- * `./fish assets embed <doc.fish.html> (--id <assetId> | --all)`
- * `./fish assets prune <doc.fish.html> [--json]`
- */
 export async function assetsCommand(args: string[], opts: AssetsCommandOpts): Promise<number> {
   if (args.length === 0) {
     console.error(
@@ -135,12 +126,6 @@ export async function assetsCommand(args: string[], opts: AssetsCommandOpts): Pr
   return listDocumentAssets(args[0], opts);
 }
 
-/**
- * What an asset `uri` can be fetched as. Only http(s) is: `assets embed` goes
- * through `fetch`, which reads a URL and not a path, and the two failures a
- * local path produces (`ERR_INVALID_URL` for a relative one, "not implemented"
- * for `file://`) say nothing about the command that would have worked.
- */
 const isFetchableUri = (uri: string): boolean => /^https?:\/\//i.test(uri);
 
 function listDocumentAssets(file: string, opts: AssetsCommandOpts): number {
@@ -183,22 +168,6 @@ function listDocumentAssets(file: string, opts: AssetsCommandOpts): number {
   return 0;
 }
 
-/**
- * `--to <elementId>`: put the asset on a shape in the same run that registered
- * it.
- *
- * An asset id is minted per run, so without this the author has to read a random
- * id out of one command and paste it into an `apply` — and until that second
- * command runs, the document carries bytes nothing points at.
- *
- * The fill is APPENDED by default: `fills` paints bottom-first, so the new layer
- * sits on top of whatever the shape already had, which is what a placeholder
- * colour under a photograph expects. `replace` is the other job — swapping the
- * photograph — and drops the image layers already there so a second import does
- * not leave two photos stacked with the first one's bytes still in the file.
- * Returns null when the id names nothing, so the caller can refuse before
- * writing rather than leave a half-applied document.
- */
 export function bindAssetFill(
   doc: DesignDocument,
   elementId: string,
@@ -223,7 +192,6 @@ export function bindAssetFill(
   return found ? updateActivePageElements(doc, elements) : null;
 }
 
-/** The assets an element's image layers point at — what `--replace` is about to drop. */
 export function imageAssetIdsOn(doc: DesignDocument, elementId: string): string[] {
   const ids: string[] = [];
   const walk = (els: DesignElement[] | undefined) => {
@@ -242,7 +210,6 @@ export function imageAssetIdsOn(doc: DesignDocument, elementId: string): string[
   return ids;
 }
 
-/** Drop the named assets if nothing in the document references them any more. */
 export function dropUnreferencedAssets(doc: DesignDocument, candidates: string[]): { doc: DesignDocument; dropped: string[] } {
   if (candidates.length === 0) return { doc, dropped: [] };
   const used = referencedAssetIds(doc);
@@ -253,13 +220,6 @@ export function dropUnreferencedAssets(doc: DesignDocument, candidates: string[]
 
 const REMOTE_SOURCE = /^https?:\/\//i;
 
-/**
- * The two halves of an attribution, or the reason there is not one.
- *
- * `AssetRef.credit` stores a name and a page; a credit with only one of them is
- * either unverifiable or anonymous, so the CLI refuses half an attribution
- * rather than writing one nobody can check.
- */
 export function creditFrom(name?: string, url?: string): { credit?: { name: string; url: string }; error?: string } {
   if (!name && !url) return {};
   if (!name || !url) {
@@ -282,21 +242,10 @@ function sourceName(source: string): string {
   }
 }
 
-/**
- * A URL chosen elsewhere: Unsplash, a client CDN, a press kit.
- *
- * Fetched once and embedded, never hotlinked — the document has to open offline,
- * and `--strict-assets` fails one that still points at a URL. The Unsplash *API*
- * requires hotlinking, so it cannot be a source here; a photo from it arrives the
- * same way a downloaded file does.
- */
 async function fetchRemoteBytes(url: string): Promise<{ bytes: Uint8Array; mime: string | null; sourceBytes: number }> {
   const res = await fetch(url, { redirect: "follow", headers: { "user-agent": "fish-agent-kit" } });
   if (!res.ok) throw new Error(`${res.status} ${res.statusText} — ${url}`);
   const mime = res.headers.get("content-type");
-  // A photo *page* is the mistake this catches: an agent that pastes the URL it
-  // was reading gets HTML, and the decoder's "no image" would read as a broken
-  // file instead of the wrong URL.
   if (mime && !mime.toLowerCase().startsWith("image/")) {
     throw new Error(`that URL answered ${mime.split(";")[0]}, not an image — pass the image file URL, not the page that shows it`);
   }
@@ -304,29 +253,6 @@ async function fetchRemoteBytes(url: string): Promise<{ bytes: Uint8Array; mime:
   return { bytes, mime, sourceBytes: bytes.length };
 }
 
-/**
- * `assets import` — a file on this machine, or an http(s) URL, becomes an asset
- * in the document.
- *
- * The URL form is the door for every source this CLI does not ship: Unsplash, a
- * client's CDN, a press kit, a museum archive. It is deliberately *not* a
- * `--source` — a source table would need a key, a rate limit and a quality
- * judgement per site, and the agent can already see the page it wants. One
- * fetch, one embed, one credit line.
- *
- * The bytes are embedded rather than referenced because a document that points
- * at a local path or a remote URL renders as an empty box on any other machine,
- * which is the same failure and harder to notice.
- *
- * Several sources in one run write the document once. Registering them one at a
- * time rewrites the whole `#design-doc` block per file, so a batch of ten photos
- * copies the document's existing megabytes ten times over — the cost is the
- * rewrite, not the decode.
- *
- * Every source is embedded before anything is written: a file either reads or it
- * does not, and a half-registered batch is a document whose assets[] depends on
- * which argument failed.
- */
 async function assetsImportCommand(rest: string[], opts: AssetsCommandOpts): Promise<number> {
   const docFile = rest[rest.length - 1];
   const sources = rest.slice(0, -1);
@@ -375,7 +301,7 @@ async function assetsImportCommand(rest: string[], opts: AssetsCommandOpts): Pro
       const read = REMOTE_SOURCE.test(source)
         ? await fetchRemoteBytes(source)
         : { bytes: new Uint8Array(fs.readFileSync(source)), mime: null, sourceBytes: fs.statSync(source).size };
-      const embedded = await embedImageBytes(read.bytes, read.mime, name);
+      const embedded = await embedImageBytes(read.bytes, read.mime, name, { trim: opts.trim });
       imported.push({
         asset: {
           id: createId("asset"),
@@ -413,16 +339,20 @@ async function assetsImportCommand(rest: string[], opts: AssetsCommandOpts): Pro
   writeDocBack(loaded.src, next);
   const after = fs.statSync(loaded.src.file).size;
   const assetBytes = imported.reduce((sum, entry) => sum + entry.bytes, 0);
+  const lossy = reportRepairs(
+    loaded.repairs,
+    loaded.src.file,
+    REPAIRED_HINT,
+    { info: false }
+  );
 
   if (opts.json) {
     console.log(
       JSON.stringify(
         {
-          ok: true,
+          ok: lossy === 0,
           file: loaded.src.file,
           assets: imported.map((entry) => entry.asset),
-          // Kept for the single-file case: agents that parse this have been
-          // reading `asset` since before a batch could exist.
           ...(imported.length === 1 ? { asset: imported[0].asset } : {}),
           fill: opts.to ? fill : null,
           boundTo: opts.to ?? null,
@@ -431,26 +361,32 @@ async function assetsImportCommand(rest: string[], opts: AssetsCommandOpts): Pro
           sourceBytes: imported.reduce((sum, entry) => sum + entry.sourceBytes, 0),
           assetBytes,
           before,
-          after
+          after,
+          ...(lossy > 0 ? { repairs: loaded.repairs } : {})
         },
         null,
         2
       )
     );
-    return 0;
+    return lossy > 0 ? 1 : 0;
   }
   console.log(
     `added ${imported.length} asset(s) to ${loaded.src.file}: ` +
-      imported.map((entry) => `"${entry.asset.id}" (${entry.asset.name})`).join(", ")
+      imported
+        .map((entry) =>
+          entry.asset.width && entry.asset.height
+            ? `"${entry.asset.id}" (${entry.asset.name}, ${entry.asset.width}x${entry.asset.height})`
+            : `"${entry.asset.id}" (${entry.asset.name})`
+        )
+        .join(", ")
   );
   console.log(`  ${formatBytes(assetBytes)} embedded · document ${formatBytes(before)} → ${formatBytes(after)}`);
   if (opts.to) console.log(`  ${opts.replace ? "replaced the image on" : "filled"} "${opts.to}" with: ${JSON.stringify(fill)}`);
   else console.log(`  use in fills: ${JSON.stringify(fill)}`);
   if (dropped.length > 0) console.log(`  dropped ${dropped.length} replaced asset(s): ${dropped.join(", ")}`);
-  return 0;
+  return lossy > 0 ? 1 : 0;
 }
 
-/** Fetch the first URL that answers, so a dead `src` can still fall back to the provider proxy. */
 async function embedFirstAvailable(uris: (string | undefined)[], name: string): Promise<EmbeddedImage> {
   const tried = new Set<string>();
   let lastError: unknown = null;
@@ -466,17 +402,6 @@ async function embedFirstAvailable(uris: (string | undefined)[], name: string): 
   throw lastError ?? new Error("no URL to fetch");
 }
 
-/**
- * `assets embed` — remote assets already in the document become embedded ones.
- *
- * The asset `id` is preserved, which is the whole reason this can be done in
- * place: elements point at assets by `assetId`, so minting a new id here would
- * blank every fill that used the old one.
- *
- * One bad URL does not abandon the run — the assets that resolved are written
- * and the ones that did not stay remote, because a document with four of five
- * images embedded is strictly better than one with none.
- */
 async function assetsEmbedCommand(rest: string[], opts: AssetsCommandOpts): Promise<number> {
   const docFile = rest[0];
   if (!docFile) {
@@ -536,30 +461,36 @@ async function assetsEmbedCommand(rest: string[], opts: AssetsCommandOpts): Prom
   if (changed) writeDocBack(loaded.src, { ...loaded.doc, assets: next });
   const after = fs.statSync(loaded.src.file).size;
   const failed = outcomes.filter((o) => !o.ok);
+  const lossy = changed
+    ? reportRepairs(loaded.repairs, loaded.src.file, REPAIRED_HINT, { info: false })
+    : 0;
+  const ok = failed.length === 0 && lossy === 0;
 
   if (opts.json) {
-    console.log(JSON.stringify({ ok: failed.length === 0, file: loaded.src.file, outcomes, before, after }, null, 2));
-    return failed.length === 0 ? 0 : 1;
+    console.log(
+      JSON.stringify(
+        {
+          ok,
+          file: loaded.src.file,
+          outcomes,
+          before,
+          after,
+          ...(lossy > 0 ? { repairs: loaded.repairs } : {})
+        },
+        null,
+        2
+      )
+    );
+    return ok ? 0 : 1;
   }
 
   console.log(`${loaded.src.file} · ${targets.length} remote asset(s)`);
   for (const o of outcomes) console.log(`  ${o.ok ? "ok  " : "FAIL"} ${o.id} — ${o.detail}`);
   if (changed) console.log(`  document ${formatBytes(before)} → ${formatBytes(after)}`);
   if (failed.length > 0) console.log(`  ${failed.length} asset(s) left as remote URLs`);
-  return failed.length === 0 ? 0 : 1;
+  return ok ? 0 : 1;
 }
 
-/**
- * `assets prune <doc>` — drop the bytes nothing paints.
- *
- * Deleting a layer removes the paint, never the asset: `doc.assets[]` is a
- * registry, so a 500KB photograph taken out of a product card stays in the file.
- * The scan is `dropUnreferencedAssets`, which counts references the way the layer
- * panel does — a paint held by a style or an instance override keeps its bytes.
- *
- * Nothing is deleted on a guess: every id removed is printed with the bytes it
- * freed, and an unpruned document says so rather than claiming a silent success.
- */
 function assetsPruneCommand(rest: string[], opts: AssetsCommandOpts): number {
   const docFile = rest[0];
   if (!docFile) {
@@ -586,17 +517,26 @@ function assetsPruneCommand(rest: string[], opts: AssetsCommandOpts): number {
     .reduce((sum, a) => sum + (a.uri ? (dataUriBytes(a.uri) ?? 0) : 0), 0);
   writeDocBack(loaded.src, next);
   const after = fs.statSync(loaded.src.file).size;
+  const lossy = reportRepairs(
+    loaded.repairs,
+    loaded.src.file,
+    REPAIRED_HINT,
+    { info: false }
+  );
 
   if (opts.json) {
-    console.log(JSON.stringify({ ok: true, file: loaded.src.file, pruned: dropped, bytes, before, after }, null, 2));
-    return 0;
+    console.log(
+      JSON.stringify(
+        { ok: lossy === 0, file: loaded.src.file, pruned: dropped, bytes, before, after, ...(lossy > 0 ? { repairs: loaded.repairs } : {}) },
+        null,
+        2
+      )
+    );
+    return lossy > 0 ? 1 : 0;
   }
   console.log(`${loaded.src.file} · pruned ${dropped.length} unreferenced asset(s): ${dropped.join(", ")}`);
-  // Not a before/after on the file: the write re-serializes the whole document,
-  // so a hand-formatted source can grow while losing megabytes of bitmap, and the
-  // pair would read as "prune made it bigger".
   console.log(`  ${formatBytes(bytes)} of embedded bytes freed · ${assets.length} → ${next.assets?.length ?? 0} asset(s)`);
-  return 0;
+  return lossy > 0 ? 1 : 0;
 }
 
 declare const __FISH_LUCIDE_NAMES__: string | undefined;
@@ -639,7 +579,6 @@ function installDiskIconifyCache(): void {
         fs.mkdirSync(dir, { recursive: true });
         fs.writeFileSync(fileFor(key), value);
       } catch {
-        // Fallback to tmpdir if home cache dir is read-only.
         try {
           const fallbackDir = path.join(os.tmpdir(), "fish-iconify-cache");
           fs.mkdirSync(fallbackDir, { recursive: true });
@@ -682,7 +621,10 @@ function resizeIconPathElement(
   };
 }
 
-function assetsIconCommand(files: string[], opts: AssetsCommandOpts): number {
+async function assetsIconCommand(files: string[], opts: AssetsCommandOpts): Promise<number> {
+  if (files.length === 0 && opts.source && opts.name) {
+    return searchAssets(opts.name, { ...opts, limit: opts.limit ?? 1 });
+  }
   if (files.length === 0) {
     console.error("assets icon needs one or more .svg files (e.g. `./fish assets icon ./chevron.svg --size 16`)");
     return 2;
@@ -858,10 +800,27 @@ async function searchAssets(query: string, opts: AssetsCommandOpts): Promise<num
     const before = fs.statSync(loaded.src.file).size;
     writeDocBack(loaded.src, next);
     const after = fs.statSync(loaded.src.file).size;
+    const lossy = reportRepairs(
+      loaded.repairs,
+      loaded.src.file,
+      REPAIRED_HINT,
+      { info: false }
+    );
     if (opts.json) {
       console.log(
         JSON.stringify(
-          { ok: true, file: loaded.src.file, asset, fill, boundTo: opts.to ?? null, replaced: Boolean(opts.replace), droppedAssets: dropped, before, after },
+          {
+            ok: lossy === 0,
+            file: loaded.src.file,
+            asset,
+            fill,
+            boundTo: opts.to ?? null,
+            replaced: Boolean(opts.replace),
+            droppedAssets: dropped,
+            before,
+            after,
+            ...(lossy > 0 ? { repairs: loaded.repairs } : {})
+          },
           null,
           2
         )
@@ -872,7 +831,7 @@ async function searchAssets(query: string, opts: AssetsCommandOpts): Promise<num
       console.log(opts.to ? `  ${opts.replace ? "replaced the image on" : "filled"} "${opts.to}" with: ${JSON.stringify(fill)}` : `  use in fills: ${JSON.stringify(fill)}`);
       if (dropped.length > 0) console.log(`  dropped ${dropped.length} replaced asset(s): ${dropped.join(", ")}`);
     }
-    return 0;
+    return lossy > 0 ? 1 : 0;
   }
 
   if (opts.json) {
@@ -894,23 +853,31 @@ async function searchAssets(query: string, opts: AssetsCommandOpts): Promise<num
   return 0;
 }
 
-/**
- * Automatically embeds local files declared in `doc.assets[]`.
- *
- * Supports `file`, `path`, or local file in `src`/`uri`.
- */
+const IMAGE_PATH_EXT_RE = /\.(?:png|jpe?g|webp|avif|gif|svg|bmp|ico)$/i;
+
+function isLocalImagePath(raw: unknown, knownAssetIds: ReadonlySet<string>): raw is string {
+  if (typeof raw !== "string") return false;
+  const trimmed = raw.trim();
+  if (!trimmed || isFetchableUri(trimmed) || trimmed.startsWith("data:") || knownAssetIds.has(trimmed)) return false;
+  return trimmed.startsWith("./") || trimmed.startsWith("../") || trimmed.startsWith("/") || trimmed.includes("/") || trimmed.includes("\\") || IMAGE_PATH_EXT_RE.test(trimmed);
+}
+
 export async function embedLocalDocumentAssets(
   doc: unknown,
   baseDir: string
 ): Promise<{ count: number; error?: string }> {
   if (typeof doc !== "object" || doc === null || Array.isArray(doc)) return { count: 0 };
-  const assets = (doc as Record<string, unknown>).assets;
-  if (!Array.isArray(assets)) return { count: 0 };
+  const docRec = doc as Record<string, unknown>;
+  const assets: unknown[] = Array.isArray(docRec.assets) ? docRec.assets : [];
 
   let count = 0;
+  const knownIds = new Set<string>();
+  const embeddedByPath = new Map<string, string>();
+
   for (const item of assets) {
     if (typeof item !== "object" || item === null || Array.isArray(item)) continue;
     const rec = item as Record<string, unknown>;
+    if (typeof rec.id === "string" && rec.id.trim()) knownIds.add(rec.id.trim());
     const rawFile =
       typeof rec.file === "string" && rec.file.trim()
         ? rec.file.trim()
@@ -934,20 +901,92 @@ export async function embedLocalDocumentAssets(
 
     const name = typeof rec.name === "string" && rec.name.trim() ? rec.name.trim() : path.basename(resolved).replace(/\.[^/.]+$/, "");
     try {
+      const trim = rec.trim === true;
       const bytes = new Uint8Array(fs.readFileSync(resolved));
-      const embedded = await embedImageBytes(bytes, null, name);
+      const embedded = await embedImageBytes(bytes, null, name, { trim });
       rec.uri = embedded.uri;
-      if (rec.width === undefined && embedded.width > 0) rec.width = embedded.width;
-      if (rec.height === undefined && embedded.height > 0) rec.height = embedded.height;
+      if ((trim || rec.width === undefined) && embedded.width > 0) rec.width = embedded.width;
+      if ((trim || rec.height === undefined) && embedded.height > 0) rec.height = embedded.height;
       if (rec.name === undefined) rec.name = name;
       delete rec.file;
       delete rec.path;
+      delete rec.src;
+      delete rec.trim;
+      if (typeof rec.id === "string" && rec.id.trim()) embeddedByPath.set(resolved, rec.id.trim());
       count++;
     } catch (err) {
       return {
         count,
         error: `asset "${String(rec.id ?? "unknown")}": failed to embed ${rawFile} — ${err instanceof Error ? err.message : err}`
       };
+    }
+  }
+
+  const embedFillList = async (fills: unknown): Promise<string | null> => {
+    if (!Array.isArray(fills)) return null;
+    for (const entry of fills) {
+      if (typeof entry !== "object" || entry === null || Array.isArray(entry)) continue;
+      const fill = entry as Record<string, unknown>;
+      const type = typeof fill.type === "string" ? fill.type.toLowerCase() : "";
+      if (type !== "image" && type !== "img" && type !== "picture") continue;
+      const rawLocal = isLocalImagePath(fill.src, knownIds)
+        ? fill.src.trim()
+        : isLocalImagePath(fill.assetId, knownIds)
+          ? fill.assetId.trim()
+          : isLocalImagePath(fill.file, knownIds)
+            ? fill.file.trim()
+            : null;
+      if (!rawLocal) continue;
+
+      const resolved = path.isAbsolute(rawLocal) ? rawLocal : path.resolve(baseDir, rawLocal);
+      const existingId = embeddedByPath.get(resolved);
+      if (existingId) {
+        fill.assetId = existingId;
+        delete fill.src;
+        delete fill.file;
+        continue;
+      }
+      if (!fs.existsSync(resolved)) {
+        return `image fill local file not found: ${rawLocal} (resolved to ${resolved})`;
+      }
+      const name = path.basename(resolved).replace(/\.[^/.]+$/, "");
+      try {
+        const bytes = new Uint8Array(fs.readFileSync(resolved));
+        const embedded = await embedImageBytes(bytes, null, name);
+        const id = createId("asset");
+        if (!Array.isArray(docRec.assets)) docRec.assets = assets;
+        assets.push({ id, name, uri: embedded.uri, width: embedded.width, height: embedded.height });
+        knownIds.add(id);
+        embeddedByPath.set(resolved, id);
+        fill.assetId = id;
+        delete fill.src;
+        delete fill.file;
+        count++;
+      } catch (err) {
+        return `image fill failed to embed ${rawLocal} — ${err instanceof Error ? err.message : err}`;
+      }
+    }
+    return null;
+  };
+
+  const walkElements = async (nodes: unknown): Promise<string | null> => {
+    if (!Array.isArray(nodes)) return null;
+    for (const node of nodes) {
+      if (typeof node !== "object" || node === null || Array.isArray(node)) continue;
+      const el = node as Record<string, unknown>;
+      const err = await embedFillList(el.fills);
+      if (err) return err;
+      const childErr = await walkElements(el.children);
+      if (childErr) return childErr;
+    }
+    return null;
+  };
+
+  if (Array.isArray(docRec.pages)) {
+    for (const page of docRec.pages) {
+      if (typeof page !== "object" || page === null || Array.isArray(page)) continue;
+      const err = await walkElements((page as Record<string, unknown>).children);
+      if (err) return { count, error: err };
     }
   }
 

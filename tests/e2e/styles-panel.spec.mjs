@@ -55,9 +55,9 @@ await page.evaluate(
 );
 await page.waitForTimeout(600);
 
-// The local styles live in the inspector's Design System tab, Styles inner tab —
-// the suite drives the panel the way a user opens it.
-await page.click('[data-testid="inspector-tab-design-system"]');
+// The local styles live in the Design tab's empty-selection block, Styles inner
+// tab — the suite drives the panel the way a user opens it: deselect, then read.
+await page.click('[data-testid="inspector-tab-design"]');
 await page.waitForTimeout(150);
 await page.click('[data-design-system-tabs="1"] button:has-text("Styles")');
 await page.waitForTimeout(300);

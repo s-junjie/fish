@@ -1,28 +1,3 @@
-/**
- * Signing for plugin bundles.
- *
- * A plugin file carries its own identity and proof:
- *
- *     <code bytes>
- *     \n//#fish-plugin: <base64 of {payload, sig}>
- *
- * `payload` is the manifest (id, name, version, sha256 of the code, …) and `sig`
- * is an ECDSA P-256 signature over that exact string. The shell is built with
- * nothing but the matching public key, so it does not know which plugins exist —
- * it only knows who is allowed to have written one. That is what makes an
- * offline sideload work without a baked list: the file vouches for itself.
- *
- * The trailer is a comment, so a signed file is still a runnable ES module.
- *
- * The private key lives in `.fish-plugin-key.json` at the repo root and is
- * gitignored. Losing it only means signing the next release with a new key, which
- * costs a shell rebuild — the same trade the release key already makes.
- *
- * CI supplies `FISH_PLUGIN_PRIVATE_KEY` instead: the same JSON shape as the file
- * (or a bare private JWK). It is read, never written, and the public half is
- * derived when the variable does not carry one — a release cannot publish a
- * plugin whose key the shell was not built to trust.
- */
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -36,7 +11,6 @@ function b64(bytes) {
   return Buffer.from(bytes).toString("base64");
 }
 
-/** The CI key, or null when the variable is unset. Throws on a malformed value. */
 export function envKey() {
   const raw = process.env.FISH_PLUGIN_PRIVATE_KEY;
   if (!raw) return null;
@@ -58,12 +32,6 @@ export function keyExists() {
   return Boolean(process.env.FISH_PLUGIN_PRIVATE_KEY) || fs.existsSync(KEY_FILE);
 }
 
-/**
- * Read the keypair, creating it on first use. `--init` is only about being able
- * to say "created" in the output; the build is allowed to bootstrap too, because
- * a build without a key produces a shell that accepts no plugins at all — a
- * worse surprise than generating one.
- */
 export async function ensureKey() {
   const fromEnv = envKey();
   if (fromEnv) return { ...fromEnv, created: false };
@@ -73,7 +41,6 @@ export async function ensureKey() {
   const pair = await crypto.subtle.generateKey(ALG, true, ["sign", "verify"]);
   const priv = await crypto.subtle.exportKey("jwk", pair.privateKey);
   const pub = await crypto.subtle.exportKey("jwk", pair.publicKey);
-  // Keep only what is needed to sign: the JWK `key_ops`/`ext` fields add noise.
   const key = {
     createdAt: new Date().toISOString(),
     privateKey: { kty: priv.kty, crv: priv.crv, x: priv.x, y: priv.y, d: priv.d },
@@ -106,7 +73,6 @@ function concat(a, b) {
   return out;
 }
 
-/** Split a signed file into code + envelope. Shared with the runtime verifier's tests. */
 export function splitSigned(bytes) {
   const view = new Uint8Array(bytes);
   for (let i = view.length - TRAILER_BYTES.length; i >= 0; i--) {

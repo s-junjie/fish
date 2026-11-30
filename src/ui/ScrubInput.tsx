@@ -1,5 +1,5 @@
 import { ComponentChildren } from "preact";
-import { useRef, useState, useEffect } from "preact/hooks";
+import { useRef, useState } from "preact/hooks";
 import { Tag, X } from "lucide-react";
 import { evaluateMathExpression } from "./math-expression";
 import { formatFieldNumber, roundFieldNumber } from "./field-number";
@@ -16,19 +16,9 @@ export const TEXT_FIELD_CLASS =
   "min-w-0 w-full h-[25px] px-[7px] bg-inset rounded-swatch text-row text-ink placeholder:text-ink-muted focus:outline-none ring-1 ring-inset ring-transparent focus:ring-brand";
 
 interface ScrubInputProps {
-
   label: ComponentChildren;
   value?: number;
-
   onChange: (val: number, discrete?: boolean) => void;
-  /**
-   * The field's unit, when the user may TYPE it rather than pick it from a menu
-   * (`150%`). `parse` then splits a draft into the number to store and the unit
-   * it spelled, so a typed unit can change the field even when the digits do not
-   * (`24` px → `24%`). The spelling is handed to `onUnit` just before the matching
-   * `onChange`, so a caller can re-express the value in that unit. Without either,
-   * a draft is a bare arithmetic expression and the field is unitless.
-   */
   unit?: string;
   parse?: (raw: string, unit: string) => { value: number; unit: string } | null;
   onUnit?: (unit: string) => void;
@@ -44,21 +34,14 @@ interface ScrubInputProps {
   defaultVal?: number;
   title?: string;
   trailing?: ComponentChildren;
-
   onEnter?: () => void;
-
   compact?: boolean;
-
   mixed?: boolean;
-  /** When bound to a number token, the token's display name. */
   tokenName?: string;
-  /** Callback to detach the bound token and restore raw editing. */
   onDetachToken?: () => void;
-  /** Callback to open the number token picker popover. */
   onOpenTokenPicker?: (anchor: HTMLElement) => void;
 }
 
-/** The default draft parser: a bare arithmetic expression, in the field's unit. */
 const parsePlain = (raw: string, unit: string): { value: number; unit: string } | null => {
   const n = evaluateMathExpression(raw);
   return n === null ? null : { value: n, unit };
@@ -90,36 +73,22 @@ export function ScrubInput({
   onDetachToken,
   onOpenTokenPicker
 }: ScrubInputProps) {
-  const isDragging = useRef(false);
-  const startMouseX = useRef(0);
-  const startVal = useRef(value ?? defaultVal ?? 0);
-  /**
-   * The last number this field pushed out, held until the document's own `value`
-   * arrives. Enter commits and then blurs inside the SAME task, so the parent has
-   * not re-rendered yet and `value` is still the pre-commit number — a second
-   * commit from that blur would apply the same edit twice. Absolute fields (W/H,
-   * rotation) absorb the duplicate; a DELTA one (X/Y) lands at old + 2 × delta,
-   * which is how a typed 123 became -354.
-   */
-  const emitted = useRef<number | null>(null);
-  const [localVal, setLocalVal] = useState<string>(formatFieldNumber(value));
+  const emitted = useRef<{ num: number; at: number | undefined } | null>(null);
+  const [typed, setTyped] = useState<{ text: string; at: number | undefined } | null>(null);
+
+  const shown = mixed ? "" : formatFieldNumber(value);
+  const localVal = typed && typed.at === value ? typed.text : shown;
+  const setLocalVal = (next: string | number | null) => {
+    if (next === null) setTyped(null);
+    else setTyped({ text: typeof next === "number" ? formatFieldNumber(next) : next, at: value });
+  };
 
   const suppressTagClickRef = useRef(false);
-
-  useEffect(() => {
-    if (!isDragging.current) {
-      emitted.current = null;
-      setLocalVal(mixed ? "" : formatFieldNumber(value));
-    }
-  }, [value, mixed]);
 
   const onLabelPointerDown = (e: PointerEvent) => {
     if (disabled || mixed) return;
     const startX = e.clientX;
     const startNumber = value ?? defaultVal ?? 0;
-    isDragging.current = true;
-    startMouseX.current = startX;
-    startVal.current = startNumber;
     let didDetach = false;
 
     onDragStart?.();
@@ -140,14 +109,14 @@ export function ScrubInput({
         if (max !== undefined) next = Math.min(max, next);
       }
       next = roundFieldNumber(next);
-      setLocalVal(formatFieldNumber(next));
+      setLocalVal(next);
       onChange(next, false);
     };
 
     const onUp = () => {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
-      isDragging.current = false;
+      setLocalVal(null);
       onDragEnd?.();
     };
 
@@ -167,9 +136,6 @@ export function ScrubInput({
       if (!didMove && Math.abs(dx) >= 3) {
         didMove = true;
         suppressTagClickRef.current = true;
-        isDragging.current = true;
-        startMouseX.current = startX;
-        startVal.current = startNumber;
         onDetachToken?.();
         onDragStart?.();
       }
@@ -184,7 +150,7 @@ export function ScrubInput({
           if (max !== undefined) next = Math.min(max, next);
         }
         next = roundFieldNumber(next);
-        setLocalVal(formatFieldNumber(next));
+        setLocalVal(next);
         onChange(next, false);
       }
     };
@@ -193,8 +159,8 @@ export function ScrubInput({
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
       if (didMove) {
-        isDragging.current = false;
         onDragEnd?.();
+        setLocalVal(null);
         setTimeout(() => {
           suppressTagClickRef.current = false;
         }, 50);
@@ -206,8 +172,6 @@ export function ScrubInput({
   };
 
   const commitDirectInput = (valStr: string) => {
-    // The field is a calculator: `1000/2` commits 500, so a resize is one edit
-    // instead of a mental sum and a second one.
     const trimmed = valStr.trim().toLowerCase();
     if (!trimmed || trimmed === "auto") {
       setLocalVal("");
@@ -215,31 +179,33 @@ export function ScrubInput({
         onDragStart?.();
         onChange(0, true);
         onDragEnd?.();
+        setLocalVal(null);
       }
       return;
     }
     const parsed = parse ? parse(valStr, unit ?? "") : parsePlain(valStr, unit ?? "");
     if (parsed === null) {
-      setLocalVal(formatFieldNumber(value));
+      setLocalVal(null);
       return;
     }
     let num = parsed.value;
     if (min !== undefined) num = Math.max(min, num);
     if (max !== undefined) num = Math.min(max, num);
     num = roundFieldNumber(num);
-    setLocalVal(formatFieldNumber(num));
-    // A typed UNIT can change the field even when the digits do not (`24` px →
-    // `24%`), so the no-op test is the (number, unit) pair, not the number alone.
-    // Compare with the DISPLAYED number: a stored float tail is not an edit, and
-    // blurring an untouched field must not rewrite the document.
+    setLocalVal(num);
     const sameUnit = parsed.unit === (unit ?? "");
-    const shown = value === undefined ? undefined : roundFieldNumber(value);
-    if (sameUnit && (num === shown || emitted.current === num)) return;
-    emitted.current = num;
+    const was = value === undefined ? undefined : roundFieldNumber(value);
+    const repeat = emitted.current?.num === num && emitted.current.at === value;
+    if (sameUnit && (num === was || repeat)) {
+      setLocalVal(null);
+      return;
+    }
+    emitted.current = { num, at: value };
     onDragStart?.();
     onUnit?.(parsed.unit);
     onChange(num, true);
     onDragEnd?.();
+    setLocalVal(null);
   };
 
   if (tokenName) {
@@ -287,25 +253,9 @@ export function ScrubInput({
         } ${className.includes("bg-") ? "" : "bg-inset"} rounded-swatch overflow-hidden text-ui ${className}`}
     >
       {label ? (
-        /* The key is `flex-none` and wears no divider: the demo runs `.k` straight
-           into a right-aligned `.v`, so the well reads as one field rather than
-           two boxes bolted together. `fieldKey` (9px/400) not `micro` (9px/600 +
-           0.18em) — the latter is a SECTION heading's weight, and it made `X`
-           louder than the number it labels.
-
-           `meta` (9.5px) rather than `unit` (8.5px): a `%`, a `°` or an `R` at
-           8.5px beside a 12px value read as a speck the eye skipped, and these
-           keys are how a column of identical-looking wells is told apart. The
-           demo's `.k` is 9px. */
         <span
           data-scrub-label={typeof label === "string" ? label : ""}
           onPointerDown={onLabelPointerDown}
-          /* Scrub, keep the caret. Dragging this handle is how a run is given
-             its own size, and the canvas text editor lives on focus: without
-             this the press blurs the contentEditable, commits the draft and ends
-             the run selection before the first `onChange` — so the drag grew the
-             whole layer. The field itself is left alone: typing needs the focus
-             this refuses. */
           onMouseDown={(e) => e.preventDefault()}
           className={`flex-none flex items-center gap-1 ${compact ? "pl-1 pr-0.5" : "pl-[7px] pr-1"
             } text-meta select-none text-ink-muted transition-colors duration-micro ease-snap ${disabled || mixed ? "opacity-50" : "hover:text-brand cursor-ew-resize"
@@ -317,11 +267,6 @@ export function ScrubInput({
       <input
         data-scrub-field={typeof label === "string" ? label : label ? "" : undefined}
         name={typeof label === "string" && label ? label : "scrub-input"}
-        /* `text`, not `number`: a number field drops every `/`, `*` and `(` at
-           the keystroke, so the arithmetic this field accepts could never be
-           typed. `inputMode` keeps the numeric keypad, the spinner is gone
-           either way (it was hidden, and arrow keys are handled by hand above),
-           and an unparseable draft falls back to the previous value on commit. */
         type="text"
         inputMode="decimal"
         placeholder={mixed ? MIXED_LABEL : placeholder}
@@ -334,8 +279,6 @@ export function ScrubInput({
         onKeyDown={(e) => {
           if (e.isComposing || e.keyCode === 229) return;
           if (e.key === "Enter") {
-            // Enter commits this field; without preventDefault the browser would
-            // also implicitly submit the enclosing form (the style panel's).
             e.preventDefault();
             commitDirectInput((e.target as HTMLInputElement).value);
             (e.target as HTMLInputElement).blur();
@@ -343,8 +286,6 @@ export function ScrubInput({
             return;
           }
           if (disabled || mixed || (e.key !== "ArrowUp" && e.key !== "ArrowDown")) return;
-          // The canvas has to follow every key press, not wait for blur; and the
-          // field may hold an expression, so `1000/2` resolves to 500 first.
           e.preventDefault();
           const arrow = parse ? parse((e.target as HTMLInputElement).value, unit ?? "") : parsePlain((e.target as HTMLInputElement).value, unit ?? "");
           const base = arrow?.value ?? value ?? defaultVal ?? 0;
@@ -359,8 +300,8 @@ export function ScrubInput({
           }
           next = roundFieldNumber(next);
           if (next === value) return;
-          setLocalVal(formatFieldNumber(next));
-          emitted.current = next;
+          setLocalVal(next);
+          emitted.current = { num: next, at: value };
           onDragStart?.();
           onChange(next, true);
           onDragEnd?.();
@@ -369,8 +310,6 @@ export function ScrubInput({
           commitDirectInput((e.target as HTMLInputElement).value);
         }}
         onInput={(e) => {
-          // A fresh string is a fresh intent: a number the document refused
-          // earlier must not stay suppressed for a later, deliberate retype.
           emitted.current = null;
           setLocalVal((e.target as HTMLInputElement).value);
         }}

@@ -8,7 +8,7 @@ import path from "node:path";
 // element's situation — and a drop changes the situation without re-reading the
 // file. Measured on the unfixed build through a real pointer drag:
 //
-//   INTO the card: 1078 × 19  →  1078 × 19   (the character-count width it was
+//   INTO the card: 925 × 19   →  925 × 19    (the estimate seed width it was
 //                                             born with, straight across a 312 card)
 //   OUT of it:      312 × 38.63 → 604.36 × 19.31 (the two-line paragraph became
 //                                             one long line)
@@ -148,8 +148,8 @@ const drag = async (fromId, to) => {
 const cardBox = await boxOf("card");
 const freeBefore = await read("t_free");
 check(
-  "before the drag the text is a canvas-level single line, 1078 wide",
-  freeBefore.parentId === null && freeBefore.width > 1000 && freeBefore.height < 25,
+  "before the drag the text is a canvas-level single line, ~925 wide",
+  freeBefore.parentId === null && freeBefore.width > 900 && freeBefore.width < 1000 && freeBefore.height < 25,
   JSON.stringify(freeBefore)
 );
 

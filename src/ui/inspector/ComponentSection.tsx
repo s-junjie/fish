@@ -24,14 +24,11 @@ import { Button } from "../Button";
 
 interface ComponentSectionProps {
   primarySelected: DesignElement;
-  /** The whole selection — a batch promotion needs more than the primary node. */
   selectedElements: DesignElement[];
   docRef: { current: DesignDocument };
   onCommitSnapshot: (newDoc: DesignDocument) => void;
   setSelectedIds: (ids: Set<string>) => void;
-  /** Selects a main component, switching pages first when it lives elsewhere. */
   onLocateComponent?: (componentId: string) => void;
-  /** One-line notice for a change that happens outside the inspector. */
   onHint?: (message: string) => void;
 }
 
@@ -52,18 +49,10 @@ export function ComponentSection({
     if (component) {
       onCommitSnapshot(nextDoc);
       setSelectedIds(new Set([component.id]));
-      // A promotion that moved layers is invisible from here — the master is now
-      // sitting next to the component, off the inspector's radar (§7).
       if (hoisted.length > 0 && onHint) onHint(t("component.hoistedMaster"));
     }
   };
 
-  /**
-   * A batch promotion is the same operation applied once per top-level selected
-   * element: each becomes its own component and they are selected together, so the
-   * whole batch can be moved or deleted as one. See `promotionTargets` for which
-   * of the selection counts.
-   */
   const multiSelected = selectedElements.length > 1;
   const batchTargets = promotionTargets(getActivePage(docRef.current).children, selectedElements);
 
@@ -97,11 +86,6 @@ export function ComponentSection({
     }
   };
 
-  /**
-   * One bar, three reasons for it: combine a multi-selection of components,
-   * promote a batch, or promote the one layer that is selected. They differ only
-   * in wording and target, so they share the box.
-   */
   const promote = (
     onClick: () => void,
     mark: ComponentChildren,
@@ -156,10 +140,6 @@ export function ComponentSection({
     )
   ) : null;
 
-  // A component SET is its own panel: Figma shows the matrix — one row per
-  // property, one column per variant — and nothing else, because every edit it can
-  // make is a coordinate of a member and the members are the other thing selected
-  // alongside it. Selecting a set therefore never shows a promote button either.
   const componentSectionHeader =
     primarySelected.type === "componentSet"
       ? t("component.componentSet")
@@ -199,18 +179,10 @@ export function ComponentSection({
 
     const handleGoToMain = () => {
       if (!master) return;
-      // A master on another page cannot be reached by id alone: selecting an id
-      // the active page does not contain selects nothing. main.tsx owns the
-      // page switch, so route through it whenever it is available.
       if (onLocateComponent) onLocateComponent(master.id);
       else setSelectedIds(new Set([master.id]));
     };
 
-    /**
-     * `resetInstance` owns the "is there anything to reset" question and returns
-     * null when the answer is no, so a pristine instance no longer produces an
-     * undo step and a dirty document with nothing on screen changed.
-     */
     const handleReset = () => {
       const nextDoc = resetInstance(docRef.current, inst.id);
       if (nextDoc) onCommitSnapshot(nextDoc);
@@ -223,11 +195,9 @@ export function ComponentSection({
         setSelectedIds(new Set([frame.id]));
         return;
       }
-      // A missing master made this button a silent no-op.
       onHint?.(t("component.detachNeedsMaster"));
     };
 
-    /** Drives the Reset button, and matches what `resetInstance` would accept. */
     const instanceDirty = hasAnythingToReset(inst, master ?? undefined);
 
     const entries = collectComponents(docRef.current);
@@ -247,20 +217,11 @@ export function ComponentSection({
         swapTo(member.id);
         return;
       }
-      // The options are narrowed to existing combinations, so this is a hole in
-      // the set that no member fills — and the one case where saying nothing
-      // would look exactly like a broken dropdown.
       onHint?.(t("component.variantCombinationMissing"));
     };
 
     const swapOptions = componentSwapOptions(docRef.current, inst.id, entries);
 
-    /**
-     * What this instance has changed, one removable tag each. Before this the
-     * panel could only say "something is different" (the Reset button lit up) and
-     * answer with "all of it": a user who tried a fill and kept the copy had no
-     * way to give back just the fill.
-     */
     const ownFields = instanceOwnFields(inst, master ?? undefined);
     const childOverrides = (inst.overrides ?? []).length;
     const handleResetField = (field: InstanceOwnField) => {
@@ -268,28 +229,15 @@ export function ComponentSection({
       if (nextDoc) onCommitSnapshot(nextDoc);
     };
 
-    /**
-     * What the instance IS, in the user's vocabulary: its set's name when it
-     * belongs to one, its master's name otherwise. `master.name` for a variant is
-     * the coordinate string (`Size=Medium, State=Default`), which named the cell
-     * and never the component.
-     */
     const identity = set ? set.name : master?.name || t("component.missingComponent");
 
     return (
       <Section id="component" title={componentSectionHeader} className="">
-        {/* An instance is promotable like anything else: ⌥⌘K and the context menu
-            both wrap it in a component, and `canBecomeComponent` says yes. Without
-            this bar the panel was the only one of the three entry points that could
-            not do it. */}
+        {}
         {createButton}
-        {/* Instance info & actions container */}
+        {}
         <div className="space-y-3 pt-3">
-          {/* One row: what it is, how to change it, what can be done to it. The
-              name IS the swap control — Figma's header — so picking another
-              component is one click from the thing it changes, and the separate
-              "Swap instance" section at the bottom of the panel (a second place
-              for the same question) is gone. */}
+          {}
           <div className="flex items-center justify-between gap-1.5 min-w-0">
             <div className="flex items-center gap-1.5 min-w-0 flex-1">
               <InstanceMark size={13} className="shrink-0 text-component" />
@@ -301,7 +249,7 @@ export function ComponentSection({
                   onSelect={swapTo}
                 />
               ) : (
-                <span className="font-sans text-ui text-ink truncate min-w-0" title={identity}>
+                <span className="text-row text-ink truncate min-w-0" title={identity}>
                   {identity}
                 </span>
               )}
@@ -336,11 +284,7 @@ export function ComponentSection({
             </div>
           </div>
 
-          {/* What it has changed, above what it is configured with: the tags are
-              the answer to "why is my Reset lit", and each one is removable on its
-              own. Child overrides are summarised rather than listed — a card with
-              nine changed layers would fill the panel with tags whose names live
-              in the layer tree. */}
+          {}
           {(ownFields.length > 0 || childOverrides > 0) && (
             <div className="flex flex-wrap items-center gap-1" data-instance-override-tags="true">
               {ownFields.map((field) => {
@@ -365,7 +309,7 @@ export function ComponentSection({
             </div>
           )}
 
-          {/* The one thing an instance can be configured with. */}
+          {}
           <InstanceVariantSection
             variantRows={(set?.properties ?? []).map((p) => ({
               property: p.property,

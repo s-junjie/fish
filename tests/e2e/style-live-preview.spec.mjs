@@ -83,7 +83,7 @@ const storedFills = () =>
   });
 
 const openEditor = async () => {
-  await page.click('[data-testid="inspector-tab-design-system"]');
+  await page.click('[data-testid="inspector-tab-design"]');
   await page.waitForTimeout(150);
   await page.click('[data-design-system-tabs="1"] button:has-text("Styles")');
   await page.waitForTimeout(250);

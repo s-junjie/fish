@@ -22,9 +22,6 @@ export type TypographyTokens = Partial<
   Record<TypographyNumberProp, { name?: string; onDetach?: () => void }>
 >;
 
-/** A style is the same type a layer wears, so it offers the same weights — the
- *  editor's list used to stop at 400–700, which meant it could not build a style
- *  from a layer wearing Light. */
 const WEIGHT_OPTIONS: Array<[number, string]> = [
   [300, "weightLight"],
   [400, "weightRegular"],
@@ -34,7 +31,6 @@ const WEIGHT_OPTIONS: Array<[number, string]> = [
   [800, "weightExtraBold"]
 ];
 
-/** Italic / underline / strike, as one row of independent toggles. */
 export function DecorationRow({
   values,
   onToggle
@@ -77,7 +73,6 @@ export function DecorationRow({
   );
 }
 
-/** Text transform: none / AA / aa / Aa. */
 export function CaseRow({
   value,
   onChange
@@ -105,37 +100,21 @@ export function CaseRow({
 
 interface TypographyFieldsProps {
   fontFamily?: string;
-  /** CSS-shaped on purpose: a draft style and a layer share the same declaration. */
   fontWeight?: TextStyleDeclaration["fontWeight"];
   fontSize?: number;
   lineHeight?: LineHeight;
   letterSpacing?: LetterSpacing;
   textTransform?: TextStyleDeclaration["textTransform"];
-  /** Fields whose value disagrees across a multi-selection. */
   mixed?: TypographyMixed;
-  /** Bound number tokens, one slot per numeric field. */
   tokens?: TypographyTokens;
   onOpenTokenPicker?: (prop: TypographyNumberProp, anchor: HTMLElement) => void;
   onDragStart?: () => void;
   onDragEnd?: () => void;
-  /**
-   * `commit=false` while a scrub is in flight: the caller batches those into one
-   * undo step, exactly as the inspector's own fields do.
-   */
   onChange: (patch: Partial<TextStyleDeclaration>, commit: boolean) => void;
-  /** The armed decoration toggles. The caller reads them, because a live run
-      selection answers for the range rather than for the layer. */
   decoration?: { values: string[]; onToggle: (value: string, next: boolean) => void };
-  /** The case row. A text style owns it, and so does a text layer. */
   showCase?: boolean;
 }
 
-/**
- * The type block — family, weight, size, line height, tracking, and optionally
- * decoration and case — for both places that place it: the inspector's Typography
- * section and the text-style editor's draft rows. What legitimately differs
- * (Mixed, range scoping, token bindings, undo batching) is a prop.
- */
 export function TypographyFields({
   fontFamily,
   fontWeight = 400,
@@ -157,8 +136,7 @@ export function TypographyFields({
 
   return (
     <>
-      {/* No label above the family: the field already carries the family's name,
-          and a second line saying "Font" is the same information twice. */}
+      {}
       <div>
         <FontFamilyPicker
           value={fontFamily || DEFAULT_FONT_FAMILY}

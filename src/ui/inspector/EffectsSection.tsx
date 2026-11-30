@@ -1,4 +1,4 @@
-import { useMemo, useState, useRef, useEffect } from "preact/hooks";
+import { useMemo, useState, useRef } from "preact/hooks";
 import { DesignElement, DesignDocument, EffectStyle, Paint } from "../../core/dsl/types";
 import { parseColorAlpha, composeColorAlpha } from "../../core/geometry/color-utils";
 import { t } from "../../i18n";
@@ -10,12 +10,12 @@ import { StylePill } from "./StylePill";
 import { renderStylePreview } from "./StylePreview";
 import { deepEqual } from "../../core/deep-equal";
 import { useStyleBindAction } from "../hooks/useStyleBindAction";
+import type { ElementEditState } from "../../core/prototype/element-states";
 import { Section } from "./SectionHeader";
 import { Button } from "../Button";
 import { EffectTypeMenu } from "./EffectTypeMenu";
 
 interface EffectsSectionProps {
-  /** The whole selection: the list below is read across all of it. */
   elements: DesignElement[];
   primarySelected: DesignElement | null;
   docRef: { current: DesignDocument };
@@ -23,6 +23,8 @@ interface EffectsSectionProps {
   onCommitSnapshot: (newDoc: DesignDocument) => void;
   onDragStart: () => void;
   onDragEnd: () => void;
+  stateModified?: boolean;
+  editingState?: ElementEditState;
 }
 
 export function EffectsSection({
@@ -32,12 +34,11 @@ export function EffectsSection({
   onMutate,
   onCommitSnapshot,
   onDragStart,
-  onDragEnd
+  onDragEnd,
+  stateModified = false,
+  editingState = "default"
 }: EffectsSectionProps) {
   const [effectsMenuOpen, setEffectsMenuOpen] = useState(false);
-  // Whether the selection's effect lists agree. Deep, not by length: two shadows
-  // of the same blur in the same colour are the same list, and two shadows of
-  // different colours are not.
   const effectsMixed = useMemo(() => {
     if (elements.length < 2) return false;
     const first = elements[0].effects ?? [];
@@ -49,9 +50,6 @@ export function EffectsSection({
   const boundStyle = (docRef.current.styles || []).find(
     (s) => s.id === primarySelected?.effectStyleId && s.styleType === "effect"
   ) as EffectStyle | undefined;
-  // A bound style owns the whole list, like a paint style owns fills/strokes.
-  // A text style does NOT: it is type only, so a text layer's shadow stays the
-  // layer's and these rows always edit it.
   const styleManaged = !!boundStyle;
 
   const styleBind = useStyleBindAction<EffectStyle>({
@@ -69,17 +67,17 @@ export function EffectsSection({
     unbind: (el, bound) => unbindEffectStyle(el, bound),
     onMutate,
     onCommitSnapshot,
+    editingState,
     triggerProps: { "data-effect-style-trigger": "1" }
   });
 
-  // Below every hook: the picker above reads the selection, and an early return
-  // above it would change the hook count between a text and a rect selection.
-  if (!primarySelected) return null;
+if (!primarySelected) return null;
 
   return (
     <Section
       id="effects"
       title={t("properties.effects")}
+      modified={stateModified}
       trailing={
         <>
           {styleBind.trigger}
@@ -107,16 +105,11 @@ export function EffectsSection({
                 anchor={menuTriggerRef.current}
                 onPick={(kind) => {
                   const next = createEffect(kind);
-                  // A mixed selection is replaced outright, so the new effect is
-                  // the whole list; otherwise it lands at the end.
-                  const newIdx = effectsMixed ? 0 : primarySelected.effects?.length ?? 0;
+const newIdx = effectsMixed ? 0 : primarySelected.effects?.length ?? 0;
                   onMutate(
                     (el) => {
                       const nextEffects = effectsMixed ? [next] : [...(el.effects || []), next];
-                      // Like Figma, applying Glass to a layer whose solid fill is at
-                      // 100% opacity sets the fill opacity to 20% so the glass
-                      // effect is immediately visible rather than blocked by the opaque fill.
-                      const nextFills =
+const nextFills =
                         kind === "liquid-glass" && Array.isArray(el.fills)
                           ? el.fills.map((f) => {
                               if (!f || f.type !== "solid") return f;
@@ -139,9 +132,7 @@ export function EffectsSection({
                     true
                   );
                   setEffectsMenuOpen(false);
-                  // A new effect opens its panel: every one of these is a
-                  // setting the user has to fill in before it means anything.
-                  setOpenEffectIdx(newIdx);
+setOpenEffectIdx(newIdx);
                 }}
                 onClose={() => setEffectsMenuOpen(false)}
                 isText={primarySelected.type === "text"}
@@ -165,11 +156,8 @@ export function EffectsSection({
         />
       )}
 
-      {/* Figma's rule for a stack, same as Fill: the rows belong to ONE layer, so a
-          selection whose effect lists differ gets one sentence and a `+` rather
-          than the primary's list presented as the selection's. */}
       {effectsMixed && (
-        <p data-effect-mixed="true" className="text-ui text-ink-muted">
+        <p data-effect-mixed="true" className="text-row leading-snug text-ink-muted">
           {t("properties.mixedContent")}
         </p>
       )}

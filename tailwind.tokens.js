@@ -1,15 +1,3 @@
-/**
- * The design tokens, and the CSS custom properties they compile to.
- *
- * `tailwind.config.js` maps every utility to one of these `--fish-*` variables
- * and emits the `:root` block from this module. Keeping the values here means a
- * plugin built outside this repository can reference the variable instead of a
- * frozen hex value, and a theme change reaches it without a rebuild.
- *
- * Flat colours are stored as space-separated channels so Tailwind's `<alpha>`
- * placeholder (and therefore `/NN` utilities) still works. Translucent tokens
- * are stored as complete colours; they do not accept an opacity modifier.
- */
 
 export const COLOR_TOKENS = {
   paper: "#101010",

@@ -2,32 +2,11 @@ import { SpacingBand } from "../../core/geometry/spacing-bands";
 import { CANVAS_CORAL, CANVAS_MARGIN, CANVAS_ON_SELECT, withAlpha } from "./canvas-colors";
 import { CANVAS_CHROME_TEXT } from "./canvas-text";
 
-/**
- * One spacing band: a tinted region with its live pixel size in a pill.
- *
- * Shared by the two places that say the same thing — the gap pill dragged on the
- * canvas and the inspector's padding / margin / gap scrub. They were separate
- * drawings, which is how the canvas gap band ended up in rose-500 while the pill
- * labelling it was coral; one component is the only way they cannot drift again.
- *
- * `tone` is the only difference between them:
- *  - `coral` — a filled wash. Padding and gap are the container's own geometry,
- *    measured in the accent that already means "the spacing you are holding".
- *  - `guide` — an outlined, dashed wash in the neutral. Margin is the space a
- *    child claims AROUND itself, which is structure rather than a measurement,
- *    and the palette's other two saturated meanings (blue = chosen, coral =
- *    geometry) are both already spoken for. The dashed neutral also separates it
- *    from padding at a glance, so the two never have to be told apart by hue alone.
- */
 
-/** The thinnest a band may draw, so a value of 0 is still a readout and not nothing. */
 const MIN_THICKNESS = 2.5;
 
 export function SpacingBandView({ band, zoom }: { band: SpacingBand; zoom: number }) {
   const floor = MIN_THICKNESS / zoom;
-  // Expand about the band's own centre, not its corner: at 0 the padding edge,
-  // the margin edge and the gap seam all sit exactly ON an element's border, so
-  // a hairline straddling that centre is where the boundary actually is.
   const w = Math.max(band.width, floor);
   const h = Math.max(band.height, floor);
   const x = band.cx - w / 2;

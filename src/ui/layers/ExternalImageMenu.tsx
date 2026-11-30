@@ -49,11 +49,11 @@ export function ExternalImageMenu({
     }
   });
 
-  useDismiss(true, () => closeRef.current(), ref, { current: anchor });
+  const refHost = useDismiss(() => closeRef.current(), ref, { current: anchor });
 
   return createPortal(
     <div
-      ref={ref}
+      ref={refHost}
       data-external-image-menu="1"
       role="menu"
       style={placementStyle(pos, MENU_POPUP_WIDTH)}

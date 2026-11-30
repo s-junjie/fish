@@ -1,17 +1,16 @@
-import { useCallback, useEffect, useRef } from "preact/hooks";
+import { useCallback, useRef } from "preact/hooks";
 import { DesignDocument } from "../../core/dsl/types";
 import { EditorStore } from "../../core/store/editor-store";
 import { shouldWarnBeforeUnload } from "../../core/persistence/unload-guard";
+import { useHostLifecycle, useLiveRef } from "./lifecycle";
 
 export function useDirtyBaseline(store: EditorStore, hasPendingWork: () => boolean) {
-  // Reference identity rather than content hashing avoids blocking `beforeunload` on inline bitmaps.
   const lastSavedDocRef = useRef<DesignDocument | null>(null);
   if (lastSavedDocRef.current === null) lastSavedDocRef.current = store.getDoc();
 
   const hasPendingWorkRef = useRef(hasPendingWork);
   hasPendingWorkRef.current = hasPendingWork;
 
-  // Follow font-loading rebaselines so untouched documents don't leave `beforeunload` armed.
   const rebaselinedRef = useRef<WeakMap<DesignDocument, DesignDocument>>(new WeakMap());
 
   const latestBaseline = useCallback(
@@ -24,24 +23,25 @@ export function useDirtyBaseline(store: EditorStore, hasPendingWork: () => boole
     },
     [store]
   );
+  const latestBaselineRef = useLiveRef(latestBaseline);
 
-  useEffect(() => {
-    return store.onRebaseline((prev, next) => {
+  useHostLifecycle(() =>
+    store.onRebaseline((prev, next) => {
       rebaselinedRef.current.set(prev, next);
       if (lastSavedDocRef.current === prev) {
         lastSavedDocRef.current = next;
       }
-    });
-  }, [store]);
+    })
+  );
 
-  useEffect(() => {
+  useHostLifecycle(() => {
     if (typeof window === "undefined") return;
     const handleBeforeUnload = (e: BeforeUnloadEvent) => {
       const saved = lastSavedDocRef.current;
       if (!saved) return;
       const dirty = shouldWarnBeforeUnload({
-        saved: latestBaseline(saved),
-        current: latestBaseline(store.getDoc()),
+        saved: latestBaselineRef.current(saved),
+        current: latestBaselineRef.current(store.getDoc()),
         owed: hasPendingWorkRef.current()
       });
       if (dirty) {
@@ -54,7 +54,7 @@ export function useDirtyBaseline(store: EditorStore, hasPendingWork: () => boole
     return () => {
       window.removeEventListener("beforeunload", handleBeforeUnload);
     };
-  }, [store, latestBaseline]);
+  });
 
   const markSaved = useCallback(
     (doc: DesignDocument) => {

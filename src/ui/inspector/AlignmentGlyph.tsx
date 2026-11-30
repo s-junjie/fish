@@ -1,26 +1,3 @@
-/**
- * The picture beside an alignment option.
- *
- * Four fields in the layout panel — Distribute, Align, Align content, Align
- * self — offer the same handful of words (`center` means a different axis in
- * each), and a two-word name cannot say which axis or which object it moves.
- * Each option therefore carries a drawing of itself, drawn from the same
- * arithmetic the layout pass uses: free space, split by `lead` and `gap`.
- *
- * MONOCHROME, three ink levels and nothing else — the panel has one accent
- * (DESIGN.md §Colors), and an alignment value is a state, not an armed tool:
- *
- *   `hi`    the element the control is about (align-self's own item)
- *   `mid`   a peer, on the same footing as the others
- *   `faint` a sibling that this option does not move
- *
- * Two shapes sit outside the options and mean one thing each: the dashed box
- * outline is the container, and the single dashed midline (Align · Center) is
- * the axis the items share. `align-self: auto` is the only DASHED item, because
- * "inherited, not declared here" is the one thing the picture has to add to the
- * name — see `docs/lessons/ui-interaction.md` on why a value with no explicit
- * document key still needs a face.
- */
 
 export type AlignmentKind = "justify" | "align" | "align-content" | "align-self";
 
@@ -32,7 +9,10 @@ export type AlignmentValue =
   | "space-around"
   | "space-evenly"
   | "stretch"
+  | "baseline"
   | "auto";
+
+export type AlignmentDirection = "row" | "column";
 
 export type GlyphTone = "hi" | "mid" | "faint";
 
@@ -42,17 +22,14 @@ export interface GlyphShape {
   w: number;
   h: number;
   tone: GlyphTone;
-  /** Outline only — an item whose position comes from somewhere else. */
   dashed?: boolean;
 }
 
 export interface GlyphGeometry {
   shapes: GlyphShape[];
-  /** The cross axis every item shares, drawn only where it explains the option. */
-  guide?: { y: number };
+  guide?: { axis: "x" | "y"; at: number };
 }
 
-/** The drawing's own user space. Every call site scales from here. */
 export const GLYPH_W = 46;
 export const GLYPH_H = 28;
 
@@ -62,21 +39,12 @@ const INNER_H = GLYPH_H - PAD * 2;
 
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
 
-/** Where a `start | center | end | stretch` item sits once its height is known. */
 function crossOffset(mode: string, inner: number, size: number): number {
   if (mode === "center") return (inner - size) / 2;
   if (mode === "end") return inner - size;
   return 0;
 }
 
-/**
- * One axis of free space, handed out the way CSS does it.
- *
- * `slots` is what the slack is divided BETWEEN: the items for `justify-content`,
- * the LINES for `align-content`. The two menus carry the same six words and the
- * difference is exactly this argument — which is also why the two pictures look
- * alike until the second one is read as rows.
- */
 function distribute(value: AlignmentValue, free: number, slots: number) {
   switch (value) {
     case "center":
@@ -95,37 +63,26 @@ function distribute(value: AlignmentValue, free: number, slots: number) {
 }
 
 const WIDTH_RATIOS = [0.25, 0.29, 0.25];
-/**
- * Three DIFFERENT heights, and none of them near the box's own.
- *
- * A middle item at 0.84 of the inner height left 3.5px between its `start` and
- * `end` positions — measured on the shipped menu, Start / Center / End were
- * three pictures of the same tall block. The drawing is an abstraction, not a
- * screenshot: the items are made short enough that where they sit is the thing
- * the eye reads.
- */
 const HEIGHT_RATIOS = [0.42, 0.68, 0.52];
 
-/**
- * The gutter a packed row keeps even though the CSS gap is 0.
- *
- * With no gutter, `start` drew three touching blocks and read as ONE wide bar —
- * the picture said "one item" while its name said "three". Every distribution
- * keeps at least this much space between items; the space-* modes are wider.
- */
+const BASELINE_RATIO = 0.72;
+
 const MIN_GAP = 1.8;
 
-/** A main-axis row of three items, sized so a 46px drawing still reads as three. */
 const rowWidths = () => WIDTH_RATIOS.map((f) => f * INNER_W);
 
-export function alignmentGlyphGeometry(kind: AlignmentKind, value: AlignmentValue): GlyphGeometry {
+export function alignmentGlyphGeometry(
+  kind: AlignmentKind,
+  value: AlignmentValue,
+  direction: AlignmentDirection = "row"
+): GlyphGeometry {
+  if (direction === "column") return columnGeometry(kind, value);
+
   const shapes: GlyphShape[] = [];
   let guide: GlyphGeometry["guide"];
 
   if (kind === "justify") {
     const lens = [0.26, 0.17, 0.23].map((f) => f * INNER_W);
-    // The gutters are reserved BEFORE the free space is split, so a packed row
-    // (`start`) with the floor gap still ends inside the box.
     const gutters = MIN_GAP * (lens.length - 1);
     const free = Math.max(0, INNER_W - lens.reduce((a, b) => a + b, 0) - gutters);
     const packed = distribute(value, free, lens.length);
@@ -143,18 +100,19 @@ export function alignmentGlyphGeometry(kind: AlignmentKind, value: AlignmentValu
   if (kind === "align" || kind === "align-self") {
     const widths = rowWidths();
     const gap = (INNER_W - widths.reduce((a, b) => a + b, 0)) / (widths.length - 1);
-    if (kind === "align" && value === "center") guide = { y: r3(PAD + INNER_H / 2) };
+    const baselineY = PAD + INNER_H * 0.76;
+    if (kind === "align" && value === "center") guide = { axis: "y", at: r3(PAD + INNER_H / 2) };
+    if (value === "baseline") guide = { axis: "y", at: r3(baselineY) };
     let x = PAD;
     widths.forEach((w, i) => {
       const self = kind === "align-self" && i === 1;
-      // The container aligns every item at once; the child's own field moves
-      // exactly one, and its two neighbours keep the inherited position so the
-      // drawing says WHICH item changed rather than only where it went.
       const mode = self || kind === "align" ? value : "start";
       const h = mode === "stretch" ? INNER_H : INNER_H * HEIGHT_RATIOS[i];
+      const y =
+        mode === "baseline" ? baselineY - h * BASELINE_RATIO : PAD + crossOffset(mode, INNER_H, h);
       shapes.push({
         x: r3(x),
-        y: r3(PAD + crossOffset(mode, INNER_H, h)),
+        y: r3(y),
         w: r3(w),
         h: r3(h),
         tone: kind === "align" ? "mid" : self ? "hi" : "faint",
@@ -166,8 +124,6 @@ export function alignmentGlyphGeometry(kind: AlignmentKind, value: AlignmentValu
   }
 
   const lineH = INNER_H * 0.29;
-  // Same reservation as the main axis: without a floor the two lines touch and
-  // `start` reads as one cluster of five blocks rather than as two rows.
   const free = Math.max(0, INNER_H - lineH * 2 - MIN_GAP);
   const packed = distribute(value, free, 2);
   const lead = packed.lead;
@@ -178,6 +134,67 @@ export function alignmentGlyphGeometry(kind: AlignmentKind, value: AlignmentValu
     const y = PAD + lead + line * (lineH + gap);
     for (let i = 0; i < count; i += 1) {
       shapes.push({ x: r3(PAD + i * (w + gutter)), y: r3(y), w: r3(w), h: r3(lineH), tone: "mid" });
+    }
+  });
+  return { shapes };
+}
+
+function columnGeometry(kind: AlignmentKind, value: AlignmentValue): GlyphGeometry {
+  const shapes: GlyphShape[] = [];
+  let guide: GlyphGeometry["guide"];
+
+  if (kind === "justify") {
+    const lens = [0.18, 0.12, 0.16].map((f) => f * INNER_H);
+    const gutters = MIN_GAP * (lens.length - 1);
+    const free = Math.max(0, INNER_H - lens.reduce((a, b) => a + b, 0) - gutters);
+    const packed = distribute(value, free, lens.length);
+    const gap = MIN_GAP + packed.gap;
+    const w = INNER_W * 0.6;
+    let y = PAD + packed.lead;
+    for (const h of lens) {
+      shapes.push({
+        x: r3(PAD + (INNER_W - w) / 2),
+        y: r3(y),
+        w: r3(w),
+        h: r3(h),
+        tone: "mid"
+      });
+      y += h + gap;
+    }
+    return { shapes };
+  }
+
+  if (kind === "align" || kind === "align-self") {
+    const widths = HEIGHT_RATIOS.map((f) => f * INNER_W);
+    const mainSize = (INNER_H - MIN_GAP * (widths.length - 1)) / widths.length;
+    if (kind === "align" && value === "center") guide = { axis: "x", at: r3(PAD + INNER_W / 2) };
+    let y = PAD;
+    widths.forEach((w, i) => {
+      const self = kind === "align-self" && i === 1;
+      const mode = self || kind === "align" ? value : "start";
+      shapes.push({
+        x: r3(PAD + crossOffset(mode, INNER_W, w)),
+        y: r3(y),
+        w: r3(w),
+        h: r3(mainSize),
+        tone: kind === "align" ? "mid" : self ? "hi" : "faint",
+        dashed: self && value === "auto"
+      });
+      y += mainSize + MIN_GAP;
+    });
+    return { shapes, guide };
+  }
+
+  const colW = INNER_W * 0.29;
+  const free = Math.max(0, INNER_W - colW * 2 - MIN_GAP);
+  const packed = distribute(value, free, 2);
+  const gap = MIN_GAP + packed.gap;
+  const gutter = INNER_H * 0.055;
+  const h = (INNER_H - gutter * 2) / 3;
+  [3, 2].forEach((count, line) => {
+    const x = PAD + packed.lead + line * (colW + gap);
+    for (let i = 0; i < count; i += 1) {
+      shapes.push({ x: r3(x), y: r3(PAD + i * (h + gutter)), w: r3(colW), h: r3(h), tone: "mid" });
     }
   });
   return { shapes };
@@ -195,22 +212,22 @@ const TONE_STROKE: Record<GlyphTone, string> = {
   faint: "stroke-ink-muted group-hover:stroke-brand-ink"
 };
 
-/**
- * `width` decides how much the drawing may say: below ~32px the shared-axis
- * guide and the 1.2 radius are noise, so they are dropped rather than scaled
- * into a smudge. A menu row carries the 36×22 form, which is the smallest size
- * at which three blocks and the space between them are still two facts.
- */
 export function AlignmentGlyph(props: {
   kind: AlignmentKind;
   value: AlignmentValue;
+  direction?: AlignmentDirection;
   width?: number;
   height?: number;
   className?: string;
 }) {
-  const { kind, value, width = GLYPH_W, height = GLYPH_H, className = "" } = props;
-  const { shapes, guide } = alignmentGlyphGeometry(kind, value);
+  const { kind, value, direction = "row", width = GLYPH_W, height = GLYPH_H, className = "" } = props;
+  const { shapes, guide } = alignmentGlyphGeometry(kind, value, direction);
   const roomy = width >= 32;
+  const guideLine = guide
+    ? guide.axis === "x"
+      ? { x1: guide.at, y1: PAD, x2: guide.at, y2: GLYPH_H - PAD }
+      : { x1: PAD, y1: guide.at, x2: GLYPH_W - PAD, y2: guide.at }
+    : undefined;
   return (
     <svg
       viewBox={`0 0 ${GLYPH_W} ${GLYPH_H}`}
@@ -220,8 +237,7 @@ export function AlignmentGlyph(props: {
       className={`flex-none ${className}`.trim()}
       style={{ display: "block" }}
     >
-      {/* Outline only: the drawing sits on a menu row, and on the amber hover
-          fill a `paper` plate would become the darkest object in the row. */}
+      {}
       <rect
         x={0.5}
         y={0.5}
@@ -231,18 +247,11 @@ export function AlignmentGlyph(props: {
         strokeWidth={0.8}
         className="fill-none stroke-rule-strong group-hover:stroke-brand-ink"
       />
-      {guide && roomy && (
+      {guideLine && roomy && (
         <line
-          x1={PAD}
-          y1={guide.y}
-          x2={GLYPH_W - PAD}
-          y2={guide.y}
+          {...guideLine}
           strokeWidth={0.8}
           strokeDasharray="2.5 2"
-          // `ink-muted`, not `rule-strong`: measured on the shipped menu, the
-          // guide in the hairline colour was invisible, and Center then read as
-          // a slightly different Start — the one option whose picture is a
-          // claim about a shared axis was making no claim at all.
           className="stroke-ink-muted group-hover:stroke-brand-ink"
         />
       )}

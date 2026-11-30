@@ -1,9 +1,9 @@
+import type { Ref } from "preact";
 import { ChevronDown, ChevronRight, Trash2 } from "lucide-react";
 import type { ColorToken, DocumentMode, NumberToken, NumberTokenCategory } from "../../core/dsl/types";
 import { t } from "../../i18n";
 import { CategoryIcon, NUMBER_TOKEN_CATEGORIES } from "./CategoryIcon";
 
-/** The grip that resizes a column — the name column and every mode column. */
 export function ColumnResizer({
   colKey,
   active,
@@ -30,7 +30,6 @@ export function ColumnResizer({
   );
 }
 
-/** One mode's header: its name (double-click renames), its delete, its width grip. */
 export function ModeHeaderCell({
   mode,
   width,
@@ -49,12 +48,11 @@ export function ModeHeaderCell({
 }: {
   mode: DocumentMode;
   width: number;
-  /** One mode is not a choice, so the column is titled by what it holds. */
   singleMode: boolean;
   showDelete: boolean;
   editing: boolean;
   editingName: string;
-  inputRef: { current: HTMLInputElement | null };
+  inputRef: Ref<HTMLInputElement>;
   resizing: boolean;
   onStartResize: (colKey: string, e: PointerEvent) => void;
   onStartRename: (mode: DocumentMode) => void;
@@ -116,7 +114,6 @@ export function ModeHeaderCell({
   );
 }
 
-/** A `bg/…` group's own row: collapse toggle and item count. */
 export function GroupRow({
   name,
   count,
@@ -146,7 +143,6 @@ export function GroupRow({
   );
 }
 
-/** The sticky left name column for a colour or number token row. */
 export function TokenNameCell({
   token,
   displayName,
@@ -168,7 +164,7 @@ export function TokenNameCell({
   width: number;
   isEditingName: boolean;
   editingNameValue: string;
-  editNameInputRef: { current: HTMLInputElement | null };
+  editNameInputRef: Ref<HTMLInputElement>;
   onDelete: () => void;
   onCategoryChange: (category: NumberTokenCategory) => void;
   onStartRename: () => void;

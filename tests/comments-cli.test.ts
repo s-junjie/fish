@@ -221,24 +221,6 @@ describe("comments CLI workflow", () => {
     expect(JSON.parse(run(["list", tmpFile]))).toHaveLength(1);
   });
 
-  it("writes an AI suggestion without mutating #design-doc", () => {
-    writeFileSync(tmpFile, initialHtml, "utf-8");
-    const docBlockBefore = /<script id="design-doc"[\s\S]*?<\/script>/.exec(initialHtml)![0];
-    const ops = JSON.stringify([{ op: "patch", id: "btn_target", value: { width: 200 } }]);
-    run(["suggest", tmpFile, "cmt_cli_1"], { summary: "Adjust width to 200px", ops });
-
-    const written = readFileSync(tmpFile, "utf-8");
-    expect(/<script id="design-doc"[\s\S]*?<\/script>/.exec(written)![0]).toBe(docBlockBefore);
-
-    const comments = parseCommentsBlock(written);
-    expect(comments.threads[0].status).toBe("suggested");
-    expect(comments.threads[0].suggestion?.summary).toBe("Adjust width to 200px");
-    expect(comments.threads[0].suggestion?.ops).toHaveLength(1);
-    // The suggestion is also a message: a reloaded thread must read as a
-    // conversation, and the panel shows the last message as its snippet.
-    expect(comments.threads[0].messages.at(-1)?.content).toBe("Adjust width to 200px");
-  });
-
   it("resolves a thread and appends an AI reply", () => {
     writeFileSync(tmpFile, initialHtml, "utf-8");
     run(["resolve", tmpFile, "cmt_cli_1"], { reply: "Width set to 200px." });

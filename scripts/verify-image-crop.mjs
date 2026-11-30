@@ -1,20 +1,3 @@
-/**
- * Verifies image crop in a real browser, against the real build.
- *
- *   node scripts/verify-image-crop.mjs [dist/index.html]
- *
- * The check is end-to-end on purpose: a fixture document goes through the same
- * path a user's file does (normalize → CanvasDefs → the `<pattern>` tile), and
- * the pixels are read back off the screen. Asserting the geometry in isolation
- * would pass while the renderer painted something else.
- *
- * The bitmap is a four-quadrant PNG generated here, so the visible SOURCE region
- * is readable from the colour at a sample point — which is what makes "drag to
- * where you want and you see that part of the bitmap" a testable claim rather
- * than a description.
- *
- * Run `npm run build` first.
- */
 
 import { loadPlaywright } from "./lib/playwright-loader.mjs";
 import fs from "node:fs";
@@ -34,9 +17,6 @@ if (!fs.existsSync(target)) {
   process.exit(2);
 }
 
-// ---------------------------------------------------------------------------
-// a four-quadrant PNG, so a sample point names the source region it came from
-// ---------------------------------------------------------------------------
 
 const CRC_TABLE = (() => {
   const table = new Int32Array(256);
@@ -69,7 +49,6 @@ const hexToRgb = (hex) => [
   parseInt(hex.slice(5, 7), 16)
 ];
 
-/** A PNG whose four quadrants are the four colours above. */
 function quadrantPng(size) {
   const quadrants = [RED, GREEN, BLUE, YELLOW];
   const raw = Buffer.alloc(size * (1 + size * 4));
@@ -87,8 +66,8 @@ function quadrantPng(size) {
   const ihdr = Buffer.alloc(13);
   ihdr.writeUInt32BE(size, 0);
   ihdr.writeUInt32BE(size, 4);
-  ihdr[8] = 8; // bit depth
-  ihdr[9] = 6; // RGBA
+  ihdr[8] = 8;
+  ihdr[9] = 6;
   return Buffer.concat([
     Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
     chunk("IHDR", ihdr),
@@ -97,7 +76,6 @@ function quadrantPng(size) {
   ]);
 }
 
-/** A PNG that is red on its left half and green on its right. */
 function splitPng(width, height) {
   const raw = Buffer.alloc(height * (1 + width * 4));
   let o = 0;
@@ -124,12 +102,8 @@ function splitPng(width, height) {
   ]);
 }
 
-// ---------------------------------------------------------------------------
-// the fixture: one 200×200 box per case, stacked down the artboard
-// ---------------------------------------------------------------------------
 
 const BOX = 200;
-/** Where a sample point sits inside a case's box, relative to its top-left. */
 const p = (x, y, want) => ({ x, y, want });
 
 const CASES = [
@@ -169,11 +143,6 @@ const CASES = [
     id: "turned_scaled",
     crop: { x: 0, y: 0, scale: 1, rotation: 90 },
     note: "…and about the PAINTED centre, where a 400px bitmap is painted at 200",
-    // A 400×400 bitmap in a 200×150 box is painted at `cover` = 0.5, i.e. 200×200
-    // — the case where the bitmap's natural centre and its painted centre are two
-    // different points. Naming the natural one turns the bitmap about a corner it
-    // does not have there, and the whole square leaves the box: every sample below
-    // would read the backdrop.
     box: { width: 200, height: 150 },
     samples: [p(50, 50, BLUE), p(150, 50, RED), p(50, 100, YELLOW), p(150, 100, GREEN)]
   },
@@ -255,7 +224,6 @@ fs.writeFileSync(
   )
 );
 
-// ---------------------------------------------------------------------------
 
 const { chromium } = await loadPlaywright();
 const browser = await chromium.launch();
@@ -272,7 +240,6 @@ await page.goto("file://" + fixture + "?view=canvas", { waitUntil: "load" });
 await page.waitForSelector('[data-element-id="whole"]', { timeout: 60000 });
 await page.waitForTimeout(1500);
 
-/** Where each case's box landed, and what its pattern actually paints. */
 const layout = await page.evaluate((ids) => {
   const out = { boxes: {}, images: {}, backdrop: null };
   for (const id of ids) {
@@ -330,7 +297,6 @@ const pixels = await page.evaluate(
 
 await browser.close();
 
-// ---------------------------------------------------------------------------
 
 let failed = 0;
 const check = (ok, label) => {

@@ -163,21 +163,20 @@ check(
   JSON.stringify(await docLayout("WRAP"))
 );
 
-// The main gap resets both axes (uniform shorthand), so set it first.
-await setField("[data-stack-gap='true']", 16);
-const afterMain = await docLayout("WRAP");
-check(
-  "the main gap field writes the uniform `gap`",
-  afterMain?.gap === 16 && afterMain?.rowGap === undefined,
-  JSON.stringify(afterMain)
-);
-
 await setField("[data-stack-line-gap]", 24);
 const afterCross = await docLayout("WRAP");
 check(
   "the line-gap field writes the cross axis only, leaving the main gap",
-  afterCross?.rowGap === 24 && afterCross?.gap === 16,
+  afterCross?.rowGap === 24,
   JSON.stringify(afterCross)
+);
+
+await setField("[data-stack-gap='true']", 16);
+const afterMain = await docLayout("WRAP");
+check(
+  "the main gap field in wrap mode writes the main axis only, leaving the line gap",
+  afterMain?.columnGap === 16 && afterMain?.rowGap === 24,
+  JSON.stringify(afterMain)
 );
 
 // A non-wrapping stack gets neither field.

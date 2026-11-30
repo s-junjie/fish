@@ -1,11 +1,3 @@
-/**
- * One glyph's outline as path commands, in font units.
- *
- * The two outline formats a font can carry disagree about curves: `glyf` is
- * quadratic, CFF is cubic. Commands rather than a point list is what lets both
- * feed the same placement code — a cubic carries two control points and cannot
- * be squeezed into a "point with an on-curve flag" without dropping one.
- */
 
 export type GlyphCommand =
   | { type: "M"; x: number; y: number }
@@ -76,9 +68,6 @@ export interface CommandsBounds {
   maxY: number;
 }
 
-/** Control points are included: a caller using this to normalise an origin only
- * needs the box to be an upper bound, and the true extrema cost more than the
- * few units of slack. */
 export function commandsBounds(commands: GlyphCommand[]): CommandsBounds | null {
   let minX = Infinity;
   let minY = Infinity;

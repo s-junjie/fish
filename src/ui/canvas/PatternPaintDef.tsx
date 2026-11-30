@@ -2,13 +2,6 @@ import { JSX } from "preact";
 import { PatternPaint } from "../../core/dsl/types";
 import { patternSvgPaint } from "../../core/geometry/pattern-tile";
 
-/**
- * One pattern paint as an SVG paint server: either a repeating gradient (the
- * stripe motif, no tile to seam) or a tile of shapes the browser repeats.
- *
- * Shared by the fill and stroke def passes so a pattern cannot paint one way
- * behind a fill and another behind an outline.
- */
 export function PatternPaintDef({
   id,
   paint,

@@ -1,20 +1,4 @@
 #!/usr/bin/env node
-/**
- * Re-shell a saved `.fish.html`: keep its document and its assets, replace the
- * frozen editor inside it with the one a fresh build produced.
- *
- * A saved file carries the runtime it was written with as a compressed payload
- * (`docs/lessons/state-persistence.md` §7). Opening an old file therefore runs
- * the old engine, however new the checkout is — which is exactly the wrong thing
- * for a fixture you are profiling, and the reason this exists as a step of its
- * own rather than as "save it again from the editor".
- *
- * Only the runtime blocks are touched. `#design-doc` and `#fish-assets` are
- * verified byte-identical before anything is written, and the original is kept
- * beside the result.
- *
- * Usage: node scripts/reshell.mjs <file.fish.html…> [--shell dist/index.html] [--dry-run]
- */
 
 import { readFileSync, writeFileSync, copyFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -46,14 +30,11 @@ if (targets.length === 0) {
   process.exit(2);
 }
 
-/**
- * The pieces of a shell a saved file borrows: its payload blocks and the loader
- * that unpacks them. Identified by behaviour, not by position — a build may emit
- * one stylesheet or two, and only the loader knows how to inflate what it finds.
- */
 function isLoader(el) {
   return (
     el.tag === "script" &&
+    !el.attr("type") &&
+    !el.id &&
     (el.text.includes(LOADER_MARK) || el.text.includes(`script[type="${PAYLOAD_TYPE}"]`))
   );
 }
@@ -79,7 +60,6 @@ function verifyPayloads(payloads) {
 
 function reshell(file) {
   let original = readFileSync(file, "utf-8");
-  // Discard any trailing garbage past </html> if the file was written without truncation
   const endTag = "</html>";
   const endIdx = original.indexOf(endTag);
   if (endIdx > 0 && endIdx + endTag.length < original.length) {
@@ -97,8 +77,6 @@ function reshell(file) {
   const current = runtimeOf(original, original);
   if (!current) return { file, ok: false, reason: "the file carries no runtime payload to replace" };
 
-  // Everything the old engine consisted of, by span, newest-first so the splices
-  // do not shift each other.
   const stale = current.elements
     .filter((el) => (el.tag === "script" && el.attr("type") === PAYLOAD_TYPE) || isLoader(el))
     .sort((a, b) => b.start - a.start);
@@ -114,8 +92,6 @@ function reshell(file) {
     `$1${targetVersion}$2`
   );
 
-  // The document and its bitmaps are the user's work. A re-shell that moved
-  // either one would be silently rewriting the thing it was asked to preserve.
   for (const [id, before] of [["design-doc", doc], ["fish-assets", assets]]) {
     if (!before) continue;
     const after = blockById(next, id);
@@ -123,8 +99,6 @@ function reshell(file) {
       return { file, ok: false, reason: `the #${id} block changed` };
     }
   }
-  // A browser ends an element at the first `</script` anywhere in the file, so
-  // the element count and the close count have to agree.
   for (const tag of ["script", "style"]) {
     const elements = [...scanElements(next)].filter((el) => el.tag === tag).length;
     const closes = (next.match(new RegExp(`</${tag}`, "gi")) ?? []).length;

@@ -1,14 +1,3 @@
-/**
- * The handful of glyphs the plugin panels draw, as geometry rather than a package.
- *
- * `lucide-react` pulls React (aliased to `preact/compat` in the shell) and a
- * component factory. A plugin is a standalone `blob:` module, so importing it
- * would drag a second compatibility layer into a bundle that already gets its
- * runtime from the host. These paths are the same drawings, at the same 24×24
- * box and stroke, with nothing between the panel and an `<svg>`.
- *
- * Geometry from Lucide (ISC). Stroke 2, round caps and joins, `currentColor`.
- */
 import type { ComponentChildren } from "preact";
 
 interface GlyphProps {

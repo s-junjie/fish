@@ -2,17 +2,9 @@ import { AssetRef, DesignElement } from "../dsl/types";
 import { createImageFillElement } from "../dsl/image-fill";
 import { createId } from "../id";
 import { externalFetch, isAbortFailure, publicProxyUrl } from "../net/external-fetch";
+import { ASSET_IMAGE_QUALITY } from "../assets/encode-policy";
 
-// 4096 is the longest edge whose square still fits Safari's 16,777,216px
-// canvas-area ceiling; the cap cannot go higher without the encode going blank
-// there. A square image lands exactly ON that ceiling, so there is no headroom
-// above it — only below.
-//
-// Exported, and the tests derive from it, because this number is the app's
-// policy and not a detail: it is the one place a caller may read it. Comments
-// elsewhere say "the app's image policy" rather than restating the value.
 export const MAX_IMAGE_EDGE = 4096;
-const WEBP_QUALITY = 1.0;
 
 export interface LoadedImageData {
   asset: AssetRef;
@@ -33,24 +25,11 @@ export function computeTargetSize(
   };
 }
 
-/**
- * Exported because the CLI asks the same question about bytes it fetched itself:
- * a format this returns true for is one the policy leaves alone, so the CLI can
- * embed it without a browser. Restating the list there is what would let the two
- * answers diverge.
- */
 export function shouldPassThrough(file: File | Blob): boolean {
   const type = (file as File).type || "";
   return type === "image/svg+xml" || type === "image/gif";
 }
 
-/**
- * Also answers "which door does this file take" — see `insertMediaFile`, which
- * routes an SVG to the vector importer instead of to this one.
- *
- * The name is the fallback because a `Blob` off the clipboard carries no type,
- * and a drag out of some browsers arrives with an empty one.
- */
 export function isSvg(file: File | Blob): boolean {
   return (file as File).type === "image/svg+xml" || /\.svg$/i.test((file as File).name ?? "");
 }
@@ -78,12 +57,28 @@ export async function detectModernFormat(file: File | Blob): Promise<"image/avif
       if (ascii(4, 4) === "ftyp" && (ascii(8, 4) === "avif" || ascii(8, 4) === "avis")) return "image/avif";
     }
   } catch {
-    // Slicing or buffer read failure falls through
   }
 
   return null;
 }
 
+async function looksLikeJpeg(file: File | Blob): Promise<boolean> {
+  const type = (file as File).type || "";
+  if (type === "image/jpeg" || type === "image/jpg") return true;
+  if (/\.jpe?g$/i.test((file as File).name ?? "")) return true;
+  try {
+    const bytes = new Uint8Array(await file.slice(0, 3).arrayBuffer());
+    return bytes.length === 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+  } catch {
+    return false;
+  }
+}
+
+export async function passThroughFormat(file: File | Blob): Promise<"image/webp" | "image/avif" | "image/jpeg" | null> {
+  const modern = await detectModernFormat(file);
+  if (modern) return modern;
+  return (await looksLikeJpeg(file)) ? "image/jpeg" : null;
+}
 
 interface DecodedImage {
   source: CanvasImageSource & { width: number; height: number };
@@ -114,16 +109,6 @@ async function decodeWithElement(file: File | Blob): Promise<DecodedImage> {
   }
 }
 
-/**
- * `createImageBitmap` first, `<img>` second.
- *
- * The two disagree on what is decodable, and for an SVG they disagree
- * routinely: the spec requires `createImageBitmap` to reject an SVG blob that
- * has no intrinsic `width`/`height` with `InvalidStateError`, which is what
- * every icon exported by a vector editor ships. `<img>` resolves such a file
- * from its `viewBox` without complaint, so falling back turns a whole failed
- * import into a measurement.
- */
 async function decodeToBitmap(file: File | Blob): Promise<DecodedImage> {
   if (typeof createImageBitmap === "function") {
     try {
@@ -157,13 +142,6 @@ export async function measureNaturalSize(
   return { width: img.naturalWidth, height: img.naturalHeight };
 }
 
-/**
- * Intrinsic size of an SVG, read out of the markup.
- *
- * Percentages, unit-bearing lengths and a missing `viewBox` all resolve to
- * `null` so the caller can fall through to the image decoder, which is the only
- * one that can answer for those.
- */
 export function svgIntrinsicSize(text: string): { width: number; height: number } | null {
   const root = text.match(/<svg\b[^>]*>/i);
   if (!root) return null;
@@ -217,9 +195,9 @@ async function encodeDownscaled(
   if (!ctx) throw new Error("Failed to create canvas context");
   ctx.drawImage(decoded.source, 0, 0, target.width, target.height);
 
-  let blob = await canvas.convertToBlob({ type: "image/webp", quality: WEBP_QUALITY });
+  let blob = await canvas.convertToBlob({ type: "image/webp", quality: ASSET_IMAGE_QUALITY });
   if (blob.type !== "image/webp") {
-    blob = await canvas.convertToBlob({ type: "image/jpeg", quality: WEBP_QUALITY });
+    blob = await canvas.convertToBlob({ type: "image/jpeg", quality: ASSET_IMAGE_QUALITY });
   }
   return { blob, width: target.width, height: target.height };
 }
@@ -405,20 +383,10 @@ export async function extractImageDensity(file: File | Blob, filename?: string):
     const fromJpeg = parseJpegDensity(buffer);
     if (fromJpeg !== null) return fromJpeg;
   } catch {
-    // Decoding failure falls back to 1x.
   }
   return 1;
 }
 
-/**
- * The app's ONE image policy — `MAX_IMAGE_EDGE`, `WEBP_QUALITY` — as an asset.
- *
- * Split out of `loadImageFromFile` because there is more than one caller that
- * wants the policy without an element — the Figma importer resolves `imageRef`s
- * to assets and never places anything. That it had to be reached for is the point:
- * the Figma import path was writing documents full of 2.6MB originals while the
- * rest of the app quietly enforced a limit, and nothing anywhere said so.
- */
 export async function loadImageAsset(file: File | Blob, defaultName = "Image"): Promise<AssetRef> {
   let dataUri: string;
   let naturalW: number;
@@ -442,10 +410,10 @@ export async function loadImageAsset(file: File | Blob, defaultName = "Image"): 
       naturalH = decoded.height;
       const target = computeTargetSize(naturalW, naturalH);
       const isWithinLimits = target.width === naturalW && target.height === naturalH;
-      const modernMime = isWithinLimits ? await detectModernFormat(file) : null;
+      const keptMime = isWithinLimits ? await passThroughFormat(file) : null;
 
-      if (modernMime) {
-        const blobToUse = (file as File).type === modernMime ? file : new Blob([file], { type: modernMime });
+      if (keptMime) {
+        const blobToUse = (file as File).type === keptMime ? file : new Blob([file], { type: keptMime });
         dataUri = await blobToDataUri(blobToUse);
         assetW = naturalW;
         assetH = naturalH;
@@ -504,7 +472,6 @@ export function extractNameFromUrl(url: string): string {
       if (clean) return clean;
     }
   } catch {
-    // Ignore URL parse failure.
   }
   return "Image";
 }
@@ -624,10 +591,6 @@ export async function embedExternalAsset(asset: AssetRef): Promise<AssetRef> {
     return asset;
   }
 
-  // CORS is the only failure that retrying somewhere else can fix. An HTTP
-  // status is the server's answer and a timeout is the network's, and neither
-  // gets better through a third party — so a 404 is reported as a 404 instead
-  // of being replayed through the proxy, and a timeout is not retried at all.
   let response: Response | null = null;
   let directError: unknown;
   try {
@@ -637,9 +600,6 @@ export async function embedExternalAsset(asset: AssetRef): Promise<AssetRef> {
     directError = err;
   }
   if (!response) {
-    // `null` means this address carries something private — an intranet host, a
-    // signed query string, plain http. Sending it to a public proxy would leak
-    // exactly what it was addressing, so the original failure is the answer.
     const proxyUrl = publicProxyUrl(url);
     if (!proxyUrl) throw directError;
     response = await externalFetch(proxyUrl);

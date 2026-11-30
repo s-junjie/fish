@@ -25,7 +25,6 @@ export interface NumberTokenEditorDraft {
 interface NumberTokenEditorPanelProps {
   token: NumberToken | null;
   tokens?: TokenLookup;
-  /** The NUMBER axis' modes — the ids this token's per-mode values are filed under. */
   modes?: DocumentMode[];
   anchorRef: { current: HTMLElement | null };
   initialValue?: number;
@@ -54,7 +53,8 @@ export function NumberTokenEditorPanel({
     value: draft,
     set: setDraft,
     startGesture,
-    endGesture
+    endGesture,
+    undoHost
   } = useDraftHistory(() => {
     const initialModeValues: Record<string, number | undefined> = {};
     const initialAliases: Record<string, TokenAliasRef> = {};
@@ -172,6 +172,7 @@ export function NumberTokenEditorPanel({
       anchorRef={anchorRef}
       deps={[token?.id ?? "new"]}
       fallbackHeight={260}
+      undoHost={undoHost}
       hostSelector="[data-number-token-picker], [data-host-popover], [data-style-picker-popover]"
       leadingRows={
         <div className={ROW_CLASS}>

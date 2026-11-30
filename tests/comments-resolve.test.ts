@@ -19,6 +19,8 @@ function makeNode(nodeType: number, nodeName: string) {
     className: "",
     title: "",
     style: {},
+    value: "",
+    scrollHeight: 0,
     onclick: null,
     focus() {},
     getBoundingClientRect() {
@@ -75,11 +77,12 @@ function makeNode(nodeType: number, nodeName: string) {
     },
     input(val: string) {
       const self = this as any;
+      self.value = val;
       const listeners = self._listeners || self.l;
       if (listeners) {
         for (const [key, fn] of Object.entries(listeners)) {
           if (key.toLowerCase().startsWith("input") && typeof fn === "function") {
-            fn({ currentTarget: { value: val }, target: { value: val } });
+            fn({ currentTarget: self, target: self });
           }
         }
       }

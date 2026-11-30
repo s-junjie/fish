@@ -1,4 +1,11 @@
-import { ContainerElement, CornerRadius, DesignElement, SlideDirection, SlideTransition } from "../dsl/types";
+import {
+  ContainerElement,
+  CornerRadius,
+  DesignElement,
+  OverlayPosition,
+  SlideDirection,
+  SlideTransition
+} from "../dsl/types";
 import { MorphMatch, MorphPair, MorphSolo } from "./morph";
 import { interpolateCornerRadius, interpolateEffects } from "./interpolate-effects";
 import { appearanceFrame } from "./interpolate-appearance";
@@ -7,26 +14,8 @@ const lerp = (a: number, b: number, p: number) => a + (b - a) * p;
 
 const ORIGIN = { x: 0, y: 0 };
 
-/** The renderer's own default viewing distance, so an absent one is not zero. */
 const DEFAULT_PERSPECTIVE = 800;
 
-/**
- * What a morph carries across, one line per field. This table IS the answer to
- * "why is my new field not animating": nothing travels unless it is written
- * here, and a blind diff of two elements cannot replace it.
- *
- * `absent` is the value a slide means by leaving the key out, and it is a
- * per-field fact no generic walk can guess — a missing `sweep` is a full turn,
- * a missing `perspective` is 800, a missing `skewX` is 0. A field with no
- * `absent` has no meaningful "nothing" (a rect has no vertex count), so it only
- * travels when both halves are the kind of layer that has one.
- *
- * `whole` is a count, not a length: a polygon cannot have 5.5 vertices.
- * `"flip"` is a mirror, which has no halfway at all.
- *
- * `tests/presentation-slide.test.ts` grades this table against the schema, so a
- * field added to the DSL is red until it is classified here.
- */
 type Carry = { kind: "number"; whole?: boolean; absent?: number } | { kind: "flip" };
 
 const CARRIED: Readonly<Record<string, Carry>> = {
@@ -35,6 +24,10 @@ const CARRIED: Readonly<Record<string, Carry>> = {
   rotateY: { kind: "number", absent: 0 },
   skewX: { kind: "number", absent: 0 },
   skewY: { kind: "number", absent: 0 },
+  offsetX: { kind: "number", absent: 0 },
+  offsetY: { kind: "number", absent: 0 },
+  scaleX: { kind: "number", absent: 1 },
+  scaleY: { kind: "number", absent: 1 },
   perspective: { kind: "number", absent: DEFAULT_PERSPECTIVE },
   cornerSmoothing: { kind: "number", absent: 0 },
   sweep: { kind: "number", absent: 360 },
@@ -49,14 +42,8 @@ const CARRIED: Readonly<Record<string, Carry>> = {
   flipY: { kind: "flip" }
 };
 
-/** The fields this table carries, for the test that grades it. */
 export const CARRIED_FIELDS: readonly string[] = Object.keys(CARRIED);
 
-/**
- * Every field a morph deliberately leaves alone, and why. Not a second list to
- * keep in step: the test fails on a numeric schema key that appears in neither
- * this map nor the table above, so the answer has to be written down once.
- */
 export const NOT_CARRIED: Readonly<Record<string, string>> = {
   x: "the pair's from-box",
   y: "the pair's from-box",
@@ -64,11 +51,10 @@ export const NOT_CARRIED: Readonly<Record<string, string>> = {
   height: "the pair's from-box",
   opacity: "the pair's resolved alpha",
   alpha: "a paint alias, not an element field",
-  flexGrow: "a layout input, laid out fresh every frame",
-  layoutGrow: "a layout input, laid out fresh every frame"
+  flexGrow: "a layout input, laid out fresh every frame"
 };
 
-function scalarFrame(from: DesignElement, to: DesignElement, p: number): Record<string, unknown> {
+export function scalarFrame(from: DesignElement, to: DesignElement, p: number): Record<string, unknown> {
   const a = from as unknown as Record<string, unknown>;
   const b = to as unknown as Record<string, unknown>;
   const out: Record<string, unknown> = {};
@@ -76,9 +62,7 @@ function scalarFrame(from: DesignElement, to: DesignElement, p: number): Record<
     if (spec.kind === "flip") {
       const was = a[field] === true;
       const is = b[field] === true;
-      // A mirror is not a length — there is no frame where a layer faces both
-      // ways — so it switches at the midpoint, where the eye reads it as the
-      // layer turning over rather than as a pop on the first frame.
+
       if (was !== is) out[field] = p < 0.5 ? was : is;
       continue;
     }
@@ -92,33 +76,17 @@ function scalarFrame(from: DesignElement, to: DesignElement, p: number): Record<
   return out;
 }
 
-/**
- * The corners, under whichever name the layer spells them.
- *
- * Shapes and containers carry `borderRadius`, polygon and star carry a px
- * `cornerRadius` — and only the second was interpolated, so a rect's rounding
- * popped on the first frame of every morph while a star's corner glided.
- */
-function cornerFrame(from: DesignElement | undefined, to: DesignElement, p: number) {
-  type Rounded = { borderRadius?: CornerRadius; cornerRadius?: CornerRadius };
+export function cornerFrame(from: DesignElement | undefined, to: DesignElement, p: number) {
+  type Rounded = { borderRadius?: CornerRadius };
   const a = from as Rounded | undefined;
   const b = to as Rounded;
   const out: Rounded = {};
   if (a?.borderRadius !== undefined || b.borderRadius !== undefined) {
     out.borderRadius = interpolateCornerRadius(a?.borderRadius, b.borderRadius, p);
   }
-  if (a?.cornerRadius !== undefined || b.cornerRadius !== undefined) {
-    out.cornerRadius = interpolateCornerRadius(a?.cornerRadius, b.cornerRadius, p);
-  }
   return out;
 }
 
-/**
- * Where the incoming slide's whole surface sits at progress `p`.
- *
- * Travelling FROM an edge, so `fromRight` starts off the right and lands at 0 —
- * "direction" names where it comes from, which is what the panel's arrows say.
- */
 const travel = (direction: SlideDirection, width: number, height: number) =>
   direction === "left"
     ? [-width, 0]
@@ -133,37 +101,24 @@ export function enterShift(direction: SlideDirection, p: number, width: number, 
   return { x: dx * (1 - p), y: dy * (1 - p) };
 }
 
-/** Where the outgoing slide sits under the same progress: pushed out the far side. */
 export function leaveShift(direction: SlideDirection, p: number, width: number, height: number) {
   const [dx, dy] = travel(direction, width, height);
   return { x: -dx * p, y: -dy * p };
 }
 
 export interface SlidePaint {
-  /** Applied to the outgoing slide's own stage. */
+
   outShift: { x: number; y: number };
   outOpacity: number;
-  /** Applied to the incoming slide's own stage. */
+
   inShift: { x: number; y: number };
   inOpacity: number;
-  /** Whether the outgoing slide is painted at all. */
+
   drawOutgoing: boolean;
-  /** Whether the outgoing slide is painted above the incoming one. */
+
   outAbove: boolean;
 }
 
-/**
- * The five transitions as one answer per frame, so the player has no branch of
- * its own to get out of step with the panel that authored them.
- *
- * `morph` paints no outgoing surface: everything that leaves is injected into
- * the incoming tree by {@link morphSlide}, which is what keeps a travelling
- * layer from being drawn twice — once sliding, once fading where it stood.
- *
- * `reversed` plays a `slide` backwards: the departing surface travels back to
- * the edge it came from while the arriving one holds, and it paints ABOVE the
- * arriving surface because it was the one covering it.
- */
 export function slidePaint(
   kind: SlideTransition,
   direction: SlideDirection,
@@ -233,35 +188,89 @@ export function slidePaint(
   }
 }
 
-/**
- * The incoming slide, drawn as it looks at progress `p`.
- *
- * A matched layer starts where it stood on the OUTGOING slide and travels to
- * where it belongs on this one — and "where it stood" is its position WITHIN
- * that slide, not its position on the canvas.
- *
- * The canvas offset between the two slides cancels out, which is the whole
- * reason: each slide is fitted to the screen separately, and for two slides of
- * one size that fit differs by exactly the distance between them
- * (`pan = (vw - bw·z)/2 - bx·z`, so `panPrev - panTarget = -z·(prevX - targetX)`).
- * A start box that carried the slides' separation over would therefore place the
- * layer a whole slide-width outside the region being shown — it flies in from off
- * screen instead of moving from where the audience last saw it.
- *
- * A layer that only leaves is put back where it was, not appended: `order` says
- * which sibling slot it held and `parentId` which container clipped it, so a
- * full-bleed background fades out UNDER the slide arriving instead of tinting it
- * for the whole duration.
- *
- * What is painted at progress `p` is the INCOMING layer, carrying an
- * interpolated box — and an interpolated alpha when the two halves disagree
- * about one. The two halves may be different types, since the pair key is the
- * name alone: a rect that becomes an ellipse arrives as an ellipse, and no
- * renderer has to guess which of the two it is looking at.
- *
- * `p === 1` returns the slide untouched, so an idle deck renders exactly what it
- * rendered before any of this existed.
- */
+export interface OverlayPaint {
+  opacity: number;
+  backdropOpacity: number;
+  shift: { x: number; y: number };
+  scale: number;
+}
+
+function overlayTravelDistance(
+  direction: SlideDirection,
+  position: OverlayPosition,
+  stageW: number,
+  stageH: number,
+  viewportW: number,
+  viewportH: number
+): { width: number; height: number } {
+  const vw = Math.max(stageW, viewportW);
+  const vh = Math.max(stageH, viewportH);
+  if (position === "custom") {
+    return { width: vw, height: vh };
+  }
+  const width =
+    direction === "left"
+      ? position === "left" || position === "top-left" || position === "bottom-left"
+        ? stageW
+        : position === "right" || position === "top-right" || position === "bottom-right"
+          ? vw
+          : (vw + stageW) / 2
+      : position === "right" || position === "top-right" || position === "bottom-right"
+        ? stageW
+        : position === "left" || position === "top-left" || position === "bottom-left"
+          ? vw
+          : (vw + stageW) / 2;
+  const height =
+    direction === "up"
+      ? position === "top-left" || position === "top-center" || position === "top-right"
+        ? stageH
+        : position === "bottom-left" || position === "bottom-center" || position === "bottom-right"
+          ? vh
+          : (vh + stageH) / 2
+      : position === "bottom-left" || position === "bottom-center" || position === "bottom-right"
+        ? stageH
+        : position === "top-left" || position === "top-center" || position === "top-right"
+          ? vh
+          : (vh + stageH) / 2;
+  return { width, height };
+}
+
+export function overlayPaint(
+  kind: SlideTransition,
+  direction: SlideDirection,
+  position: OverlayPosition,
+  openness: number,
+  stageW: number,
+  stageH: number,
+  viewportW: number,
+  viewportH: number
+): OverlayPaint {
+  const p = openness < 0 ? 0 : openness > 1 ? 1 : openness;
+  switch (kind) {
+    case "dissolve":
+      return { opacity: p, backdropOpacity: p, shift: ORIGIN, scale: 1 };
+    case "push":
+    case "slide": {
+      const span = overlayTravelDistance(direction, position, stageW, stageH, viewportW, viewportH);
+      return {
+        opacity: 1,
+        backdropOpacity: p,
+        shift: enterShift(direction, p, span.width, span.height),
+        scale: 1
+      };
+    }
+    case "morph":
+      return {
+        opacity: p,
+        backdropOpacity: p,
+        shift: ORIGIN,
+        scale: lerp(0.94, 1, p)
+      };
+    default:
+      return { opacity: 1, backdropOpacity: 1, shift: ORIGIN, scale: 1 };
+  }
+}
+
 export function morphSlide(
   previous: DesignElement,
   target: DesignElement,
@@ -274,10 +283,6 @@ export function morphSlide(
   for (const pair of match.pairs) pairs.set(pair.toId, pair);
   const enters = new Set(match.enters.map((e) => e.id));
 
-  // Keyed by the INCOMING parent's id, because that is the tree being walked and
-  // `parentId` names the outgoing one. Every nested exit's parent did pair — the
-  // walk only recurses into matched pairs — so this maps all of them; one that
-  // somehow did not falls back to the slide, where it still draws.
   const toIdOf = new Map(match.pairs.map((pair) => [pair.fromId, pair.toId]));
   const leavingByParent = new Map<string | null, MorphSolo[]>();
   for (const exit of match.exits) {
@@ -287,12 +292,6 @@ export function morphSlide(
     else leavingByParent.set(owner, [exit]);
   }
 
-  /**
-   * `parentId` is the container that owns this list and `shift` where that
-   * container currently sits within the slide, which is what rebases an exit's
-   * slide-absolute box back onto it. At the top level the owner is the slide
-   * itself, so the shift is nothing.
-   */
   const walk = (
     list: DesignElement[],
     parentId: string | null,
@@ -304,9 +303,7 @@ export function morphSlide(
         const x = lerp(pair.fromLocal.x, el.x, p);
         const y = lerp(pair.fromLocal.y, el.y, p);
         const children = (el as { children?: DesignElement[] }).children;
-        // Written only when the two halves disagree: a pair whose alpha is the
-        // same on both slides has to land as the layer the author drew, not as
-        // one carrying a redundant `opacity: 1`.
+
         const opacity = pair.fromOpacity === pair.toOpacity ? null : lerp(pair.fromOpacity, pair.toOpacity, p);
         const fromEl = pair.fromEl ?? el;
         const effects = interpolateEffects(fromEl.effects, el.effects, p);
@@ -322,10 +319,7 @@ export function morphSlide(
           ...cornerFrame(fromEl, el, p),
           ...scalarFrame(fromEl, el, p),
           ...appearanceFrame(fromEl, el, p),
-          // A pair that is one line on both slides paints one line all the way:
-          // the box and the run are interpolated on different paths, so the
-          // browser can break the paragraph at a width neither slide breaks at,
-          // and the count flickers. See `MorphPair.oneLine`.
+
           ...(pair.oneLine ? { noSoftWrap: true } : null),
           ...(children ? { children: walk(children, el.id, { x, y }) } : null)
         } as DesignElement;
@@ -334,9 +328,6 @@ export function morphSlide(
       return el;
     });
 
-    // A layer that only leaves goes back where it stood rather than to the end
-    // of the list: `order` is the sibling slot it held, so a full-bleed
-    // background fades out UNDER the slide arriving instead of over it.
     const bucket = leavingByParent.get(parentId);
     if (!bucket || bucket.length === 0) return built;
     const out = [...built];

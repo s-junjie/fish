@@ -4,28 +4,12 @@ import { CANVAS_GUIDE, CANVAS_SELECT } from "./canvas-colors";
 
 interface MorphPairOverlayProps {
   pairs: MorphPair[];
-  /** World position of the outgoing slide, added to its own layers' local boxes. */
   fromOrigin: { x: number; y: number };
   toOrigin: { x: number; y: number };
   zoom: number;
-  /** The pair hovered in the inspector's list. */
   highlightId?: string | null;
 }
 
-/**
- * The lines between what a layer was and what it becomes.
- *
- * They are drawn in `CANVAS_GUIDE` — the same grey as a gradient handle's
- * dashed guides, because that is what they are: a guide, not an object, and
- * never a fourth accent. A highlighted pair goes to `CANVAS_SELECT`, the
- * selection blue, because the moment the pointer is on its row the pair IS the
- * thing chosen.
- *
- * This is the one thing about morph that FISH can show and Keynote cannot: a
- * deck is several artboards on one canvas, so the two halves of a pair sit in
- * the same space at the same time and the pairing is a fact you can look at
- * rather than a guess you have to play to find out about.
- */
 export function MorphPairOverlay({
   pairs,
   fromOrigin,
@@ -36,7 +20,7 @@ export function MorphPairOverlay({
   if (pairs.length === 0) return null;
 
   return (
-    <g data-morph-pairs="true" className="pointer-events-none select-none">
+    <g data-overlay="true" data-morph-pairs="true" className="pointer-events-none select-none">
       {pairs.map((pair) => {
         const highlighted = highlightId != null && (pair.fromId === highlightId || pair.toId === highlightId);
         const stroke = highlighted ? CANVAS_SELECT : CANVAS_GUIDE;

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "preact/hooks";
+import { useCallback, useRef, useState } from "preact/hooks";
 import { DesignDocument, DesignElement, PathElement } from "../../core/dsl/types";
 import { getActivePage, updateActivePageElements } from "../../core/dsl/document-ops";
 import { EditorStore } from "../../core/store/editor-store";
@@ -24,34 +24,10 @@ export function useVectorPathEditing(deps: VectorPathEditingDeps) {
   const { store, docRef, commitSnapshot, selectedIds, setSelectedIds } = deps;
 
   const [editingPathId, setEditingPathId] = useState<string | null>(null);
-  // A Set, not an index: dragging one anchor while three are selected has to move
-  // all four, and a single index cannot say which three.
   const [selectedAnchorIdxs, setSelectedAnchorIdxs] = useState<Set<number>>(new Set());
   const originalShapeRef = useRef<DesignElement | null>(null);
   const pathModifiedRef = useRef(false);
   const initialConvertedDRef = useRef<string | null>(null);
-
-  // If selection moves away from the edited path, exit path edit mode cleanly.
-  useEffect(() => {
-    if (editingPathId && !selectedIds.has(editingPathId)) {
-      exitPathEdit();
-    }
-  }, [selectedIds, editingPathId]);
-
-  // If the edited element is deleted or ceases to be a path (e.g. from an undo), reset mode.
-  useEffect(() => {
-    if (editingPathId) {
-      const cur = getActivePage(docRef.current);
-      const el = findElementById(cur.children, editingPathId);
-      if (!el || el.type !== "path") {
-        setEditingPathId(null);
-        setSelectedAnchorIdxs(new Set());
-        originalShapeRef.current = null;
-        pathModifiedRef.current = false;
-        initialConvertedDRef.current = null;
-      }
-    }
-  });
 
   const startPathEdit = (el: DesignElement) => {
     if (el.type === "path") {
@@ -73,8 +49,6 @@ export function useVectorPathEditing(deps: VectorPathEditingDeps) {
       const nextElements = mapElements(cur.children, (item) =>
         item.id === el.id ? converted : item
       );
-      // Transient conversion: unedited shapes (e.g. rect with borderRadius) are restored on exit
-      // without leaving a permanent path or polluting undo history.
       store.setTransient(updateActivePageElements(docRef.current, nextElements));
       setEditingPathId(converted.id);
       setSelectedIds(new Set([converted.id]));
@@ -97,8 +71,6 @@ export function useVectorPathEditing(deps: VectorPathEditingDeps) {
     }
   };
 
-  // Live frame during an anchor/handle drag: no undo snapshot; the whole drag
-  // folds into ONE history step when the gesture ends (store.endGesture).
   const commitPathEditTransient = (newD: string) => {
     if (editingPathId) {
       pathModifiedRef.current = true;
@@ -163,6 +135,25 @@ export function useVectorPathEditing(deps: VectorPathEditingDeps) {
     setSelectedAnchorIdxs(new Set());
   };
 
+  const reconciledFor = useRef<string | null>(null);
+  const reconcileToken = `${editingPathId ?? ""}|${selectedIds.has(editingPathId ?? "") ? "in" : "out"}`;
+  if (editingPathId && reconciledFor.current !== reconcileToken) {
+    reconciledFor.current = reconcileToken;
+    if (!selectedIds.has(editingPathId)) {
+      exitPathEdit();
+    } else {
+      const cur = getActivePage(docRef.current);
+      const el = findElementById(cur.children, editingPathId);
+      if (!el || el.type !== "path") {
+        setEditingPathId(null);
+        setSelectedAnchorIdxs(new Set());
+        originalShapeRef.current = null;
+        pathModifiedRef.current = false;
+        initialConvertedDRef.current = null;
+      }
+    }
+  }
+
   const handleAnchorMarquee = useCallback(
     (
       box: { minX: number; minY: number; maxX: number; maxY: number },
@@ -184,9 +175,6 @@ export function useVectorPathEditing(deps: VectorPathEditingDeps) {
       const parsed = parsePathData((el as PathElement).d);
       if (!parsed || parsed.anchors.length === 0) return;
 
-      // The marquee box is in canvas space and the anchors are stored in the
-      // path's own, so the comparison needs the same matrix the overlay draws
-      // under — a turned path's anchors are not at origin-plus-`x`/`y`.
       const shapeMatrix = worldShapeMatrixOf(docRef.current, el);
 
       const enclosed = new Set<number>();
@@ -228,9 +216,7 @@ export function useVectorPathEditing(deps: VectorPathEditingDeps) {
     setEditingPathId,
     selectedAnchorIdxs,
     setSelectedAnchorIdxs,
-    /** Plain click: this anchor and nothing else. */
     selectOnlyAnchor: (idx: number) => setSelectedAnchorIdxs(new Set([idx])),
-    /** Shift-click: add or drop one anchor, keeping the rest. */
     toggleAnchor: (idx: number) =>
       setSelectedAnchorIdxs((prev) => {
         const next = new Set(prev);

@@ -1,14 +1,5 @@
 import type { PatternPaint } from "../dsl/types";
 
-/**
- * One derivation, two serializers.
- *
- * The canvas paints through SVG (`<pattern>` / a repeating `<linearGradient>`)
- * and every DOM surface paints through CSS (`background`). Writing those twice
- * drifts in ways a review cannot see — the swatch and the canvas disagreeing by
- * half a stripe still looks like a pattern. So the pitch, the alignment phase
- * and the stripe phase are computed here once and both serializers read them.
- */
 
 export interface PatternBox {
   width: number;
@@ -27,7 +18,6 @@ const mod = (value: number, period: number): number => ((value % period) + perio
 export const isStripeMotif = (motif: PatternPaint["motif"]): boolean =>
   motif === "diagonal-stripes" || motif === "crosshatch";
 
-/** One motif cell plus its gap — the unit the stripe motifs measure against. */
 export function patternPitch(paint: PatternPaint): { x: number; y: number } {
   const scale = positive(paint.scale, 1);
   const spacingX = Math.max(0, paint.spacing?.x ?? 0);
@@ -36,20 +26,12 @@ export function patternPitch(paint: PatternPaint): { x: number; y: number } {
   const cellY = Math.max(1, (paint.tile?.height ?? 16) * scale);
   const stepX = cellX + spacingX;
   const stepY = cellY + spacingY;
-  // A checker needs two cells per axis to close its diagonal pair.
   const factor = paint.motif === "checker" ? 2 : 1;
   return { x: Math.max(1, stepX * factor), y: Math.max(1, stepY * factor) };
 }
 
-/**
- * The motifs whose tile can be offset row by row.
- *
- * Stripes have no tile to offset, and crosshatch's tile sides ARE its stripe
- * lattice — shifting it would open a seam at every tile edge.
- */
 const HEX_TILE_MOTIFS = new Set<PatternPaint["motif"]>(["dots", "grid", "checker"]);
 
-/** The second copy's offset, in cells, or null for a plain rectangular grid. */
 const hexShift = (paint: PatternPaint): { x: number; y: number } | null => {
   if (!HEX_TILE_MOTIFS.has(paint.motif)) return null;
   if (paint.tileType === "horizontal-hexagonal") return { x: 0.5, y: 1 };
@@ -57,16 +39,11 @@ const hexShift = (paint: PatternPaint): { x: number; y: number } | null => {
   return null;
 };
 
-/**
- * The unit that actually repeats: one cell, doubled for a checker's pair, and
- * doubled again for a hexagonal offset's second row.
- */
 export function patternTileSize(paint: PatternPaint): { x: number; y: number } {
   const pitch = patternPitch(paint);
   return hexShift(paint) ? { x: pitch.x * 2, y: pitch.y * 2 } : pitch;
 }
 
-/** Where the tile grid starts on the box. `start` is the box origin, `end` ends on a whole tile. */
 export function patternOrigin(paint: PatternPaint, box?: PatternBox): { x: number; y: number } {
   const tile = patternTileSize(paint);
   const alignment = paint.alignment ?? "start";
@@ -78,7 +55,6 @@ export function patternOrigin(paint: PatternPaint, box?: PatternBox): { x: numbe
     : { x: remainderX, y: remainderY };
 }
 
-/** The motif's stroke weight, clamped so the SVG tile's clip and the CSS band agree. */
 export function patternWeight(paint: PatternPaint, period: number): number {
   const raw = typeof paint.weight === "number" && Number.isFinite(paint.weight)
     ? paint.weight
@@ -89,15 +65,6 @@ export function patternWeight(paint: PatternPaint, period: number): number {
 const resolvedAngle = (paint: PatternPaint): number =>
   typeof paint.angle === "number" && Number.isFinite(paint.angle) ? paint.angle : DEFAULT_ANGLE;
 
-/**
- * Distance from the origin to where CSS's gradient line starts, along the
- * gradient's own direction.
- *
- * `repeating-linear-gradient` counts its stops from that point, not from the
- * box's top-left corner, so the same stripe period lands at a different phase
- * on every box size. SVG counts from the user-space origin. Without this term
- * the two agree only by accident.
- */
 export function stripePhase(box: PatternBox, angle: number): number {
   const rad = (angle * Math.PI) / 180;
   const sin = Math.sin(rad);
@@ -106,7 +73,6 @@ export function stripePhase(box: PatternBox, angle: number): number {
   return lineLength / 2 - (box.width / 2) * sin + (box.height / 2) * cos;
 }
 
-/** The gradient line's start point in element-local space, CSS's own convention. */
 export function stripeStart(box: PatternBox, angle: number): { x: number; y: number } {
   const rad = (angle * Math.PI) / 180;
   const sin = Math.sin(rad);
@@ -119,12 +85,10 @@ export function stripeStart(box: PatternBox, angle: number): { x: number; y: num
 }
 
 export interface StripeBand {
-  /** Position along the line, px from its start. 0 is the first boundary. */
   at: number;
   color: string;
 }
 
-/** Stops with both edges spelled, so CSS does not blend them into ramps. */
 function bandStops(bands: StripeBand[], period: number): string {
   return bands
     .map((band, i) => `${band.color} ${round(band.at)}px ${round(bands[i + 1]?.at ?? period)}px`)
@@ -133,17 +97,8 @@ function bandStops(bands: StripeBand[], period: number): string {
 
 const round = (value: number): number => Math.round(value * 1000) / 1000;
 
-/** The shortest spelling of a length that both serializers agree on. */
 const num = (value: number): string => String(round(value));
 
-/**
- * One period of hard-edged bands, as the exact stop list both sides paint.
- *
- * The bands are sampled at interval midpoints instead of being assembled from
- * `phase` and `width` by hand: the phase can push a band across the period
- * boundary, and a case analysis of where it lands is one sign error away from a
- * seam nobody notices until a different box size.
- */
 export function stripeBands(
   phase: number,
   width: number,
@@ -183,9 +138,7 @@ export interface PatternSvgGradient {
 }
 
 export type PatternSvgPaint =
-  /** One tile the browser repeats. */
   | { kind: "tile"; width: number; height: number; x: number; y: number; background?: string; shapes: PatternSvgShape[] }
-  /** A single repeating gradient — arbitrary angles, no tile to seam. */
   | { kind: "stripes"; gradient: PatternSvgGradient };
 
 const offColor = (paint: PatternPaint): string => paint.background ?? "transparent";
@@ -199,8 +152,6 @@ export function patternSvgPaint(paint: PatternPaint, box: PatternBox): PatternSv
     const angle = resolvedAngle(paint);
     const period = pitch.x;
     const width = patternWeight(paint, period);
-    // A bare gradient fills the box, so there is no tile to align: the phase is
-    // read straight off the box, exactly as CSS reads it.
     const phase = mod(stripePhase(box, angle), period);
     const start = stripeStart(box, angle);
     const rad = (angle * Math.PI) / 180;
@@ -209,8 +160,6 @@ export function patternSvgPaint(paint: PatternPaint, box: PatternBox): PatternSv
     const bands = stripeBands(phase, width, period, foreground, offColor(paint));
     const stops: { offset: number; color: string }[] = [];
     bands.forEach((band, i) => {
-      // Both edges spelled, or SVG ramps between the bands and the fill reads as
-      // a soft gradient where CSS paints a hard edge.
       stops.push({ offset: band.at / period, color: band.color });
       stops.push({ offset: (bands[i + 1]?.at ?? period) / period, color: band.color });
     });
@@ -231,13 +180,10 @@ export function patternSvgPaint(paint: PatternPaint, box: PatternBox): PatternSv
   return { kind: "tile", ...motifTile(paint, pitch, origin) };
 }
 
-/** One cell's shapes, in the cell's own coordinates. */
 function motifShapes(paint: PatternPaint, pitch: { x: number; y: number }): PatternSvgShape[] {
   const foreground = paint.foreground;
 
   if (paint.motif === "dots") {
-    // `weight` is a diameter, so the radius is half of it; the clamp is twice
-    // the cell so a dot can just touch its neighbours.
     const radius = patternWeight(paint, Math.min(pitch.x, pitch.y) * 2) / 2;
     return [{ kind: "circle", cx: pitch.x / 2, cy: pitch.y / 2, r: radius, fill: foreground }];
   }
@@ -250,7 +196,6 @@ function motifShapes(paint: PatternPaint, pitch: { x: number; y: number }): Patt
     ];
   }
 
-  // The pair CSS's `conic-gradient` paints first: top-right and bottom-left.
   const cellX = pitch.x / 2;
   const cellY = pitch.y / 2;
   return [
@@ -264,13 +209,6 @@ const shiftShape = (shape: PatternSvgShape, dx: number, dy: number): PatternSvgS
     ? { ...shape, cx: shape.cx + dx, cy: shape.cy + dy }
     : { ...shape, x: shape.x + dx, y: shape.y + dy };
 
-/**
- * The tile a browser repeats, with the hexagonal second copy beside the first.
- *
- * CSS's `background-repeat` is a rectangular grid and cannot stagger alternate
- * rows, so the offset lives in the tile: width × 2 and height × 2, the same cell
- * drawn once and once more half a cell along.
- */
 function motifTile(
   paint: PatternPaint,
   pitch: { x: number; y: number },
@@ -300,13 +238,6 @@ function motifTile(
   };
 }
 
-/**
- * A tile as a standalone SVG — the form CSS needs for the layouts its gradients
- * cannot express: a staggered repeat, and crosshatch's two families.
- *
- * `encodeURIComponent` is load-bearing: a `#` in a colour would end the URI at
- * the fragment, and the quotes in the attributes would close `url("…")`.
- */
 function tileDataUri(tile: Omit<Extract<PatternSvgPaint, { kind: "tile" }>, "kind">): string {
   const body = tile.shapes
     .map((shape) =>
@@ -324,15 +255,6 @@ function tileDataUri(tile: Omit<Extract<PatternSvgPaint, { kind: "tile" }>, "kin
   return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
 }
 
-/**
- * Crosshatch has to be a tile: one SVG paint server cannot hold two gradients,
- * and CSS's pair of `repeating-linear-gradient`s would paint the background
- * twice.
- *
- * A tile only closes if its sides are whole multiples of the stripe lattice —
- * `period / |sin θ|` across, `period / |cos θ|` down — so those ARE its sides,
- * not a free choice. At 45° that is `period · √2` square.
- */
 function crosshatchTile(
   paint: PatternPaint,
   pitch: { x: number; y: number },
@@ -344,9 +266,6 @@ function crosshatchTile(
   const cos = Math.abs(Math.cos(rad));
   const period = pitch.x;
   const weight = patternWeight(paint, period);
-  // A tile closes only when its sides are whole multiples of the stripe
-  // lattice — `period / |sin θ|` across, `period / |cos θ|` down — so those ARE
-  // its sides, not a free choice. At 45° that is `period · √2` square.
   const tileWidth = Math.max(1, period / Math.max(sin, 1e-3));
   const tileHeight = Math.max(1, period / Math.max(cos, 1e-3));
   const span = Math.max(tileWidth, tileHeight) * 2;
@@ -354,9 +273,6 @@ function crosshatchTile(
 
   for (const direction of [1, -1]) {
     const dirAngle = angle * direction;
-    // A band boundary always lands on the tile origin, and `y_local` runs
-    // against the gradient axis — so the band that starts at the origin sits
-    // just BELOW each multiple, by exactly one weight.
     const steps = Math.ceil((span * 2) / period) + 2;
     for (let k = -steps; k <= steps; k++) {
       shapes.push({
@@ -381,11 +297,6 @@ function crosshatchTile(
   };
 }
 
-/**
- * The paint's CSS form, sized and positioned so it covers the element exactly
- * like the SVG def does. One string, because `paintStackLayers` gives a paint
- * one background layer and a CSS layer carries its own size and position.
- */
 export function patternCssBackground(paint: PatternPaint, box?: PatternBox): string {
   const pitch = patternPitch(paint);
   const origin = patternOrigin(paint, box);
@@ -400,17 +311,12 @@ export function patternCssBackground(paint: PatternPaint, box?: PatternBox): str
     return `repeating-linear-gradient(${angle}deg, ${bandStops(bands, period)})`;
   }
 
-  // The hexagonal layouts are the one thing a CSS gradient cannot say: alternate
-  // rows share a pitch but not a phase. The doubled tile has to be a picture, so
-  // it ships as an inline SVG — the same tile the `<pattern>` def paints, encoded.
   if (hexShift(paint)) {
     const tile = motifTile(paint, pitch, origin);
     return `${tileDataUri(tile)} ${num(origin.x)}px ${num(origin.y)}px / ${num(tile.width)}px ${num(tile.height)}px repeat`;
   }
 
   if (paint.motif === "dots") {
-    // `weight` is a diameter, so the radius is half of it; the clamp is twice
-    // the cell so a dot can just touch its neighbours.
     const radius = patternWeight(paint, Math.min(pitch.x, pitch.y) * 2) / 2;
     const layer = `radial-gradient(circle at 50% 50%, ${foreground} 0 ${radius}px, ${off} ${radius}px)`;
     return `${layer} ${origin.x}px ${origin.y}px / ${pitch.x}px ${pitch.y}px repeat`;
@@ -428,10 +334,6 @@ export function patternCssBackground(paint: PatternPaint, box?: PatternBox): str
     return `${layer} ${origin.x}px ${origin.y}px / ${pitch.x}px ${pitch.y}px repeat`;
   }
 
-  // Crosshatch is two gradient families in one tile. Two `repeating-linear-gradient`
-  // layers come out a weight out of step — each family's phase is measured along
-  // its own axis — so the swatch would show a denser lattice than the canvas. It
-  // ships the same tile instead, and the two cannot disagree.
   const tile = crosshatchTile(paint, pitch, origin);
   return `${tileDataUri(tile)} ${num(origin.x)}px ${num(origin.y)}px / ${num(tile.width)}px ${num(tile.height)}px repeat`;
 }

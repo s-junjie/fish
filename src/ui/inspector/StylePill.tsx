@@ -6,15 +6,12 @@ import { Button } from "../Button";
 interface StylePillProps {
   styleName: string;
   preview: ComponentChildren;
-  /** Second line. Only a style with something to say past its name carries one. */
   subtitle?: string;
-  /** Opens the style picker, anchored on the card. */
   onSelect: (el: HTMLElement) => void;
   onUnlink: () => void;
   selectTitle?: string;
   unlinkTitle?: string;
   rowProps?: Record<string, string>;
-  /** Buttons belonging to the row but not to the pill's own two actions. */
   trailing?: ComponentChildren;
 }
 export function StylePill({
@@ -42,7 +39,7 @@ export function StylePill({
       className="group"
       trailing={
         <>
-          {/* The unlink button appears on hover */}
+          {}
           <Button
             size="icon"
             type="button"

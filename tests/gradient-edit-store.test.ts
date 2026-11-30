@@ -3,7 +3,7 @@ import {
   consumeGradientStopDelete,
   getGradientStopIndex,
   setGradientEditTarget,
-  setGradientEditorOpen,
+  registerGradientStopDelete,
   setGradientStopIndex
 } from "../src/ui/hooks/gradient-edit";
 
@@ -25,10 +25,19 @@ describe("the gradient editor's shared selection", () => {
   });
 
   it("hands Delete to the panel only while a gradient editor is open", () => {
+    let deleted = 0;
+    setGradientEditTarget(null);
     expect(consumeGradientStopDelete(), "nothing open: the layer keeps the key").toBe(false);
-    setGradientEditorOpen(true);
+    setGradientEditTarget(FILL);
+    const release = registerGradientStopDelete(() => {
+      deleted += 1;
+    });
     expect(consumeGradientStopDelete(), "an open gradient takes the key").toBe(true);
-    setGradientEditorOpen(false);
+    expect(deleted).toBe(1);
+    release();
+    expect(consumeGradientStopDelete(), "a panel that went away still holds the key").toBe(true);
+    expect(deleted).toBe(1);
+    setGradientEditTarget(null);
     expect(consumeGradientStopDelete(), "closed again: back to the layer").toBe(false);
   });
 });

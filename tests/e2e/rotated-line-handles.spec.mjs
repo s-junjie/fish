@@ -68,12 +68,12 @@ const probe = await page.evaluate(
     };
     const group = document.querySelector(`g[data-element-id="${lineId}"]`);
     const painted = [...group.querySelectorAll("line")].find((l) => l.getAttribute("stroke") === "#111111");
-    // The endpoint dots are the only circles carrying the crosshair cursor; the
-    // panel has other <circle> chrome a bare selector would pick up.
-    const dots = [...document.querySelectorAll('circle[style*="crosshair"]')];
+    const dots = [...document.querySelectorAll("circle[data-line-endpoint-dot]")];
+    const hitHandles = [...document.querySelectorAll("circle[data-line-endpoint]")];
     return {
       ends: [toScreen(painted, +painted.getAttribute("x1"), +painted.getAttribute("y1")), toScreen(painted, +painted.getAttribute("x2"), +painted.getAttribute("y2"))],
-      dots: dots.map((d) => toScreen(d, +d.getAttribute("cx"), +d.getAttribute("cy")))
+      dots: dots.map((d) => toScreen(d, +d.getAttribute("cx"), +d.getAttribute("cy"))),
+      cursors: hitHandles.map((h) => h.style.cursor)
     };
   },
   { lineId: LINE.id }
@@ -91,7 +91,7 @@ const painted = () =>
     };
     const group = document.querySelector(`g[data-element-id="${lineId}"]`);
     const stroke = [...group.querySelectorAll("line")].find((l) => l.getAttribute("stroke") === "#111111");
-    const dots = [...document.querySelectorAll('circle[style*="crosshair"]')];
+    const dots = [...document.querySelectorAll("circle[data-line-endpoint-dot]")];
     return {
       start: toScreen(stroke, +stroke.getAttribute("x1"), +stroke.getAttribute("y1")),
       end: toScreen(stroke, +stroke.getAttribute("x2"), +stroke.getAttribute("y2")),
@@ -101,6 +101,7 @@ const painted = () =>
   }, LINE.id);
 
 check("a rotated line shows exactly its two endpoint dots", probe.dots.length === 2, JSON.stringify(probe.dots));
+check("endpoint handles use default cursor (not crosshair)", probe.cursors.every((c) => c === "default"), JSON.stringify(probe.cursors));
 check(
   "each dot is painted on the segment's own end",
   probe.dots.length === 2 && near(probe.dots[0], probe.ends[0]) && near(probe.dots[1], probe.ends[1]),
@@ -113,14 +114,22 @@ check(
 );
 
 // --- a shape, whose box must ride the same shared transform ---------------
+// Measured off the composed transform, not read off the attribute: the same
+// rotation is spelled `rotate(37 cx cy)` or `translate(cx,cy) rotate(37)
+// translate(-cx,-cy)` depending on how the renderer emits it, and the question
+// is whether the box turns, not which spelling it used.
 await select(RECT.id);
-const boxTransform = await page.evaluate((rot) => {
-  const found = [...document.querySelectorAll("g[transform]")]
-    .map((g) => g.getAttribute("transform"))
-    .filter((t) => t && t.startsWith(`rotate(${rot} `));
-  return found.length > 0 ? found[0] : null;
-}, ROT);
-check("the shape box carries the same rotation", typeof boxTransform === "string", String(boxTransform));
+const boxRotation = await page.evaluate((id) => {
+  const node = document.querySelector(`g[data-element-id="${id}"]`);
+  if (!node) return null;
+  const m = node.getScreenCTM();
+  return (Math.atan2(m.b, m.a) * 180) / Math.PI;
+}, RECT.id);
+check(
+  "the shape box carries the same rotation",
+  boxRotation !== null && Math.abs(boxRotation - ROT) < 0.5,
+  `${boxRotation === null ? "no box" : `${boxRotation.toFixed(2)}°`}`
+);
 
 // --- dragging the END -----------------------------------------------------
 // The reported defect. `dx`/`dy` live in the element's own frame and, under a
@@ -132,13 +141,38 @@ await select(LINE.id);
 const before = await painted();
 
 const drag = async (which, dx, dy) => {
-  const box = await page.locator('circle[style*="crosshair"]').nth(which).boundingBox();
+  const box = await page.locator("circle[data-line-endpoint]").nth(which).boundingBox();
   const from = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
   await page.mouse.move(from.x, from.y);
   await page.mouse.down();
   for (let i = 1; i <= 10; i++) await page.mouse.move(from.x + (dx * i) / 10, from.y + (dy * i) / 10);
+  await settle();
+  const activeMidDrag = await page.evaluate((idx) => {
+    const dots = [...document.querySelectorAll("circle[data-line-endpoint-dot]")];
+    const dot = dots[idx];
+    const other = dots[idx === 0 ? 1 : 0];
+    return {
+      activeAttr: dot?.getAttribute("data-line-endpoint-active"),
+      fill: dot?.getAttribute("fill"),
+      stroke: dot?.getAttribute("stroke"),
+      otherActive: other?.getAttribute("data-line-endpoint-active")
+    };
+  }, which);
+  check(
+    `dragging endpoint ${which} renders it in active pen-style state`,
+    activeMidDrag.activeAttr === "true" &&
+      activeMidDrag.fill === "#1B72FF" &&
+      activeMidDrag.stroke === "#FFFFFF" &&
+      activeMidDrag.otherActive === null,
+    JSON.stringify(activeMidDrag)
+  );
   await page.mouse.up();
   await settle();
+  const activeAfterUp = await page.evaluate((idx) => {
+    const dot = document.querySelectorAll("circle[data-line-endpoint-dot]")[idx];
+    return dot?.getAttribute("data-line-endpoint-active");
+  }, which);
+  check(`releasing endpoint ${which} clears active state`, activeAfterUp === null);
   return { x: from.x + dx, y: from.y + dy };
 };
 
@@ -158,10 +192,8 @@ check(
 check("the handle is still on the segment", near(afterEnd.dot1, afterEnd.end, 0.5), `dot ${JSON.stringify(afterEnd.dot1)} end ${JSON.stringify(afterEnd.end)}`);
 
 // --- dragging the near end ------------------------------------------------
-// The other end follows here, and that is not the same bug: the near end IS the
-// pivot, so it is placed rather than reached through the rotation, and the line
-// re-bases onto it. What must hold is that the handle you grabbed is under the
-// cursor and stays on the segment.
+// Each endpoint moves independently: dragging the start endpoint puts it under
+// the cursor while keeping the opposite (end) endpoint pinned where it was.
 const startTarget = await drag(0, 60, 90);
 const afterStart = await painted();
 
@@ -172,10 +204,16 @@ check(
 );
 check("and its handle rides with it", near(afterStart.dot0, afterStart.start, 0.5), `dot ${JSON.stringify(afterStart.dot0)} end ${JSON.stringify(afterStart.start)}`);
 check(
-  "and the line kept its length and angle through the move",
-  Math.abs(dist(afterStart.start, afterStart.end) - dist(afterEnd.start, afterEnd.end)) < 1.5,
-  `${dist(afterEnd.start, afterEnd.end).toFixed(1)} -> ${dist(afterStart.start, afterStart.end).toFixed(1)}`
+  "dragging the near end leaves the far end pinned where it was",
+  near(afterStart.end, afterEnd.end, 0.5),
+  `was ${JSON.stringify(afterEnd.end)}, now ${JSON.stringify(afterStart.end)}`
 );
+
+// --- Enter on a line must NOT open vector path edit mode ------------------
+await page.keyboard.press("Enter");
+await settle();
+const enteredPathEdit = await page.evaluate(() => Boolean(document.querySelector('[data-path-edit="true"]')));
+check("pressing Enter on a line does not enter vector path edit mode", !enteredPathEdit);
 
 check("no page errors", errors.length === 0, errors.join(" | "));
 

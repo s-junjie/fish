@@ -5,24 +5,55 @@
 // A fake carrying only `outerHTML` would let that regress silently, so every stub
 // in this file hands back a documentElement that can be cloned and swept.
 
-/** A documentElement whose clone can be swept, mimicking a real filtered clone. */
+const PAYLOAD_IDS = ["design-doc", "fish-assets", "fish-comments"];
+
+interface ShellState {
+  html: string;
+}
+
+function payloadNode(state: ShellState, id: string) {
+  const pattern = new RegExp(`<script\\s+id=["']${id}["'][^>]*>[\\s\\S]*?<\\/script>`, "i");
+  const match = pattern.exec(state.html);
+  if (!match) return null;
+  const at = match.index;
+  const end = match.index + match[0].length;
+  return {
+    set outerHTML(value: string) {
+      state.html = state.html.slice(0, at) + value + state.html.slice(end);
+    },
+    remove() {
+      state.html = state.html.slice(0, at) + state.html.slice(end);
+    }
+  };
+}
+
+/** A documentElement whose clone can be swept and stripped, like a real filtered clone. */
 export function fakeDocumentElement(outerHTML: string, transientCount = 0) {
-  let live = outerHTML;
   return {
     get outerHTML() {
-      return live;
+      return outerHTML;
     },
     set outerHTML(value: string) {
-      live = value;
+      outerHTML = value;
     },
-    cloneNode: () => ({
-      // what the clone serialises: the file's own markup, minus transient nodes
-      outerHTML: transientCount ? outerHTML.replace("<body>", `<body><!--${transientCount} transient-->`) : outerHTML,
-      querySelectorAll: () =>
-        Array.from({ length: transientCount }, () => ({
-          remove() {}
-        }))
-    })
+    cloneNode: () => {
+      const state: ShellState = { html: outerHTML };
+      return {
+        get outerHTML() {
+          return transientCount
+            ? state.html.replace("<body>", `<body><!--${transientCount} transient-->`)
+            : state.html;
+        },
+        querySelectorAll: () =>
+          Array.from({ length: transientCount }, () => ({
+            remove() {}
+          })),
+        querySelector: (selector: string) => {
+          const id = selector.replace(/^#/, "");
+          return PAYLOAD_IDS.includes(id) ? payloadNode(state, id) : null;
+        }
+      };
+    }
   };
 }
 

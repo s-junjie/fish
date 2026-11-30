@@ -1,54 +1,57 @@
-/**
- * What the live canvas points an `<image>` at while the layer is small on screen.
- *
- * A document stores its bitmaps inline, so `asset.uri` is the pixels at full
- * resolution — 4800×1186 of them for a layer that may cover 200×120 screen px.
- * Skia samples every one of those texels per tile, which is where a zoom's
- * raster time goes. So a layer covering no more device pixels than
- * `PROXY_MAX_EDGE` is painted from a bake of that size instead.
- *
- * The bake is handed over as a `blob:` handle, because that is the only way to
- * point at bytes that exist nowhere in the document. Nothing else is converted:
- * a layer large enough to need its own resolution keeps the document's `data:`
- * URI, so no bitmap is ever held twice.
- *
- * `restoreSourceUris` is the other half: an export clones the live SVG, so a
- * handle has to become the document's own URI again before that markup leaves
- * the tab.
- */
-
+import { signal } from "@preact/signals";
 import type { AssetRef } from "../dsl/types";
+import { isAssetMarker, sliceImageBlob } from "./asset-source";
+import { assetUriForUrl, displayUriFor, onAssetUrlReady, PLACEHOLDER_URI, releaseAssetUrls } from "./asset-url";
 
-/** Long edge of the bake, in device pixels. */
-const PROXY_MAX_EDGE = 512;
-/** Sources at or under this edge are already cheap to sample; no bake is made. */
-const PROXY_SOURCE_MIN_EDGE = 1024;
+const PROXY_TIERS = [256, 512, 1024, 2048] as const;
 const MAX_ENTRIES = 256;
+const RELEASE_SETTLE_MS = 1200;
+const BLOB_IDLE_MS = 3000;
+
 
 interface Entry {
   source: string;
-  proxy: string | null;
-  pending: boolean;
+  epoch: number;
+  opaque: boolean | null;
+  probing: boolean;
+  shared: string | null;
+  sharing: boolean;
+  sharedAttempted: boolean;
+  tiers: Map<number, string>;
+  tierBlobs: Map<number, Blob>;
+  bakes: Map<number, Promise<Blob | null>>;
+  inline: Map<number, string>;
+  attempted: Set<number>;
+  desired: number | "shared" | null;
+  released: boolean;
+  loading: Promise<Blob | null> | null;
+  blob: Blob | null;
+  blobTimer: ReturnType<typeof setTimeout> | null;
 }
 
 const entries = new Map<string, Entry>();
 const sources = new Map<string, string>();
-const listeners = new Set<() => void>();
-let pendingNotify = false;
+let notifyTimer: ReturnType<typeof setTimeout> | null = null;
+let pageEpoch = 0;
+let currentPageId: string | null = null;
+let storedUriDepth = 0;
+let storedUriAlways = false;
 
-/** Told when a bake becomes available, so the canvas can pick it up. */
+export const renderUriRevision = signal(0);
+
+onAssetUrlReady(() => notify());
+const listeners = new Set<() => void>();
+
 export function onRenderUriReady(listener: () => void): () => void {
   listeners.add(listener);
   return () => listeners.delete(listener);
 }
 
 function notify() {
-  if (pendingNotify || listeners.size === 0) return;
-  pendingNotify = true;
-  // Trailing, not a microtask: a document opens with a hundred bitmaps, and each
-  // one settling must not rebuild every `<defs>` it happens to belong to.
-  setTimeout(() => {
-    pendingNotify = false;
+  if (notifyTimer !== null) return;
+  notifyTimer = setTimeout(() => {
+    notifyTimer = null;
+    renderUriRevision.value += 1;
     for (const listener of listeners) listener();
   }, 40);
 }
@@ -63,17 +66,70 @@ function usable(): boolean {
   );
 }
 
-/** The `data:` URI a handle stands for, for the export clone. */
 export function sourceUriFor(uri: string): string {
-  return sources.get(uri) ?? uri;
+  return sources.get(uri) ?? assetUriForUrl(uri) ?? uri;
+}
+
+export function imageProxyTier(deviceEdge: number): number | null {
+  if (!(deviceEdge > 0)) return null;
+  for (const tier of PROXY_TIERS) if (tier >= deviceEdge) return tier;
+  return null;
+}
+
+export function preferStoredUris(enabled = true): void {
+  storedUriAlways = enabled;
+}
+
+export function isPlaceholderUri(uri: string): boolean {
+  return uri === PLACEHOLDER_URI;
+}
+
+export function withStoredUris<T>(run: () => T): T {
+  storedUriDepth += 1;
+  try {
+    return run();
+  } finally {
+    storedUriDepth -= 1;
+  }
+}
+
+function fallbackUri(uri: string): string {
+  if (storedUriDepth > 0 || storedUriAlways) {
+    return isAssetMarker(uri) ? displayUriFor(uri) : uri;
+  }
+  return PLACEHOLDER_URI;
+}
+
+function revoke(handle: string): void {
+  sources.delete(handle);
+  try {
+    URL.revokeObjectURL(handle);
+  } catch {}
+}
+
+function releaseTiers(entry: Entry): void {
+  for (const handle of entry.tiers.values()) revoke(handle);
+  entry.tiers.clear();
+  entry.tierBlobs.clear();
+  entry.bakes.clear();
+  entry.inline.clear();
+}
+
+function releaseEntry(entry: Entry): void {
+  entry.released = true;
+  if (entry.blobTimer !== null) {
+    clearTimeout(entry.blobTimer);
+    entry.blobTimer = null;
+  }
+  entry.blob = null;
+  if (entry.shared) revoke(entry.shared);
+  entry.shared = null;
+  releaseTiers(entry);
 }
 
 function entryFor(uri: string): Entry {
   const existing = entries.get(uri);
   if (existing) {
-    // Re-stamp on every use: eviction has to take the bake nobody is painting,
-    // and this map is keyed by one huge string per image, so the entry it drops
-    // is also the only thing keeping that bitmap reachable.
     entries.delete(uri);
     entries.set(uri, existing);
     return existing;
@@ -81,19 +137,30 @@ function entryFor(uri: string): Entry {
   if (entries.size >= MAX_ENTRIES) {
     const oldest = entries.keys().next().value;
     if (oldest !== undefined) {
-      const drop = entries.get(oldest);
+      const evicted = entries.get(oldest);
       entries.delete(oldest);
-      if (drop?.proxy) {
-        sources.delete(drop.proxy);
-        try {
-          URL.revokeObjectURL(drop.proxy);
-        } catch {
-          // A handle the engine already released.
-        }
-      }
+      if (evicted) releaseEntry(evicted);
     }
   }
-  const entry: Entry = { source: uri, proxy: null, pending: false };
+  const entry: Entry = {
+    source: uri,
+    epoch: pageEpoch,
+    opaque: null,
+    probing: false,
+    shared: null,
+    sharing: false,
+    sharedAttempted: false,
+    tiers: new Map(),
+    tierBlobs: new Map(),
+    bakes: new Map(),
+    inline: new Map(),
+    attempted: new Set(),
+    desired: null,
+    released: false,
+    loading: null,
+    blob: null,
+    blobTimer: null
+  };
   entries.set(uri, entry);
   return entry;
 }
@@ -105,98 +172,428 @@ function idle(run: () => void): void {
   else setTimeout(run, 0);
 }
 
-async function bake(entry: Entry): Promise<void> {
-  const response = await fetch(entry.source);
-  if (!response.ok) return;
-  const bitmap = await createImageBitmap(await response.blob());
+function dropBlobLater(entry: Entry): void {
+  if (entry.blobTimer !== null) clearTimeout(entry.blobTimer);
+  entry.blobTimer = setTimeout(() => {
+    entry.blobTimer = null;
+    entry.blob = null;
+  }, BLOB_IDLE_MS);
+}
+
+function loadBlob(entry: Entry): Promise<Blob | null> {
+  if (entry.blob) {
+    dropBlobLater(entry);
+    return Promise.resolve(entry.blob);
+  }
+  if (entry.loading) return entry.loading;
+  const pending = (isAssetMarker(entry.source)
+    ? sliceImageBlob(entry.source)
+    : fetch(entry.source).then((response) => (response.ok ? response.blob() : null)))
+    .then((blob) => {
+      if (blob && !entry.released) {
+        entry.blob = blob;
+        dropBlobLater(entry);
+      }
+      return blob;
+    })
+    .catch(() => null)
+    .finally(() => {
+      if (entry.loading === pending) entry.loading = null;
+    });
+  entry.loading = pending;
+  return pending;
+}
+
+function checkBitmapOpaque(bitmap: ImageBitmap): boolean {
+  const maxSample = 128;
+  const w = Math.max(1, Math.min(bitmap.width, maxSample));
+  const h = Math.max(1, Math.min(bitmap.height, maxSample));
+  const canvas = new OffscreenCanvas(w, h);
+  const ctx = canvas.getContext("2d");
+  if (!ctx || typeof ctx.clearRect !== "function" || typeof ctx.getImageData !== "function") return false;
+  ctx.clearRect(0, 0, w, h);
+  ctx.drawImage(bitmap, 0, 0, w, h);
+  const data = ctx.getImageData(0, 0, w, h).data;
+  for (let i = 3; i < data.length; i += 4) {
+    if (data[i] < 255) return false;
+  }
+  return true;
+}
+
+function isSynchronouslyOpaqueUri(uri: string): boolean {
+  const lower = uri.slice(0, 48).toLowerCase();
+  return (
+    lower.startsWith("data:image/jpeg") ||
+    lower.startsWith("data:image/jpg") ||
+    /\.(jpe?g)(?:[?#]|$)/i.test(uri)
+  );
+}
+
+export function isAssetOpaque(uri: string): boolean {
+  if (!uri) return false;
+  if (isSynchronouslyOpaqueUri(uri)) return true;
+  const known = entries.get(uri);
+  if (known && known.opaque !== null) return known.opaque;
+  if (!usable()) return false;
+  if (known?.probing) return false;
+  const entry = entryFor(uri);
+  if (entry.opaque !== null) return entry.opaque;
+  if (entry.probing) return false;
+  entry.probing = true;
+  idle(() => {
+    void (async () => {
+      try {
+        const blob = await loadBlob(entry);
+        if (!blob) {
+          entry.opaque = false;
+          return;
+        }
+        const bitmap = await createImageBitmap(blob);
+        try {
+          entry.opaque = checkBitmapOpaque(bitmap);
+        } finally {
+          bitmap.close?.();
+        }
+      } catch {
+        entry.opaque = false;
+      } finally {
+        entry.probing = false;
+        notify();
+      }
+    })();
+  });
+  return false;
+}
+
+async function bakeTierBlobNow(entry: Entry, tier: number): Promise<Blob | null> {
+  const blob = await loadBlob(entry);
+  if (!blob) return null;
+  const bitmap = await createImageBitmap(blob);
   try {
+    if (entry.opaque === null) {
+      entry.opaque = checkBitmapOpaque(bitmap);
+    }
     const edge = Math.max(bitmap.width, bitmap.height);
-    if (edge <= PROXY_SOURCE_MIN_EDGE) return;
-    const scale = PROXY_MAX_EDGE / edge;
-    const width = Math.max(1, Math.round(bitmap.width * scale));
-    const height = Math.max(1, Math.round(bitmap.height * scale));
+    if (edge <= tier) return null;
+    const ratio = tier / edge;
+    const width = Math.max(1, Math.round(bitmap.width * ratio));
+    const height = Math.max(1, Math.round(bitmap.height * ratio));
     const canvas = new OffscreenCanvas(width, height);
     const ctx = canvas.getContext("2d");
-    if (!ctx) return;
+    if (!ctx) return null;
     ctx.drawImage(bitmap, 0, 0, width, height);
     const out = await canvas.convertToBlob({ type: "image/webp", quality: 0.82 });
-    const handle = URL.createObjectURL(out);
-    sources.set(handle, entry.source);
-    entry.proxy = handle;
+    if (entry.released) return out;
+    entry.tierBlobs.set(tier, out);
+    return out;
   } finally {
     bitmap.close?.();
   }
 }
 
-function ensureProxy(entry: Entry): void {
-  if (entry.proxy || entry.pending) return;
-  entry.pending = true;
+function bakeTierBlob(entry: Entry, tier: number): Promise<Blob | null> {
+  const known = entry.tierBlobs.get(tier);
+  if (known) return Promise.resolve(known);
+  const running = entry.bakes.get(tier);
+  if (running) return running;
+  const job = bakeTierBlobNow(entry, tier);
+  entry.bakes.set(tier, job);
+  void job.catch(() => null).then(() => {
+    if (entry.bakes.get(tier) === job) entry.bakes.delete(tier);
+  });
+  return job;
+}
+
+async function bakeTiers(entry: Entry, tiers: readonly number[]): Promise<boolean> {
+  let changed = false;
+  for (const tier of tiers) {
+    if (entry.released) return changed;
+    const out = await bakeTierBlob(entry, tier);
+    if (!out) {
+      if (entry.blob && !entry.shared && !entry.released) {
+        const handle = URL.createObjectURL(entry.blob);
+        sources.set(handle, entry.source);
+        entry.shared = handle;
+        entry.sharedAttempted = true;
+        changed = true;
+      }
+      continue;
+    }
+    if (entry.released) return changed;
+    if (entry.tiers.has(tier)) continue;
+    const handle = URL.createObjectURL(out);
+    sources.set(handle, entry.source);
+    entry.tiers.set(tier, handle);
+    changed = true;
+  }
+  return changed;
+}
+
+async function blobDataUri(blob: Blob): Promise<string | null> {
+  try {
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    let binary = "";
+    const CHUNK = 0x8000;
+    for (let i = 0; i < bytes.length; i += CHUNK) {
+      binary += String.fromCharCode(...bytes.subarray(i, i + CHUNK));
+    }
+    return `data:${blob.type};base64,${btoa(binary)}`;
+  } catch {
+    return null;
+  }
+}
+
+export async function proxyInlineUri(uri: string, edge: number): Promise<string | null> {
+  if (!uri || !uri.startsWith("data:") || !usable()) return null;
+  const tier = imageProxyTier(edge);
+  if (tier === null) return null;
+  const entry = entryFor(uri);
+  const cached = entry.inline.get(tier);
+  if (cached) return cached;
+  let blob: Blob | null = null;
+  try {
+    blob = await bakeTierBlob(entry, tier);
+  } catch {
+    blob = null;
+  }
+  if (!blob || entry.released) return null;
+  const inline = await blobDataUri(blob);
+  if (!inline || entry.released) return null;
+  entry.inline.set(tier, inline);
+  return inline;
+}
+
+function ensureTiers(entry: Entry, tiers: readonly number[]): void {
+  const wanted = tiers.filter((tier) => !entry.tiers.has(tier) && !entry.attempted.has(tier));
+  if (wanted.length === 0) return;
+  for (const tier of wanted) entry.attempted.add(tier);
   idle(() => {
     void (async () => {
+      let changed = false;
       try {
-        await bake(entry);
+        changed = await bakeTiers(entry, wanted);
       } catch {
-        // A picture that cannot be decoded is painted from its data URI.
       } finally {
-        entry.pending = false;
-        notify();
+        if (changed) notify();
       }
     })();
   });
 }
 
-/**
- * The URI to paint an asset with, given how many device pixels it will cover.
- *
- * The document's own URI until a bake exists: the first frame of a session is
- * never slower than it was before this module existed, and the swap lands on the
- * next paint after the bake is ready.
- */
+function ensureShared(entry: Entry): void {
+  if (entry.shared || entry.sharing || entry.sharedAttempted || entry.released) return;
+  entry.sharing = true;
+  entry.sharedAttempted = true;
+  idle(() => {
+    void (async () => {
+      let changed = false;
+      try {
+        const blob = await loadBlob(entry);
+        if (!blob || entry.released) return;
+        const handle = URL.createObjectURL(blob);
+        sources.set(handle, entry.source);
+        entry.shared = handle;
+        changed = true;
+      } catch {
+      } finally {
+        entry.sharing = false;
+        if (changed) notify();
+      }
+    })();
+  });
+}
+
+function smallerBakedTier(entry: Entry, tier: number): string | undefined {
+  let best: string | undefined;
+  let bestTier = -1;
+  for (const [size, handle] of entry.tiers) {
+    if (size >= tier || size <= bestTier) continue;
+    bestTier = size;
+    best = handle;
+  }
+  return best;
+}
+
+function largerBakedTier(entry: Entry, tier: number): string | undefined {
+  let best: string | undefined;
+  let bestTier = Number.POSITIVE_INFINITY;
+  for (const [size, handle] of entry.tiers) {
+    if (size < tier || size >= bestTier) continue;
+    bestTier = size;
+    best = handle;
+  }
+  return best;
+}
+
+function largestBakedTier(entry: Entry): string | undefined {
+  let best: string | undefined;
+  let bestTier = -1;
+  for (const [size, handle] of entry.tiers) {
+    if (size <= bestTier) continue;
+    bestTier = size;
+    best = handle;
+  }
+  return best;
+}
+
 export function imageRenderUri(
   asset: Pick<AssetRef, "uri" | "width" | "height">,
   deviceWidth: number,
   deviceHeight: number
 ): string {
   const uri = asset.uri;
-  if (!uri || !uri.startsWith("data:")) return uri;
-  const naturalEdge = Math.max(asset.width ?? 0, asset.height ?? 0);
-  const displayed = Math.max(deviceWidth, deviceHeight);
-  if (naturalEdge <= PROXY_SOURCE_MIN_EDGE || !(displayed > 0) || displayed > PROXY_MAX_EDGE) return uri;
+  if (!uri) return uri;
+  if (!uri.startsWith("data:") && !isAssetMarker(uri)) return uri;
   if (!usable()) return uri;
   const entry = entryFor(uri);
-  ensureProxy(entry);
-  return entry.proxy ?? uri;
+  entry.epoch = pageEpoch;
+  const naturalEdge = Math.max(asset.width ?? 0, asset.height ?? 0);
+  const tier = imageProxyTier(Math.max(deviceWidth, deviceHeight));
+  if (tier !== null && naturalEdge > tier) {
+    entry.desired = tier;
+    ensureTiers(entry, [tier]);
+    const settled =
+      entry.tiers.get(tier) ?? largerBakedTier(entry, tier) ?? smallerBakedTier(entry, tier) ?? entry.shared;
+    return settled ?? fallbackUri(uri);
+  }
+  entry.desired = "shared";
+  ensureShared(entry);
+  return entry.shared ?? largestBakedTier(entry) ?? fallbackUri(uri);
 }
 
-/**
- * Give an export clone the document's own URIs back.
- *
- * Called on the clone before anything serializes or rasterizes it: a `blob:`
- * handle is meaningless outside this tab, and an SVG-as-`<img>` decode cannot
- * resolve one at all.
- */
-export function restoreSourceUris(root: ParentNode): void {
+function liveHandles(): Set<string> | null {
+  const doc = (globalThis as { document?: Document }).document;
+  if (!doc || typeof doc.querySelectorAll !== "function") return null;
+  const nodes = doc.querySelectorAll('image, feImage, img[src^="blob:"]');
+  const live = new Set<string>();
+  for (let i = 0; i < nodes.length; i += 1) {
+    const el = nodes[i];
+    const href = el.getAttribute("href") ?? el.getAttribute("xlink:href") ?? el.getAttribute("src");
+    if (href && href.startsWith("blob:")) live.add(href);
+  }
+  return live;
+}
+
+function keepTier(entry: Entry, tier: number, handle: string, live: Set<string> | null): boolean {
+  if (live) return live.has(handle);
+  return tier === entry.desired;
+}
+
+function keepShared(entry: Entry, live: Set<string> | null): boolean {
+  if (!entry.shared) return false;
+  if (live) return live.has(entry.shared);
+  return entry.desired === "shared";
+}
+
+export function releaseIdleTiers(): void {
+  const live = liveHandles();
+  let changed = false;
+  for (const entry of entries.values()) {
+    for (const [tier, handle] of [...entry.tiers]) {
+      if (keepTier(entry, tier, handle, live)) continue;
+      entry.tiers.delete(tier);
+      entry.attempted.delete(tier);
+      entry.tierBlobs.delete(tier);
+      entry.inline.delete(tier);
+      revoke(handle);
+      changed = true;
+    }
+    if (entry.shared && !keepShared(entry, live)) {
+      revoke(entry.shared);
+      entry.shared = null;
+      entry.sharedAttempted = false;
+      changed = true;
+    }
+  }
+  if (changed && !live) notify();
+}
+
+let releaseTimer: ReturnType<typeof setTimeout> | null = null;
+
+export function scheduleTierRelease(delayMs = RELEASE_SETTLE_MS): void {
+  if (releaseTimer !== null) clearTimeout(releaseTimer);
+  releaseTimer = setTimeout(() => {
+    releaseTimer = null;
+    releaseIdleTiers();
+  }, delayMs);
+}
+
+export function releaseAsset(uri: string): void {
+  const entry = entries.get(uri);
+  if (!entry) return;
+  entries.delete(uri);
+  releaseEntry(entry);
+  notify();
+}
+
+export function releasePageTextures(): void {
+  let changed = false;
+  for (const [uri, entry] of [...entries]) {
+    if (entry.epoch >= pageEpoch) continue;
+    entries.delete(uri);
+    releaseEntry(entry);
+    changed = true;
+  }
+  if (changed) notify();
+}
+
+let pageReleaseTimer: ReturnType<typeof setTimeout> | null = null;
+
+export function enterPage(pageId: string | null, releaseDelayMs = 2600): void {
+  if (pageId === currentPageId) return;
+  currentPageId = pageId;
+  pageEpoch += 1;
+  if (pageReleaseTimer !== null) clearTimeout(pageReleaseTimer);
+  pageReleaseTimer = setTimeout(() => {
+    pageReleaseTimer = null;
+    releasePageTextures();
+  }, releaseDelayMs);
+}
+
+export function restoreSourceUris(
+  root: ParentNode,
+  doc?: { assets?: ReadonlyArray<{ id: string; uri: string }> }
+): void {
+  const assetUriById = doc?.assets?.length
+    ? new Map(doc.assets.map((asset) => [asset.id, asset.uri]))
+    : null;
   const images = root.querySelectorAll("image, feImage");
   for (let i = 0; i < images.length; i++) {
     const el = images[i];
+    const assetId = el.getAttribute("data-asset-id");
     for (const attr of ["href", "xlink:href"]) {
       const value = el.getAttribute(attr);
-      if (!value || !value.startsWith("blob:")) continue;
-      el.setAttribute(attr, sourceUriFor(value));
+      if (!value) continue;
+      if (value.startsWith("blob:")) {
+        el.setAttribute(attr, sourceUriFor(value));
+      } else if (isPlaceholderUri(value) && assetId) {
+        const rawUri = assetUriById?.get(assetId);
+        if (rawUri) el.setAttribute(attr, rawUri);
+      }
     }
+    if (assetId !== null) el.removeAttribute("data-asset-id");
   }
 }
 
-/** Drop every handle. Test hook, and the seam a new document can reuse. */
 export function resetRenderUris(): void {
-  for (const entry of entries.values()) {
-    if (!entry.proxy) continue;
-    sources.delete(entry.proxy);
-    try {
-      URL.revokeObjectURL(entry.proxy);
-    } catch {
-      // already gone
-    }
-  }
+  for (const entry of entries.values()) releaseEntry(entry);
   entries.clear();
+  sources.clear();
+  pageEpoch = 0;
+  currentPageId = null;
+  storedUriDepth = 0;
+  storedUriAlways = false;
+  releaseAssetUrls();
+  if (notifyTimer !== null) {
+    clearTimeout(notifyTimer);
+    notifyTimer = null;
+  }
+  if (releaseTimer !== null) {
+    clearTimeout(releaseTimer);
+    releaseTimer = null;
+  }
+  if (pageReleaseTimer !== null) {
+    clearTimeout(pageReleaseTimer);
+    pageReleaseTimer = null;
+  }
 }

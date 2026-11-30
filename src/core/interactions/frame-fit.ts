@@ -6,10 +6,6 @@ import { findElementById, isContainer, mapElements } from "../geometry/tree-ops"
 import type { Rect } from "../geometry/bounds";
 import { layoutOf } from "../dsl/layout-flat";
 
-/**
- * Why "Resize to fit" cannot run on this element. Reported rather than thrown so
- * the menu can offer the item disabled with a reason.
- */
 export type FrameFitRefusal = "not-a-frame" | "auto-layout" | "empty";
 
 export const FRAME_FIT_REFUSALS: Record<FrameFitRefusal, string> = {
@@ -18,12 +14,8 @@ export const FRAME_FIT_REFUSALS: Record<FrameFitRefusal, string> = {
   empty: "frame.resizeToFitEmpty"
 };
 
-/** `null` when the command can run; otherwise why it cannot. */
 export function frameFitRefusal(el: DesignElement | null | undefined): FrameFitRefusal | null {
   if (!el || !isContainer(el)) return "not-a-frame";
-  // A stack computes its own box in `applyAutoLayout`; writing a width here would
-  // be overwritten by the very next layout pass, so the command is meaningless
-  // rather than merely imprecise.
   if (layoutOf(el)) return "auto-layout";
   if (!el.children || el.children.length === 0) return "empty";
   return null;
@@ -36,8 +28,6 @@ function childrenBounds(el: ContainerElement): Rect | null {
   let maxY = -Infinity;
   for (const child of el.children || []) {
     const visual = elementRotatedAABB(child);
-    // A child that paints nothing must not define the frame's size: an empty line
-    // would otherwise collapse the frame to its own origin.
     if (visual.width === 0 && visual.height === 0) continue;
     minX = Math.min(minX, visual.x);
     minY = Math.min(minY, visual.y);

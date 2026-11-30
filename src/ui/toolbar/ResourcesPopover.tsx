@@ -1,13 +1,14 @@
-import { useState, useRef, useEffect } from "preact/hooks";
+import { useState, useRef } from "preact/hooks";
 import { createPortal } from "preact/compat";
 import { Search, Scissors, Sparkles, Image, Package, Upload, Aperture, Film, Download, Check } from "lucide-react";
 import { t } from "../../i18n";
-import { installPluginFile, installPluginOnline, removePlugin } from "../../core/plugins/store";
+import { installPluginFile, installPluginOnline, pluginList as pluginListSignal, removePlugin } from "../../core/plugins/store";
 import { fetchPluginCatalog } from "../../core/plugins/catalog";
 import type { PluginManifest } from "../../core/plugins/manifest";
 import { ContextMenu } from "../context-menu/ContextMenu";
-import { usePluginList } from "../plugins/usePluginList";
 import { useDismiss } from "../hooks/useDismiss";
+import { mergeRefs, useRefEffect } from "../hooks/lifecycle";
+import { useSignalValue } from "../hooks/useSignalValue";
 import { Button } from "../Button";
 import { SUB_LABEL_CLASS } from "../label-tier";
 
@@ -39,7 +40,6 @@ function isNewerVersion(remote: string, installed: string): boolean {
   return false;
 }
 
-/** Presses on the menu are part of this popover, not a click-away from it. */
 const MENU_INSIDE = "[data-plugin-menu]";
 
 export function ResourcesPopover({ onClose, onOpenPlugin, anchorRef }: ResourcesPopoverProps) {
@@ -52,11 +52,11 @@ export function ResourcesPopover({ onClose, onOpenPlugin, anchorRef }: Resources
   const [installingId, setInstallingId] = useState<string | null>(null);
   const [remotePlugins, setRemotePlugins] = useState<PluginManifest[]>([]);
   const [menu, setMenu] = useState<{ x: number; y: number; id: string } | null>(null);
-  const pluginList = usePluginList();
+  const pluginList = useSignalValue(pluginListSignal);
 
-  useDismiss(true, onClose, containerRef, anchorRef, [MENU_INSIDE]);
+  const containerHost = useDismiss(onClose, containerRef, anchorRef, [MENU_INSIDE]);
 
-  useEffect(() => {
+  const catalogHost = useRefEffect<HTMLDivElement>(() => {
     inputRef.current?.focus();
     let unmounted = false;
     fetchPluginCatalog()
@@ -65,13 +65,11 @@ export function ResourcesPopover({ onClose, onOpenPlugin, anchorRef }: Resources
           setRemotePlugins(cat.plugins);
         }
       })
-      .catch(() => {
-        // Offline or remote catalog unreachable; local installed plugins remain fully functional
-      });
+      .catch(() => {});
     return () => {
       unmounted = true;
     };
-  }, []);
+  });
 
   const remoteMap = new Map<string, PluginManifest>(remotePlugins.map((m) => [m.id, m]));
   const installedMap = new Map<string, PluginManifest>(pluginList.items.map((m) => [m.id, m]));
@@ -181,10 +179,10 @@ export function ResourcesPopover({ onClose, onOpenPlugin, anchorRef }: Resources
         }}
       />
       <div
-        ref={containerRef}
+        ref={mergeRefs(containerHost, catalogHost)}
         className="w-80 bg-panel border border-rule-strong shadow-popover rounded-panel overflow-hidden flex flex-col font-sans select-none animate-pop-in"
       >
-        {/* Search Input Bar */}
+        {}
         <div className="p-2 border-b border-rule">
           <div className="relative flex items-center">
             <Search size={13} className="absolute left-2.5 text-ink-muted pointer-events-none" />
@@ -204,7 +202,6 @@ export function ResourcesPopover({ onClose, onOpenPlugin, anchorRef }: Resources
           </div>
         </div>
 
-        {/* Plugin List */}
         <div className="p-1.5 max-h-80 overflow-y-auto flex flex-col gap-0.5 font-sans">
           {filteredInstalled.length === 0 && filteredAvailable.length === 0 ? (
             <div className="py-6 text-center text-ui text-ink-muted font-sans">
@@ -304,9 +301,6 @@ export function ResourcesPopover({ onClose, onOpenPlugin, anchorRef }: Resources
           )}
         </div>
 
-        {/* Outside the list on purpose: at `max-h-80` a full catalog pushes this
-            band below the fold, and the one message a user needs is the one they
-            would then have to scroll to find. */}
         {error && (
           <div
             role="alert"
@@ -331,9 +325,6 @@ export function ResourcesPopover({ onClose, onOpenPlugin, anchorRef }: Resources
         </div>
       </div>
 
-      {/* The menu is portalled: the popover is centred with a transform, which
-          becomes the containing block for a fixed descendant, and its scrolling
-          list would clip a menu that has to reach past the panel's edge. */}
       {menu &&
         createPortal(
           <div data-plugin-menu>

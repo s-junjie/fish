@@ -1,10 +1,10 @@
-import { useEffect } from "preact/hooks";
 import { Loader2 } from "lucide-react";
 import { t } from "../../i18n";
 import { Button } from "../Button";
 import { SUB_LABEL_CLASS } from "../label-tier";
-import { setPickerOpen } from "../hooks/picker-focus";
+import { usePickerFocus } from "../hooks/picker-focus";
 import { useWindowKeydown } from "../hooks/useWindowKeydown";
+import { mergeRefs } from "../hooks/lifecycle";
 
 export interface ImportProgressDialogProps {
   name: string;
@@ -19,10 +19,7 @@ export function ImportProgressDialog({
   percent = 25,
   onCancel
 }: ImportProgressDialogProps) {
-  useEffect(() => {
-    setPickerOpen(true);
-    return () => setPickerOpen(false);
-  }, []);
+  const dialogHost = usePickerFocus();
 
   const handleKeyDown = (e: KeyboardEvent) => {
     if (e.isComposing || (e as unknown as { keyCode: number }).keyCode === 229) return;
@@ -32,7 +29,7 @@ export function ImportProgressDialog({
       onCancel();
     }
   };
-  useWindowKeydown(handleKeyDown, [onCancel]);
+  const keyHost = useWindowKeydown(handleKeyDown, [onCancel]);
 
   const stageText =
     stage === "mount"
@@ -45,6 +42,7 @@ export function ImportProgressDialog({
 
   return (
     <div
+      ref={mergeRefs(dialogHost, keyHost)}
       role="dialog"
       aria-modal="true"
       aria-label={t("htmlImport.progressTitle")}

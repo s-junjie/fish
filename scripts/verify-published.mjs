@@ -1,16 +1,4 @@
 #!/usr/bin/env node
-// Verify a published release the way the client will use it.
-//
-// The unit tests prove the engine verifies a manifest; this proves the server
-// actually serves the bytes the manifest names, with headers a `file://` shell
-// can read. It runs against the local deploy directory before upload and against
-// the live origin after it.
-//
-//   node scripts/verify-published.mjs --dir release-site
-//   node scripts/verify-published.mjs --base https://dl.fish.themindstudio.cc
-//
-// The CORS check is the response header, not a browser: `Access-Control-Allow-
-// Origin: *` is what makes an opaque-origin `file://` page able to read it.
 
 import fs from "node:fs";
 import path from "node:path";
@@ -77,8 +65,6 @@ for (let i = 0; i < args.length; i++) {
   }
 }
 
-// A mirror serves the bytes under a different host than the signed manifest
-// names, so the URL check follows --origin while the fetches follow --base.
 if (!baseGiven) opts.base = opts.origin;
 
 const failures = [];
@@ -124,10 +110,6 @@ function isText(value) {
   return /text\/(markdown|plain)/i.test(value);
 }
 
-/**
- * A skill page whose links or digest do not describe this release is worse than
- * a 404: an agent follows it and installs something else.
- */
 function assertSkillPage(text, { label, digest, version = opts.expect }) {
   const unresolved = text.match(/\{\{[A-Z0-9_]+\}\}/);
   expect(!unresolved, `${label} still carries ${unresolved?.[0]}`);
@@ -166,8 +148,6 @@ async function verifyOrigin(base) {
     sums = await fetchSums(base);
     return `${sums.count} files`;
   });
-  // Everything below is graded against the sums index, so a missing index would
-  // turn each later check into a misleading pass or a TypeError.
   if (!sums) return;
 
   let payload;

@@ -6,33 +6,11 @@ import { isContainer } from "./tree-ops";
 import { diamondCssLayers } from "./gradient-decomposition";
 import { patternCssBackground } from "./pattern-tile";
 
-/**
- * How long a CSS gradient line is: `|W·sin θ| + |H·cos θ|`.
- *
- * NOT the box's longer edge and not the diagonal — those agree with it only for
- * an axis-aligned angle, or for 45° on a square. `180deg` on a 200×20 box runs
- * 20px, so a stop written as 10px is the midpoint. A px stop position is a
- * fraction of THIS, which is why one wrong length looks right across most of a
- * page and wrong exactly where a px stop was written.
- */
 export function linearGradientLineLength(width: number, height: number, angle: number): number {
   const rad = (angle * Math.PI) / 180;
   return Math.abs(width * Math.sin(rad)) + Math.abs(height * Math.cos(rad));
 }
 
-/**
- * A `linear-gradient`'s endpoints as objectBoundingBox percentages.
- *
- * The angle is CSS's: 0° points at top-centre and grows clockwise, measured in
- * the box's own px space — so on a 200×100 box `45` is a geometrically 45° line
- * 212px long, not a line across the normalised unit square. An explicit
- * `start`/`end` pair wins and is read as box fractions (Figma's model), where
- * the angle is not consulted at all.
- *
- * Only the box's ASPECT matters, not its size, since the result is a
- * percentage: a caller without a box gets the square one, which is exact for
- * every axis-aligned angle and wrong only for a diagonal.
- */
 export function calcLinearGradientCoords(
   paint: Paint,
   box?: { width: number; height: number }
@@ -55,8 +33,6 @@ export function calcLinearGradientCoords(
   const rad = (angle * Math.PI) / 180;
   const sin = Math.sin(rad);
   const cos = Math.cos(rad);
-  // Half the gradient line, as a percentage of each axis: the line is
-  // `|sin| + ratio·|cos|` times the width, and `|sin|/ratio + |cos|` the height.
   const halfX = 50 * sin * (Math.abs(sin) + ratio * Math.abs(cos));
   const halfY = 50 * cos * (Math.abs(sin) / ratio + Math.abs(cos));
   return {
@@ -216,27 +192,11 @@ export function topGradientPaint(
   return null;
 }
 
-/**
- * The CSS angle a direction points along.
- *
- * The vector must be in ONE uniform space — px, not box fractions. A fraction
- * pair is the same direction scaled per-axis, and reading its `atan2` returns
- * the angle the gradient had in the normalised box, which on a non-square box
- * is not the angle CSS would draw.
- */
 export function linearAngleFromVector(fx: number, fy: number): number {
   const deg = (Math.atan2(fx, -fy) * 180) / Math.PI;
   return (deg + 360) % 360;
 }
 
-/**
- * Where the on-canvas lever sits: the gradient line the renderer will paint,
- * in element-local px.
- *
- * Same length as CSS's (`|W·sin| + |H·cos|`), so the handle lands on the corner
- * a 45° gradient actually starts at, and dragging it back through
- * `linearAngleFromVector` returns the angle it was given on any box.
- */
 export function linearLeverEndpoints(
   angle: number,
   width: number,

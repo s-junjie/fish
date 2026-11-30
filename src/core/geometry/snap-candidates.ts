@@ -3,27 +3,6 @@ import { findParentById, isContainer } from "./tree-query";
 import { elementWorldAABB } from "./tree-hit";
 import { isElementInViewport, type ViewportBox } from "./cull";
 
-/**
- * The elements a drag may snap to, in world coordinates.
- *
- * Rebuilt per drag frame on purpose: the dragged element moves, so the page
- * array is new and the origin/bounds caches keyed on it miss — and a sibling can
- * genuinely move under an auto-layout parent, so a list captured at drag start
- * would snap to boxes that are no longer there.
- *
- * The walk is scoped the way a move is meant to align: the moved roots'
- * siblings, the containers above them, and the page's top level. Descending
- * into unrelated frames used to pull deep icon paths into the candidate set,
- * and — worse — a dragged container's own children stayed candidates, so a
- * frame snapped to where its children stood when the gesture began. A subtree
- * is pruned as soon as it is dragged, excluded, or hidden.
- *
- * What it does not do is copy each candidate. The walk this replaced spread the
- * whole element — its children, fills, effects — to attach a box that
- * `calculateSnapping` reads through `elementAABB`, which needs seven fields;
- * that copy was most of the 0.5 ms a frame. `type` / `dx` / `dy` ride along so a
- * line still answers through its own geometry, exactly as before.
- */
 export function snapCandidates(
   page: DesignElement[],
   draggedIds: ReadonlySet<string>,

@@ -1,19 +1,7 @@
-/**
- * The arithmetic a person typed into a numeric field — `1000/2` → 500.
- *
- * Hand-written rather than `eval` / `new Function`: the string comes straight off
- * a text field, and this bundle is a single file whose payload must stay small
- * and evaluator-free.
- *
- * `null` means "not a complete expression" — the caller keeps the value it had.
- */
 
-/** A lone number, returned untouched so `0.123456789` never comes back rounded. */
 const BARE_NUMBER = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/;
-/** Sticky: matches a number literal at exactly `lastIndex`. */
 const NUMBER_AT = /(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/y;
 
-/** The digits a 12px field can show without the tail being cut off. */
 const DISPLAY_PRECISION = 1e6;
 
 export function evaluateMathExpression(raw: string): number | null {
@@ -101,7 +89,5 @@ export function evaluateMathExpression(raw: string): number | null {
   skip();
   if (!complete || i !== src.length || !Number.isFinite(result)) return null;
 
-  // `0.1 + 0.2` is 0.30000000000000004, which no field can show. Only an
-  // expression is cleaned — a bare number returned above never reaches here.
   return Math.round(result * DISPLAY_PRECISION) / DISPLAY_PRECISION;
 }

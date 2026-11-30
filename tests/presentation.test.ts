@@ -1,5 +1,14 @@
 import { describe, it, expect } from "vitest";
-import { presentationFrames, nextSlideOf, presentablePages, PAGE_FRAME_ID, findPresentationSlideIndex } from "../src/core/presentation/frames";
+import {
+  presentationFrames,
+  nextSlideOf,
+  presentablePages,
+  PAGE_FRAME_ID,
+  findPresentationSlideIndex,
+  isSkippedSlide,
+  deckStepIndex,
+  deckEdgeIndex
+} from "../src/core/presentation/frames";
 import { isBrowserReservedKey } from "../src/ui/present/presentKeys";
 import { fitRect } from "../src/core/geometry/fit";
 import { LATEST_DOCUMENT_VERSION } from "../src/core/dsl/version";
@@ -210,7 +219,67 @@ describe("nextSlideOf", () => {
   });
 });
 
-import { calculatePresentFit } from "../src/ui/present/presentScale";
+describe("skipped slides", () => {
+  const deck = doc([
+    frame("a", 0, 0, 400, 300),
+    frame("b", 600, 0, 400, 300, { slide: { skip: true } }),
+    frame("c", 1200, 0, 400, 300)
+  ]);
+  const frames = presentationFrames(deck);
+
+  it("stays in the frame list, so a link can still name it", () => {
+    expect(frames.map((f) => f.id)).toEqual(["a", "b", "c"]);
+    expect(isSkippedSlide(frames[0])).toBe(false);
+    expect(isSkippedSlide(frames[1])).toBe(true);
+  });
+
+  it("is stepped over in both directions", () => {
+    expect(deckStepIndex(frames, 0, 1)).toBe(2);
+    expect(deckStepIndex(frames, 2, -1)).toBe(0);
+  });
+
+  it("leaves nothing past either end", () => {
+    expect(deckStepIndex(frames, 2, 1)).toBe(-1);
+    expect(deckStepIndex(frames, 0, -1)).toBe(-1);
+  });
+
+  it("walks a run of skipped slides as one step", () => {
+    const run = doc([
+      frame("a", 0, 0, 400, 300),
+      frame("b", 600, 0, 400, 300, { slide: { skip: true } }),
+      frame("c", 1200, 0, 400, 300, { slide: { skip: true } }),
+      frame("d", 1800, 0, 400, 300)
+    ]);
+    const list = presentationFrames(run);
+    expect(deckStepIndex(list, 0, 1)).toBe(3);
+    expect(deckStepIndex(list, 3, -1)).toBe(0);
+  });
+
+  it("pairs a morph with the slide the deck actually arrives on", () => {
+    expect(nextSlideOf(frames, "a")?.id).toBe("c");
+    expect(nextSlideOf(frames, "b")?.id).toBe("c");
+    expect(nextSlideOf(frames, "c")).toBeNull();
+  });
+
+  it("finds the first and last slide the deck stops on", () => {
+    const edges = doc([
+      frame("lead", 0, 0, 400, 300, { slide: { skip: true } }),
+      frame("a", 600, 0, 400, 300),
+      frame("tail", 1200, 0, 400, 300, { slide: { skip: true } })
+    ]);
+    const list = presentationFrames(edges);
+    expect(deckEdgeIndex(list, 1)).toBe(1);
+    expect(deckEdgeIndex(list, -1)).toBe(1);
+  });
+});
+
+import {
+  calculatePresentFit,
+  presentClipInset,
+  presentFrameBox,
+  presentFrameSpan,
+  unionPresentBox
+} from "../src/ui/present/presentScale";
 
 describe("fitRect", () => {
   const area = { x: 0, y: 0, width: 1000, height: 500 };
@@ -338,6 +407,42 @@ describe("calculatePresentFit", () => {
   });
 });
 
+describe("present transition geometry", () => {
+  const viewport = { width: 1280, height: 800 };
+  const bounds = { x: 100, y: 50, width: 390, height: 700 };
+  const fit = calculatePresentFit(bounds, viewport, "responsive")!;
+
+  it("measures a transition by the frame, not by the window", () => {
+    expect(presentFrameSpan(bounds, fit, viewport)).toEqual({ width: 390, height: 700 });
+  });
+
+  it("falls back to the window when there is no frame to measure", () => {
+    expect(presentFrameSpan(null, null, viewport)).toEqual(viewport);
+  });
+
+  it("puts the frame's box on screen at the fit's pan, plus its own origin", () => {
+    const box = presentFrameBox(bounds, { zoom: 1, pan: { x: -55, y: 50 } })!;
+    expect(box).toEqual({ left: 45, top: 100, width: 390, height: 700 });
+  });
+
+  it("clips a moving transition to the frame's own rect", () => {
+    expect(presentClipInset(presentFrameBox(bounds, fit)!, viewport)).toBe("inset(50px 445px 50px 445px)");
+  });
+
+  it("never insets past the window, which a frame taller than it would ask for", () => {
+    const tall = { x: 0, y: 0, width: 400, height: 2000 };
+    const tallFit = calculatePresentFit(tall, viewport, "actual")!;
+    expect(presentClipInset(presentFrameBox(tall, tallFit)!, viewport)).toBe("inset(0px 440px 0px 440px)");
+  });
+
+  it("holds both frames, so the outgoing one is not cut on the first frame", () => {
+    const small = { left: 400, top: 100, width: 300, height: 500 };
+    const large = { left: 200, top: 50, width: 500, height: 600 };
+    expect(unionPresentBox(small, large)).toEqual({ left: 200, top: 50, width: 500, height: 600 });
+    expect(unionPresentBox(large, small)).toEqual({ left: 200, top: 50, width: 500, height: 600 });
+  });
+});
+
 describe("findPresentationSlideIndex", () => {
   it("defaults to 0 when no element is selected", () => {
     const deck = doc([frame("f1", 0, 0, 400, 300), frame("f2", 500, 0, 400, 300)]);
@@ -390,6 +495,23 @@ describe("findPresentationSlideIndex", () => {
     const frames = presentationFrames(deck);
     expect(findPresentationSlideIndex(frames, deck, "i2")).toBe(1);
     expect(findPresentationSlideIndex(frames, deck, "i2_child")).toBe(1);
+  });
+
+  it("starts on the selected slide even when the page names a start frame", () => {
+    const child = rect("child_of_f2", 10, 10, 50, 50);
+    const deck = doc([frame("f1", 0, 0, 400, 300), frame("f2", 500, 0, 400, 300, { children: [child] })]);
+    deck.pages![0].startFrameId = "f2";
+    const frames = presentationFrames(deck);
+    expect(findPresentationSlideIndex(frames, deck, "f1")).toBe(0);
+    expect(findPresentationSlideIndex(frames, deck, "child_of_f2")).toBe(1);
+    expect(findPresentationSlideIndex(frames, deck, null)).toBe(1);
+  });
+
+  it("falls back to the start frame when the selection sits outside every slide", () => {
+    const deck = doc([frame("f1", 0, 0, 400, 300), frame("f2", 500, 0, 400, 300), rect("loose", 0, 700, 100, 100)]);
+    deck.pages![0].startFrameId = "f2";
+    const frames = presentationFrames(deck);
+    expect(findPresentationSlideIndex(frames, deck, "loose")).toBe(1);
   });
 });
 

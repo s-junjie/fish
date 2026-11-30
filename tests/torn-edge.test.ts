@@ -1,12 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { tornEdgeGeometry, TORN_EDGE_DEFAULT } from "../src/core/geometry/torn-edge";
-import { edgeFor } from "../src/core/geometry/edge";
+import { EDGE_DEFAULT, edgeFor, edgeGeometry } from "../src/core/geometry/edge";
 import { normalizeEffects } from "../src/core/dsl/normalize/effects";
 import type { TearInput } from "../src/core/dsl/types";
 
 const box = { w: 320, h: 460 };
 const base = (over: Partial<TearInput> = {}): TearInput => ({
-  ...TORN_EDGE_DEFAULT,
+  ...EDGE_DEFAULT,
   seed: 7,
   ...over
 });
@@ -16,10 +15,10 @@ function numbers(d: string): number[] {
   return (d.match(/-?\d+(?:\.\d+)?/g) || []).map(Number);
 }
 
-describe("torn edge geometry", () => {
+describe("edge geometry", () => {
   it("is the same tear for the same seed — determinism is what makes an export a picture of the canvas", () => {
-    const a = tornEdgeGeometry(box.w, box.h, base());
-    const b = tornEdgeGeometry(box.w, box.h, base());
+    const a = edgeGeometry(box.w, box.h, base());
+    const b = edgeGeometry(box.w, box.h, base());
     expect(a.region).toBe(b.region);
     expect(a.fringe).toBe(b.fringe);
     expect(a.ply).toBe(b.ply);
@@ -27,14 +26,14 @@ describe("torn edge geometry", () => {
   });
 
   it("is a different tear for a different seed", () => {
-    const a = tornEdgeGeometry(box.w, box.h, base({ seed: 7 }));
-    const b = tornEdgeGeometry(box.w, box.h, base({ seed: 8 }));
+    const a = edgeGeometry(box.w, box.h, base({ seed: 7 }));
+    const b = edgeGeometry(box.w, box.h, base({ seed: 8 }));
     expect(a.curve).not.toBe(b.curve);
   });
 
   it("never folds back on itself: one x per y, strictly increasing", () => {
     for (const side of ["left", "right"] as const) {
-      const { points } = tornEdgeGeometry(box.w, box.h, base({ side }));
+      const { points } = edgeGeometry(box.w, box.h, base({ side }));
       for (let i = 1; i < points.length; i++) {
         // A self-intersecting silhouette punches a hole under evenodd and the
         // paper comes out in pieces; monotonic y is the invariant that prevents it.
@@ -47,7 +46,7 @@ describe("torn edge geometry", () => {
     // `scale` buys the peak excursion; an edge break spends it all INSIDE the
     // box, so the depth runs 0..2·amp and the silhouette never leaves the layer.
     const edge = base({ side: "right", scale: 150, roughness: 1 });
-    const { points } = tornEdgeGeometry(box.w, box.h, edge);
+    const { points } = edgeGeometry(box.w, box.h, edge);
     const amp = 150 * (0.085 + 0.045 + 0.013);
     for (const p of points) {
       const depth = box.w - p.x;
@@ -57,7 +56,7 @@ describe("torn edge geometry", () => {
   });
 
   it("anchors the region on the two corners the break does not touch", () => {
-    const right = tornEdgeGeometry(box.w, box.h, base({ side: "right" }), 40, 90);
+    const right = edgeGeometry(box.w, box.h, base({ side: "right" }), 40, 90);
     const n = numbers(right.region);
     // Starts at the far top corner, ends the straight edge at the far bottom one.
     expect(n.slice(0, 2)).toEqual([40, 90]);
@@ -66,7 +65,7 @@ describe("torn edge geometry", () => {
 
   it("emits a closed region for every side", () => {
     for (const side of ["top", "right", "bottom", "left"] as const) {
-      const g = tornEdgeGeometry(box.w, box.h, base({ side }));
+      const g = edgeGeometry(box.w, box.h, base({ side }));
       expect(g.region.startsWith("M ")).toBe(true);
       expect(g.region.endsWith("Z")).toBe(true);
       // Four path commands' worth of structure at minimum: the two corner lines
@@ -76,7 +75,7 @@ describe("torn edge geometry", () => {
   });
 
   it("closes all three paper ply bands, and leaves them empty when there are no fibres", () => {
-    const withFibre = tornEdgeGeometry(box.w, box.h, base({ fiber: 0.8 }));
+    const withFibre = edgeGeometry(box.w, box.h, base({ fiber: 0.8 }));
     expect(withFibre.fringe.endsWith("Z")).toBe(true);
     expect(withFibre.ply.endsWith("Z")).toBe(true);
     expect(withFibre.veil.endsWith("Z")).toBe(true);
@@ -86,7 +85,7 @@ describe("torn edge geometry", () => {
     expect(withFibre.fringe).not.toBe(withFibre.ply);
     expect(withFibre.ply).not.toBe(withFibre.veil);
 
-    const none = tornEdgeGeometry(box.w, box.h, base({ fiber: 0 }));
+    const none = edgeGeometry(box.w, box.h, base({ fiber: 0 }));
     // Zero fibres is a clean break: same curve, and no band to paint at all.
     expect(none.fringe).toBe("");
     expect(none.ply).toBe("");
@@ -95,8 +94,8 @@ describe("torn edge geometry", () => {
   });
 
   it("moves the whole break with the box origin, not just the corners", () => {
-    const a = tornEdgeGeometry(box.w, box.h, base(), 0, 0);
-    const b = tornEdgeGeometry(box.w, box.h, base(), 120, 300);
+    const a = edgeGeometry(box.w, box.h, base(), 0, 0);
+    const b = edgeGeometry(box.w, box.h, base(), 120, 300);
     const pa = numbers(a.region);
     const pb = numbers(b.region);
     for (let i = 0; i < 6; i += 2) {
@@ -117,7 +116,7 @@ describe("the break stays inside the box", () => {
       for (const scale of [40, 150, 500]) {
         const edge = base({ side, scale, roughness: 0.8 });
         const origin = { x: 40, y: 90 };
-        const g = tornEdgeGeometry(box.w, box.h, edge, origin.x, origin.y);
+        const g = edgeGeometry(box.w, box.h, edge, origin.x, origin.y);
         const n = numbers(g.region);
         for (let i = 0; i < n.length; i += 2) {
           expect(n[i], `${side}@${scale} x`).toBeGreaterThanOrEqual(origin.x - 0.02);
@@ -130,7 +129,7 @@ describe("the break stays inside the box", () => {
   });
 
   it("keeps the fibres inside too — paper outside the layer's box is not paper", () => {
-    const g = tornEdgeGeometry(box.w, box.h, base({ side: "right", scale: 150, fiber: 1 }));
+    const g = edgeGeometry(box.w, box.h, base({ side: "right", scale: 150, fiber: 1 }));
     for (const d of [g.fringe, g.ply, g.veil]) {
       const n = numbers(d);
       for (let i = 0; i < n.length; i += 2) {
@@ -142,13 +141,13 @@ describe("the break stays inside the box", () => {
 
   it("shares one curve between the two halves of a split, so the seam closes", () => {
     const cut = { at: 0.5, seed: 9, scale: 150, roughness: 0.6, fiber: 0.5 };
-    const left = tornEdgeGeometry(box.w, box.h, base({ side: "right", ...cut }));
-    const right = tornEdgeGeometry(box.w, box.h, base({ side: "left", ...cut }));
+    const left = edgeGeometry(box.w, box.h, base({ side: "right", ...cut }));
+    const right = edgeGeometry(box.w, box.h, base({ side: "left", ...cut }));
     expect(left.curve).toBe(right.curve);
   });
 
   it("moves the guide with `at` instead of pinning it to the edge", () => {
-    const at = (v: number) => tornEdgeGeometry(box.w, box.h, base({ side: "right", at: v }));
+    const at = (v: number) => edgeGeometry(box.w, box.h, base({ side: "right", at: v }));
     const mean = (d: string) => {
       const n = numbers(d);
       const xs: number[] = [];

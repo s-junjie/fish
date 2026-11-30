@@ -37,7 +37,6 @@ const GROUPS = [
   "fills",
   "stroke",
   "effects",
-  "link",
   "export"
 ];
 

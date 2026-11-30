@@ -1,30 +1,21 @@
 import { AutoLayout, ContainerElement, DesignElement, FrameElement, PaintStack } from "../dsl/types";
 import { elementAABB } from "../geometry/element-bounds";
+import { inferGap } from "../geometry/smart-spacing";
 import { createId } from "../id";
 import { sortChildrenByLayoutOrder } from "../compile";
 import { withLayout } from "../dsl/layout-flat";
 
 export interface WrapOptions {
   mode: "flex" | "grid";
-  /** Flex only. Defaults to "column". */
   direction?: "row" | "column";
   gap?: number;
   padding?: number | [number, number, number, number];
-  /** Grid only. Defaults to 2. */
   columns?: number;
   name?: string;
   fills?: PaintStack;
   borderRadius?: number;
 }
 
-/**
- * A wrapper frame around loose elements, for the keyboard shortcut that wraps a
- * selection in a Stack or Grid.
- *
- * The frame is sized by what it holds, not by the selection's bounding box: a box
- * equal to the union is exactly the box that clips the children once padding is
- * added around them. Children come out in reading order.
- */
 export function buildWrapFrame(
   elements: DesignElement[],
   options: WrapOptions
@@ -37,8 +28,7 @@ export function buildWrapFrame(
   const maxX = Math.max(...boxes.map((b) => b.x + b.width));
   const maxY = Math.max(...boxes.map((b) => b.y + b.height));
 
-  // Each mode carries only the fields it reads, so the other family cannot
-  // survive a round trip and "come back" on a mode switch.
+  const inferred = options.mode === "flex" ? inferGap(boxes) : null;
   const layout: AutoLayout =
     options.mode === "grid"
       ? {
@@ -50,14 +40,10 @@ export function buildWrapFrame(
       : {
           mode: "flex",
           direction: options.direction || "column",
-          gap: options.gap ?? 16,
+          gap: options.gap ?? inferred ?? 16,
           padding: options.padding ?? 24
         };
 
-  // Reading order, not the order the caller listed the ids in. Clustering rows by
-  // vertical overlap is what makes a horizontal row of loose elements come out
-  // left-to-right; a column stack's own sort keys on `y` alone, which leaves that
-  // order untouched.
   const ordered = sortChildrenByLayoutOrder(
     withLayout(
       {
@@ -73,15 +59,15 @@ export function buildWrapFrame(
     {
       id: createId("frame"),
       type: "frame",
-      name: options.name || (options.mode === "grid" ? "Grid Container" : "Stack Container"),
+      name: options.name || "Frame",
       x: minX,
       y: minY,
       width: Math.max(10, maxX - minX),
       height: Math.max(10, maxY - minY),
       sizing: { width: "fit-content", height: "fit-content" },
       children: ordered,
-      fills: options.fills || [{ type: "solid", color: "#1E1E1E" }],
-      borderRadius: options.borderRadius ?? 16
+      ...(options.fills ? { fills: options.fills } : {}),
+      ...(options.borderRadius !== undefined ? { borderRadius: options.borderRadius } : {})
     } as FrameElement,
     layout
   );

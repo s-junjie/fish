@@ -192,6 +192,16 @@ check("typing the original width back restores the box", [back.w, back.h], [200,
 check("with the corner still rounded", back.r, 10);
 check("and the stroke with it", back.stroke, 2);
 
+await page.locator("[data-scale-factor] input").fill("0.5");
+await page.locator("[data-scale-factor] input").press("Enter");
+await settle();
+const halved = await readPad();
+check("typing 0.5 into the factor field scales down to half", [halved.w, halved.h], [100, 50]);
+check("and the factor field reads 0.5", Number(await page.locator("[data-scale-factor] input").inputValue()), 0.5);
+await page.locator("[data-scale-factor] input").fill("1");
+await page.locator("[data-scale-factor] input").press("Enter");
+await settle();
+
 // The switch, the shortcut and the panel's X are ONE control, and the tool is a
 // MODE read back out of the active tool — a button that set `activeTool` directly
 // used to leave the panel showing the previous tool's state, and `toggle` was closed
@@ -353,6 +363,14 @@ for (const [wx, wy] of [[50, 130], [50, 230]]) {
   await settle();
 }
 check("a multi-selection gets the strip", await page.locator("[data-selected-colors]").count(), 1);
+check(
+  "and it starts folded",
+  await page.locator('[data-inspector-header="selected-colors"]').getAttribute("data-collapsed"),
+  "true"
+);
+check("with no colour rows until opened", await page.locator("[data-selected-colors] [data-paint-row]").count(), 0);
+await page.locator('[data-inspector-header="selected-colors"]').click();
+await settle();
 
 // Below Effects, one row per colour.
 const sectionOrder = await page.evaluate(() => {

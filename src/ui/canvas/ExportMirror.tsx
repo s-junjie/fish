@@ -9,20 +9,6 @@ const NO_IDS: Set<string> = new Set();
 const NO_INPUT_REF = { current: null as HTMLTextAreaElement | null };
 const noop = () => {};
 
-/**
- * A read-only canvas with viewport culling switched off.
- *
- * The editing canvas only builds the elements near what is on screen, so an
- * export taken from it photographs the part being looked at — at the correct
- * size and with nothing to indicate that anything is missing, which is the worst
- * way an export can fail. This mounts the same two components `?view=canvas`
- * does, with the one difference that matters: `viewportBox` is null, so the whole
- * page is built.
- *
- * Nothing here is measured or laid out for display. The exporter clones this
- * markup and reads attributes off it, so a one-pixel, off-screen box is enough
- * and the tree costs no paint.
- */
 export function ExportMirror({
   doc,
   docRef,
@@ -33,9 +19,6 @@ export function ExportMirror({
   hostRef: { current: HTMLDivElement | null };
 }) {
   const activePage = getActivePage(doc);
-  // Same guides as the visible canvas, so an exported file places a text-on-path
-  // run on the side the document asked for rather than the side the renderer
-  // defaulted to.
   const onPathGuides = buildOnPathGuides(flattenElements(activePage.children));
   return (
     <div

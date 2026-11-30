@@ -1,7 +1,7 @@
 import { flattenLayout } from "../src/core/dsl/layout-flat";
 import { describe, it, expect } from "vitest";
 import { detectSmartSelection } from "../src/core/geometry/smart-selection";
-import { tidySpacing } from "../src/core/geometry/smart-spacing";
+import { gapMean, inferGap, tidySpacing } from "../src/core/geometry/smart-spacing";
 import { elementAABB } from "../src/core/geometry/element-bounds";
 import { Rect } from "../src/core/geometry/bounds";
 import { DesignElement, RectElement } from "../src/core/dsl/types";
@@ -39,6 +39,32 @@ function gapsOf(els: DesignElement[], axis: "x" | "y"): number[] {
   }
   return out;
 }
+
+describe("inferGap", () => {
+  it("uses the mean of the actual seams on the axis the elements are spread along", () => {
+    const boxes = [rect("a", 0, 0, 100, 40), rect("b", 120, 0, 100, 40), rect("c", 260, 0, 100, 40)].map(
+      elementAABB
+    );
+    expect(gapMean(boxes, "x")).toBe(30);
+    expect(inferGap(boxes)).toBe(30);
+  });
+
+  it("finds a column's axis even when the target layout direction differs", () => {
+    const boxes = [rect("a", 0, 0, 100, 40), rect("b", 0, 70, 100, 40), rect("c", 0, 160, 100, 40)].map(
+      elementAABB
+    );
+    expect(inferGap(boxes)).toBe(40);
+  });
+
+  it("reports overlapping seams as a negative gap", () => {
+    expect(inferGap([rect("a", 0, 0), rect("b", 60, 0)].map(elementAABB))).toBe(-40);
+  });
+
+  it("has nothing to infer from fewer than two boxes", () => {
+    expect(inferGap([])).toBeNull();
+    expect(inferGap([rect("a", 0, 0)].map(elementAABB))).toBeNull();
+  });
+});
 
 describe("tidySpacing", () => {
   it("equalises the gaps of a row", () => {

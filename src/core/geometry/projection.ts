@@ -1,15 +1,74 @@
+import type { Rect } from "./bounds";
+
 export interface TiltParams {
-  ax: number; // radians, about X
-  ay: number; // radians, about Y
-  d: number; // viewing distance px
+  ax: number;
+  ay: number;
+  d: number;
 }
 
-/**
- * The projection the tilt wrapper paints, pivot at the box centre. Validated
- * against Chromium's own `perspective() rotateX() rotateY()` composition to
- * 0.1px (corner markers, measured): rotateY first, then rotateX, then the
- * perspective divide with `w = 1 - z/d`.
- */
+export interface TiltableBox {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  rotateX?: number;
+  rotateY?: number;
+  perspective?: number;
+}
+
+export function tiltParamsOf(el: Pick<TiltableBox, "rotateX" | "rotateY" | "perspective">): TiltParams | null {
+  const rx = el.rotateX || 0;
+  const ry = el.rotateY || 0;
+  if (!rx && !ry) return null;
+  return {
+    ax: (rx * Math.PI) / 180,
+    ay: (ry * Math.PI) / 180,
+    d: el.perspective && el.perspective > 0 ? el.perspective : 800
+  };
+}
+
+export function tiltProjectedCorners(el: TiltableBox, box?: Rect): [number, number][] | null {
+  const t = tiltParamsOf(el);
+  if (!t) return null;
+  const w = Math.max(1, el.width);
+  const h = Math.max(1, el.height);
+  const project = makeProjector(el.x, el.y, w, h, t);
+  const bx = box ? box.x : el.x;
+  const by = box ? box.y : el.y;
+  const bw = box ? box.width : w;
+  const bh = box ? box.height : h;
+  const corners: [number, number][] = [
+    project(bx, by),
+    project(bx + bw, by),
+    project(bx + bw, by + bh),
+    project(bx, by + bh)
+  ];
+  if (corners.some(([x, y]) => !Number.isFinite(x) || !Number.isFinite(y))) return null;
+  return corners;
+}
+
+export function tiltOutlinePoints(el: TiltableBox): string | null {
+  const corners = tiltProjectedCorners(el);
+  if (!corners) return null;
+  return corners.map(([x, y]) => `${x},${y}`).join(" ");
+}
+
+export function tiltProjectedAABB(el: TiltableBox, box?: Rect): Rect | null {
+  const corners = tiltProjectedCorners(el, box);
+  if (!corners) return null;
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const [x, y] of corners) {
+    if (x < minX) minX = x;
+    if (y < minY) minY = y;
+    if (x > maxX) maxX = x;
+    if (y > maxY) maxY = y;
+  }
+  return { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
+}
+
 export function makeProjector(bx: number, by: number, bw: number, bh: number, t: TiltParams) {
   const cx = bx + bw / 2;
   const cy = by + bh / 2;
@@ -31,11 +90,6 @@ export function makeProjector(bx: number, by: number, bw: number, bh: number, t:
   };
 }
 
-/**
- * Exact closed-form inverse of `makeProjector` (adjugate of the lower-triangular
- * 3x3 homography `H = P(d) * Rx(ax) * Ry(ay)`). Maps a projected point `(xp, yp)`
- * back to its flat parent-space point `(x, y)`.
- */
 export function makeInverseProjector(bx: number, by: number, bw: number, bh: number, t: TiltParams) {
   const cx = bx + bw / 2;
   const cy = by + bh / 2;

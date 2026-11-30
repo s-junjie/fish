@@ -3,21 +3,13 @@ import { X } from "lucide-react";
 import { t } from "../i18n";
 
 export interface TokenTagProps {
-  /** The token name or missing placeholder. */
   name: string;
-  /** Optional resolved value to display beside the name (e.g. "26px", "8"). */
   value?: ComponentChildren;
-  /** Whether the token is missing from the document tokens list. */
   missing?: boolean;
-  /** Custom hover title. */
   title?: string;
-  /** Click handler to open the token picker. */
   onClick?: JSX.MouseEventHandler<HTMLDivElement>;
-  /** Double click handler to detach the token. */
   onDblClick?: JSX.MouseEventHandler<HTMLDivElement>;
-  /** Pointer down handler to intercept drags. */
   onPointerDown?: JSX.PointerEventHandler<HTMLDivElement>;
-  /** Detach handler. When provided, renders the close (x) button. */
   onDetach?: () => void;
   detachTitle?: string;
   className?: string;
@@ -25,9 +17,6 @@ export interface TokenTagProps {
   detachProps?: Record<string, string | undefined>;
 }
 
-/**
- * Standard tag badge for bound tokens across number inputs, color rows, and gradient stops.
- */
 export function TokenTag({
   name,
   value,

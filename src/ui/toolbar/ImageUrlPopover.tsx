@@ -1,4 +1,5 @@
-import { useState, useRef, useEffect } from "preact/hooks";
+import { useState, useRef } from "preact/hooks";
+import { useRefEffect } from "../hooks/lifecycle";
 import { Loader2 } from "lucide-react";
 import { t } from "../../i18n";
 import { Button } from "../Button";
@@ -9,11 +10,6 @@ interface ImageUrlPopoverProps {
   title?: string;
   placeholder?: string;
   errorMessage?: string;
-  /**
-   * A code field rather than a URL: multi-line, wider, and Enter is a newline
-   * rather than the commit. An embed snippet is one long tag and a single-line
-   * input folds it past the point where its own `src` can be read back.
-   */
   multiline?: boolean;
   onSubmit: (value: string, signal?: AbortSignal) => Promise<void> | void;
   onClose: () => void;
@@ -33,12 +29,12 @@ export function ImageUrlPopover({
   const fieldRef = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
 
-  useEffect(() => {
+  const popoverHost = useRefEffect<HTMLDivElement>((el) => {
     fieldRef.current?.focus();
     return () => {
       abortControllerRef.current?.abort();
     };
-  }, []);
+  });
 
   const handleCancel = () => {
     abortControllerRef.current?.abort();
@@ -81,7 +77,6 @@ export function ImageUrlPopover({
 
   const onFieldKeyDown = (e: KeyboardEvent) => {
     if (e.isComposing || (e as unknown as { keyCode: number }).keyCode === 229) return;
-    // In a code field Enter belongs to the text; the commit takes the modifier.
     const commit = multiline ? (e.metaKey || e.ctrlKey) && e.key === "Enter" : e.key === "Enter";
     if (commit) {
       e.preventDefault();
@@ -97,14 +92,13 @@ export function ImageUrlPopover({
     if (error) setError(null);
   };
 
-  // One holder for two element types: the field is an input or a textarea and
-  // only one of them exists per render, so a typed ref would have to lie.
   const attachField = (el: HTMLInputElement | HTMLTextAreaElement | null) => {
     fieldRef.current = el;
   };
 
   return (
     <div
+      ref={popoverHost}
       role="dialog"
       aria-label={dialogTitle}
       className={`absolute bottom-11 left-0 z-50 rounded-pill border border-rule-strong bg-surface p-2.5 shadow-popover ${

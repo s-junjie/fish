@@ -27,10 +27,6 @@ interface TokenAliasPickerProps {
   onClose: () => void;
 }
 
-/**
- * Picks a same-type alias target for one slot of a token, filtering out any
- * candidate whose reference graph already reaches `sourceToken`.
- */
 export function TokenAliasPicker({
   sourceToken,
   modeId,

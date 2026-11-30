@@ -1,8 +1,6 @@
 import { ContainerElement, DesignElement, FrameElement } from "../dsl/types";
 import { childrenOf, findElementById, findParentById, isContainer } from "./tree-query";
 
-// Keyed on the elements array identity: an unchanged tree flattens once and is
-// reused for every selection/pan/zoom render.
 const flattenCache = new WeakMap<DesignElement[], DesignElement[]>();
 
 export function flattenElements(elements: DesignElement[]): DesignElement[] {
@@ -21,12 +19,6 @@ export function flattenElements(elements: DesignElement[]): DesignElement[] {
   return out;
 }
 
-/**
- * Structural sharing: `fn` receives the live element (never a copy) and must
- * return the same reference when it does not change it. Untouched subtrees keep
- * their identity, so downstream memo comparisons stay O(changed path) instead of
- * O(tree). Returns the original array when nothing changed at all.
- */
 export function mapElements(
   elements: DesignElement[],
   fn: (el: DesignElement) => DesignElement
@@ -46,9 +38,6 @@ export function mapElements(
   return changed ? out : elements;
 }
 
-/**
- * Removes element by id from anywhere in tree and returns [remainingElements, removedElement].
- */
 export function removeElementFromTree(
   elements: DesignElement[],
   id: string
@@ -75,20 +64,6 @@ export function removeElementFromTree(
   return [nextList, removed];
 }
 
-/**
- * Wrap `wrapped` elements inside `frame`, keeping them exactly where they are on
- * screen.
- *
- * Coordinate model: children are stored in their parent's local space, and the
- * renderer draws `frame.translate(frame.x, frame.y)` around `child.translate(child.x, child.y)`.
- * So the new frame must be created *inside the common parent* of the wrapped
- * elements at the wrapped bounding box, and the wrapped elements must be
- * re-based into the frame's local space (`child.x -= frame.x`).
- *
- * If every wrapped element shares one parent (a frame, or the root page) the
- * frame is nested in place there. If the selection spans multiple parents the
- * legacy top-level insertion is kept (no re-base).
- */
 export function reparentSelectionIntoFrame(
   elements: DesignElement[],
   wrapped: DesignElement[],
@@ -103,12 +78,9 @@ export function reparentSelectionIntoFrame(
   }
   const commonParentId = parentIds.size === 1 ? [...parentIds][0] : undefined;
 
-  // Re-base the wrapped elements into the frame's local space. Only the direct
-  // wrapped elements shift; their descendants keep their own relative coords.
   const rebased = wrapped.map((c) => ({ ...c, x: c.x - frame.x, y: c.y - frame.y }));
   const frameEl: FrameElement = { ...frame, children: rebased };
 
-  // Anchor the new frame where the first wrapped element sat, preserving z-order.
   const parentChildren =
     commonParentId === undefined
       ? []
@@ -123,7 +95,6 @@ export function reparentSelectionIntoFrame(
     }
   }
 
-  // Remove the wrapped elements from the tree.
   let remaining = elements;
   for (const el of wrapped) {
     const [next] = removeElementFromTree(remaining, el.id);
@@ -131,7 +102,7 @@ export function reparentSelectionIntoFrame(
   }
 
   if (commonParentId === undefined) {
-    // Mixed parents: legacy top-level insertion, no re-base.
+
     const topIdx = Math.min(
       ...elements.map((el, i) => (wrapped.some((w) => w.id === el.id) ? i : Infinity))
     );
@@ -162,16 +133,21 @@ export function reparentSelectionIntoFrame(
 export function insertElementIntoContainer(
   elements: DesignElement[],
   newEl: DesignElement,
-  targetContainerId?: string
+  targetContainerId?: string,
+  index?: number
 ): DesignElement[] {
+  const insertAt = (list: DesignElement[]) => {
+    if (index === undefined || index < 0 || index >= list.length) return [...list, newEl];
+    return [...list.slice(0, index), newEl, ...list.slice(index)];
+  };
   if (!targetContainerId) {
-    return [...elements, newEl];
+    return insertAt(elements);
   }
   return mapElements(elements, (el) => {
     if (el.id === targetContainerId && isContainer(el)) {
       return {
         ...el,
-        children: [...(el.children || []), newEl]
+        children: insertAt(el.children || [])
       };
     }
     return el;

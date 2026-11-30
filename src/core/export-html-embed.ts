@@ -1,16 +1,3 @@
-/**
- * Turn an HTML embed into pixels before the export SVG is serialized.
- *
- * The live canvas shows an iframe; a standalone SVG cannot carry one, and a
- * rasterized SVG-as-<img> cannot run the framed document's scripts. So the
- * export renders the authored HTML itself into a bitmap — a data-URL SVG with
- * the markup in a `foreignObject` is decoded by Chromium, and the result is
- * embedded as a plain `<image>` that every export path can carry.
- *
- * A page that cannot be rendered this way (a cross-origin `src` behind CORS,
- * for example) falls back to the export placeholder, never to the editor's
- * own "click to preview" badge.
- */
 
 import type { DesignDocument, HtmlEmbedElement } from "./dsl/types";
 import { getActivePage } from "./dsl/document-ops";
@@ -39,17 +26,12 @@ export async function bakeHtmlEmbeds(
     const id = node.getAttribute("data-element-id") || "";
     let el = findElementById(activePage.children, id);
     if (!el || el.type !== "html") {
-      // An instance child is painted under a derived id. The frame itself still
-      // names its master, so the source survives even when the tree does not.
       const frameId = node.querySelector("iframe[data-html-embed-id]")?.getAttribute("data-html-embed-id");
       const master = frameId ? findElementById(activePage.children, frameId) : null;
       if (master?.type === "html") el = master;
     }
     if (!el || el.type !== "html") continue;
 
-    // The renderer wraps every element's local-space paint in one `<g>`. All of
-    // its children are the embed's own presentation — the live frame, a poster,
-    // or the resting badge — and none of them belongs in a static export.
     const host = Array.from(node.children).find((c) => c.tagName.toLowerCase() === "g");
     if (!host) continue;
     jobs.push(bakeOne(host, el as HtmlEmbedElement, doc, scale));
@@ -104,8 +86,6 @@ async function embedRasterUri(
   doc: DesignDocument,
   scale: number
 ): Promise<string | null> {
-  // The authored markup is the authority: a poster captured from a canvas can
-  // hold only the canvas, while the same page's text and CSS are in the source.
   const inline = resolveHtmlSource(doc, el.srcdoc);
   if (inline.trim()) {
     const raster = await rasterizeHtml(inline, el.width, el.height, scale);
@@ -116,8 +96,6 @@ async function embedRasterUri(
   if (poster?.uri) return sourceUriFor(poster.uri);
   if (!el.src) return null;
 
-  // A cross-origin page cannot be read from this tab. Its own framed snapshot
-  // (the poster) is the only copy the export is allowed to have.
   let sameOrigin = false;
   try {
     sameOrigin =
@@ -171,8 +149,6 @@ function rasterizeHtml(source: string, width: number, height: number, scale: num
         parsed.body.style.setProperty("margin", "0");
         parsed.body.style.setProperty("box-sizing", "border-box");
       }
-      // Scripts cannot run in an SVG image. Leaving their text in place does
-      // nothing but risk an XML serializer surprise.
       for (const script of Array.from(root.querySelectorAll("script"))) script.remove();
 
       const xhtml = new XMLSerializer().serializeToString(root);

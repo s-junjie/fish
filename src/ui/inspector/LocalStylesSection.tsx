@@ -24,14 +24,10 @@ interface LocalStylesSectionProps {
   doc: DesignDocument;
   docRef: { current: DesignDocument };
   commitSnapshot: (newDoc: DesignDocument) => void;
-  /** Which groups this surface owns. Defaults to all four. */
   styleTypes?: StyleType[];
-  /** Narrows the paint group without hiding it — the surface half of Styles. */
   paintTitle?: string;
-  /** Groups that may mint a new style. A group can be listed read-only. */
   createStyleTypes?: StyleType[];
   title?: string;
-  /** The design-system tab edits in place, without the style banner preview. */
   showStylePreview?: boolean;
 }
 
@@ -76,7 +72,6 @@ export function LocalStylesSection({
   const handleReorder = (styleType: StyleType) => (fromRow: number, insertBeforeRow: number) => {
     const current = docRef.current.styles || [];
     const next = reorderStyles(current, styleType, fromRow, insertBeforeRow);
-    // A drop that lands where the row started must not spend a history entry.
     if (next.length === current.length && next.every((s, i) => s.id === current[i].id)) return;
     commitSnapshot({ ...docRef.current, styles: next });
   };
@@ -91,8 +86,6 @@ export function LocalStylesSection({
     { type: "stroke", title: t("styles.strokeStyles"), createTitle: t("styles.createStrokeStyle"), list: strokeStyles },
     { type: "text", title: t("styles.textStyles"), createTitle: t("styles.createTextStyle"), list: textStyles },
     { type: "effect", title: t("styles.effectStyles"), createTitle: t("styles.createEffectStyle"), list: effectStyles },
-    // Last, and after the three that paint: a guide measures the box rather than
-    // painting it, which is also why it sits last in the layer inspector.
     { type: "layoutGuide", title: t("styles.layoutGuideStyles"), createTitle: t("styles.createLayoutGuideStyle"), list: guideStyles },
   ];
 

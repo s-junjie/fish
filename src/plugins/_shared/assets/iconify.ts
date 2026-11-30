@@ -1,25 +1,3 @@
-/**
- * Iconify transport. Edit-time only — nothing here reaches the artifact, because
- * an icon is flattened into a `path` element on insert and the document then
- * carries plain schema data.
- *
- * Three endpoints, and they are not interchangeable:
- *
- * - `/{prefix}.json?icons=` carries the bodies and is served
- *   `cache-control: public, max-age=604800, immutable`. Send icon names sorted
- *   and it is one cache entry per page of results, so re-searching costs
- *   nothing and there is no reason to cache it ourselves.
- * - `/collection?prefix=` is the name list, and it is the one endpoint with a
- *   live rate limit: hammering it earns a 429 that outlives the tab, while the
- *   other two sit behind the CDN and never rate-limit. It is fetched once and
- *   kept in `localStorage` for a week, which is also why filtering runs here
- *   instead of on the server — every keystroke is a local scan.
- * - `/collections?prefixes=` is free, cached, and returns the licence and author
- *   a set has to carry, so one call covers every set the panel offers.
- *
- * `/search` is deliberately not used: it is the cross-set endpoint, and asking
- * it per keystroke is the one pattern that gets a caller throttled.
- */
 
 const HOSTS = ["https://api.iconify.design", "https://api.simplesvg.com", "https://api.unisvg.com"];
 
@@ -28,7 +6,6 @@ const COLLECTION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 export interface IconifyIcon {
   body: string;
-  /** Set-local width/height; 24 for both sets here, but the field exists. */
   width?: number;
   height?: number;
   left?: number;
@@ -49,7 +26,6 @@ interface IconifyBatch {
   not_found?: string[];
 }
 
-/** A set's identity and licence. `/collections` returns this for many at once. */
 export interface IconifyCollection {
   prefix: string;
   name: string;
@@ -77,7 +53,6 @@ interface CollectionNamesResponse {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-/** Read a JSON body, or throw — an HTML error page from a rate limit is not JSON. */
 async function getJson<T>(url: string): Promise<T> {
   const res = await fetch(url, { headers: { accept: "application/json" } });
   if (!res.ok) {
@@ -88,7 +63,6 @@ async function getJson<T>(url: string): Promise<T> {
   return (await res.json()) as T;
 }
 
-/** One request, tried against each mirror in turn. A 404 is not worth retrying. */
 async function request<T>(path: string): Promise<T> {
   let lastError: unknown;
   for (const host of HOSTS) {
@@ -104,14 +78,8 @@ async function request<T>(path: string): Promise<T> {
   throw lastError instanceof Error ? lastError : new Error(String(lastError));
 }
 
-/**
- * Iconify caps a URL, so a long name list has to travel in batches. 150 is well
- * inside the limit for the 24-unit sets here and keeps each batch to one CDN
- * cache entry.
- */
 const BATCH = 150;
 
-/** Persistent storage backend so CLI runs (where `localStorage` is absent) share the 7-day cache. */
 export interface IconifyStorage {
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;
@@ -140,7 +108,6 @@ function writeCache(key: string, value: unknown): void {
   try {
     activeStorage()?.setItem(CACHE_PREFIX + key, JSON.stringify(value));
   } catch {
-    // A full or disabled storage quota costs a refetch, not a broken panel.
   }
 }
 
@@ -148,8 +115,6 @@ const collectionsCache = new Map<string, IconifyCollection[]>();
 const namesCache = new Map<string, string[]>();
 const inFlight = new Map<string, Promise<unknown>>();
 
-/** Collapse concurrent callers onto one request; the entry is dropped on
- * rejection so a failure is a refetch, never a cached fact. */
 function once<T>(key: string, run: () => Promise<T>): Promise<T> {
   const existing = inFlight.get(key);
   if (existing) return existing as Promise<T>;
@@ -158,7 +123,6 @@ function once<T>(key: string, run: () => Promise<T>): Promise<T> {
   return p;
 }
 
-/** Metadata for the sets the panel offers, in one request. */
 export function fetchCollections(prefixes: string[]): Promise<IconifyCollection[]> {
   const key = prefixes.join(",");
   const cached = collectionsCache.get(key);
@@ -190,7 +154,6 @@ export function fetchCollections(prefixes: string[]): Promise<IconifyCollection[
   });
 }
 
-/** Every icon name in a set, cached for a week because the endpoint is live. */
 export function fetchIconNames(prefix: string): Promise<string[]> {
   const cached = namesCache.get(prefix);
   if (cached) return Promise.resolve(cached);
@@ -224,21 +187,13 @@ export function fetchIconNames(prefix: string): Promise<string[]> {
 }
 
 export interface IconifyBodies {
-  /** Name to body, with alias parents alongside the names that point at them. */
   icons: Record<string, IconifyIcon>;
-  /** Name to the name its body actually arrived under. */
   aliases: Record<string, IconifyAlias>;
-  /** Set box, from the first response that carried one. */
   width?: number;
   height?: number;
   notFound: string[];
 }
 
-/**
- * Bodies for a page of names. Names are sorted before they are sent: the CDN
- * keys on the whole URL, so the same page in the same order is one immutable
- * entry no matter what the user typed to get there.
- */
 export function fetchIconBodies(prefix: string, names: string[]): Promise<IconifyBodies> {
   if (names.length === 0) return Promise.resolve({ icons: {}, aliases: {}, notFound: [] });
   const sorted = [...names].sort();
@@ -289,8 +244,6 @@ export function fetchIconBodies(prefix: string, names: string[]): Promise<Iconif
   });
 }
 
-/** An alias is answered with its parent's body under the parent's name, so
- * `home` has to be read back out of `house` or it looks like a 404. */
 export function resolveAlias(
   name: string,
   batch: Pick<IconifyBodies, "icons" | "aliases">
@@ -301,7 +254,6 @@ export function resolveAlias(
   return parent ? batch.icons[parent] : undefined;
 }
 
-/** Test seam: the panel never needs to clear these, but a test does. */
 export function __resetIconifyCaches(): void {
   collectionsCache.clear();
   namesCache.clear();

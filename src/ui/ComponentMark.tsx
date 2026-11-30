@@ -8,12 +8,8 @@ const DIAMOND_PATHS = [
 ] as const;
 
 interface MarkProps {
-  /** Edge length of the square box the mark is drawn in. */
   size?: number;
   className?: string;
-  /** Placement, for the canvas: the mark sits in a counter-scaled group whose
-   *  coordinates are screen pixels, so x/y are plain attributes rather than the
-   *  zoom arithmetic they used to carry. */
   x?: number;
   y?: number;
 }
@@ -52,7 +48,6 @@ export function VariantSetMark({ size = 13, className = "", x, y }: MarkProps) {
   );
 }
 
-/** A single variant member inside a set — the solid twin of InstanceMark. */
 export function VariantMark({ size = 13, className = "", x, y }: MarkProps) {
   return (
     <g transform={x === undefined && y === undefined ? undefined : `translate(${x ?? 0}, ${y ?? 0})`}>
@@ -63,8 +58,6 @@ export function VariantMark({ size = 13, className = "", x, y }: MarkProps) {
   );
 }
 
-/** The hollow twin of the component mark — filled vs hollow IS the distinction,
- *  so it has to be drawn to the same 14px box to read as one family. */
 export function InstanceMark({ size = 13, className = "" }: MarkProps) {
   return (
     <Mark size={size} className={className}>

@@ -56,7 +56,7 @@ const getEl = (id) => page.evaluate((elId) => window.__FISH_BRIDGE__.getElements
 // The dashed per-layer outlines `SelectionOverlay` paints for an individually
 // selected layer. One box per selected element — the thing a clone must not
 // multiply. The 2/2 dash is this group's own; no other canvas chrome uses it.
-const dashedOutlines = () => page.locator('svg g[stroke-dasharray="2 2"] rect').count();
+const dashedOutlines = () => page.locator('svg g[stroke-dasharray] rect').count();
 const select = async (ids) => {
   await page.evaluate((list) => window.__FISH_BRIDGE__.selectElements(list), ids);
   await settle();

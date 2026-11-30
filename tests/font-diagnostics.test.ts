@@ -40,15 +40,15 @@ describe("fontDiagnostics", () => {
   });
 
   it("says nothing when the family is carried with a src", () => {
-    expect(fontDiagnostics(doc([text()], [{ family: "Inter", src: "data:font/woff2;base64,AA" }]))).toEqual([]);
+    expect(fontDiagnostics(doc([text()], [{ family: "Inter", src: "data:font/woff2;base64,AAAA" }]))).toEqual([]);
   });
 
   it("reads a carried family list by its names, not its spelling", () => {
     // The demo document's entry is a whole CSS stack; matching it as one string
     // would report every text in the file.
-    expect(fontDiagnostics(doc([text()], [{ family: "Inter, sans-serif", src: "data:font/woff2;base64,AA" }]))).toEqual([]);
+    expect(fontDiagnostics(doc([text()], [{ family: "Inter, sans-serif", src: "data:font/woff2;base64,AAAA" }]))).toEqual([]);
     expect(fontDiagnostics(doc([text({ style: { fontFamily: "inter", fontSize: 16 } })], [
-      { family: "Inter", src: "data:font/woff2;base64,AA" }
+      { family: "Inter", src: "data:font/woff2;base64,AAAA" }
     ]))).toEqual([]);
   });
 
@@ -75,7 +75,7 @@ describe("fontDiagnostics", () => {
   it("counts a span's own family as a use", () => {
     const out = fontDiagnostics(
       doc([text({ spans: [{ text: "Hi", style: { fontFamily: "Playfair Display" } }] })], [
-        { family: "Inter", src: "data:font/woff2;base64,AA" }
+        { family: "Inter", src: "data:font/woff2;base64,AAAA" }
       ])
     );
     expect(out.map((d) => d.message)).toEqual([expect.stringContaining('Font "Playfair Display"')]);

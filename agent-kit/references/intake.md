@@ -43,7 +43,7 @@ An edit inherits the intake it was made under. Re-asking on every touch is how a
 ./tools/fish brief existing.fish.html   # what the document already carries
 ```
 
-With no document, `brief` reports whether `intent.md` sits in the directory and which logo, image, font or brand-manual files are already there — names and sizes, not contents. With a document, it adds the tokens, styles, components and assets already in use.
+With no document, `brief` reports whether `intent.md` sits in the current working directory (`cwd`) and which logo, image, font or brand-manual files are already there — names and sizes, not contents. With a document, it adds the tokens, styles, components and assets already in use.
 
 Both are questions you no longer have to ask. **Never ask what the directory or the document already answers**: to a user who just dropped a `brand-manual.pdf` in the folder, "do you have brand guidelines?" reads as not having looked. Open the file instead — a brand manual in the folder outranks every question in §3.
 

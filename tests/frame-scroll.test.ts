@@ -11,7 +11,13 @@ import {
   childScrollOffset
 } from "../src/core/geometry/scroll-bounds";
 import { computeParentOrigin, computeParentWorldMatrix } from "../src/core/geometry/tree-coords";
-import { findElementAtPoint } from "../src/core/geometry/tree-hit";
+import {
+  findElementAtPoint,
+  findFrameAtPoint,
+  findParentFrameForBox,
+  reparentOnCanvasDrop
+} from "../src/core/geometry/tree-hit";
+import { findInstanceAtPoint } from "../src/core/interactions/component-inventory";
 import { resolveInstanceBox } from "../src/core/interactions/instance-inherit";
 import { resolveInstanceChildren } from "../src/core/interactions/instance-resolve";
 import { worldMatrixOf, worldOriginOf } from "../src/core/interactions/component-swap";
@@ -63,8 +69,8 @@ describe("frame scroll capabilities", () => {
             width: 200,
             height: 200,
             overflow: "auto",
-            scrollLeft: 42,
-            scrollTop: 84
+            "scroll-x": 42,
+            "scroll-y": 84
           },
           {
             id: "f2",
@@ -743,6 +749,135 @@ describe("frame scroll capabilities", () => {
     it("leaves an unscaled instance on the padding its master authored", () => {
       const inst = instance();
       expect(computeContainerScrollBounds(inst, undefined, doc(inst)).maxScrollY).toBe(210);
+    });
+  });
+
+  describe("scroll-aware hit testing, reparenting, and instance lookup", () => {
+    it("hits fixed and scrolled child frames accurately in findFrameAtPoint and findParentFrameForBox", () => {
+      const fixedChild: FrameElement = {
+        id: "fixed_bar",
+        type: "frame",
+        x: 0,
+        y: 0,
+        width: 200,
+        height: 40,
+        scrollBehavior: "fixed",
+        children: []
+      };
+      const scrolledChild: FrameElement = {
+        id: "scrolled_card",
+        type: "frame",
+        x: 10,
+        y: 150,
+        width: 180,
+        height: 60,
+        children: []
+      };
+      const container: FrameElement = {
+        id: "scroller",
+        type: "frame",
+        x: 100,
+        y: 100,
+        width: 200,
+        height: 200,
+        overflowX: "hidden",
+        overflowY: "auto",
+        scrollY: 100,
+        children: [scrolledChild, fixedChild]
+      };
+
+      expect(findFrameAtPoint([container], 150, 120)?.id).toBe("fixed_bar");
+      expect(findFrameAtPoint([container], 150, 170)?.id).toBe("scrolled_card");
+
+      expect(findParentFrameForBox([container], { x: 115, y: 155, width: 50, height: 20 })?.id).toBe(
+        "scrolled_card"
+      );
+      expect(findParentFrameForBox([container], { x: 105, y: 105, width: 50, height: 20 })?.id).toBe(
+        "fixed_bar"
+      );
+    });
+
+    it("preserves visual world coordinates when reparenting into or out of a scrolled container", () => {
+      const scroller: FrameElement = {
+        id: "scroller",
+        type: "frame",
+        x: 100,
+        y: 100,
+        width: 200,
+        height: 200,
+        overflowX: "hidden",
+        overflowY: "auto",
+        scrollY: 80,
+        children: []
+      };
+      const box: RectElement = { id: "box", type: "rect", x: 120, y: 140, width: 40, height: 40 };
+
+      const into = reparentOnCanvasDrop([scroller, box], "box");
+      expect(into.reparented).toBe(true);
+      const inside = (into.elements[0] as FrameElement).children![0];
+      expect(inside.x).toBe(20);
+      expect(inside.y).toBe(120);
+
+      const movedOut = into.elements.map((e) =>
+        e.id === "scroller"
+          ? { ...e, children: (e as FrameElement).children!.map((c) => ({ ...c, y: 500 })) }
+          : e
+      );
+      const out = reparentOnCanvasDrop(movedOut, "box");
+      expect(out.reparented).toBe(true);
+      const rootBox = out.elements.find((e) => e.id === "box")!;
+      expect(rootBox.x).toBe(120);
+      expect(rootBox.y).toBe(520);
+    });
+
+    it("respects visibility, clipping, transforms, and scroll in findInstanceAtPoint", () => {
+      const hiddenInst: InstanceElement = {
+        id: "inst_hidden",
+        type: "instance",
+        componentId: "c1",
+        x: 0,
+        y: 0,
+        width: 50,
+        height: 50,
+        visible: false
+      };
+      const clippedInst: InstanceElement = {
+        id: "inst_clipped",
+        type: "instance",
+        componentId: "c1",
+        x: 20,
+        y: 150,
+        width: 40,
+        height: 40
+      };
+      const rotatedInst: InstanceElement = {
+        id: "inst_rot",
+        type: "instance",
+        componentId: "c1",
+        x: 200,
+        y: 20,
+        width: 100,
+        height: 20,
+        rotation: 90
+      };
+      const frame: FrameElement = {
+        id: "clip_scroll",
+        type: "frame",
+        x: 10,
+        y: 10,
+        width: 100,
+        height: 100,
+        overflowX: "hidden",
+        overflowY: "auto",
+        scrollY: 100,
+        children: [clippedInst]
+      };
+
+      expect(findInstanceAtPoint([hiddenInst], 25, 25)).toBeNull();
+      expect(findInstanceAtPoint([frame], 40, 160)).toBeNull();
+      expect(findInstanceAtPoint([frame], 40, 70)?.id).toBe("inst_clipped");
+      expect(findInstanceAtPoint([rotatedInst], 250, 30)?.id).toBe("inst_rot");
+      expect(findInstanceAtPoint([rotatedInst], 205, 30)).toBeNull();
     });
   });
 });

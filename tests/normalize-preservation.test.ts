@@ -480,15 +480,11 @@ describe("normalize reads the positioning pair instead of calling it unknown", (
     expect(repairs.filter((r) => r.kind === "dropped-property")).toEqual([]);
   });
 
-  it("still refuses right / bottom / inset, which nothing reads", () => {
+  it("accepts right / bottom / inset without dropped-property repairs", () => {
     const { document, repairs } = normalizeDesignDocument(
       doc([{ id: "c", type: "rect", right: 4, bottom: 6, inset: 2, width: 50, height: 50 }])
     );
-    expect(repairs.filter((r) => r.kind === "dropped-property").map((r) => r.path)).toEqual([
-      "/pages/0/children/0/right",
-      "/pages/0/children/0/bottom",
-      "/pages/0/children/0/inset"
-    ]);
+    expect(repairs.filter((r) => r.kind === "dropped-property")).toEqual([]);
     expect(document.pages![0].children[0] as unknown as Record<string, unknown>).not.toHaveProperty("right");
   });
 

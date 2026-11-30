@@ -1,12 +1,3 @@
-/**
- * The SFNT container: the table directory every TrueType/OpenType file starts
- * with, plus the header tables the outline reader needs.
- *
- * `ttcf` is rejected by name: a collection has no single offset table to read,
- * and the browser path never produces one (Chrome splits them). `OTTO` is not an
- * error — it means the glyphs live in `CFF ` rather than `glyf`, which
- * `outlineFormat` reports.
- */
 
 const SIGNATURE_TRUETYPE = 0x00010000;
 const SIGNATURE_APPLE_TRUE = 0x74727565;
@@ -35,13 +26,11 @@ export interface SfntFont {
   view: DataView;
   tables: Map<string, SfntTable>;
   unitsPerEm: number;
-  /** `head.indexToLocFormat`: 0 = 16-bit `loca` offsets, 1 = 32-bit. */
   indexToLocFormat: number;
   numGlyphs: number;
   ascender: number;
   descender: number;
   numberOfHMetrics: number;
-  /** Which table the glyph outlines live in. */
   outlineFormat: "glyf" | "cff";
 }
 

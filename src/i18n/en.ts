@@ -1,5 +1,3 @@
-// The authored dictionary. Nested because a translator reads scopes, not slots:
-// the build flattens it into the shipped table (scripts/vite-plugin-i18n-index.ts).
 export const en = {
   common: {
     add: "Add",
@@ -13,7 +11,8 @@ export const en = {
     saveAs: "Save As…",
     saveReadOnly: "Save Read-Only Copy…",
     savedReadOnly: "Saved a read-only copy",
-    saveFailed: "Failed to save"
+    saveFailed: "Failed to save",
+    saveNeedsShell: "Run npm run build first — the dev server has no shell to save into"
   },
   autosave: {
     statusOff: "Auto-save off",
@@ -27,6 +26,10 @@ export const en = {
     popoverDescLocal: "Changes are saved in browser recovery storage, but not written to disk.",
     fileInThisTab: "the file open in this tab",
     popoverDescPaused: "Another tab is currently editing this file. Auto-save is paused here.",
+    popoverDescPausedByUser:
+      "Auto-save is off in this tab.",
+    pauseToggle: "Pause auto-save",
+    resumeToggle: "Resume auto-save",
     popoverDescError: "Your changes could not be saved: {message}",
     popoverDescUnavailable:
       "Your changes are in local recovery storage, but could not be written to the file: {reason}.",
@@ -168,9 +171,7 @@ export const en = {
     exitFullscreen: "Exit full screen",
     prev: "Previous",
     next: "Next",
-    pages: "Pages",
-    canvasBackground: "Use canvas background",
-    canvasBackgroundHint: "Paint this page's canvas colour behind every slide, instead of the paper surface"
+    pages: "Pages"
   },
   slide: {
     section: "Slide",
@@ -192,9 +193,12 @@ export const en = {
     easeInOut: "Ease in, ease out",
     pairs: "Pairs",
     noPairs: "Nothing matches yet — give a layer the same name on both slides.",
-    lastSlide: "The last slide has nothing to animate to.",
+    lastSlide: "Nothing follows this slide in the deck.",
     showLines: "Show pairing lines on the canvas",
-    hideLines: "Hide pairing lines on the canvas"
+    hideLines: "Hide pairing lines on the canvas",
+    skip: "Skip in presentation",
+    skipHint: "Paging steps over this slide. A link that names it still opens it.",
+    skipped: "Skipped in presentation"
   },
   zoom: {
     in: "Zoom in (+)",
@@ -275,38 +279,8 @@ export const en = {
     canvasTarget: "Canvas",
     pinLabel: "Comment {n}",
     replies: "{n, plural, one {# reply} other {# replies}}",
-    noReplies: "No replies",
-    aiSuggested: "AI suggested changes",
-    suggestedTitle: "AI Suggested Changes",
-    suggestionApplied: "AI suggestion applied",
-    applySuggestion: "Apply",
-    discardSuggestion: "Discard",
-    diffEmpty: "No property changes detected",
-    preview: "Preview",
-    previewHint: "Previewing. Canvas is read-only until you leave.",
-    previewUnavailable: "Nothing to preview",
-    appliedSuccess: "Applied suggestion to canvas",
-    appliedPartial: "Applied {n} of {total} ops. Failed: {detail}",
-    /** Diff row keys come from `src/core/comments/diff.ts`; a new one falls back to its key. */
-    field: {
-      x: "X",
-      y: "Y",
-      width: "W",
-      height: "H",
-      rotation: "Angle",
-      opacity: "Opacity",
-      borderRadius: "Radius",
-      cornerRadius: "Corner radius",
-      fontSize: "Font size",
-      fontWeight: "Font weight",
-      fontFamily: "Font",
-      characters: "Text",
-      fills: "Fill",
-      strokes: "Stroke",
-      name: "Name"
-    }
+    noReplies: "No replies"
   },
-  /** The pen tool's three modes; the dock button and `P` both reach them. */
   pen: {
     modeDraw: "Pen — draw a new path",
     modeAdd: "Pen — add a point to an existing path",
@@ -336,7 +310,6 @@ export const en = {
     points: "Points",
     starInnerRadius: "Inner radius · 100% = polygon"
   },
-  /** The six alignment buttons, in the panel and in the text section. */
   alignText: {
     align: "Align",
     left: "Align Left",
@@ -344,15 +317,19 @@ export const en = {
     right: "Align Right",
     top: "Align Top",
     middle: "Align Middle",
-    bottom: "Align Bottom"
+    bottom: "Align Bottom",
+    more: "Tidy up and distribute",
+    tidyUp: "Tidy up",
+    tidyUpShortcut: "⌃⌥T",
+    distributeVertical: "Distribute vertical spacing",
+    distributeVerticalShortcut: "⌃⌥V",
+    distributeHorizontal: "Distribute horizontal spacing",
+    distributeHorizontalShortcut: "⌃⌥H"
   },
-  /** The canvas's smart-selection affordances — see `core/geometry/smart-selection`. */
   smart: {
     tidySpacingHorizontal: "Even out the horizontal spacing",
     tidySpacingVertical: "Even out the vertical spacing"
   },
-  /* Same order as `BLEND_MODES` — Figma's menu order — so the dictionary
-     reads line-for-line against the dropdown it feeds. */
   blend: {
     label: "Blend Mode",
     normal: "Normal",
@@ -402,7 +379,10 @@ export const en = {
     embeddingVideo: "Embedding video...",
     embedVideoSuccess: "Video converted to embedded asset",
     embedVideoFailed: "Failed to embed video from URL",
-    resizeTip: "Drag to resize, double-click to reset"
+    resizeTip: "Drag to resize, double-click to reset",
+    searchPlaceholder: "Search layers...",
+    closeSearch: "Close search (Esc)",
+    noSearchResults: "No matching layers"
   },
   video: {
     title: "Video",
@@ -455,16 +435,11 @@ export const en = {
     assetsNoMatch: "Nothing in {name} matched — try the folder above it"
   },
   importLimits: {
-    /* Refusals, not errors: nothing broke, the payload is simply past what one
-       main thread can take. Each names the limit it broke so the next attempt
-       can be a smaller one. */
     tooLarge: "That is about {size} MB — past the {limit} MB this app loads in one piece",
     tooManyElements: "That holds more than {limit} layers, so it was not imported",
     tooDeep: "That nests more than {limit} levels deep, so it was not imported"
   },
   figmaImport: {
-    /* One file, picked from the media menu: no dialog stands between the picker
-       and the document, so every string here is either a toast or a report line. */
     progressImages: "Preparing images — {n} of {k}",
     failed: "Could not import from Figma",
     done: "Imported {n, plural, one {# layer} other {# layers}} from {name} as {k, plural, one {# page} other {# pages}}",
@@ -515,7 +490,9 @@ export const en = {
     removeUnused: "Remove {count} unused assets",
     removeUnusedTitle: "Delete the assets no layer, style or background points at",
     noUnused: "No unused assets to remove",
-    removedUnused: "Removed {count} unused assets"
+    removedUnused: "Removed {count} unused assets",
+    exportOriginal: "Export",
+    exportOriginalTitle: "Save the file the document holds — no re-encoding, no resampling"
   },
   colorNotation: {
     label: "Color notation",
@@ -547,7 +524,7 @@ export const en = {
     presets: "Presets"
   },
   properties: {
-    tabProperties: "Properties",
+    tabDesign: "Design",
     layout: "Layout",
     position: "Position",
     flipHorizontal: "Flip Horizontal",
@@ -556,6 +533,20 @@ export const en = {
     skew: "Skew",
     skewX: "Shear across — leans the layer the way italics lean",
     skewY: "Shear down — drops one side of the layer",
+    offset: "Offset",
+    offsetX: "Horizontal visual offset (px)",
+    offsetY: "Vertical visual offset (px)",
+    offsetActiveDetail: "Visual offset active — rendered at {x}, {y}. Click to edit in Transform settings.",
+    offsetActiveMulti: "One or more selected layers have a visual offset. Click to edit in Transform settings.",
+    scale: "Scale",
+    scaleX: "Horizontal visual scale",
+    scaleY: "Vertical visual scale",
+    scaleLock: "Lock scale proportions",
+    scaleUnlock: "Unlock scale proportions",
+    scaleActiveDetail: "Visual scale active — rendered {w} × {h}. Click to edit in Transform settings.",
+    scaleActiveMulti: "One or more selected layers have a visual scale. Click to edit in Transform settings.",
+    resetOffset: "Reset visual offset to 0",
+    resetScale: "Reset visual scale to 1×",
     tilt: "Tilt",
     tiltX: "Perspective tilt about the X axis",
     tiltY: "Perspective tilt about the Y axis",
@@ -569,7 +560,6 @@ export const en = {
     cornerBottomRight: "Bottom Right Corner Radius",
     cornerSmoothing: "Corner smoothing",
     smooth: "Smooth",
-    /** Figma's preset: the value their `iOS` button writes. */
     cornerSmoothingIos: "iOS",
     singleCornerRadius: "Single Corner Radius",
     perObjectOnly: "X and Y describe one layer — a selection has no single position. Move it on the canvas.",
@@ -615,9 +605,7 @@ export const en = {
     glassDispersion: "Dispersion",
     glassLightAngle: "Light angle",
     glassLightIntensity: "Light intensity",
-    glassSplay: "Splay",
-    glassFill: "Fill",
-    glassStroke: "Stroke"
+    glassSplay: "Splay"
   },
   mask: {
     use: "Use as mask",
@@ -625,8 +613,6 @@ export const en = {
     mode: "Mask mode",
     alpha: "Alpha",
     luminance: "Luminance",
-    alphaHint: "Cut holes where the paint is transparent — an image's own alpha channel decides what shows through.",
-    luminanceHint: "Reveal in proportion to brightness — an opaque black-and-white photo masks without needing an alpha channel.",
     invert: "Invert",
     invertHint: "Read the luminance as its negative: dark pixels reveal, bright ones hide."
   },
@@ -680,11 +666,97 @@ export const en = {
     reroll: "Re-roll this break",
     tiltDisabled: "Not drawn on a perspective-tilted layer — remove the tilt to bring the break back."
   },
-  link: {
-    title: "Link",
-    placeholder: "https://theMindStudio.cc",
-    clear: "Remove link",
-    invalid: "Not a link — http, https, mailto and tel only"
+  interactions: {
+    title: "Interactions",
+    add: "Add interaction",
+    remove: "Remove interaction",
+    editTitle: "Interaction",
+    mixed: "Mixed interactions",
+    triggerLabel: "Trigger",
+    triggerClick: "On click",
+    triggerDrag: "Drag",
+    triggerDragOption: "On drag",
+    triggerHover: "Hover",
+    triggerHoverOption: "While hovering",
+    triggerPress: "Press",
+    triggerPressOption: "While pressing",
+    triggerDelay: "Delay",
+    triggerDelayOption: "After delay",
+    triggerMouseEnter: "Mouse enter",
+    triggerMouseLeave: "Mouse leave",
+    triggerMouseDown: "Mouse down",
+    triggerMouseUp: "Mouse up",
+    allTriggersTerminal: "Every trigger already ends the flow",
+    deadRowHint: "This row never runs — an earlier row on this trigger ends the flow",
+    triggerEndingOption: "— another row ends the flow",
+    delayLabel: "Delay",
+    delayHint: "Delay before running (ms)",
+    actionLabel: "Action",
+    actionNavigate: "Navigate to",
+    actionOpenOverlay: "Open overlay",
+    actionSwapOverlay: "Swap overlay",
+    actionCloseOverlay: "Close overlay",
+    actionBack: "Back",
+    actionUrl: "Open URL",
+    actionChangeTo: "Change variant",
+    actionScrollTo: "Scroll to",
+    targetFrame: "Destination",
+    targetOverlay: "Overlay",
+    targetElement: "Target",
+    chooseFrame: "Choose a frame…",
+    chooseElement: "Choose a layer…",
+    noSlideFrames: "No other slide frame",
+    noOverlayFrames: "No other frame on this page",
+    noScrollTargets: "No layers on this slide",
+    missingFrame: "Missing frame",
+    missingTarget: "Missing layer",
+    unnamedFrame: "Untitled frame",
+    scrollOffset: "Offset",
+    selfInstance: "This instance",
+    noVariantSets: "No variant component",
+    urlPlaceholder: "https://theMindStudio.cc",
+    invalidUrl: "Not a link — http, https, mailto and tel only",
+    overlayPosition: "Position",
+    posCenter: "Centered",
+    posTopLeft: "Top left",
+    posTopCenter: "Top center",
+    posTopRight: "Top right",
+    posBottomLeft: "Bottom left",
+    posBottomCenter: "Bottom center",
+    posBottomRight: "Bottom right",
+    posLeft: "Left",
+    posRight: "Right",
+    posCustom: "Custom",
+    overlayOffset: "Offset",
+    overlayBackdrop: "Backdrop",
+    backdropDim: "Dim",
+    backdropNone: "None",
+    closeOutside: "Close when clicking outside",
+    closeEscape: "Close with Esc",
+    animation: "Animation"
+  },
+  prototype: {
+    tab: "Prototype",
+    section: "Flow",
+    startFrame: "Start frame",
+    autoStart: "First slide (auto)",
+    startBadge: "Start",
+    connect: "Drag to a frame to connect",
+    background: "Background",
+    useCanvasBackground: "Use canvas background",
+    useCanvasBackgroundHint: "Paint this page's canvas colour behind every slide, instead of the background above"
+  },
+  elementState: {
+    default: "Default",
+    hover: "Hover",
+    pressed: "Pressed",
+    menuTitle: "Edit Hover and Pressed states",
+    leaveState: "Back to the {state} state",
+    differsFromDefault: "Differs from the Default state",
+    layoutLockedHint: "Layout and position belong to the Default state",
+    followParent: "Also trigger with parent",
+    followParentTitle: "Activate this layer's Hover or Pressed state whenever its parent container is hovered or pressed",
+    resetTitle: "Clear all overrides for this state"
   },
   image: {
     cover: "Cover",
@@ -920,7 +992,7 @@ export const en = {
     yes: "Yes",
     no: "No",
     rows: "Rows",
-    advanced: "Advanced",
+    advanced: "...",
     advancedLayout: "Advanced Layout",
     columnsAuto: "Auto",
     columnsFixed: "Fixed",
@@ -970,6 +1042,7 @@ export const en = {
     alignCenter: "Center",
     alignEnd: "End",
     alignStretch: "Stretch",
+    alignBaseline: "Baseline",
     alignContent: "Align content",
     alignContentHug: "Frame hugs contents — fix {axis} to distribute",
     alignContentOneLine: "One line — nothing to distribute",
@@ -982,7 +1055,13 @@ export const en = {
     overflowVisible: "Visible",
     overflowClip: "Clip",
     overflowScroll: "Scroll",
-    overflowMixed: "Mixed",
+    overflowDirection: "Direction",
+    overflowDirectionY: "Y",
+    overflowDirectionX: "X",
+    overflowDirectionBoth: "Both",
+    overflowDirectionYTitle: "Vertical",
+    overflowDirectionXTitle: "Horizontal",
+    overflowDirectionBothTitle: "Both",
     scrollBehavior: "Scroll behavior",
     scrollWithParent: "Scroll with parent",
     scrollFixed: "Fixed",
@@ -1046,7 +1125,6 @@ export const en = {
     createComponents: "Create Multiple Components",
     resetNodeOverrides: "Reset this node",
     resetProperty: "Reset {name} to the main component",
-    /** The tag on an overridden property of an instance child. */
     overrideLabel: {
       content: "Content",
       style: "Typography",
@@ -1075,7 +1153,6 @@ export const en = {
       tokenBindings: "Token bindings",
       themeMode: "Colour mode",
       numberMode: "Number mode",
-      /** The instance's own box: a hand-set size and a scale are two answers. */
       size: "Size",
       sizing: "Sizing",
       stroke: "Stroke",
@@ -1097,10 +1174,6 @@ export const en = {
     swapNotPossible: "This component cannot replace that instance",
     variantAxes: "Variant",
     swapSearch: "Search components",
-    // Figma's own vocabulary, deliberately including the parts that read oddly.
-    // `Property 1` is not a placeholder bug: Figma shipped it (after trying
-    // `Variant` and `State`) precisely so it reads as "name me something better",
-    // and `Default` is the first value of a property rather than a UI state.
     componentSet: "Component set",
     property: "Property",
     propertyN: "Property {n}",
@@ -1134,6 +1207,8 @@ export const en = {
     group: "Group Selection",
     ungroup: "Ungroup",
     createSection: "Create Section",
+    wrapFlex: "Wrap in auto layout",
+    wrapGrid: "Wrap in grid",
     flatten: "Flatten Selection",
     outlineText: "Outline Text",
     outlineTextUnavailable: "Could not read this text's font",

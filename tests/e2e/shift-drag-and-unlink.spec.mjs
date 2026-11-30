@@ -212,6 +212,8 @@ await page.mouse.click(p.x, p.y);
 await page.keyboard.up("Shift");
 await settle();
 check("selected a, d and a frame", (await page.evaluate(() => window.__FISH_BRIDGE__.getSelectedIds())).sort(), ["a", "card", "d"]);
+await page.locator('[data-inspector-header="selected-colors"]').click();
+await settle();
 
 // One row per colour, keyed on the colour: a solid row is `data-paint-row` with
 // its lowercased hex. The frame's children are resolved into the strip because

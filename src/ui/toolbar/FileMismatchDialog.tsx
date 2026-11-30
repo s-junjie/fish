@@ -1,5 +1,6 @@
-import { useState, useEffect, useCallback } from "preact/hooks";
+import { useCallback } from "preact/hooks";
 import { useWindowKeydown } from "../hooks/useWindowKeydown";
+import { useTimedFlag } from "../hooks/useTimedFlag";
 import { AlertTriangle, Copy, Check } from "lucide-react";
 import { t } from "../../i18n";
 
@@ -20,21 +21,21 @@ export function FileMismatchDialog({
   onDismiss,
   onRetry
 }: FileMismatchDialogProps) {
-  const [copied, setCopied] = useState(false);
+  const [copied, markCopied] = useTimedFlag(2000);
 
   const handleKeyDown = (e: KeyboardEvent) => {
+    if (e.isComposing || (e as any).keyCode === 229) return;
     if (e.key === "Escape") {
       onDismiss();
     }
   };
-  useWindowKeydown(handleKeyDown, [onDismiss]);
+  const keyHost = useWindowKeydown(handleKeyDown, [onDismiss]);
 
   const handleCopyPath = useCallback(() => {
     const target = fileDirectory || filePath;
     if (!target) return;
     void navigator.clipboard.writeText(target).then(() => {
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+      markCopied();
     });
   }, [fileDirectory, filePath]);
 
@@ -51,6 +52,7 @@ export function FileMismatchDialog({
 
   return (
     <div
+      ref={keyHost}
       role="dialog"
       aria-modal="true"
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"

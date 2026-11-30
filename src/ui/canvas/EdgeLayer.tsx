@@ -3,27 +3,9 @@ import { DesignElement, TearEffect, Paint } from "../../core/dsl/types";
 import { edgeFor } from "../../core/geometry/edge";
 import { hexToRgb, isValidHex } from "../../core/geometry/color-utils";
 import { CANVAS_ON_SELECT, CANVAS_EDGE_PAPER, CANVAS_EDGE_SHADOW } from "./canvas-colors";
+import { scopedDefId, scopedDefUrl } from "./defs-prefix";
 
-/**
- * A broken edge, drawn as stratified vector paper.
- *
- * One generated curve is used as the clip boundary and the seam, so the two
- * cannot drift apart. What sits along that seam is the profile's `finish`: the
- * torn break steps three opaque, terraced paper plies outward from warm stone to
- * bright ivory whenever its fibres are above zero; a scallop or zigzag leaves a
- * clean cut.
- *
- * Order matters twice over. The plies sit UNDER the clipped artwork, so the top
- * sheet cleanly overlaps their inner edge; and the clip is on the content group,
- * never on the group wearing the element's `filter`: SVG applies the filter
- * first and the clip after, so a clip on the same node as a drop shadow erases
- * the shadow entirely (measured, not assumed).
- *
- * A piece cut out of a sheet carries TWO breaks, so the clips NEST: each keeps
- * its own side, and the piece is what survives both.
- */
 
-/** Mix two hex colours in sRGB. */
 function mixHex(a: string, b: string, t: number): string {
   if (!isValidHex(a) || !isValidHex(b)) return a;
   const ca = hexToRgb(a);
@@ -32,14 +14,6 @@ function mixHex(a: string, b: string, t: number): string {
   return `#${[ch(ca.r, cb.r), ch(ca.g, cb.g), ch(ca.b, cb.b)].map((c) => c.toString(16).padStart(2, "0")).join("")}`;
 }
 
-/**
- * The paper stock a break exposes.
- *
- * A printed photograph or gradient sits on paper stock (`CANVAS_EDGE_PAPER`),
- * even when the layer stack keeps a dark placeholder solid underneath the image.
- * A solid-coloured card tints its pulp slightly (14%) toward the surface dye
- * while staying high-value fibrous paper — never dark mud outside a light rim.
- */
 function paperColor(fills: Paint[] | undefined): string {
   const active = (fills || []).filter((f) => f && f.enabled !== false);
   const top = active[active.length - 1];
@@ -47,18 +21,11 @@ function paperColor(fills: Paint[] | undefined): string {
   return mixHex(CANVAS_EDGE_PAPER, top.color, 0.05);
 }
 
-/**
- * One clip per edge: the silhouette is the box with one side replaced by the
- * generated break — or, for a hole, the box with a closed break knocked out of
- * it. The knocked-out form is two subpaths in one `d`, so the fill rule has to
- * say which side of the contour is paper; `evenodd` is that rule, and it is what
- * makes the hole see-through rather than a painted patch.
- */
-export function edgeClipDefs(el: DesignElement, edges: TearEffect[], w: number, h: number) {
+export function edgeClipDefs(el: DesignElement, edges: TearEffect[], w: number, h: number, defsPrefix = "") {
   return edges.map((edge, i) => {
     const g = edgeFor(el.id, i, el.x, el.y, w, h, edge);
     return (
-      <clipPath key={`edge_${el.id}_${i}`} id={`edge_${el.id}_${i}`} clipPathUnits="userSpaceOnUse">
+      <clipPath key={`edge_${el.id}_${i}`} id={scopedDefId(defsPrefix, `edge_${el.id}_${i}`)} clipPathUnits="userSpaceOnUse">
         <path d={g.region} clipRule={edge.form === "hole" ? "evenodd" : undefined} />
       </clipPath>
     );
@@ -72,9 +39,10 @@ interface ShellProps {
   h: number;
   fills?: Paint[];
   children: ComponentChildren;
+  defsPrefix?: string;
 }
 
-export function EdgeShell({ el, edges, w, h, fills, children }: ShellProps) {
+export function EdgeShell({ el, edges, w, h, fills, children, defsPrefix = "" }: ShellProps) {
   const pulpBase = paperColor(fills);
   const ply1Fill = mixHex(pulpBase, CANVAS_ON_SELECT, 0.68);
   const ply2Fill = mixHex(pulpBase, CANVAS_EDGE_SHADOW, 0.05);
@@ -87,7 +55,7 @@ export function EdgeShell({ el, edges, w, h, fills, children }: ShellProps) {
     g: edgeFor(el.id, i, el.x, el.y, w, h, edge)
   }));
 
-  const curveId = (i: number) => `ec_${el.id}_${i}`;
+  const curveId = (i: number) => scopedDefId(defsPrefix, `ec_${el.id}_${i}`);
 
   let body: ComponentChildren = (
     <>
@@ -105,7 +73,7 @@ export function EdgeShell({ el, edges, w, h, fills, children }: ShellProps) {
     </>
   );
   for (let i = geoms.length - 1; i >= 0; i--) {
-    body = <g clipPath={`url(#edge_${el.id}_${i})`}>{body}</g>;
+    body = <g clipPath={scopedDefUrl(defsPrefix, `edge_${el.id}_${i}`)}>{body}</g>;
   }
 
   return (

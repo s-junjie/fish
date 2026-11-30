@@ -1,13 +1,4 @@
-/**
- * `fish comments` — the half of the comment system an agent drives.
- *
- * A comment lives in the file, in its own `#fish-comments` block, so an external
- * agent needs no browser: it reads the thread, reads the layer's local context,
- * writes a suggestion back, and the app picks that up on the next load. The
- * design constraint is the same one the in-app store has — never touch
- * `#design-doc` when only the conversation changed, so the payload hash, and
- * with it the identity check the writer runs, survive.
- */
+
 
 import fs from "node:fs";
 import type { DesignDocument, DesignElement } from "../dsl/types";
@@ -18,23 +9,19 @@ import { syncDocumentBindings } from "../interactions/style-ops";
 import { resolveInstanceSelection } from "../interactions/instance-resolve";
 import { laidOutDocument } from "../layout-report";
 import { parseCommentsBlock, spliceCommentsBlock } from "../data-bridge";
-import type { CommentThread, FishCommentsDocument, SuggestedMacroOp } from "../comments/types";
+import type { CommentThread, FishCommentsDocument } from "../comments/types";
 import { AI_AUTHOR } from "../comments/types";
 import { readDocument } from "./doc-source";
 
 export interface CommentsCommandOptions {
-  summary?: string;
-  ops?: string;
   reply?: string;
   text?: string;
-  /** `pending` and `list` can print one line per thread instead of JSON. */
   json?: boolean;
 }
 
 const USAGE = `  ./fish comments list <doc.fish.html> [--json]
   ./fish comments pending <doc.fish.html> [--json]
   ./fish comments context <doc.fish.html> <threadId>
-  ./fish comments suggest <doc.fish.html> <threadId> --summary <text> --ops <ops.json|'[...]'>
   ./fish comments reply <doc.fish.html> <threadId> --text <text>
   ./fish comments resolve <doc.fish.html> <threadId> [--reply <text>]`;
 
@@ -100,8 +87,6 @@ function summarize(thread: CommentThread) {
 }
 
 function printThreads(threads: CommentThread[]): void {
-  // Always JSON: the documented reader of this command is an agent, and a
-  // "nice" table is one more format to keep in step with the fields.
   console.log(JSON.stringify(threads.map(summarize), null, 2));
 }
 
@@ -143,8 +128,6 @@ export function commentsCommand(args: string[], opts: CommentsCommandOptions = {
   }
 
   if (action === "context") {
-    // Through `readDocument`, not the block: a document from another dialect
-    // reads without complaint and answers with ids that mean something else.
     const read = readDocument(filePath);
     if ("error" in read) {
       console.error(read.error);
@@ -191,25 +174,22 @@ export function commentsCommand(args: string[], opts: CommentsCommandOptions = {
           target,
           ...(selection
             ? {
-                instanceTarget: {
-                  instanceId: selection.instanceId,
-                  masterNodeId: selection.masterNodeId,
-                  overridable: selection.overridable
-                }
+              instanceTarget: {
+                instanceId: selection.instanceId,
+                masterNodeId: selection.masterNodeId,
+                overridable: selection.overridable
               }
+            }
             : {}),
           parent: parent
             ? {
-                id: parent.id,
-                type: parent.type,
-                name: parent.name,
-                // Layout is stored flat since fe0609e2 — the nested `layout`
-                // object this used to read is gone, so read it off the flat
-                // keys the way every other reader does.
-                layout: layoutOf(parent as unknown as Record<string, unknown>),
-                width: parent.width,
-                height: parent.height
-              }
+              id: parent.id,
+              type: parent.type,
+              name: parent.name,
+              layout: layoutOf(parent as unknown as Record<string, unknown>),
+              width: parent.width,
+              height: parent.height
+            }
             : null,
           children,
           siblings: siblingsPool
@@ -229,42 +209,6 @@ export function commentsCommand(args: string[], opts: CommentsCommandOptions = {
     return 0;
   }
 
-  if (action === "suggest") {
-    if (!opts.summary || !opts.ops) return fail("suggest needs --summary and --ops");
-
-    let parsedOps: unknown;
-    try {
-      const raw = fs.existsSync(opts.ops) ? fs.readFileSync(opts.ops, "utf-8") : opts.ops;
-      parsedOps = JSON.parse(raw);
-    } catch (err) {
-      return fail(`--ops is not JSON: ${err instanceof Error ? err.message : String(err)}`);
-    }
-    const ops = (Array.isArray(parsedOps) ? parsedOps : (parsedOps as { ops?: unknown }).ops) as
-      | SuggestedMacroOp[]
-      | undefined;
-    if (!Array.isArray(ops)) return fail("--ops must be an array of ops, or { ops: [...] }");
-
-    thread.status = "suggested";
-    thread.suggestion = {
-      summary: opts.summary,
-      ops,
-      createdAt: new Date().toISOString()
-    };
-    thread.updatedAt = new Date().toISOString();
-    // A suggestion answers the user's last instruction, so it is written as the
-    // AI's own message too: the thread has to read as a conversation after a
-    // reload, not as a status flag with nothing behind it.
-    thread.messages.push({
-      id: `msg_${Date.now()}`,
-      author: AI_AUTHOR,
-      content: opts.summary,
-      createdAt: new Date().toISOString()
-    });
-    writeComments(filePath, html, comments);
-    console.log(`Suggested ${ops.length} op(s) on ${threadId}.`);
-    return 0;
-  }
-
   if (action === "reply") {
     if (!opts.text) return fail("reply needs --text");
     thread.messages.push({
@@ -274,7 +218,10 @@ export function commentsCommand(args: string[], opts: CommentsCommandOptions = {
       createdAt: new Date().toISOString()
     });
     thread.updatedAt = new Date().toISOString();
-    writeComments(filePath, html, comments);
+    if (!writeComments(filePath, html, comments)) {
+      console.error(`Error: cannot update comments in ${filePath}`);
+      return 1;
+    }
     console.log(`Replied to ${threadId}.`);
     return 0;
   }
@@ -290,7 +237,10 @@ export function commentsCommand(args: string[], opts: CommentsCommandOptions = {
         createdAt: new Date().toISOString()
       });
     }
-    writeComments(filePath, html, comments);
+    if (!writeComments(filePath, html, comments)) {
+      console.error(`Error: cannot update comments in ${filePath}`);
+      return 1;
+    }
     console.log(`Resolved ${threadId}.`);
     return 0;
   }

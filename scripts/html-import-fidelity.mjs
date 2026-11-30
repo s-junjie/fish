@@ -1,14 +1,3 @@
-/**
- * Fidelity report for the HTML importer against a real page.
- *
- * Where `probe-html-import.mjs` asserts the P0 criteria on a built-in sample,
- * this one answers "how far off is THIS file, and where". It renders the page in
- * a clean iframe as ground truth, imports it, and reports the worst box deltas
- * by DOM path alongside the unmapped properties grouped by count — so the gap
- * list is driven by measurement rather than by guessing which CSS is missing.
- *
- *   node scripts/html-import-fidelity.mjs demo/design-directions/a-instrument.html [width] [height]
- */
 
 import { chromium } from "playwright";
 import * as esbuild from "esbuild";
@@ -62,11 +51,9 @@ const payload = await page.evaluate(
       frame.addEventListener("load", resolve, { once: true });
       setTimeout(() => reject(new Error("ground-truth iframe never loaded")), 15000);
     });
-    // Let webfonts and images settle inside the frame too.
     try {
       await frame.contentWindow.document.fonts.ready;
     } catch {
-      /* no FontFaceSet */
     }
 
     const truth = {};
@@ -167,9 +154,6 @@ for (const r of rows.slice(0, 18)) {
 console.log("\n--- unmapped by property ---");
 for (const [property, count] of unmappedSorted) {
   console.log(`  ${String(count).padStart(4)}  ${property}`);
-  // The VALUE is what says whether the gap is a missing feature or a parse that
-  // fell over: a count alone cannot tell `url(...)` from a gradient that was
-  // dropped halfway through.
   const samples = [...new Set(report.unmapped.filter((u) => u.property === property).map((u) => u.value))].slice(0, 3);
   for (const sample of samples) console.log(`        · ${sample.slice(0, 110)}`);
 }

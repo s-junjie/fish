@@ -298,6 +298,12 @@ describe("the export paints what the canvas paints", () => {
     const fits = exportText({ maxLines: 99, textOverflow: "ellipsis" });
     expect(fits.children.every((c) => !/\u2026/.test(c.textContent))).toBe(true);
   });
+
+  it("preserves the indentation of a pasted snippet in the SVG tspans", () => {
+    const node = exportText({}, { content: '{\n  "type": "frame"\n}' });
+    expect(node.getAttribute("xml:space")).toBe("preserve");
+    expect(node.children.map((c: any) => c.textContent)).toEqual(['{', '  "type": "frame"', '}']);
+  });
 });
 
 /**

@@ -3,18 +3,6 @@ import { visibleVariants } from "../../core/layout/component-set";
 import { renderNodeList, type NodeRenderContext } from "./SvgElementRenderer";
 import { CANVAS_SELECT, CANVAS_COMPONENT } from "./canvas-colors";
 
-/**
- * A component set on the canvas: a dashed border around its variants.
- *
- * Separate from `SvgElementRenderer` for a structural reason, not a stylistic one:
- * that file is at the 1000-line hard ceiling (AGENTS.md §8) and a set needs a
- * branch no other element has — a border that paints nothing, and a collapse that
- * hides all but one child (driven from the layer panel, not a canvas twisty).
- *
- * No fill and no clip, which is what Figma does and also what makes a set read as
- * a container rather than artwork: the variants show through, and dragging one
- * outside the border is visible rather than silently cut off.
- */
 export function ComponentSetFrame({
   set,
   ctx,
@@ -29,8 +17,7 @@ export function ComponentSetFrame({
 
   return (
     <>
-      {/* Transparent, so the padding between the variants selects the set rather
-          than falling through to whatever is behind it. */}
+      {}
       <rect
         x={set.x}
         y={set.y}

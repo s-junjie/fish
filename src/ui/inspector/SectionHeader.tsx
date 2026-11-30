@@ -1,34 +1,26 @@
-import { useEffect, useState } from "preact/hooks";
+import { signal } from "@preact/signals";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import type { ComponentChildren, JSX } from "preact";
+import { t } from "../../i18n";
+import { MODIFIED_DOT_BASE_CLASS } from "../modified-dot";
+import { useSignalValue } from "../hooks/useSignalValue";
 
 export const LEADER_RULE_CLASS =
   "flex-1 h-px bg-gradient-to-r from-rule-strong to-transparent";
 
-// Uppercase 9px micro labels sit 1px high in their line box; shift down onto the row axis.
 export const MICRO_LABEL_AXIS_CLASS = "translate-y-px";
 
-// Module-level so fold state survives selection changes and section remounts within the session.
-const collapsedIds = new Set<string>(["link"]);
-const collapsedListeners = new Set<() => void>();
+const collapsedOverrides = signal<ReadonlyMap<string, boolean>>(new Map());
 
-function setCollapsed(id: string, collapsed: boolean) {
-  if (collapsedIds.has(id) === collapsed) return;
-  if (collapsed) collapsedIds.add(id);
-  else collapsedIds.delete(id);
-  for (const listener of collapsedListeners) listener();
+export function setCollapsed(id: string, collapsed: boolean) {
+  const next = new Map(collapsedOverrides.peek());
+  next.set(id, collapsed);
+  collapsedOverrides.value = next;
 }
 
-function useSectionCollapsed(id: string): [boolean, () => void] {
-  const [, rerender] = useState(0);
-  useEffect(() => {
-    const listener = () => rerender((n) => n + 1);
-    collapsedListeners.add(listener);
-    return () => {
-      collapsedListeners.delete(listener);
-    };
-  }, []);
-  return [collapsedIds.has(id), () => setCollapsed(id, !collapsedIds.has(id))];
+function useSectionCollapsed(id: string, defaultCollapsed: boolean): [boolean, () => void] {
+  const collapsed = useSignalValue(collapsedOverrides).get(id) ?? defaultCollapsed;
+  return [collapsed, () => setCollapsed(id, !collapsed)];
 }
 
 export function SectionHeaderLabel({
@@ -72,6 +64,7 @@ function SectionHeaderRow({
   collapsed,
   onToggle,
   trailing,
+  modified = false,
   className = ""
 }: {
   label: ComponentChildren;
@@ -79,6 +72,7 @@ function SectionHeaderRow({
   collapsed: boolean;
   onToggle: () => void;
   trailing?: ComponentChildren;
+  modified?: boolean;
   className?: string;
 }) {
   return (
@@ -91,8 +85,16 @@ function SectionHeaderRow({
         collapsed={collapsed}
         onToggle={onToggle}
       />
+      {modified && (
+        <span
+          aria-hidden="true"
+          data-inspector-modified={headerId}
+          title={t("elementState.differsFromDefault")}
+          className={`-ml-1.5 shrink-0 ${MODIFIED_DOT_BASE_CLASS}`}
+        />
+      )}
       <span aria-hidden="true" className={LEADER_RULE_CLASS} />
-      {/* Zero-height wrapper keeps taller trailing buttons from expanding the header row height. */}
+      {}
       {trailing ? <span className="flex h-0 shrink-0 items-center">{trailing}</span> : null}
     </div>
   );
@@ -102,21 +104,27 @@ export function Section({
   id,
   title,
   trailing,
+  modified = false,
   className = "space-y-2",
   header = true,
+  defaultCollapsed = false,
+  hostRef,
   children,
   ...rest
 }: {
   id: string;
   title: ComponentChildren;
   trailing?: ComponentChildren;
+  modified?: boolean;
   className?: string;
   header?: boolean;
+  defaultCollapsed?: boolean;
+  hostRef?: (el: HTMLDivElement | null) => void;
   children: ComponentChildren;
 } & Omit<JSX.HTMLAttributes<HTMLDivElement>, "id" | "title" | "children" | "className">) {
-  const [collapsed, toggle] = useSectionCollapsed(id);
+  const [collapsed, toggle] = useSectionCollapsed(id, defaultCollapsed);
   return (
-    <div className={className} {...rest}>
+    <div ref={hostRef} className={className} {...rest}>
       {header && (
         <SectionHeaderRow
           label={title}
@@ -124,6 +132,7 @@ export function Section({
           collapsed={collapsed}
           onToggle={toggle}
           trailing={trailing}
+          modified={modified}
         />
       )}
       {header && collapsed ? null : children}

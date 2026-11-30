@@ -1,5 +1,4 @@
 (function () {
-  // Clean up any stale UI from previously injected scripts
   document.getElementById("__fish_inspect_overlay__")?.remove();
   document.getElementById("__fish_inspect_badge__")?.remove();
   document.getElementById("__fish_inspect_banner__")?.remove();
@@ -41,9 +40,6 @@
       `;
       (document.body || document.documentElement).appendChild(toast);
     }
-    // Built as nodes rather than markup: `message` carries an exception's own
-    // text, and a content script parses `innerHTML` in its isolated world —
-    // where a stray tag from the page would run with the extension's messaging.
     const icon = document.createElement("span");
     icon.style.cssText = isError ? "color: #EF4444; font-weight: 700;" : "color: #F59E0B; font-weight: 700;";
     icon.textContent = isError ? "✕" : "✓";
@@ -62,7 +58,6 @@
   function createInspectUI() {
     const root = document.body || document.documentElement;
 
-    // Top instruction banner
     let banner = document.getElementById(BANNER_ID);
     if (!banner) {
       banner = document.createElement("div");
@@ -91,7 +86,6 @@
       root.appendChild(banner);
     }
 
-    // Highlight box
     let overlay = document.getElementById(OVERLAY_ID);
     if (!overlay) {
       overlay = document.createElement("div");
@@ -109,7 +103,6 @@
       root.appendChild(overlay);
     }
 
-    // Floating badge
     let badge = document.getElementById(BADGE_ID);
     if (!badge) {
       badge = document.createElement("div");
@@ -230,7 +223,6 @@
   }
 
   async function triggerLazyLoad() {
-    // 1. Force native lazy images to eager
     try {
       const lazyImgs = document.querySelectorAll('img[loading="lazy"]');
       for (const img of lazyImgs) {
@@ -238,7 +230,6 @@
       }
     } catch {}
 
-    // 2. Measure total window scroll height
     const origWindowX = window.scrollX;
     const origWindowY = window.scrollY;
     const docHeight = Math.max(
@@ -247,7 +238,6 @@
     );
     const vh = window.innerHeight || 800;
 
-    // Step scroll to trigger IntersectionObservers on long pages
     if (docHeight > vh * 1.2) {
       const step = Math.max(Math.round(vh * 0.75), 400);
       for (let y = 0; y < docHeight; y += step) {
@@ -260,7 +250,6 @@
       await new Promise((r) => setTimeout(r, 50));
     }
 
-    // 3. Trigger scroll on SPA containers (e.g. dashboards with overflow: auto)
     try {
       const containers = Array.from(document.querySelectorAll("main, [role='main'], #root, #__next, .main-content")).filter(
         (el) => el.scrollHeight > el.clientHeight + 200
@@ -278,7 +267,6 @@
       }
     } catch {}
 
-    // 4. Brief wait for any in-flight image decodes
     try {
       const images = Array.from(document.querySelectorAll("img"));
       const pendingImages = images.filter((img) => !img.complete && img.src);
@@ -311,7 +299,6 @@
 
     const styleMap = {};
 
-    // Typography & Colors
     styleMap["color"] = cs.color;
     styleMap["font-family"] = cs.fontFamily;
     styleMap["font-size"] = cs.fontSize;
@@ -332,7 +319,6 @@
     if (cs.whiteSpace && cs.whiteSpace !== "normal") styleMap["white-space"] = cs.whiteSpace;
     if (cs.textShadow && cs.textShadow !== "none") styleMap["text-shadow"] = cs.textShadow;
 
-    // Background
     if (cs.backgroundColor && cs.backgroundColor !== "rgba(0, 0, 0, 0)" && cs.backgroundColor !== "transparent") {
       styleMap["background-color"] = cs.backgroundColor;
     }
@@ -343,7 +329,6 @@
       styleMap["background-repeat"] = cs.backgroundRepeat;
     }
 
-    // Borders & Radius
     for (const side of ["top", "right", "bottom", "left"]) {
       const w = cs.getPropertyValue(`border-${side}-width`);
       const s = cs.getPropertyValue(`border-${side}-style`);
@@ -360,7 +345,6 @@
     if (hasRadius(cs.borderBottomRightRadius)) styleMap["border-bottom-right-radius"] = cs.borderBottomRightRadius;
     if (hasRadius(cs.borderBottomLeftRadius)) styleMap["border-bottom-left-radius"] = cs.borderBottomLeftRadius;
 
-    // Box Model & Layout
     styleMap["box-sizing"] = cs.boxSizing || "border-box";
     styleMap["display"] = cs.display;
 
@@ -376,7 +360,6 @@
       }
     }
 
-    // Flex & Grid container properties
     const isFlex = cs.display.includes("flex");
     const isGrid = cs.display.includes("grid");
     if (isFlex || isGrid) {
@@ -396,13 +379,11 @@
       if (cs.gridTemplateRows && cs.gridTemplateRows !== "none") styleMap["grid-template-rows"] = cs.gridTemplateRows;
     }
 
-    // Flex item properties
     if (cs.flexGrow && cs.flexGrow !== "0") styleMap["flex-grow"] = cs.flexGrow;
     if (cs.flexShrink && cs.flexShrink !== "1") styleMap["flex-shrink"] = cs.flexShrink;
     if (cs.flexBasis && cs.flexBasis !== "auto") styleMap["flex-basis"] = cs.flexBasis;
     if (cs.alignSelf && cs.alignSelf !== "auto") styleMap["align-self"] = cs.alignSelf;
 
-    // Visual Effects
     if (cs.boxShadow && cs.boxShadow !== "none") styleMap["box-shadow"] = cs.boxShadow;
     if (cs.opacity && cs.opacity !== "1") styleMap["opacity"] = cs.opacity;
     if (cs.filter && cs.filter !== "none") styleMap["filter"] = cs.filter;
@@ -412,13 +393,11 @@
     if (cs.overflowX && cs.overflowX !== "visible") styleMap["overflow-x"] = cs.overflowX;
     if (cs.overflowY && cs.overflowY !== "visible") styleMap["overflow-y"] = cs.overflowY;
 
-    // Transforms
     if (cs.transform && cs.transform !== "none") {
       styleMap["transform"] = cs.transform;
       styleMap["transform-origin"] = cs.transformOrigin;
     }
 
-    // SVG specifics
     if (origEl instanceof SVGElement) {
       if (cs.fill && cs.fill !== "none") styleMap["fill"] = cs.fill;
       if (cs.stroke && cs.stroke !== "none") styleMap["stroke"] = cs.stroke;
@@ -459,11 +438,6 @@
     });
   }
 
-  /**
-   * Concurrently convert referenced image URLs to Base64 Data URIs.
-   * Delegates to the background service worker (which has host_permissions: ["<all_urls>"]
-   * to bypass CORS), with fallback to page-context fetch.
-   */
   async function inlineImages(urls) {
     const result = {};
     if (!Array.isArray(urls) || urls.length === 0) return result;
@@ -500,7 +474,6 @@
 
     const uniqueHttp = Array.from(new Set(needFetch));
 
-    // 1. Try background service worker first (bypasses CORS via host_permissions)
     try {
       if (typeof chrome !== "undefined" && chrome.runtime?.sendMessage) {
         const response = await new Promise((resolve) => {
@@ -518,7 +491,6 @@
       console.warn("FISH: Background image inlining threw:", e);
     }
 
-    // 2. Fallback: for any URLs not resolved by background, try in page context
     const remaining = uniqueHttp.filter((u) => !result[u]);
     if (remaining.length > 0) {
       await Promise.all(
@@ -542,11 +514,6 @@
       const clone = node.cloneNode(true);
       const canvasSwaps = [];
 
-      // 1. Capture canvas pixels. The node swap is deferred to the very end:
-      //    `replaceWith` drops a canvas's fallback children from the clone, and
-      //    steps 2–3 pair the two trees by flat index — one dropped node shifts
-      //    every later pair by one, so a page with `<canvas>…fallback…</canvas>`
-      //    styled the wrong elements and inlined the wrong images.
       try {
         const origCanvases = node.querySelectorAll ? [node, ...node.querySelectorAll("canvas")] : [];
         const cloneCanvases = clone.querySelectorAll ? [clone, ...clone.querySelectorAll("canvas")] : [];
@@ -561,13 +528,11 @@
                 canvasSwaps.push({ from: cloneCanvases[i], to: img });
               }
             } catch {
-              // Ignore tainted or WebGL canvas errors
             }
           }
         }
       } catch {}
 
-      // 2. In Pick Element mode: inline computed styles for high-fidelity component extraction
       if (isPickedElement && node.nodeType === Node.ELEMENT_NODE) {
         try {
           const origElements = [node, ...(node.querySelectorAll ? node.querySelectorAll("*") : [])];
@@ -581,7 +546,6 @@
         }
       }
 
-      // 3. Collect all referenced image URLs from elements, SVG images, and backgrounds
       const origElements = [node, ...(node.querySelectorAll ? node.querySelectorAll("*") : [])];
       const cloneElements = [clone, ...(clone.querySelectorAll ? clone.querySelectorAll("*") : [])];
       const count = Math.min(origElements.length, cloneElements.length);
@@ -594,7 +558,6 @@
         const cloneEl = cloneElements[i];
         if (!origEl || !cloneEl || origEl.nodeType !== Node.ELEMENT_NODE) continue;
 
-        // A. <img> tags
         if (origEl.tagName === "IMG") {
           const raw =
             origEl.currentSrc ||
@@ -610,7 +573,6 @@
           }
         }
 
-        // B. SVG <image> tags
         if (origEl.tagName === "IMAGE" || origEl.tagName === "image") {
           const raw =
             origEl.getAttribute("href") ||
@@ -625,7 +587,6 @@
           }
         }
 
-        // C. Background images
         try {
           const csBg =
             (isPickedElement ? cloneEl.style.backgroundImage : null) ||
@@ -641,7 +602,6 @@
           }
         } catch {}
 
-        // D. Resolve relative <a> hyperlinks safely
         if (origEl.tagName === "A") {
           try {
             const href = cloneEl.getAttribute("href");
@@ -652,11 +612,9 @@
         }
       }
 
-      // 4. Concurrently fetch and convert images to Base64 Data URIs
       if (urlsToInline.size > 0) {
         const urlMap = await inlineImages(Array.from(urlsToInline));
 
-        // 5. Replace URLs in cloned DOM with Base64 Data URIs
         for (const entry of imageEntries) {
           const { cloneEl, type, rawUrl, csBg } = entry;
           if (type === "img") {
@@ -670,7 +628,6 @@
               cloneEl.src = rawUrl;
               cloneEl.setAttribute("src", rawUrl);
             }
-            // Strip child <source> tags from parent <picture> to ensure the inlined img is rendered
             const picture = cloneEl.closest ? cloneEl.closest("picture") : null;
             if (picture) {
               for (const s of Array.from(picture.querySelectorAll("source"))) {
@@ -703,8 +660,6 @@
         }
       }
 
-      // Deferred step 1: the canvas keeps the styles it was inlined with, and the
-      // swap can no longer move the indices steps 2–3 paired.
       for (const swap of canvasSwaps) {
         const style = swap.from.getAttribute("style");
         if (style) swap.to.setAttribute("style", style);
@@ -718,13 +673,6 @@
     }
   }
 
-  /**
-   * The envelope is an HTML string built from page-controlled text: a title of
-   * `x</title><script>…` and a CSS rule whose value contains `</style>` would
-   * each close their block, and the capture is opened as a document later.
-   * Escaping is per context — `&<>` in text, `<\/` inside CSS, where the
-   * backslash is a no-op to the parser but hides the tag from the HTML scanner.
-   */
   function escapeHtmlText(value) {
     return String(value).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   }
@@ -747,7 +695,6 @@
   }
 
   async function writeClipboardText(text) {
-    // 1. Modern Async Clipboard API
     if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
       try {
         await navigator.clipboard.writeText(text);
@@ -757,7 +704,6 @@
       }
     }
 
-    // 2. Fallback via temporary textarea
     const textarea = document.createElement("textarea");
     textarea.value = text;
     textarea.style.cssText = "position:fixed;left:10px;top:10px;width:10px;height:10px;opacity:0.01;z-index:2147483647;";
@@ -799,7 +745,6 @@
     }
   }
 
-  // Handle messages from extension popup
   chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     if (msg.action === "ping") {
       sendResponse({ status: "pong" });
@@ -838,6 +783,6 @@
       return true;
     }
 
-    return true;
+    return false;
   });
 })();

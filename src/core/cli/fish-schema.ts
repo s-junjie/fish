@@ -30,8 +30,6 @@ export type SchemaOpts = { json: boolean; list?: boolean; find?: string };
 
 const FILE = "fish.schema.json";
 
-// The bundle sits beside tools/fish.schema.json; in a checkout this file runs
-// from src/core/cli and the contract lives at src/core/dsl.
 function schemaPath(script = process.argv[1]): string | null {
   const dir = script ? path.dirname(script) : "";
   const candidates = [
@@ -64,8 +62,6 @@ function collectNode(owner: string, node: SchemaNode, out: Match[], seen: Set<st
       }
     }
   }
-  // Traverse schema combinators (e.g. DesignToken oneOf) without descending into
-  // conditional `if`/`then` validation guards (e.g. Tear.allOf).
   for (const key of ["oneOf", "anyOf", "allOf"] as const) {
     const branches = node[key];
     if (!Array.isArray(branches)) continue;
@@ -259,6 +255,34 @@ function dedupMatches(entries: Match[]): Match[] {
   return out;
 }
 
+const DEF_ALIASES: Readonly<Record<string, string>> = {
+  fill: "Paint",
+  imagefill: "Paint",
+  imagepaint: "Paint",
+  solidfill: "Paint",
+  solidpaint: "Paint",
+  gradient: "Paint",
+  gradientfill: "Paint",
+  lineargradient: "Paint",
+  radialgradient: "Paint",
+  angulargradient: "Paint",
+  conicgradient: "Paint",
+  diamondgradient: "Paint",
+  patternfill: "Paint",
+  patternpaint: "Paint",
+  shadow: "Effect",
+  dropshadow: "Effect",
+  innershadow: "Effect",
+  blur: "Effect",
+  layerblur: "Effect",
+  backdropblur: "Effect",
+  liquidglass: "Effect",
+  tear: "Effect",
+  teareffect: "Effect",
+  border: "Stroke",
+  strokelayer: "Stroke"
+};
+
 export function schemaCommand(key: string, opts: SchemaOpts): number {
   const file = schemaPath();
   if (!file) {
@@ -279,17 +303,19 @@ export function schemaCommand(key: string, opts: SchemaOpts): number {
   const absorbed = !elementPublished && INPUT_ONLY_KEYS.has(key);
 
   const exactDef = defs.find(([name]) => name === key);
+  const normalizedDefKey = key.toLowerCase().replace(/[-_\s]+/g, "");
+  const aliasDefName = DEF_ALIASES[normalizedDefKey];
   const fallbackDef =
     !exactDef && direct.length === 0 && !elementAlias && !absorbed
-      ? defs.find(([name]) => name.toLowerCase() === key.toLowerCase())
+      ? defs.find(([name]) => name.toLowerCase() === key.toLowerCase()) ??
+        defs.find(([name]) => name.toLowerCase() === `${key.toLowerCase()}element`) ??
+        (aliasDefName ? defs.find(([name]) => name === aliasDefName) : undefined)
       : undefined;
   const matchedDef = exactDef ?? fallbackDef;
   if (matchedDef) return runDefinition(matchedDef[0], matchedDef[1], all, key, opts.json);
 
   const aliasTargets = elementAlias ? all.filter((entry) => entry.key === elementPublished) : [];
   const found = dedupMatches([...direct, ...aliasTargets]);
-  // Preserve `published: key` for non-element keys (e.g. `tokens`, `transition`),
-  // while keeping `elementPublished` for element keys and element-level aliases.
   const published = elementPublished ?? (direct.length > 0 && !absorbed ? key : null);
 
   if (opts.json) {

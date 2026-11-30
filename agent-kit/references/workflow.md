@@ -23,10 +23,11 @@ Do not make the user learn internal mode names; map their intent directly onto t
 ## 1. Inspect the project, not the kit
 
 ```bash
-./tools/fish brief                       # no document yet: the intent record and the material already in the directory
+./tools/fish brief                       # no document yet: intent.md and cwd material
 ./tools/fish brief existing.fish.html    # tokens, styles (with binding counts), components, assets, fonts
-./tools/fish inspect <elementId> existing.fish.html   # ONE node: the box it got, its effective style, its parents, its overridable slots
-./tools/fish compact existing.fish.html  # the document as compact JSON
+./tools/fish inspect <elementId> existing.fish.html   # ONE node: laid-out box, effective style, parents, overridable slots
+./tools/fish compact existing.fish.html  # canonical compact JSON
+./tools/fish diff v1.fish.html v2.fish.html [--json] # structural, geometry, and style diff between two documents
 ```
 
 `inspect` is the one to reach for before writing by id. It prints the box the layout
@@ -43,7 +44,7 @@ The one answer neither the document nor the directory can give you is what the u
 Project categories guide the DSL choices:
 
 - `ui`: app screens, dashboards, landing pages → frames, auto-layout, 8px rhythm, components.
-- `graphic`: social cards, posters, covers → wrap the entire design in one top-level frame (the poster artboard, with explicit dimensions and `clipsContent: true`; its `name` displays as the canvas artboard label above it, not in exports), use free placement inside it (auto-layout only where content repeats), declare `fonts[].src` for export, and say `overlap: "allowed"` on a frame whose type is composed to cross something.
+- `graphic`: social cards, posters, covers → wrap the entire design in one top-level frame (the poster artboard, with explicit dimensions and `overflow: "hidden"`; its `name` displays as the canvas artboard label above it, not in exports), use free placement inside it (auto-layout only where content repeats), declare `fonts[].src` for export, and say `overlap: "allowed"` on a frame whose type is composed to cross something.
 - `brand`: logos and marks → pure vector paths.
 - `dataviz`: charts, gauges, rings → sibling `ellipse` arcs.
 - `icon`: 24×24 paths.
@@ -53,7 +54,7 @@ Project categories guide the DSL choices:
 
 ## 2. Create with Compact JSON
 
-Author DSL JSON with the shorthands in `dsl.md`, then assemble it into the shell (`--out` defaults the template to `templates/blank.fish.html`; pass an explicit `<template.fish.html>` second if reusing a custom shell):
+Author DSL JSON with the CSS-aligned vocabulary in `dsl.md` (local image paths in `assets[].file` or `fills[].src` are automatically embedded by `compose`), then assemble it into the shell (`--out` defaults the template to `templates/blank.fish.html`; pass an explicit `<template.fish.html>` second if reusing a custom shell):
 
 ```bash
 ./tools/fish compose design.json --out design.fish.html --compact
@@ -63,7 +64,7 @@ Or pipe it:
 
 ```bash
 ./tools/fish compose - --out design.fish.html --compact <<'EOF'
-{ "version": "0.1", "canvas": { "width": 1440, "height": 900 }, "elements": [] }
+{ "version": "0.1", "canvas": { "width": 1440, "height": 900 }, "pages": [{ "id": "page_1", "name": "Page 1", "children": [] }], "activePageId": "page_1" }
 EOF
 ```
 
@@ -85,7 +86,8 @@ The artifact itself carries no op runtime; the agent kit's CLI runs every op bel
 | :-- | :-- |
 | `patch` | `{"op":"patch","targetId":"<id>","props":{...}}` — deep-merge fields (`null` unsets a key; accepts CSS spellings, `$token`, and instance-derived ids from `inspect`). |
 | `replace` | `{"op":"replace","targetId":"<id>","element":{...}}` — replace a subtree, preserving `targetId`. |
-| `insert` | `{"op":"insert","element":{...},"parentId":"<id?>","position":{"x":0,"y":0}\|"side-by-side"}` — add under `parentId` or canvas (`position` optional; `{x,y}` uses canvas world coords). |
+| `insert-html` | `{"op":"insert-html","html":"<div style=\"...\">...</div>","parentId":"<id?>","index":0}` — compile a strict HTML/CSS subset into native FISH elements (`dsl.md` § "HTML Authoring Subset"). Preferred for adding new cards, panels, or sections. |
+| `insert` | `{"op":"insert","element":{...},"parentId":"<id?>","position":{"x":0,"y":0}\|"side-by-side"}` — add a JSON element under `parentId` or canvas (`position` optional; `{x,y}` uses canvas world coords). Use for advanced FISH primitives not expressible in HTML/CSS. |
 | `remove` | `{"op":"remove","targetIds":["<id>",...]}` (or `"targetId":"<id>"`) — delete elements by id. |
 | `intent` | `{"op":"intent","intent":"wrap-in-stack"\|"wrap-in-grid","targetIds":["<id>",...],"params":{"direction":"row"\|"column","columns":2,"gap":24,"padding":0,"name":"...","id":"..."}}` — wrap siblings sharing one parent. |
 | `boolean` | `{"op":"boolean","intent":"union"\|"subtract"\|"intersect"\|"exclude","targetIds":["<id1>","<id2>",...]}` — combine ≥2 top-level shape outlines (`operation` aliases `intent`). |
@@ -99,7 +101,7 @@ The artifact itself carries no op runtime; the agent kit's CLI runs every op bel
 
 `repeat` substitution rules: `$i` is the 0-based index and `$<as>` (default `$item`, never `i`) reads the current entry (`$item.title`, `$item.0`); `$$` writes a literal `$`; a string holding only one token (`"$item.gap"`) keeps its native JSON type; `position: {x, y}` adds a per-entry offset; give `"id"` a unique expression such as `"card_$i"`.
 
-Choose by scope: surgical tweaks → `patch`; section redesign → `replace`; greenfield → `compose`.
+Choose by scope: surgical tweaks on existing nodes → `patch` / `remove`; adding a new card or section → `insert-html` or `insert`; full section redesign → `replace` (or `remove` + `insert-html`); greenfield → `compose`.
 
 ### Reuse before drawing
 
@@ -121,24 +123,13 @@ That page is a page like any other, and it is honest about that: it appears in t
 - It takes a comma-separated list (`--skip-page page_kit,page_scratch`) and refuses a name that matches nothing, because "0 findings" and "the page you meant was never skipped" read the same in a summary.
 - It excludes the page from `check` only. Packaging is separate: a deliverable that exports every page still exports this one, so export content pages by id (`fish export <doc> --page <id>`) when the kit page must not ship.
 
-### Theme modes are token configuration
+### Theme modes & sizing invariants
 
-- If the design needs light/dark or another theme, declare `modes[]` and `activeTheme`, then put per-mode values on colour tokens: `"modes": { "dark": "#0A0A0A" }`.
-- Number tokens have their own density axis (`numberModes[]`, `activeNumberMode`, and container override `numberMode`) so spacing/radii scales switch without duplicating colour modes.
-- A style has no modes. Keep one style and make its paint follow a token; never duplicate a style per theme.
-- `themeMode` on a container overrides its subtree. Only token- and style-bound values switch; literal colours and `page.canvas.background` do not.
-- Name modes by role (`light`, `dark`, `brand`), not by their current colour.
+Full rules live in `dsl.md` (§ Modes, § Sizing Modes, § Silent traps); the short reminders while editing:
 
-### Sizing invariants
-
-- Text height is measured. An omitted `height` means `sizing.height: "fit-content"`, inside a layout parent and on a free canvas alike; only an authored pixel `height` pins the box, and a pinned box shorter than its block is a finding.
-- Inside a layout parent an omitted `width` is `fit-content` and wraps to the content box; on a free canvas an omitted width falls back to a character estimate, so give a wrapping run a width.
-- Single-line labels, buttons, chips and nav items: `"sizing": "max-content"` (or `"max-content hug"`).
-- Body copy: `"sizing": "fill hug"`.
-- `line-height` numbers are unitless multipliers. `27` on 23px text means `23 × 27`; write `"27px"` for absolute pixels.
-- `path.d` is raw coordinates; it does not auto-scale to `width`/`height`.
-- A frame with no auto-layout cannot hug. Give it pixel sizes, or give it `display: flex | grid`.
-- In `insert`, omitted `position` keeps local `x`/`y`; specify `position` only when placing in canvas world coordinates.
+- Put per-mode values on `tokens[].modes` (and density values on `numberModes[]` / `numberMode`); never duplicate styles per theme.
+- Text height defaults to `fit-content` (`line-height` numbers are multipliers, not px); single-line labels use `sizing: { width: "max-content", height: "fit-content" }` or `white-space: "nowrap"`, body copy uses `{ width: "fill", height: "fit-content" }`.
+- Frames without `display: flex | grid` cannot hug (`fit-content`); `path.d` does not auto-scale without `viewBox`; `insert` without `position` keeps local `x`/`y`.
 
 ---
 
@@ -178,6 +169,7 @@ The full source table, credentials, licences and link-vs-embed rules are in `ass
 | Geometry | `./tools/fish check <doc> --geometry` | Bounds, overflow, collapsed boxes. |
 | Visual | `./tools/shot.sh <doc> out.png [--page <id>] [--element <id>]` | Headless render plus `out.report.json` diagnostics. |
 | Glyphs | `./tools/fish check <doc> --audit` | Alignment, ink centring, empty boxes in a real browser. |
+| Diff | `./tools/fish diff <v1> <v2> [--json]` | Pages, tokens, styles, assets, and element changes. |
 
 Use `--strict` to fail on warnings, `--strict-assets` before delivery, and `--all-pages` or `--page <id>` on multi-page documents so non-active pages are laid out, measured, and audited too. A components page is graded structurally only when `--skip-page <id|name>` names it (§3 "Where masters live"); the flag excludes it from every measurement while still reporting schema, reference and shape errors. A warning whose remedy is mechanical ends with `— fix: <the DSL key and value>` — apply it, or answer it with the key it names. When the document is open, `__fish.check()` gives the same verdict without re-reading the file.
 
@@ -226,7 +218,7 @@ Reach a viewable document quickly without spending time on browser-backed verifi
 Run this pass when executing an approved blueprint, when the user asks to polish a draft, or whenever the rendered picture is the deliverable:
 
 1. **System, assets, components** — Complete `doc.tokens[]` scales and `doc.styles[]` declaration sets (run `./tools/fish brief <doc>` to fold remaining literals into styles); embed real media (`assets.md`); ensure every repeated element is an `instance` of a `component`.
-2. **Macro layout and rhythm** — Ensure cards, lists, and navbars use auto-layout on the 8px grid, with `max-content` on single-line labels and `fill hug` on body copy.
+2. **Macro layout and rhythm** — Ensure cards, lists, and navbars use auto-layout on the 8px grid, with `{ "width": "max-content", "height": "fit-content" }` (or `white-space: "nowrap"`) on single-line labels and `{ "width": "fill", "height": "fit-content" }` on body copy.
 3. **Material and polish** — Execute the direction consistently: hairline strokes for separation, `cornerSmoothing: 0.6` for soft squircles (or `0` for precision), backdrop blur / liquid glass over rich backgrounds, and gradient scrims where text sits on photography.
 4. **Verification and critique** — Run the full browser-backed checks together:
 
@@ -244,14 +236,11 @@ Add `--strict-assets` if the file must open offline. Read `out.report.json` and 
 A `.fish.html` can carry element-bound comments in a second JSON block,
 `<script id="fish-comments">`. They are the one channel by which a person marks
 *this button, here* rather than describing it in chat. Never edit that block by
-hand and never touch `#design-doc` while answering one: the file's identity is
-the hash of the document block, so a suggestion is written to the comment block
-only.
+hand; drive it through `./tools/fish comments`.
 
 ```bash
 ./tools/fish comments pending design.fish.html          # threads nobody has answered yet
 ./tools/fish comments context design.fish.html cmt_01   # target, parent, children, siblings, tokens
-./tools/fish comments suggest design.fish.html cmt_01 --summary "…" --ops ops.json
 ./tools/fish comments reply   design.fish.html cmt_01 --text "…"
 ./tools/fish comments resolve design.fish.html cmt_01 --reply "…"
 ```
@@ -259,22 +248,16 @@ only.
 1. `pending` → one JSON row per thread: `instruction` is what the person asked
    for, `targetElementId` is the layer they pointed at.
 2. `context` → that layer (laid out; or resolved derived child + `instanceTarget`) plus its parent's layout, its children, its siblings, and the document's colour/number tokens. This is the whole brief; do not read the full document for one comment.
-3. `suggest` → the ops the app will show as a **diff card with before → after
-   values and an Apply button**. The suggestion is not applied: the user owns
-   that decision, and the app records it as one undoable step.
-4. The user either accepts (thread resolves) or replies with a refinement
-   (`pending` shows it again).
+3. Apply the requested edit directly with `./tools/fish apply ops.json design.fish.html` and verify with `./tools/fish check design.fish.html`.
+4. Leave a short explanation with `comments reply` (if clarifying or awaiting follow-up) or `comments resolve --reply` (when the change is done).
 
 Rules that matter more than the sequence:
 
-- **Reply with the same ops vocabulary as `apply`** — `{"op":"patch","targetId":"…","props":{…}}`
-  — so the diff card and a direct `apply` use the same contract (`--ops` accepts an `ops.json` path or inline JSON array / `{"ops":[...]}`).
-- A suggestion that changes nothing is worse than no suggestion: test the result
-  of your ops on a temporary copy (`./tools/fish apply ops.json design.fish.html --out preview.fish.html && ./tools/fish check preview.fish.html`) and remove it before writing suggestions back to `#fish-comments`.
-- Writing the comment block is safe while the design is open: the app reconciles
-  the two sides per thread on its next save and adopts yours. Writing
-  **`#design-doc`** (`fish apply`) is not — the open tab owns the document, so ask
-  for it to be closed, or tell the user to reload after you write.
+- Writing the comment block alone (`reply` / `resolve`) is safe while the design
+  is open: the app reconciles the two sides per thread on its next save and
+  adopts yours. Writing **`#design-doc`** (`fish apply`) is not — the open tab
+  owns the document, so ask for it to be closed, or tell the user to reload
+  after you write.
 
 ---
 
@@ -299,6 +282,6 @@ Rules that matter more than the sequence:
 
 **When the project is graphic, editorial or a deck** (`graphic`, `deck`)
 
-- [ ] A poster or single graphic lives inside one top-level frame (artboard dimensions, `clipsContent: true`, meaningful `name`), not as loose elements directly on the page.
+- [ ] A poster or single graphic lives inside one top-level frame (artboard dimensions, `overflow: "hidden"`, meaningful `name`), not as loose elements directly on the page.
 - [ ] Free placement is the layout: a poster or a cover is composed, not flowed. Auto-layout only where content actually repeats.
 - [ ] Deliberate layering says so — `overlap: "allowed"` on the composition root whose type crosses a shape or another text, covering everything it holds — so an accidental collision still reads as one.

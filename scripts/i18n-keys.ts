@@ -1,22 +1,10 @@
-/**
- * The one reader of `t()` call sites. The build plugin rewrites from it and the
- * reachability pass decides what ships from it, so a site the lexer misreads is
- * a key that silently becomes a raw path in the UI.
- *
- * Regex was not enough: `t(cond ? "a.b" : "c.d")` and a template-literal path
- * both have to be seen, and a quote inside a string (`"can't"`) makes every
- * naive scanner pair the wrong delimiters and hide the calls in between.
- */
 
 export interface Token {
   kind: "string" | "template" | "ident" | "punct" | "number";
   start: number;
   end: number;
-  /** string: the value without quotes. template: the text before the first `${`. */
   value: string;
-  /** template only: it interpolates, so its tail is not a literal any more. */
   interpolates?: boolean;
-  /** How many `${}` bodies deep this token was lexed; 0 is the file itself. */
   nested?: number;
 }
 
@@ -27,32 +15,14 @@ export interface KeyLiteral {
 }
 
 export interface TCall {
-  /** Every string literal inside the first argument that names a dictionary key. */
   literals: KeyLiteral[];
-  /**
-   * The slot rewrite is safe only when the argument is a plain expression over
-   * key literals. A nested call (`t(pick("a.b"))`) is left alone: its literal is
-   * a string argument, not the key itself.
-   */
   rewriteable: boolean;
 }
 
 export interface SourceAnalysis {
   calls: TCall[];
-  /**
-   * Every key literal in the file, with its span. A caller that rewrites call
-   * sites needs the span; one deciding what the runtime can still look up needs
-   * to tell a key that follows a variable (`labelKey: "a.b"`) from one that was
-   * inlined at its only site.
-   */
   literals: KeyLiteral[];
-  /**
-   * Static heads that can build a key at runtime. Collected from the whole file,
-   * not just from inside `t()`: `const key = `a.b.${field}`; t(key)` is a real
-   * path, and a head missed here is a key pruned from the table.
-   */
   prefixes: string[];
-  /** `t("x")` where `x` has no entry — the plugin turns these into a build error. */
   unknown: string[];
 }
 
@@ -84,7 +54,6 @@ function scanRegex(code: string, i: number): number {
   return n;
 }
 
-/** Skips a `${ ... }` body, honouring nested strings, templates and braces. */
 function skipInterpolation(code: string, i: number): number {
   const n = code.length;
   let depth = 1;
@@ -188,8 +157,6 @@ export function lex(code: string): Token[] {
         if (code[i] === "$" && code[i + 1] === "{") {
           interpolates = true;
           const end = skipInterpolation(code, i + 2);
-          // Code inside `${}` is code: `\`${t("a.b")}\`` is a call site, and a
-          // call site this reader cannot see is a key the table would drop.
           for (const inner of lex(code.slice(i + 2, end - 1))) {
             out.push({ ...inner, nested: (inner.nested ?? 0) + 1, start: inner.start + i + 2, end: inner.end + i + 2 });
           }
@@ -203,9 +170,6 @@ export function lex(code: string): Token[] {
       continue;
     }
     if (c === "/") {
-      // A JSX tag's `/>` and `</` are not division: read as a regex, the scan
-      // runs to the next slash and swallows every call site in between, which
-      // reads downstream as "key referenced nowhere".
       if (code[i + 1] === ">") {
         out.push({ kind: "punct", start: i, end: i + 2, value: "/>" });
         i += 2;
@@ -256,18 +220,11 @@ function isPunct(token: Token | undefined, value: string): boolean {
   return !!token && token.kind === "punct" && token.value === value;
 }
 
-/**
- * The keys a runtime-built path can reach. A head only counts where the key
- * continues at a word boundary — `pen.mode` → `pen.modeText` is a path, `pat` →
- * `pattern.fill` is a coincidental substring of an unrelated literal.
- */
 export function expandPrefixes(prefixes: Iterable<string>, keys: Iterable<string>): Set<string> {
   const out = new Set<string>();
   const sorted = [...keys].sort();
   for (const prefix of prefixes) {
     if (!prefix) continue;
-    // Matches are contiguous in a sorted list, so the head locates the range and
-    // the walk only visits the keys it is about to keep.
     let lo = 0;
     let hi = sorted.length;
     while (lo < hi) {
@@ -306,8 +263,6 @@ export function analyzeSource(code: string, isKey: (key: string) => boolean): So
     if (i > 0 && isPunct(tokens[i - 1], ".")) continue;
     if (!isPunct(tokens[i + 1], "(")) continue;
 
-    // A call inside `${}` is its own site: tokens from a deeper body belong to
-    // it, not to this argument.
     const level = token.nested ?? 0;
     let depth = 0;
     let close = -1;
@@ -334,9 +289,6 @@ export function analyzeSource(code: string, isKey: (key: string) => boolean): So
     const call: TCall = { literals: [], rewriteable: false };
     let nestedCall = false;
     let allKeys = true;
-    // Only a value position holds a key. `t(cond === "x" ? "a.b" : "c.d")` has
-    // three literals and one map to rewrite; a branch is the token after a
-    // top-level `?` or `:` (or the whole argument, when it is one literal).
     let nesting = 0;
     let valuePosition = arg.length === 1 && arg[0].kind === "string";
     for (const tk of arg) {

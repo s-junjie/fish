@@ -1,11 +1,3 @@
-/**
- * Locating and driving a browser the machine already has.
- *
- * Shared by `export` and by the image embedder, which both need a headless
- * Chromium: one to rasterize a document, one to run the app's own image policy.
- * The sandbox handling below is not optional for either — an agent's shell is
- * exactly the process tree that trips it.
- */
 
 import fs from "node:fs";
 import path from "node:path";
@@ -48,7 +40,6 @@ export function findBrowser(): string | null {
       }
     }
   } catch {
-    // Ignore cache scan failures
   }
 
   const candidates = [
@@ -72,7 +63,6 @@ export function findBrowser(): string | null {
       const resolved = execSync(`command -v "${c}" 2>/dev/null`, { encoding: "utf8" }).trim();
       if (resolved && fs.existsSync(resolved)) return resolved;
     } catch {
-      // not found in PATH
     }
   }
   return null;
@@ -91,28 +81,9 @@ export function getChromeFlags(tmpDir: string): string[] {
   return flags;
 }
 
-/**
- * Chrome nests its own sandbox inside whichever sandbox the caller already runs
- * in, and macOS refuses that from a process tree that cannot spawn a second one
- * — notably an agent's shell, which is where an agent's own `export` runs. The GPU
- * process dies first, and the browser then FATALs itself: killed by SIGTRAP, so
- * `status` is null and stdout is empty. Nothing but this text identifies it, which
- * is why stderr has to survive.
- *
- * Not every shell is such a tree — from an ordinary terminal the same flags launch
- * fine — which is exactly why this is a retry and not a default flag: the ones who
- * need it cannot be asked to know it exists, and the ones who don't should not pay
- * for it.
- */
 const BROWSER_SANDBOX_FAILURE_RE =
   /sandbox initialization failed|GPU process isn't usable|bootstrap_check_in|MachPortRendezvousServer|Operation not permitted|Permission denied|RegisterApplication|launchservicesd|ASN|Abort trap/i;
 
-/**
- * `execFileSync`, not `spawnSync`: a browser that outlives its own work — `--no-sandbox`
- * next to a fresh profile does exactly that, on macOS — keeps the stdout pipe open,
- * and a `spawnSync` caller waits for EOF on it forever. `execFileSync` inherits the
- * same fds but the timeout below is what bounds it.
- */
 const BROWSER_TIMEOUT_MS = 120_000;
 
 export type BrowserRun = { stdout: string; status: number | null; signal: string | null; stderr: string };
@@ -159,16 +130,6 @@ function browserFailed(step: string, run: BrowserRun, note?: string): Error {
   );
 }
 
-/**
- * Runs the browser and returns stdout, retrying once with `--no-sandbox` when the
- * first launch died of a sandbox denial so that an agent running inside its own
- * sandbox gets a picture instead of a crash report.
- *
- * The retry carries no new profile deliberately: on macOS a fresh
- * `--user-data-dir` next to `--no-sandbox` writes its output and then never exits,
- * so a synchronous caller waits out its whole timeout on work that is already done
- * — turning the one case this exists to rescue into the slowest way to fail.
- */
 export function runBrowser(
   browser: string,
   args: string[],
@@ -179,8 +140,6 @@ export function runBrowser(
   const first = runBrowserOnce(browser, args, opts.maxBuffer);
   if (produced(first)) return first.stdout;
 
-  // A clean exit that wrote nothing is the hand-off case: another browser owns this
-  // profile, so the new process opened a tab there and this one rendered off-screen.
   const handedOff = first.status === 0 && !!opts.wroteFile;
   const sandboxDenied = BROWSER_SANDBOX_FAILURE_RE.test(first.stderr);
   if (args.includes("--no-sandbox") || (!sandboxDenied && !handedOff)) {
@@ -226,10 +185,6 @@ async function spawnBrowserOnce(
     });
   });
 
-  // A spawn that never started — a stale FISH_BROWSER, or a path removed between
-  // the search and the launch — reports through `error`, not `exit`, and an
-  // unhandled `error` event takes the whole CLI down with a Node stack trace
-  // instead of a sentence.
   const spawnFailed = new Promise<string>((resolve) => {
     proc.once("error", (err) => resolve(err.message));
   });
@@ -247,10 +202,6 @@ async function spawnBrowserOnce(
   ]);
   if (timer) clearTimeout(timer);
   proc.kill("SIGKILL");
-  // A browser launches helper processes that inherit these pipes. One survivor
-  // holds them open, and an open stdio stream is enough to keep Node's event loop
-  // alive — the CLI writes its answer, then appears to hang until the caller's
-  // own timeout. Nothing reads them again once the outcome is known.
   proc.stdout?.destroy();
   proc.stderr?.destroy();
   proc.unref();
@@ -263,20 +214,6 @@ async function spawnBrowserOnce(
   return { kind: "report", report: (outcome as { body: string }).body, stderr };
 }
 
-/**
- * Runs the browser and waits for the page to POST its result back, rather than
- * for `--dump-dom`.
- *
- * `--dump-dom` cannot be used for this: the dump fires when the virtual-time
- * budget expires, and virtual time advances while the renderer is idle — which
- * is exactly the window a multi-megabyte `createImageBitmap` spends decoding, so
- * the dump arrives before the work does, at any budget. A page that reports over
- * HTTP decides when it is finished, and the result never has to fit through a
- * stdout pipe either.
- *
- * Retries once with `--no-sandbox` for the reason `runBrowser` does: an agent's
- * own shell is the process tree that trips Chrome's nested sandbox.
- */
 export async function runBrowserForReport(
   browser: string,
   args: string[],
@@ -291,8 +228,6 @@ export async function runBrowserForReport(
   const first = await spawnBrowserOnce(browser, args, report, opts.timeoutMs);
   if (first.kind === "report") return first.report;
   if (first.kind === "spawn-error") {
-    // A browser that would not start is not a sandbox problem, so there is
-    // nothing for the retry to change.
     throw new Error(`${opts.step} failed: could not launch ${browser} — ${first.reason}`);
   }
 

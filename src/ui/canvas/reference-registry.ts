@@ -1,12 +1,3 @@
-/**
- * A per-render query index over the open document: masters, styles, assets and
- * the reverse edges between them, so resolving an instance never scans the tree.
- *
- * It sits beside the renderer rather than in `core/` because it is the render
- * path's object — it falls back to `heldMaster`, the session memory of a master
- * that was just cut, and no `core/` module imports it. `core/registry/` used to
- * hold it, which read as the bottom of the layering when it is the top.
- */
 import {
   AssetRef,
   ComponentElement,
@@ -34,16 +25,6 @@ export interface ReferenceRegistry {
   getDependents(targetId: string): Set<string>;
 }
 
-/**
- * One registry per document commit.
- *
- * The index is a pure function of the document, and it is built by three
- * callers — the element renderer, `<defs>`, and every thumbnail — from the same
- * or from different element arrays. Keyed on the rendered array instead, a
- * viewport re-render rebuilt it while the document had not moved at all: two
- * full-document walks per frame. A commit replaces the document object, so the
- * cache cannot outlive the tree it indexes.
- */
 const registryCache = new WeakMap<DesignDocument, ReferenceRegistry>();
 
 export function buildReferenceRegistry(doc: DesignDocument): ReferenceRegistry {
@@ -111,8 +92,6 @@ function buildRegistry(doc: DesignDocument): ReferenceRegistry {
       addReverseRef((el as any).textStyleId, el.id);
     }
 
-    // An image fill references a document asset, which counts as a reverse
-    // reference the same way a style binding does.
     for (const paint of paintLayers(el as any)) {
       if (paint.type === "image" && paint.assetId) {
         addReverseRef(paint.assetId, el.id);
@@ -160,13 +139,6 @@ function buildRegistry(doc: DesignDocument): ReferenceRegistry {
   };
 }
 
-/**
- * The master an instance paints from, with the session tolerance: a definition the
- * document no longer holds (just cut, just deleted) is still in memory, and an
- * instance that would otherwise empty itself renders from it instead. The document
- * always wins, so a pasted-back master needs no cleanup — see
- * `core/interactions/detached-masters.ts`.
- */
 export function findMasterComponentFast(
   doc: DesignDocument,
   componentId: string,

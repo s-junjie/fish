@@ -1,34 +1,8 @@
-/**
- * Angular (conic) and diamond gradient geometry.
- *
- * SVG 1.1 has two paint servers and both are affine, so whether a gradient kind
- * can be drawn at all comes down to whether its parameter is an affine function
- * of position:
- *
- *   diamond   t = |dx|/a + |dy|/b   -> not affine, but PIECEWISE affine on the
- *                                      four quadrants cut by the axes through
- *                                      the centre. Exact, four pieces.
- *   angular   t = atan2(dy, dx)/2pi -> not affine on any finite partition.
- *                                      Approximated by a fan of sectors.
- *
- * Both are emitted as an SVG `<pattern>` rather than as a paint server, so the
- * renderer keeps consuming them through the ordinary `url(#grad_*)` reference.
- */
 
 import { Paint } from "../dsl/types";
 import { canonicalGradientStops, GradientStop as Stop } from "../dsl/gradient-stops";
 import { parseColorAlpha, composeColorAlpha, hexToRgb, rgbToHex } from "./color-utils";
 
-/**
- * Colour of the gradient at `offset` (%), interpolated between the two
- * neighbouring stops in RGB. Used when a click on the gradient bar inserts a
- * new stop — it should appear exactly where the gradient already was — and by
- * the diamond / conic decompositions below, which slice one ramp into pieces and
- * need the colour at each boundary.
- *
- * Offsets outside the authored range return the nearest end stop, which is what
- * makes a piece whose extent runs past the last stop clamp like Figma does.
- */
 export function sampleGradientAt(stops: Stop[], offset: number): string {
   if (stops.length === 0) return "#FFFFFF";
   const sorted = [...stops].sort((a, b) => a.offset - b.offset);
@@ -56,7 +30,6 @@ export function sampleGradientAt(stops: Stop[], offset: number): string {
   return last.color;
 }
 
-/** Angle convention shared with `ellipse.startAngle`: 0 = up, growing clockwise. */
 function dirFromTop(deg: number): { x: number; y: number } {
   const rad = (deg * Math.PI) / 180;
   return { x: Math.sin(rad), y: -Math.cos(rad) };
@@ -72,14 +45,6 @@ function stopsOf(paint: Paint): Stop[] {
   ];
 }
 
-/**
- * The box a pattern tile must cover, in the element's local px space.
- *
- * A `<pattern>` clips to its own tile, and a centre- or outside-aligned stroke
- * paints outside the element's box — so a stroke gradient needs the tile
- * inflated by the stroke width or the gradient visibly repeats past the edge.
- * `pad` is 0 for fills.
- */
 export interface GradientTile {
   x: number;
   y: number;
@@ -91,41 +56,23 @@ export function gradientTile(width: number, height: number, pad: number): Gradie
   return { x: -pad, y: -pad, width: width + pad * 2, height: height + pad * 2 };
 }
 
-/* ------------------------------------------------------------------ *
- * Diamond                                                            *
- * ------------------------------------------------------------------ */
 
 export interface DiamondQuadrant {
-  /** Quadrant rectangle, local px. Oversized so a rotation cannot uncover the tile. */
   rect: { x: number; y: number; width: number; height: number };
-  /** `linearGradient` endpoints, local px (`gradientUnits="userSpaceOnUse"`). */
   x1: number;
   y1: number;
   x2: number;
   y2: number;
-  /** Stops with offsets already remapped onto this quadrant's own extent. */
   stops: Stop[];
 }
 
 export interface DiamondGeometry {
   cx: number;
   cy: number;
-  /** 0 when the diamond is axis-aligned; the `<g>` rotation otherwise. */
   rotation: number;
   quadrants: DiamondQuadrant[];
 }
 
-/**
- * Splits a diamond paint into four quadrant ramps.
- *
- * Inside a quadrant both `|dx|` and `|dy|` lose their absolute value, so
- * `t = (sx/a)·dx + (sy/b)·dy = u·(P−C)` — affine, and therefore exactly what one
- * `linearGradient` renders. Choosing the segment `P1 = C`, `P2 = C + (tMax/|u|²)·u`
- * makes the gradient's own 0..1 parameter equal `t / tMax`.
- *
- * `P2` frequently lands outside the box: the gradient axis is normal to the
- * diamond edges, which is generally not the direction of the box corner.
- */
 export function diamondQuadrants(
   paint: Paint,
   width: number,
@@ -143,11 +90,7 @@ export function diamondQuadrants(
   const rotation = dia.angle ?? 0;
 
   const tile = gradientTile(width, height, pad);
-  // Far enough that rotating the quadrant rects about the centre still covers
-  // every corner of the tile.
   const reach = 3 * (Math.abs(tile.width) + Math.abs(tile.height)) + 1;
-  // Two abutting rects leave a sub-pixel alpha seam even when their colours
-  // match exactly, so each one reaches a hair into its neighbours.
   const overlap = 0.5;
 
   const quadrants: DiamondQuadrant[] = [];
@@ -156,13 +99,10 @@ export function diamondQuadrants(
     const uy = sy / b;
     const uLen2 = ux * ux + uy * uy;
 
-    // Farthest tile corner in this quadrant's direction.
     const qx = sx > 0 ? tile.x + tile.width : tile.x;
     const qy = sy > 0 ? tile.y + tile.height : tile.y;
     const tMax = Math.abs(qx - cx) / a + Math.abs(qy - cy) / b;
 
-    // A centre sitting on (or outside) the tile edge gives this quadrant no
-    // area at all; emitting it would divide by a zero extent.
     const spanX = sx > 0 ? qx - cx : cx - qx;
     const spanY = sy > 0 ? qy - cy : cy - qy;
     if (spanX <= 0 || spanY <= 0 || tMax <= 0) continue;
@@ -186,12 +126,6 @@ export function diamondQuadrants(
   return { cx, cy, rotation, quadrants };
 }
 
-/**
- * Stops for one quadrant: a stop at metric `t` sits at `t / tMax` along the
- * segment, and stops past `tMax` are unreachable there — the ramp is closed with
- * the colour the gradient actually has at `tMax`, which is what Figma's
- * clamp-to-last-stop does.
- */
 function remapStops(stops: Stop[], tMax: number): Stop[] {
   const out: Stop[] = [];
   for (const s of stops) {
@@ -210,14 +144,9 @@ function remapStops(stops: Stop[], tMax: number): Stop[] {
   return out;
 }
 
-/* ------------------------------------------------------------------ *
- * Angular                                                            *
- * ------------------------------------------------------------------ */
 
 export interface AngularSector {
-  /** Sector outline, local px: centre -> arc -> close. */
   d: string;
-  /** `linearGradient` endpoints, local px — the chord across the sector. */
   x1: number;
   y1: number;
   x2: number;
@@ -225,12 +154,6 @@ export interface AngularSector {
   stops: Stop[];
 }
 
-/**
- * Sector count bounds. Below ~32 the chord error shows at 1x; at 2x or on large
- * artboards the boundary becomes visible, so the count scales with the RENDERED
- * pixel size rather than with the document unit. The cap is what keeps the DOM
- * from growing unbounded on a 4K export.
- */
 const SECTOR_MIN = 32;
 const SECTOR_MAX = 360;
 
@@ -260,24 +183,11 @@ export function angularSectors(
   }
   if (radius <= 0) return [];
 
-  /* The fan is a chord approximation of a conic, and its error is the chord's
-     sagitta — `r·(1 − cos(step/2))`, which is a LENGTH. Picking the count from
-     the element's document size alone therefore pins that length in document
-     pixels: a 100px disc gets 100 sectors, which is 0.03px of sagitta at 100 %
-     and 0.26px at 800 %, where each sector becomes a flat cell you can count
-     around the rim. `viewScale` is the canvas zoom × devicePixelRatio — the same
-     quantity the Liquid Glass bake is rasterised at, for the same reason. */
   const count = Math.max(
     SECTOR_MIN,
     Math.min(SECTOR_MAX, Math.round(Math.max(width, height) * Math.max(1, viewScale)))
   );
   const step = 360 / count;
-  /* Enough extra sweep that the next sector paints over the seam: half a step,
-     capped so a coarse fan does not overshoot into its neighbour's colour. A
-     fixed arc length does not work here — at 360 sectors it is a tenth of a
-     step, which leaves each boundary as a bare one-pixel antialiased line, and
-     360 of those beat against the pixel grid into a moiré. Half a step covers
-     the seam at every count. */
   const eps = Math.min(step * 0.5, 1.5);
   const axisRadius = radius * 0.6;
 
@@ -290,10 +200,6 @@ export function angularSectors(
 
     const p0 = dirFromTop(deg0);
     const p1 = dirFromTop(deg1 + eps);
-    // Inflate the sector radius by 0.5px so neighbouring sectors paint over the
-    // anti-aliasing seam. The overlap is small enough that the colour mismatch
-    // (identical at the boundary, by construction) is invisible; without it the
-    // AA gap shows as a faint radial line.
     const rOver = radius + 0.5;
     const ax = cx + rOver * p0.x;
     const ay = cy + rOver * p0.y;
@@ -303,13 +209,6 @@ export function angularSectors(
       `M ${round(cx)} ${round(cy)} L ${round(ax)} ${round(ay)} ` +
       `A ${round(rOver)} ${round(rOver)} 0 0 1 ${round(bx)} ${round(by)} Z`;
 
-    // The gradient axis runs radially through the sector's midpoint, not the
-    // chord: a chord runs tangentially, so a ramp along it changes colour in the
-    // wrong direction and the sector boundaries show as faint rays. Both
-    // endpoints sit at the tile radius rather than at the sector's own ends, so
-    // the ramp spans the sector's true angular range — the two ends then land on
-    // exactly the colours the neighbouring sectors expect, and that continuity,
-    // not the sector count, is what keeps the fan from banding.
     const mid = dirFromTop(deg0 + step / 2);
     const back = dirFromTop(deg0 + step / 2 + 180);
     sectors.push({
@@ -324,11 +223,6 @@ export function angularSectors(
   return sectors;
 }
 
-/**
- * Stops for one sector. Four evenly spaced samples carry a smooth ramp; a stop
- * boundary that falls inside the sector is inserted at its exact position so a
- * hard edge stays hard instead of being smeared across the whole sector.
- */
 function sectorStops(stops: Stop[], t0: number, t1: number, index: number, count: number): Stop[] {
   const at = (s: number): Stop => ({
     color: sampleGradientAt(stops, (index + s) / count),
@@ -352,22 +246,7 @@ function sectorStops(stops: Stop[], t0: number, t1: number, index: number, count
   return out;
 }
 
-/* ------------------------------------------------------------------ *
- * CSS preview                                                        *
- * ------------------------------------------------------------------ */
 
-/**
- * A diamond paint as layered CSS backgrounds — the same four-quadrant split, in
- * CSS. Returns one `background-image` layer per quadrant; the caller pairs each
- * with its own `background-position` / `background-size`.
- *
- * CSS re-derives a gradient's extent from the box it is sized to, and that box's
- * centre is a *corner* of the quadrant rather than the gradient's centre, so a
- * stop's authored offset has to be remapped onto the segment CSS actually draws
- * (`tA`..`tB`, read back by evaluating the metric at its two endpoints). The
- * direction is exact either way; this is what puts the colours in the right
- * places.
- */
 export function diamondCssLayers(
   paint: Paint,
   width: number,
@@ -393,7 +272,6 @@ export function diamondCssLayers(
     const bh = y1 - y0;
     if (bw <= 0 || bh <= 0) continue;
 
-    // Metric covector in px space; the screen direction of steepest ascent.
     const ux = sx / a;
     const uy = sy / b;
     const uLen = Math.hypot(ux, uy);

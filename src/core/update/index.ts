@@ -1,12 +1,3 @@
-/**
- * The update path, in the order it runs.
- *
- * `checkForUpdate` proves there is something newer; `applyUpdate` proves the
- * newer thing and pours the current document into it. Nothing here writes
- * without being called with a document, and nothing here is reached unless
- * `config.isConfigured()` holds — a build with no release endpoint carries this
- * code and never enters it.
- */
 export {
   AUTO_CHECK_KEY,
   JUST_UPDATED_KEY,

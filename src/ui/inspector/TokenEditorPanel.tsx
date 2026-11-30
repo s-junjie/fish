@@ -28,12 +28,9 @@ export interface TokenEditorDraft {
 }
 
 interface TokenEditorPanelProps {
-  /** `null` creates; an existing token edits in place. */
   token: ColorToken | null;
   tokens?: TokenLookup;
-  /** Available document modes. */
   modes?: DocumentMode[];
-  /** The row or + that opened this panel. */
   anchorRef: { current: HTMLElement | null };
   initialColor?: string;
   initialName?: string;
@@ -41,7 +38,6 @@ interface TokenEditorPanelProps {
   onClose: () => void;
 }
 
-/** The colour axis' value control: swatch, hex, alpha — three columns of one line. */
 function ColorValue({
   modeId,
   label,
@@ -56,7 +52,6 @@ function ColorValue({
   onDragEnd
 }: {
   modeId: string;
-  /** The mode's name — the swatch's accessible name, not its hex. */
   label: string;
   swatchColor: string;
   hex: string;
@@ -104,10 +99,6 @@ function ColorValue({
   );
 }
 
-/**
- * The floating editor for a color token, supporting the base mode and dynamic
- * custom theme modes.
- */
 export function TokenEditorPanel({
   token,
   tokens,
@@ -128,7 +119,8 @@ export function TokenEditorPanel({
     value: draft,
     set: setDraft,
     startGesture,
-    endGesture
+    endGesture,
+    undoHost
   } = useDraftHistory(() => {
     const initialModeColors: Record<string, string> = {};
     const initialAliases: Record<string, TokenAliasRef> = {};
@@ -247,6 +239,7 @@ export function TokenEditorPanel({
       anchorRef={anchorRef}
       deps={[token?.id ?? "new"]}
       fallbackHeight={240}
+      undoHost={undoHost}
       hostSelector="[data-color-token-picker], [data-host-popover], [data-style-picker-popover]"
       name={{
         value: name,

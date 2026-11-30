@@ -1,24 +1,13 @@
-/**
- * `foreignObject` -> native SVG `<text>`, the step that makes a canvas
- * rasterizable at all.
- *
- * The canvas paints every text element as HTML inside a `foreignObject`, and a
- * browser refuses to lay out `foreignObject` when an SVG is loaded as an
- * `<img>`. So the exporter re-implements the text layout as SVG text.
- *
- * It reads the *painted* `foreignObject` rather than the design document. A
- * document lookup can only resolve page-tree ids: an instance's children are
- * painted under derived ids (`<instanceId>_<masterNodeId>`, see
- * `component-ops.ts`) that the document tree never mints, so every text run
- * inside a component looked up as "not found" — and was deleted.
- */
+
 
 import { DesignDocument, HtmlEmbedElement, TextElement } from "./dsl/types";
 import { getActivePage } from "./dsl/document-ops";
 import { emitEmbedPlaceholder } from "./export-embed-placeholder";
-import { textDecorationCss } from "./dsl/text-decoration";
+import { textDecorationCss, normalizeTextDecoration } from "./dsl/text-decoration";
 import { findElementById } from "./geometry/tree-ops";
+import type { TextMeasureSpan } from "./geometry/text-measure";
 import { resolveDynamicLineHeight, resolveLetterSpacing } from "./compile";
+import { maxFontSizeOf } from "./layout/text-sizing";
 import { cssPaintOrder, paintLayerIndex, topPaint } from "./dsl/paint-stack";
 import { isGradientPaint } from "./geometry/gradient-utils";
 import { resolveStack } from "./font-stack";
@@ -32,21 +21,8 @@ import {
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
-// Re-exported for the callers that already reach for it here; the implementation
-// moved to `text-layout` so the canvas can share it.
 export { applyTextTransform };
 
-/**
- * One laid-out text box, whatever its source: a document element or a painted node.
- *
- * The typographic half — everything `layoutTextRun` reads — is `TextLayoutInput`,
- * shared with the canvas. What is added here is the PAINT: a run knows its fill,
- * stroke and shadow because the exporter has to emit them, and the canvas does
- * not need any of it to know where the lines go.
- *
- * `textTransform` and `maxLines`/`textOverflow` are inherited from the layout
- * input and documented there.
- */
 interface TextRun extends TextLayoutInput {
   fontStyle?: string;
   fontVariantNumeric?: string;
@@ -64,12 +40,7 @@ export function convertForeignObjectsToSvg(clone: SVGSVGElement, doc: DesignDocu
   const foreignObjects = Array.from(clone.querySelectorAll("foreignObject"));
 
   for (const fo of foreignObjects) {
-    // The perspective tilt paints through this wrapper (see `elementTransform3d`).
-    // Static SVG cannot carry a CSS 3D transform, so the export degrades to the
-    // untransformed artwork the wrapper nests, tagged so the raster path
-    // (`bakeTiltedElements`) can find it and warp it back into the projection.
-    // A nested text FO rides on in the list above and is converted when the
-    // loop reaches it.
+
     if (fo.getAttribute("data-tilt-fo") === "true") {
       const nested = fo.querySelector("div > svg");
       const elId = fo.closest("[data-element-id]")?.getAttribute("data-element-id") || "";
@@ -100,16 +71,11 @@ export function convertForeignObjectsToSvg(clone: SVGSVGElement, doc: DesignDocu
       continue;
     }
 
-    // A framed page is the one foreignObject that has no SVG equivalent at all,
-    // so it is neither converted nor deleted: it is marked. See
-    // `emitEmbedPlaceholder` for why the export cannot carry the page itself.
     if (el && el.type === "html") {
       fo.replaceWith(emitEmbedPlaceholder(el as HtmlEmbedElement));
       continue;
     }
 
-    // On-path text is already native `<text>`/`<textPath>`; re-laying it out as
-    // a straight box would silently drop the curve it was laid along.
     const nativeText = fo.querySelector("text");
     if (nativeText) {
       fo.replaceWith(nativeText);
@@ -122,17 +88,10 @@ export function convertForeignObjectsToSvg(clone: SVGSVGElement, doc: DesignDocu
       continue;
     }
 
-    // Backdrop filters and the text-edit textarea paint through the same tag and
-    // carry no geometry of their own; there is nothing to convert.
     fo.remove();
   }
 }
 
-/**
- * A pattern def is authored in the element's own space, while an exported
- * `<text>` carries absolute page coordinates. Shifting the def by the element's
- * origin is what keeps the tile phase where the canvas painted it.
- */
 function alignTextPatternDef(clone: SVGSVGElement, el: TextElement, run: TextRun): void {
   const id = /^url\(#([^)]+)\)$/.exec(run.fill)?.[1];
   if (!id || !id.startsWith("pat_")) return;
@@ -150,18 +109,9 @@ function alignTextPatternDef(clone: SVGSVGElement, el: TextElement, run: TextRun
   def.setAttribute("y", String(Number(def.getAttribute("y") ?? 0) + el.y));
 }
 
-function textRunFromElement(textEl: TextElement): TextRun {  const fontSize = textEl.style?.fontSize || 24;
+function textRunFromElement(textEl: TextElement): TextRun {
+  const fontSize = textEl.style?.fontSize || 24;
 
-  // `topPaint`, not `find`: stacks are stored bottom-first, so the first
-  // enabled entry is the layer *underneath*. The canvas reads the top layer
-  // and an exported file that disagrees with the canvas is a silent regression
-  // in the one artifact the user actually ships.
-  //
-  // No layer is NO INK. `style.color` is the field an author writes text colour
-  // in, and normalization has already turned an authored one into a layer when
-  // the element carried no stack — so reading it again here painted glyphs the
-  // author had emptied, and the `#FFFFFF` behind it painted them white
-  // (LESSONS_LEARNED §206).
   const topFill = topPaint(textEl.fills || []);
   const fillDisabled = textEl.fillEnabled === false;
   let fill = "none";
@@ -204,7 +154,7 @@ function textRunFromElement(textEl: TextElement): TextRun {  const fontSize = te
     fontSize,
     fontFamily: resolveStack(textEl.style?.fontFamily),
     fontWeight: String(textEl.style?.fontWeight || 400),
-    lineHeight: resolveDynamicLineHeight(fontSize, textEl.style?.lineHeight),
+    lineHeight: resolveDynamicLineHeight(maxFontSizeOf(textEl.style, textEl.spans), textEl.style?.lineHeight),
     letterSpacing: resolveLetterSpacing(fontSize, textEl.style?.letterSpacing),
     textTransform: textEl.style?.textTransform && textEl.style.textTransform !== "none"
       ? textEl.style.textTransform
@@ -216,6 +166,8 @@ function textRunFromElement(textEl: TextElement): TextRun {  const fontSize = te
         : undefined,
     maxLines: textEl.style?.maxLines,
     textOverflow: textEl.style?.textOverflow,
+    noSoftWrap: textEl.noSoftWrap === true || textEl.sizing?.width === "max-content",
+    spanMetrics: measureSpansOf(textEl.spans, fontSize),
     align: (textEl.style?.align as HAlign) || "left",
     verticalAlign: (textEl.style?.verticalAlign as VAlign) || "top",
     fill,
@@ -230,24 +182,13 @@ function textRunFromElement(textEl: TextElement): TextRun {  const fontSize = te
       : undefined,
     strokeWidth: activeStroke ? activeStroke.width || 1 : undefined,
     textShadow,
-    // The element's list joined here, at the boundary into a `TextRun`, which is
-    // the string-shaped half of this module: `text-decoration` is a presentation
-    // attribute whose grammar is the CSS list, so nothing past this line has to
-    // know that the document stores lines rather than a value.
-    //
-    // Empty when the text is split into runs, for the reason the canvas gives at
-    // the same point: the attribute propagates to the `tspan` children and cannot
-    // be taken back off one of them, so a run that turned a line off would still
-    // be painted through. The runs carry their own instead, resolved just below.
+
     textDecoration:
       textEl.spans && textEl.spans.length > 0
         ? undefined
         : textDecorationCss(textEl.style?.textDecoration),
     spans: textEl.spans?.map((span) => {
-      // Resolved, not left to inherit: `text-decoration` is propagated rather
-      // than inherited, so a run that says nothing would otherwise get the
-      // element's line by being a child, and a run that says `[]` could not stop
-      // it. Baking the answer in here is what keeps `[]` meaningful.
+
       const own = span.style?.textDecoration;
       if (own || !textEl.style?.textDecoration) return span;
       return { ...span, style: { ...(span.style ?? {}), textDecoration: textEl.style.textDecoration } };
@@ -257,16 +198,87 @@ function textRunFromElement(textEl: TextElement): TextRun {  const fontSize = te
 
 const PX_VALUE = /^-?[\d.]+px$/;
 
+function measureSpansOf(spans: TextElement["spans"], baseSize: number): TextMeasureSpan[] | undefined {
+  if (!spans || spans.length === 0) return undefined;
+  return spans.map((span) => ({
+    text: span.text,
+    style: span.style
+      ? {
+          ...(span.style.fontFamily ? { fontFamily: span.style.fontFamily } : {}),
+          ...(span.style.fontSize ? { fontSize: span.style.fontSize } : {}),
+          ...(span.style.fontWeight !== undefined ? { fontWeight: span.style.fontWeight } : {}),
+          ...(span.style.fontStyle ? { fontStyle: span.style.fontStyle } : {}),
+          ...(span.style.letterSpacing !== undefined
+            ? { letterSpacing: resolveLetterSpacing(span.style.fontSize ?? baseSize, span.style.letterSpacing) }
+            : {})
+        }
+      : undefined
+  }));
+}
+
+function spansFromPainted(root: Element): { content: string; spans?: TextElement["spans"] } {
+  const spans: NonNullable<TextElement["spans"]> = [];
+  const push = (text: string, style?: NonNullable<TextElement["spans"]>[number]["style"]) => {
+    if (!text) return;
+    const last = spans[spans.length - 1];
+    if (last && sameRunStyle(last.style, style)) {
+      last.text += text;
+      return;
+    }
+    spans.push(style ? { text, style } : { text });
+  };
+
+  for (const node of Array.from(root.childNodes)) {
+    if (node.nodeType === 3) {
+      push(node.textContent ?? "");
+      continue;
+    }
+    if (node.nodeType !== 1) continue;
+    const el = node as Element;
+    const inline = parseInlineStyle(el);
+    const style: NonNullable<TextElement["spans"]>[number]["style"] = {};
+    const size = parseFloat(inline["font-size"]);
+    if (Number.isFinite(size) && size > 0) style.fontSize = size;
+    if (inline["font-family"]) style.fontFamily = inline["font-family"];
+    const weight = inline["font-weight"];
+    if (weight) {
+      style.fontWeight = /^\d+$/.test(weight) ? parseInt(weight, 10) : weight === "bold" ? "bold" : "normal";
+    }
+    if (inline["font-style"] === "italic" || inline["font-style"] === "normal") {
+      style.fontStyle = inline["font-style"];
+    }
+    const tracking = parseFloat(inline["letter-spacing"]);
+    if (Number.isFinite(tracking)) style.letterSpacing = tracking;
+    if (inline["color"]) style.color = inline["color"];
+    const decoration = normalizeTextDecoration(inline["text-decoration"], { keepEmpty: true });
+    if (decoration) style.textDecoration = decoration;
+    push(el.textContent ?? "", Object.keys(style).length > 0 ? style : undefined);
+  }
+
+  const content = spans.map((span) => span.text).join("");
+
+  return { content, spans: spans.some((span) => span.style) ? spans : undefined };
+}
+
+function sameRunStyle(a?: NonNullable<TextElement["spans"]>[number]["style"], b?: NonNullable<TextElement["spans"]>[number]["style"]): boolean {
+  if (!a && !b) return true;
+  if (!a || !b) return false;
+  return (
+    a.fontFamily === b.fontFamily &&
+    a.fontSize === b.fontSize &&
+    a.fontWeight === b.fontWeight &&
+    a.fontStyle === b.fontStyle &&
+    a.letterSpacing === b.letterSpacing &&
+    a.color === b.color &&
+    (a.textDecoration ?? []).join() === (b.textDecoration ?? []).join()
+  );
+}
+
 function numAttr(el: Element, name: string): number {
   const n = parseFloat(el.getAttribute(name) || "");
   return Number.isFinite(n) ? n : 0;
 }
 
-/**
- * Split a serialized `style` attribute by hand. The export works on a detached
- * clone, where `el.style` may be an empty declaration, and the attribute is the
- * one place the painted values provably survive.
- */
 function parseInlineStyle(el: Element): Record<string, string> {
   const out: Record<string, string> = {};
   const attr = el.getAttribute("style");
@@ -284,15 +296,10 @@ function textRunFromPaintedNode(fo: Element): TextRun | null {
   if (!painted) return null;
 
   const style = parseInlineStyle(painted);
-  // A backdrop div has no text, so every field below falls back to its default
-  // and the caller emits a run of one NBSP in a default 24px white face. That is
-  // how a glass panel used to export a ghost glyph in its top-left corner. The
-  // marker divs are already removed before this runs; this rejects any that
-  // survives, so the deletion branch stays reachable on its own terms.
+
   if (style["backdrop-filter"] || style["-webkit-backdrop-filter"]) return null;
   const fontSize = parseFloat(style["font-size"]) || 24;
-  // `cssLineHeight` emits a unitless ratio unless the design pins a px line
-  // height, so the unit has to be inferred from the value.
+
   const declared = style["line-height"];
   const lineHeight = declared
     ? PX_VALUE.test(declared)
@@ -300,17 +307,11 @@ function textRunFromPaintedNode(fo: Element): TextRun | null {
       : parseFloat(declared) * fontSize
     : resolveDynamicLineHeight(fontSize, undefined);
 
-  // The clamp lives on the INNER text node, not on `painted`: the wrapper keeps
-  // `display: flex` for vertical alignment, and `-webkit-box` would replace it.
   const innerNode = painted.firstElementChild;
   const innerStyle = innerNode ? parseInlineStyle(innerNode) : {};
 
-  // The renderer parks the resolved paint on the `foreignObject` — not on the
-  // wrapper div this function is handed — because a gradient has no CSS colour
-  // to ride in, and because `none` is its own spelling for "this text has no
-  // ink". Reading the wrapper's attributes found nothing, so every text reached
-  // through this path (an instance's children are painted under derived ids the
-  // page tree never mints) exported its default white, gradient included.
+  const paintedRuns = innerNode ? spansFromPainted(innerNode) : { content: painted.textContent || "" };
+
   const attr = (name: string): string | null => fo.getAttribute(name) ?? painted.getAttribute(name);
   const fill = attr("data-text-fill") || style["color"] || innerStyle["color"] || "none";
   const fillOpacity = parseFloat(attr("data-text-opacity") || "") || undefined;
@@ -329,11 +330,15 @@ function textRunFromPaintedNode(fo: Element): TextRun | null {
   const singleLine =
     innerStyle["white-space"] === "nowrap" || style["white-space"] === "nowrap";
   const maxLines = Number.isFinite(clampRaw) && clampRaw > 0 ? clampRaw : singleLine ? 1 : undefined;
+
+  const noSoftWrap =
+    innerStyle["text-wrap"] === "nowrap" || style["text-wrap"] === "nowrap";
   const overflowRaw = innerStyle["text-overflow"] || style["text-overflow"];
 
   const justify = style["justify-content"];
   return {
-    content: painted.textContent || "",
+    content: paintedRuns.content,
+    ...(paintedRuns.spans ? { spans: paintedRuns.spans, spanMetrics: measureSpansOf(paintedRuns.spans, fontSize) } : {}),
     x: numAttr(fo, "x"),
     y: numAttr(fo, "y"),
     width: numAttr(fo, "width"),
@@ -352,6 +357,7 @@ function textRunFromPaintedNode(fo: Element): TextRun | null {
         ? style["font-variant-numeric"]
         : undefined,
     maxLines,
+    noSoftWrap: noSoftWrap || undefined,
     textOverflow: overflowRaw === "ellipsis" ? "ellipsis" : overflowRaw === "clip" ? "clip" : undefined,
     align: (style["text-align"] as HAlign) || "left",
     verticalAlign: justify === "center" ? "middle" : justify === "flex-end" ? "bottom" : "top",
@@ -360,27 +366,18 @@ function textRunFromPaintedNode(fo: Element): TextRun | null {
     strokeColor,
     strokeWidth,
     textShadow: style["text-shadow"] || attr("data-text-shadow") || undefined,
-    textDecoration: style["text-decoration"] && style["text-decoration"] !== "none"
-      ? style["text-decoration"]
-      : undefined
+
+    textDecoration: paintedRuns.spans
+      ? undefined
+      : style["text-decoration"] && style["text-decoration"] !== "none"
+        ? style["text-decoration"]
+        : undefined
   };
 }
 
-/**
- * What the glyphs look like once `text-transform` has been applied.
- *
- * The canvas lets the browser do it and keeps the source string intact; the
- * export has to bake it in, because `wrapLines` measures the string itself.
- * Uppercase is wider than the casing it replaced, so measuring the raw paragraph
- * would break the exported run at a different word than the canvas breaks it.
- * `capitalize` upper-cases the first letter of each WORD, which is what CSS does
- * and not what a naive first-letter pass does.
- */
 function emitTextRun(run: TextRun): SVGTextElement {
-  // Where the lines go is `text-layout`'s answer, shared with the canvas: the
-  // exported file and the canvas paint the same run, and the only way to keep
-  // them agreeing at every word is to ask the same function.
-  const { lines, lineRanges, startX, startY, baselineOffset, textAnchor, placement } = layoutTextRun(run);
+
+  const { lines, lineRanges, lineSources, startX, startY, baselineOffset, textAnchor, placement } = layoutTextRun(run);
 
   const placeLine = (node: SVGElement, idx: number) => {
     const p = placement(idx);
@@ -393,13 +390,8 @@ function emitTextRun(run: TextRun): SVGTextElement {
   };
 
   const textNode = document.createElementNS(SVG_NS, "text");
-  // `y` is a BASELINE and `startY` is a line box's top, so the box's own
-  // offset-to-baseline has to be added back. `hanging` used to stand in for it,
-  // and stood in badly: it puts the baseline at 0.8×ascent below `y` where the
-  // HTML line box puts it `half-leading + ascent` below the top, lifting every
-  // exported run by ~0.26em — 6px on a 24px label, measured pixel-for-pixel
-  // against the canvas. Lines after the first are unaffected: `dy` is a
-  // line-to-line step and both models agree it is one line height.
+  textNode.setAttribute("xml:space", "preserve");
+
   textNode.setAttribute("x", String(startX));
   textNode.setAttribute("y", String(startY + baselineOffset));
   textNode.setAttribute("font-family", run.fontFamily);
@@ -425,7 +417,6 @@ function emitTextRun(run: TextRun): SVGTextElement {
     textNode.setAttribute("text-decoration", run.textDecoration);
   }
 
-  // If there are multi-span styles, render sub-tspans per line
   if (run.spans && run.spans.length > 0) {
     let charOffset = 0;
     const spanIntervals = run.spans.map((s) => {
@@ -435,35 +426,43 @@ function emitTextRun(run: TextRun): SVGTextElement {
       return { span: s, start, end };
     });
 
+    const spanIndexAt = (sourceIndex: number): number => {
+      for (let i = 0; i < spanIntervals.length; i++) {
+        const si = spanIntervals[i];
+        if (sourceIndex >= si.start && sourceIndex < si.end) return i;
+      }
+      return -1;
+    };
+
     lines.forEach((lineText, idx) => {
       const lineTspan = document.createElementNS(SVG_NS, "tspan");
       placeLine(lineTspan, idx);
 
-      // The line's own slice of the SOURCE, not a running total of line
-      // lengths: wrapping drops paragraph newlines and the whitespace a break
-      // lands on, so lengths drift and every run past the first break slides
-      // left — an italic "thing" exported as upright "th" + italic "ing".
       const { start: currentLineStart, end: currentLineEnd } = lineRanges[idx] ?? {
         start: 0,
         end: lineText.length
       };
-      const overlapping = spanIntervals
-        .filter((si) => si.end > currentLineStart && si.start < currentLineEnd)
-        .map((si) => {
-          const sliceStart = Math.max(0, si.start - currentLineStart);
-          const sliceEnd = Math.min(lineText.length, si.end - currentLineStart);
-          return {
-            text: lineText.slice(sliceStart, sliceEnd),
-            style: si.span.style
-          };
-        })
-        .filter((chunk) => chunk.text.length > 0);
 
-      if (overlapping.length > 0) {
-        for (const chunk of overlapping) {
+      const sources = lineSources?.[idx];
+      const sourceOf = (i: number) => (sources ? sources[i] ?? currentLineEnd : currentLineStart + i);
+
+      const chunks: { text: string; spanIndex: number }[] = [];
+      for (let i = 0; i < lineText.length; i++) {
+        const at = spanIndexAt(sourceOf(i));
+        const last = chunks[chunks.length - 1];
+        if (last && last.spanIndex === at) last.text += lineText[i];
+        else chunks.push({ text: lineText[i], spanIndex: at });
+      }
+
+      if (chunks.some((chunk) => chunk.spanIndex !== -1)) {
+        for (const chunk of chunks) {
           const subTspan = document.createElementNS(SVG_NS, "tspan");
           subTspan.textContent = chunk.text;
-          const s = chunk.style || {};
+          const s = chunk.spanIndex === -1 ? undefined : spanIntervals[chunk.spanIndex].span.style;
+          if (!s) {
+            lineTspan.appendChild(subTspan);
+            continue;
+          }
           if (s.fontFamily) subTspan.setAttribute("font-family", resolveStack(s.fontFamily));
           if (s.fontSize) subTspan.setAttribute("font-size", `${s.fontSize}px`);
           if (s.fontWeight) subTspan.setAttribute("font-weight", String(s.fontWeight));

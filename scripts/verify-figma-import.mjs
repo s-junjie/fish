@@ -1,14 +1,4 @@
 #!/usr/bin/env node
-// Headless render verification for Figma-imported .fish.html files.
-//
-// Unlike a string assertion, this loads the real document in Chromium and
-// measures geometry of actual rendered SVG nodes. It reports:
-//   - how many [data-element-id] nodes the engine actually drew
-//   - console / page errors (a crash shows up here, not just in markup)
-//   - whether content landed on-screen (negative-origin regression check)
-//   - a geometry cross-check on a sample of nodes vs the design-doc
-//
-// Usage: node scripts/verify-figma-import.mjs <file.fish.html>
 
 import fs from "node:fs";
 import path from "node:path";
@@ -34,7 +24,6 @@ if (!m) {
 }
 const doc = JSON.parse(m[1]);
 
-// Flatten design-doc nodes, keeping id for the sample cross-check.
 const pages = doc.pages || [];
 const activeElements =
   (pages.find((p) => p.id === doc.activePageId)?.children || pages[0]?.children || []);
@@ -56,7 +45,6 @@ page.on("pageerror", (e) => errors.push("PAGEERROR: " + e.message));
 
 await page.goto("file://" + path.resolve(file), { waitUntil: "load" });
 await page.waitForSelector("[data-element-id]", { timeout: 60000 });
-// Let the engine settle the initial layout / zoom.
 await page.waitForTimeout(2500);
 
 const result = await page.evaluate((expectedIds) => {

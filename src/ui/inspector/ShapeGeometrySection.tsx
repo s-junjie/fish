@@ -11,58 +11,29 @@ import {
   Star
 } from "lucide-react";
 
-/** The per-shape fields, seen without the discriminated union the branch above
- *  has already narrowed past. */
 type LooseShape = { [field: string]: unknown };
 
 interface ShapeGeometrySectionProps {
-  /** The whole selection. Each field writes through `onMutate`, which broadcasts,
-   *  and every one of these properties is one number per layer. */
   elements: DesignElement[];
+  showPolygonSides?: boolean;
+  stateModified?: boolean;
   onMutate: (updater: (el: DesignElement) => DesignElement) => void;
   onDragStart: () => void;
   onDragEnd: () => void;
 }
 
-/**
- * The controls that decide what a simple shape IS, as opposed to where it sits.
- *
- * Split out of `TransformSection` because it is a different question with a
- * different answer per type: position and size apply to everything, while these
- * fields exist only for the shape that has them — four for an ellipse's arcs and
- * ring, three for a star's spikes. Grouping them by shape here keeps the
- * vocabulary in one file, and a third polygonal shape gets one more block.
- *
- * Renders nothing for a type with no geometry controls, so the caller does not
- * have to ask which types those are.
- */
 export function ShapeGeometrySection({
   elements,
+  showPolygonSides = false,
+  stateModified = false,
   onMutate,
   onDragStart,
   onDragEnd
 }: ShapeGeometrySectionProps) {
-  /**
-   * Offered when EVERY selected layer is of the shape — not when the first one is.
-   *
-   * Gating on the primary hid the whole block the moment two ellipses were
-   * selected, which is the one case where setting the same sweep on both is the
-   * obvious edit. A selection mixing an ellipse with a rectangle has no honest
-   * value for "the sweep" of the pair, so the block goes: half a shape's
-   * vocabulary next to a rectangle is chrome for a property that does not exist on
-   * half the selection.
-   */
   const isEllipse = elements.length > 0 && elements.every((el) => el.type === "ellipse");
   const isStar = elements.length > 0 && elements.every((el) => el.type === "star");
   const isPolygon = elements.length > 0 && elements.every((el) => el.type === "polygon");
 
-  /**
-   * Read one of these numbers across the selection, with its mixed flag.
-   *
-   * The reads go through a loose record rather than a narrowed element type: the
-   * branch above has already established that every member IS an ellipse (or a
-   * star), and TypeScript cannot carry that through a callback.
-   */
   const num = (read: (el: DesignElement) => number) => resolveAcross(elements, read);
   const numberAt = (el: DesignElement, key: string, fallback: number) => {
     const v = (el as unknown as LooseShape)[key];
@@ -73,19 +44,14 @@ export function ShapeGeometrySection({
   const startAngle = num((el) => numberAt(el, "startAngle", 0));
   const gap = num((el) => numberAt(el, "gap", 0));
   const points = num((el) => numberAt(el, "points", 5));
+  const sides = num((el) => numberAt(el, "sides", 5));
   const starInner = num((el) => numberAt(el, "innerRadius", 0.382));
-  // Corners are NOT here — `CornerControls` owns radius + smoothing in the
-  // APPEARANCE section, so each of those values has exactly one field
-  // in the whole panel. This component is only the per-shape vocabulary: an
-  // ellipse's arcs and a star's points and spike depth. A polygon's side
-  // count lives in `AutoLayoutSection`, which already branches on polygon
-  // for the layout header — one branch, one block, not two.
-  if (!isEllipse && !isStar && !isPolygon) return null;
+  if (!isEllipse && !isStar && !(isPolygon && showPolygonSides)) return null;
 
   return (
     <>
       {isEllipse && (
-        <Section id="shape" title={t("shape.title")}>
+        <Section id="shape" title={t("shape.title")} modified={stateModified} data-inspector-section="shape">
           <div className="grid grid-cols-2 gap-1">
             <ScrubInput
               label={<DraftingCompass size={11} />}
@@ -139,7 +105,7 @@ export function ShapeGeometrySection({
       )}
 
       {isStar && (
-        <Section id="shape" title={t("shape.title")}>
+        <Section id="shape" title={t("shape.title")} modified={stateModified} data-inspector-section="shape">
           <div className="grid grid-cols-2 gap-1">
             <ScrubInput
               label={<Star size={11} />}
@@ -155,9 +121,6 @@ export function ShapeGeometrySection({
               }
             />
             <ScrubInput
-              // Same field as the ellipse's above, so the same glyph: the icon
-              // names the PROPERTY, and the label says what it does to this
-              // shape. One picture per field beats one picture per effect.
               label={<Radius size={11} />}
               value={starInner.mixed ? undefined : Math.round(starInner.value * 100)}
               mixed={starInner.mixed}
@@ -171,6 +134,24 @@ export function ShapeGeometrySection({
               }
             />
           </div>
+        </Section>
+      )}
+
+      {isPolygon && showPolygonSides && (
+        <Section id="shape" title={t("shape.title")} modified={stateModified} data-inspector-section="shape">
+          <ScrubInput
+            label={t("stack.sides")}
+            value={sides.mixed ? undefined : Math.round(sides.value)}
+            mixed={sides.mixed}
+            min={3}
+            max={60}
+            title={t("shape.sides")}
+            onDragStart={onDragStart}
+            onDragEnd={onDragEnd}
+            onChange={(v) =>
+              onMutate((el) => (el.type === "polygon" ? { ...el, sides: Math.round(v) } : el))
+            }
+          />
         </Section>
       )}
     </>

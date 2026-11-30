@@ -32,9 +32,17 @@ describe("CSS `transform`, `rotate` and `scale`", () => {
     expect(normalize({ rotate: "-90deg" }).el.rotation).toBe(-90);
   });
 
-  it("reads `rotate()` out of a transform list", () => {
+  it("reads `rotate()` and `translate()` out of a transform list", () => {
     expect(normalize({ transform: "rotate(30deg)" }).el.rotation).toBe(30);
-    expect(normalize({ transform: "translateX(4px) rotate(10deg)" }).el.rotation).toBe(10);
+    expect(normalize({ transform: "translateX(4px) rotate(10deg)" }).el).toMatchObject({
+      rotation: 10,
+      offsetX: 4
+    });
+    expect(normalize({ transform: "translate(12px, -6px)" }).el).toMatchObject({
+      offsetX: 12,
+      offsetY: -6
+    });
+    expect(normalize({ transform: "translateY(1rem)" }).el.offsetY).toBe(16);
   });
 
   it("turns a negative scale into the flip it means", () => {
@@ -76,9 +84,10 @@ describe("CSS `transform`, `rotate` and `scale`", () => {
   });
 
   it("names the functions it cannot hold instead of dropping them", () => {
-    const { el, repairs } = normalize({ transform: "translateX(4px) scale(2)" });
+    const { el, repairs } = normalize({ transform: "matrix(1, 0, 0, 1, 4, 0) scale(2)" });
     expect(el.rotation).toBeUndefined();
-    expect(repairs.some((r) => r.message.includes("translatex"))).toBe(true);
+    expect(repairs.some((r) => r.message.includes("matrix"))).toBe(true);
+    expect(repairs.some((r) => r.message.includes("scale(2)"))).toBe(true);
   });
 
   it("clamps a shear past the vertical axis", () => {

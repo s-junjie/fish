@@ -1,13 +1,3 @@
-/**
- * Verifies the auto-save write-back flow in a real browser.
- *
- * The File System Access picker needs a user gesture and a native dialog, so it
- * cannot be driven from a unit test. This injects a stand-in handle instead,
- * which makes the parts that actually matter testable: whether the target file
- * is accepted or refused, and which identity gets stamped into it.
- *
- * Usage: node scripts/verify-autosave.mjs [dist/index.html]
- */
 import { chromium } from "playwright";
 import fs from "node:fs";
 import path from "node:path";
@@ -15,11 +5,6 @@ import path from "node:path";
 const target = process.argv[2] ?? "dist/index.html";
 const url = "file://" + path.resolve(target);
 
-// The document *this* target holds, re-wrapped so the stand-in handle looks
-// exactly like the file the tab was opened from. Taken from the target rather
-// than hardcoded: the accept scenario only passes when the picked content
-// matches the baseline, which differs between the empty shell and the case
-// document.
 const ownBlock =
   /<script\s+id=["']design-doc["'][^>]*>([\s\S]*?)<\/script>/i.exec(fs.readFileSync(target, "utf-8"))?.[1] ?? "";
 const ownShell = `<!DOCTYPE html><html><head>
@@ -46,10 +31,10 @@ async function scenario(name, fileContent, expect, handleName = path.basename(ta
           name: pickedName,
           queryPermission: async () => "granted",
           requestPermission: async () => "granted",
-          getFile: async () => ({ text: async () => html }),
+          getFile: async () => new Blob([html], { type: "text/html" }),
           createWritable: async () => ({
             write: async (s) => {
-              window.__wrote = s;
+              window.__wrote = typeof s === "string" ? s : await s.text();
             },
             close: async () => undefined
           })
@@ -65,7 +50,8 @@ async function scenario(name, fileContent, expect, handleName = path.basename(ta
 
   await page.goto(url);
   await page.waitForTimeout(2000);
-  await page.getByText("Choose file", { exact: true }).click();
+  await page.locator('[data-autosave-status="true"]').click();
+  await page.getByText("Grant Access", { exact: true }).click();
   await page.waitForTimeout(1500);
 
   const got = await page.evaluate(() => {
@@ -75,7 +61,7 @@ async function scenario(name, fileContent, expect, handleName = path.basename(ta
       stampedId: /name="fish:fileId"\s+content="([^"]+)"/.exec(written)?.[1] ?? null,
       domId: document.querySelector('meta[name="fish:fileId"]')?.getAttribute("content") ?? null,
       rejected: /not the one open in this tab/.test(document.body.innerText),
-      promptUp: /Choose file/.test(document.body.innerText)
+      promptUp: /Grant Access/.test(document.body.innerText)
     };
   });
   await browser.close();
@@ -104,9 +90,6 @@ results.push(
     { label: "cleared the prompt", ok: !got.promptUp }
   ])
 );
-// The asymmetry that made the shell write back to a file the user was not
-// looking at: every empty shell hashes alike, so content alone accepted any
-// empty file while a content-bearing file could only accept itself.
 results.push(
   await scenario(
     "refuses the same document under another name",

@@ -16,21 +16,6 @@ interface LetterSpacingFieldProps {
   onOpenTokenPicker?: (anchor: HTMLElement) => void;
 }
 
-/**
- * Letter spacing reads the way Figma writes it: a bare number is PIXELS, and a
- * trailing `%` is a fraction of the size (`5%` = `0.05em`).
- *
- * The DSL keeps CSS's spelling instead (a bare number is px, `"0.05em"` is the
- * relative form) — only the relative unit is spelled differently, and the field's
- * unit is TYPED rather than chosen from a menu. That is the one thing `ScrubInput`
- * cannot do on its own, so this is a thin wrapper around it: it hands over the
- * number in the value's own unit, teaches `parse` to split a trailing `%` off the
- * draft, and turns the reported unit back into a DSL value. Scrubbing, the arrow
- * keys, the calculator and the mixed state are all `ScrubInput`'s.
- *
- * Unlike line height, `0` and a NEGATIVE tracking are real values (tight
- * setting), so nothing here is cleared on zero.
- */
 export function LetterSpacingField({
   value,
   mixed,
@@ -50,8 +35,6 @@ export function LetterSpacingField({
         : typeof value === "number"
           ? value
           : Number.parseFloat(value);
-  // Set only by a TYPED commit (via `onUnit`), and read in the `onChange` that
-  // follows it — so a typed `%` flips the unit while a drag keeps the current one.
   const typedUnit = useRef<string | null>(null);
 
   return (

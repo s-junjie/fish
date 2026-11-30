@@ -39,7 +39,7 @@ const ELEMENTS = [
         y: 40,
         width: 240,
         height: 100,
-        link: LINK,
+        interactions: [{ trigger: "click", action: "url", url: LINK }],
         fills: [{ type: "solid", color: "#3E63DD" }]
       },
       {
@@ -74,7 +74,7 @@ const ELEMENTS = [
     y: 480,
     width: 200,
     height: 120,
-    link: LINK,
+    interactions: [{ trigger: "click", action: "url", url: LINK }],
     fills: [{ type: "solid", color: "#AB4ABA" }]
   },
   {
@@ -146,7 +146,7 @@ const attr = (page, scope, id, name) =>
     { scope, id, name }
   );
 
-const linkInDoc = (page, id) =>
+const interactionsInDoc = (page, id) =>
   page.evaluate((elId) => {
     const doc = window.__FISH_BRIDGE__.getDoc();
     const walk = (list) => {
@@ -160,8 +160,18 @@ const linkInDoc = (page, id) =>
       return null;
     };
     const el = walk(doc.pages.find((p) => p.id === doc.activePageId).children);
-    return el ? el.link ?? null : null;
+    return el ? el.interactions ?? null : null;
   }, id);
+
+const hasUrlInteraction = (attrRaw, expectedUrl) => {
+  if (!attrRaw) return false;
+  try {
+    const parsed = JSON.parse(attrRaw);
+    return Array.isArray(parsed) && parsed.some((item) => item.action === "url" && item.url === expectedUrl);
+  } catch {
+    return false;
+  }
+};
 
 // ---------------------------------------------------------------- the editor
 const page = await browser.newPage({ viewport: VIEW });
@@ -177,14 +187,14 @@ await seed(page);
 await idle(page);
 
 check(
-  "a linked layer is marked with its URL",
-  (await attr(page, null, "r_out_link", "data-link")) === LINK,
-  `got ${await attr(page, null, "r_out_link", "data-link")}`
+  "a linked layer is marked with its data-interactions URL",
+  hasUrlInteraction(await attr(page, null, "r_out_link", "data-interactions"), LINK),
+  `got ${await attr(page, null, "r_out_link", "data-interactions")}`
 );
 check(
   "an unlinked layer carries no marker at all",
-  (await attr(page, null, "r_out_plain", "data-link")) === null,
-  `got ${await attr(page, null, "r_out_plain", "data-link")}`
+  (await attr(page, null, "r_out_plain", "data-interactions")) === null,
+  `got ${await attr(page, null, "r_out_plain", "data-interactions")}`
 );
 check(
   "the layers panel shows which rows link out",
@@ -210,8 +220,8 @@ await idle(page);
 
 check(
   "the deck paints the linked layer",
-  (await attr(page, "[data-present-stage]", "btn_link", "data-link")) === LINK,
-  `got ${await attr(page, "[data-present-stage]", "btn_link", "data-link")}`
+  hasUrlInteraction(await attr(page, "[data-present-stage]", "btn_link", "data-interactions"), LINK),
+  `got ${await attr(page, "[data-present-stage]", "btn_link", "data-interactions")}`
 );
 check(
   "a live link reads as clickable in a viewing surface",
@@ -241,7 +251,7 @@ await page.evaluate(() => (window.__opened = []));
 const plainCentre = await centreIn(page, "[data-present-stage]", "btn_plain");
 await page.mouse.click(plainCentre.x, plainCentre.y);
 await idle(page);
-check("clicking off a link still advances", (await counter()) === "2 / 2", `got ${await counter()}`);
+check("clicking off a link leaves the deck on the slide", (await counter()) === "1 / 2", `got ${await counter()}`);
 check("and opened nothing", (await openUrl(page)).length === 0, JSON.stringify(await openUrl(page)));
 await page.keyboard.press("Escape");
 await idle(page);
@@ -258,7 +268,7 @@ check(
   /<a [^>]*>\s*<g [^>]*data-element-id="r_out_link"/.test(svg),
   "the linked group is not a child of the anchor"
 );
-check("the marker itself is gone from the file", !svg.includes("data-link="));
+check("the marker itself is gone from the file", !svg.includes("data-interactions="));
 
 // ------------------------------------------------------- normalized on load
 const normalized = await page.evaluate(() =>
@@ -279,48 +289,65 @@ const normalized = await page.evaluate(() =>
     ]
   })
 );
+// The dialect has one spelling for a click-through: `interactions`. The `href` /
+// `link` keys a Figma import used to carry are gone, so a file holding one is
+// reported — even when the value itself would have been a valid link.
 check(
-  "a bare host is absorbed and read as https",
-  normalized.document.pages[0].children[0].link === "https://example.com/",
-  `got ${JSON.stringify(normalized.document.pages[0].children[0].link)}`
+  "a legacy link key is refused rather than absorbed, and said so",
+  normalized.document.pages[0].children[0].interactions === undefined &&
+    normalized.repairs.some((r) => r.path === "/pages/0/children/0/href"),
+  `interactions ${JSON.stringify(normalized.document.pages[0].children[0].interactions)}, repairs ${JSON.stringify(normalized.repairs.map((r) => r.path))}`
 );
 check(
   "an unsupported scheme is refused, and said so",
-  normalized.document.pages[0].children[1].link === undefined &&
+  normalized.document.pages[0].children[1].interactions === undefined &&
     normalized.repairs.some((r) => r.path === "/pages/0/children/1/link"),
-  `link ${JSON.stringify(normalized.document.pages[0].children[1].link)}, repairs ${JSON.stringify(normalized.repairs.map((r) => r.path))}`
+  `interactions ${JSON.stringify(normalized.document.pages[0].children[1].interactions)}, repairs ${JSON.stringify(normalized.repairs.map((r) => r.path))}`
 );
 
 // ----------------------------------------------------------- the inspector
 await page.evaluate(() => window.__FISH_BRIDGE__.selectElement("r_out_plain"));
 await idle(page);
+await page.click('[data-testid="inspector-tab-prototype"]');
+await idle(page);
+await page.click('[data-ui-panel="right"] [data-interaction-add="true"]');
+await idle(page);
+await page.selectOption('[data-interaction-panel] [data-interaction-action-select]', "url");
+await idle(page);
 check(
-  "the inspector offers a link field for the selection",
-  await page.evaluate(() => !!document.querySelector('[data-ui-panel="right"] [data-link-input]'))
+  "the inspector offers a URL field inside the interaction panel",
+  await page.evaluate(() => !!document.querySelector('[data-interaction-panel] [data-interaction-url]'))
 );
 
-await page.fill('[data-ui-panel="right"] [data-link-input]', "https://fish.example/docs");
-// `page.press(selector, …)` mis-parses this attribute selector; `fill` focuses the
-// field, so the Enter goes to it off the keyboard instead.
+await page.fill('[data-interaction-panel] [data-interaction-url]', "https://fish.example/docs");
 await page.keyboard.press("Enter");
 await idle(page);
 check(
-  "a typed URL is committed",
-  (await linkInDoc(page, "r_out_plain")) === "https://fish.example/docs",
-  `got ${JSON.stringify(await linkInDoc(page, "r_out_plain"))}`
+  "a typed URL is committed into interactions",
+  (await interactionsInDoc(page, "r_out_plain"))?.[0]?.url === "https://fish.example/docs",
+  `got ${JSON.stringify(await interactionsInDoc(page, "r_out_plain"))}`
 );
 
-await page.fill('[data-ui-panel="right"] [data-link-input]', "not a url");
+await page.fill('[data-interaction-panel] [data-interaction-url]', "not a url");
 await page.keyboard.press("Enter");
 await idle(page);
 const hint = await page.evaluate(() => {
-  const panel = document.querySelector('[data-ui-panel="right"]');
+  const panel = document.querySelector("[data-interaction-panel]");
   return panel ? panel.textContent.includes("Not a link") : false;
 });
 check(
-  "a non-URL is refused and the stored link is left alone",
-  hint && (await linkInDoc(page, "r_out_plain")) === "https://fish.example/docs",
-  `hint ${hint}, stored ${JSON.stringify(await linkInDoc(page, "r_out_plain"))}`
+  "a non-URL is refused and the stored interaction is left alone",
+  hint && (await interactionsInDoc(page, "r_out_plain"))?.[0]?.url === "https://fish.example/docs",
+  `hint ${hint}, stored ${JSON.stringify(await interactionsInDoc(page, "r_out_plain"))}`
+);
+
+await page.fill('[data-interaction-panel] [data-interaction-url]', "example.com");
+await page.keyboard.press("Enter");
+await idle(page);
+check(
+  "a bare host typed in the field is stored as https",
+  (await interactionsInDoc(page, "r_out_plain"))?.[0]?.url === "https://example.com/",
+  `got ${JSON.stringify(await interactionsInDoc(page, "r_out_plain"))}`
 );
 
 // ------------------------------------------------------------- ?view=canvas
@@ -337,7 +364,7 @@ await idle(canvasPage);
 
 check(
   "the embed is a viewing surface, so the marker is painted there too",
-  (await attr(canvasPage, null, "r_out_link", "data-link")) === LINK
+  hasUrlInteraction(await attr(canvasPage, null, "r_out_link", "data-interactions"), LINK)
 );
 const embedCentre = await centreIn(canvasPage, null, "r_out_link");
 await canvasPage.mouse.click(embedCentre.x, embedCentre.y);

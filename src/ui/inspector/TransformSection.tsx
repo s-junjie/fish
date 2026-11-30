@@ -10,7 +10,9 @@ import { ScrubInput, FIELD_BUTTON_CLASS } from "../ScrubInput";
 import { Button } from "../Button";
 import { ConstraintsSection } from "./ConstraintsSection";
 import { AlignmentToolbar } from "./AlignmentToolbar";
+import { AlignMoreMenu } from "./AlignMoreMenu";
 import {
+  ACTION_BAR_OFF,
   ACTION_BAR_TOGGLE_CLASS,
   ACTION_BAR_TOGGLE_OFF,
   ACTION_BAR_TOGGLE_ON
@@ -18,14 +20,21 @@ import {
 import { AlignmentType } from "../../core/interactions/alignment";
 import { t } from "../../i18n";
 import { Section } from "./SectionHeader";
-// Lucide's two flip families name the axis the other way round — the `-2` set
-// names the centreline the triangles straddle, the square set names the axis it
-// mirrors across. These buttons keep the square set's orientation, so flipX
-// wears `FlipVertical2` and flipY wears `FlipHorizontal2`.
 import { Angle, FlipHorizontal2, FlipVertical2, MoreHorizontal } from "lucide-react";
 import { ROW_TIGHT_CLASS } from "../row-style";
 import { resolveAcross } from "./mixed";
+import { OffsetScaleFields } from "./OffsetScaleFields";
 import { TransformMorePopover } from "./TransformMorePopover";
+import { TransformHintRow } from "./TransformHintRow";
+import {
+  TRANSFORM_DEFAULTS,
+  formatOffsetReadout,
+  hasVisualOffset,
+  resetVisualOffset,
+  transformDiffersFromDefault
+} from "./transform-defaults";
+import { MODIFIED_DOT_CLASS } from "../modified-dot";
+import { formatFieldNumber } from "../field-number";
 
 interface TransformSectionProps {
   primarySelected: DesignElement | null;
@@ -38,26 +47,16 @@ interface TransformSectionProps {
   onCommitSnapshot: (newDoc: DesignDocument) => void;
   onDragStart: () => void;
   onDragEnd: () => void;
-  /**
-   * The geometry belongs to the main component — a resolved instance child.
-   *
-   * The fields stay on screen and go dead rather than disappearing: a designer
-   * looking for X or W has to find them where they always were, and a panel that
-   * loses its whole transform block on one click reads as a different panel
-   * rather than as the same layer with its geometry locked.
-   */
+
   locked?: boolean;
+
+  layoutLocked?: boolean;
+  stateModified?: boolean;
+  moreAnchor?: HTMLElement | null;
+  onToggleMore?: (anchor: HTMLElement | null) => void;
 }
 
-/**
- * Where the layer SITS: align, position, constraints, rotation and flips.
- *
- * Size is no longer here — the W/H fields, the aspect lock, the bounds and the
- * shape-geometry rows render at the top of the LAYOUT section (`SizeFields` in
- * `AutoLayoutSection`), because how big a box is and how its container may
- * resize it are one subject. Corner radius and the blend/opacity rows live in
- * the APPEARANCE section.
- */
+
 export function TransformSection({
   primarySelected,
   selectedElements,
@@ -69,111 +68,141 @@ export function TransformSection({
   onCommitSnapshot,
   onDragStart,
   onDragEnd,
-  locked = false
+  locked = false,
+  layoutLocked = false,
+  stateModified = false,
+  moreAnchor,
+  onToggleMore
 }: TransformSectionProps) {
   if (!primarySelected && selectedElements.length === 0) return null;
   const lockedHint = locked ? t("component.geometryFromMain") : undefined;
+  const positionLocked = locked || layoutLocked;
+  const positionLockedHint = locked ? lockedHint : layoutLocked ? t("elementState.layoutLockedHint") : undefined;
 
   const singleSelected = !multiBounds && primarySelected ? primarySelected : null;
-  // A child of an auto-layout container owns no coordinate — the stack does, and
-  // it writes it on every layout pass. Align and X/Y go dead instead of
-  // accepting a number that the next relayout drops: a typed X that leaves the
-  // layer where it was reads as the field being broken. One layout-owned member
-  // is enough — a partial move leaves the free layers behind, which reads the
-  // same way. A child that left the flow is positioned by its own coordinates
-  // again, so both apply to it like any other layer.
   const stackOwnsPosition = selectedElements.some(
     (el) => el.position !== "absolute" && Boolean(layoutOf(findParentById(getActivePage(docRef.current).children, el.id)))
   );
-  // The escape hatch only exists relative to a stack, so it is only offered when
-  // every selected layer has a layout parent — a toggle that silently no-ops for
-  // one member of the selection is worse than no toggle.
   const layoutChildren = selectedElements.filter(
     (el) => Boolean(layoutOf(findParentById(getActivePage(docRef.current).children, el.id)))
   );
   const canIgnoreAutoLayout = layoutChildren.length > 0 && layoutChildren.length === selectedElements.length;
   const ignoringAutoLayout = canIgnoreAutoLayout && layoutChildren.every((el) => el.position === "absolute");
   const rotation = resolveAcross(selectedElements, (el) => el.rotation || 0);
-  /**
-   * X / Y / W / H are ONE OBJECT'S geometry, so a selection of several has no
-   * value for them — not even the union's, which is a number about the group
-   * wearing a label that claims to be about a layer.
-   *
-   * They read Mixed and refuse the edit rather than disappearing: the fields are
-   * where a reader looks to find out what is selected and how big, and a panel
-   * that loses four fields the moment a second layer is picked reads as broken.
-   * Moving and resizing a group stays where it belongs — the canvas: drag it, nudge
-   * it with the arrow keys, pull its eight handles.
-   */
+
   const multi = multiBounds !== null;
   const perObjectHint = t("properties.perObjectOnly");
-  // Pressed state is the same question for both buttons: do they all agree? Half
-  // the selection flipped is not "flipped", and drawing the toggle as if it were
-  // said that the click would unflip the rest.
   const flipX = resolveAcross(selectedElements, (el) => !!el.flipX);
   const flipY = resolveAcross(selectedElements, (el) => !!el.flipY);
-  const tiltX = resolveAcross(selectedElements, (el) => el.rotateX || 0);
-  const tiltY = resolveAcross(selectedElements, (el) => el.rotateY || 0);
-  const perspective = resolveAcross(selectedElements, (el) => el.perspective || 800);
-  const skewX = resolveAcross(selectedElements, (el) => el.skewX || 0);
-  const skewY = resolveAcross(selectedElements, (el) => el.skewY || 0);
-  const [moreAnchor, setMoreAnchor] = useState<HTMLElement | null>(null);
+  const tiltX = resolveAcross(selectedElements, (el) => el.rotateX ?? TRANSFORM_DEFAULTS.rotateX);
+  const tiltY = resolveAcross(selectedElements, (el) => el.rotateY ?? TRANSFORM_DEFAULTS.rotateY);
+  const perspective = resolveAcross(selectedElements, (el) => el.perspective ?? TRANSFORM_DEFAULTS.perspective);
+  const skewX = resolveAcross(selectedElements, (el) => el.skewX ?? TRANSFORM_DEFAULTS.skewX);
+  const skewY = resolveAcross(selectedElements, (el) => el.skewY ?? TRANSFORM_DEFAULTS.skewY);
+  const offsetX = resolveAcross(selectedElements, (el) => el.offsetX ?? TRANSFORM_DEFAULTS.offsetX);
+  const offsetY = resolveAcross(selectedElements, (el) => el.offsetY ?? TRANSFORM_DEFAULTS.offsetY);
+  const scaleX = resolveAcross(selectedElements, (el) => el.scaleX ?? TRANSFORM_DEFAULTS.scaleX);
+  const scaleY = resolveAcross(selectedElements, (el) => el.scaleY ?? TRANSFORM_DEFAULTS.scaleY);
+  const moreModified = selectedElements.some(transformDiffersFromDefault);
+  const [scaleLocked, setScaleLocked] = useState(true);
+  const [localMoreAnchor, setLocalMoreAnchor] = useState<HTMLElement | null>(null);
+  const controlledMore = onToggleMore !== undefined;
+  const activeMoreAnchor = controlledMore ? (moreAnchor ?? null) : localMoreAnchor;
+  const toggleMore = (anchor: HTMLElement | null) => {
+    if (controlledMore) onToggleMore(anchor);
+    else setLocalMoreAnchor((prev) => (anchor && prev !== anchor ? anchor : null));
+  };
+  const hasOffset = !layoutLocked && selectedElements.some(hasVisualOffset);
+
+  const flipDisabled = locked || (layoutLocked && selectedElements.every(isLineElement));
+  const flipHint = (key: string) => (locked ? lockedHint : flipDisabled ? positionLockedHint : t(key));
+  const handleFlip = (axis: "h" | "v") => {
+    if (!layoutLocked && multiBounds) {
+      const center =
+        axis === "h" ? multiBounds.minX + multiBounds.width / 2 : multiBounds.minY + multiBounds.height / 2;
+      onCommitSnapshot(
+        updateActivePageElements(
+          docRef.current,
+          mapElements(getActivePage(docRef.current).children, (el) =>
+            selectedIds.has(el.id) ? mirrorElement(el, axis, center) : el
+          )
+        )
+      );
+      return;
+    }
+    if (!layoutLocked && primarySelected && isLineElement(primarySelected)) {
+      const box = elementAABB(primarySelected);
+      const center = axis === "h" ? box.x + box.width / 2 : box.y + box.height / 2;
+      onCommitSnapshot(
+        updateActivePageElements(
+          docRef.current,
+          mapElements(getActivePage(docRef.current).children, (item) =>
+            item.id === primarySelected.id ? mirrorElement(item, axis, center) : item
+          )
+        )
+      );
+      return;
+    }
+    onMutate(
+      (el) => (isLineElement(el) ? el : axis === "h" ? { ...el, flipX: !el.flipX } : { ...el, flipY: !el.flipY }),
+      true
+    );
+  };
 
   return (
     <>
-      {/* Align / Position / Rotation are three PEERS, not one "Transform" with two
-          captions under it. The demo (`final-amber.html`) draws every group in the
-          panel the same way — `.ann` + leader rule + controls — and has no parent
-          level at all, so a 12px `Position` caption under a 9px `TRANSFORM` heading
-          was the panel's one inverted pair: the group read as louder than the
-          section containing it. One level, one size, no inversion.
 
-          `data-inspector-section` marks where the transform block starts, so a
-          probe can assert what the panel puts above it — it rides the ALIGN
-          group, which is the first thing in the block, now that the two groups
-          are their own boxes instead of the children of a wrapper. */}
-      <Section id="transform-align" title={t("alignText.align")} data-inspector-section="transform">
+      {(canIgnoreAutoLayout || !positionLocked) && (
+        <Section id="transform-align" title={t("alignText.align")} data-inspector-section="transform">
+          {canIgnoreAutoLayout && (
+            <button
+              type="button"
+              data-ignore-auto-layout="true"
+              disabled={positionLocked}
+              onClick={() => {
+                const next = ignoringAutoLayout ? undefined : "absolute" as const;
+                onMutate((el) => {
+                  const updated = { ...el };
+                  if (next) updated.position = next;
+                  else delete updated.position;
+                  return updated;
+                }, true);
+              }}
+              className={`${ACTION_BAR_TOGGLE_CLASS} disabled:opacity-40 disabled:cursor-not-allowed ${
+                ignoringAutoLayout
+                  ? ACTION_BAR_TOGGLE_ON
+                  : positionLocked
+                    ? `${ACTION_BAR_OFF} bg-field ring-rule`
+                    : ACTION_BAR_TOGGLE_OFF
+              }`}
+              aria-pressed={ignoringAutoLayout}
+              title={positionLocked ? positionLockedHint : t("stack.ignoreAutoLayoutHint")}
+            >
+              <span>{t("stack.ignoreAutoLayout")}</span>
+            </button>
+          )}
 
-        {/* Above the align grid, not below it: this button is not a fourth row of
-            alignments — it decides whether the stack places this layer at all,
-            which is the question the alignments underneath only make sense once
-            answered. */}
-        {canIgnoreAutoLayout && (
-          <button
-            type="button"
-            data-ignore-auto-layout="true"
-            onClick={() => {
-              const next = ignoringAutoLayout ? undefined : "absolute" as const;
-              onMutate((el) => {
-                const updated = { ...el };
-                if (next) updated.position = next;
-                else delete updated.position;
-                return updated;
-              }, true);
-            }}
-            className={`${ACTION_BAR_TOGGLE_CLASS} ${ignoringAutoLayout ? ACTION_BAR_TOGGLE_ON : ACTION_BAR_TOGGLE_OFF}`}
-            aria-pressed={ignoringAutoLayout}
-            title={t("stack.ignoreAutoLayoutHint")}
-          >
-            <span>{t("stack.ignoreAutoLayout")}</span>
-          </button>
-        )}
+          {!positionLocked && (
+            <div className="flex gap-1">
+              <div className="min-w-0 flex-1">
+                <AlignmentToolbar onAlign={onAlign} disabled={stackOwnsPosition} />
+              </div>
+              <AlignMoreMenu disabled={stackOwnsPosition} />
+            </div>
+          )}
+        </Section>
+      )}
 
-        <AlignmentToolbar onAlign={onAlign} disabled={stackOwnsPosition || locked} />
-      </Section>
+      <Section id="transform-position" title={t("properties.position")} modified={stateModified}>
 
-      <Section id="transform-position" title={t("properties.position")}>
-        {/* 4px between the two wells, not 8 — the demo's `.fldrow { gap:4px }`.
-            At 8px they read as two separate fields; at 4px they read as one
-            X/Y pair, which is what they are. */}
         <div className="grid grid-cols-2 gap-1">
           <ScrubInput
               key={singleSelected ? `${singleSelected.id}_x` : "multi_x"}
               label="X"
               value={multi ? undefined : elementAABB(primarySelected!).x}
               mixed={multi}
-              disabled={locked || stackOwnsPosition || multi}
-              title={locked ? lockedHint : multi ? perObjectHint : stackOwnsPosition ? t("stack.positionInFlow") : undefined}
+              disabled={positionLocked || stackOwnsPosition || multi}
+              title={positionLocked ? positionLockedHint : multi ? perObjectHint : stackOwnsPosition ? t("stack.positionInFlow") : undefined}
               onDragStart={onDragStart}
               onDragEnd={onDragEnd}
               onChange={(newX) => {
@@ -197,8 +226,8 @@ export function TransformSection({
               label="Y"
               value={multi ? undefined : elementAABB(primarySelected!).y}
               mixed={multi}
-              disabled={locked || stackOwnsPosition || multi}
-              title={locked ? lockedHint : multi ? perObjectHint : stackOwnsPosition ? t("stack.positionInFlow") : undefined}
+              disabled={positionLocked || stackOwnsPosition || multi}
+              title={positionLocked ? positionLockedHint : multi ? perObjectHint : stackOwnsPosition ? t("stack.positionInFlow") : undefined}
               onDragStart={onDragStart}
               onDragEnd={onDragEnd}
               onChange={(newY) => {
@@ -219,6 +248,26 @@ export function TransformSection({
             />
         </div>
 
+        {hasOffset && (
+          <TransformHintRow
+            kind="offset"
+            label={t("properties.offset")}
+            readout={formatOffsetReadout(offsetX, offsetY)}
+            title={
+              singleSelected
+                ? t("properties.offsetActiveDetail", {
+                    x: formatFieldNumber(elementAABB(singleSelected).x + offsetX.value),
+                    y: formatFieldNumber(elementAABB(singleSelected).y + offsetY.value)
+                  })
+                : t("properties.offsetActiveMulti")
+            }
+            resetTitle={t("properties.resetOffset")}
+            locked={locked}
+            onOpen={toggleMore}
+            onReset={() => onMutate(resetVisualOffset, true)}
+          />
+        )}
+
         <div className={ROW_TIGHT_CLASS}>
           <div className="flex-1">
             <ScrubInput
@@ -234,121 +283,101 @@ export function TransformSection({
               onDragStart={onDragStart}
               onDragEnd={onDragEnd}
               onChange={(rot) => {
-                // Allow continuous dragging with negative values down to -179; when hitting -180, wraps to 180 (positive).
-                // Store rotation normalized in [0, 360).
                 const norm = ((rot % 360) + 360) % 360;
                 onMutate((el) => ({ ...el, rotation: norm }));
               }}
             />
           </div>
             <button
-              onClick={() => {
-                if (multiBounds) {
-                  const cx = multiBounds.minX + multiBounds.width / 2;
-                  onCommitSnapshot(
-                    updateActivePageElements(
-                      docRef.current,
-                      mapElements(getActivePage(docRef.current).children, (el) =>
-                        selectedIds.has(el.id) ? mirrorElement(el, "h", cx) : el
-                      )
-                    )
-                  );
-                } else if (primarySelected) {
-                  onCommitSnapshot(
-                    updateActivePageElements(
-                      docRef.current,
-                      mapElements(getActivePage(docRef.current).children, (item) =>
-                        item.id === primarySelected.id
-                          ? isLineElement(item)
-                            ? mirrorElement(item, "h", elementAABB(item).x + elementAABB(item).width / 2)
-                            : { ...item, flipX: !item.flipX }
-                          : item
-                      )
-                    )
-                  );
-                }
-              }}
-              disabled={locked}
+              onClick={() => handleFlip("h")}
+              disabled={flipDisabled}
               className={`${FIELD_BUTTON_CLASS} bg-surface border-rule-strong ${
-                locked ? "opacity-50 cursor-not-allowed" : flipX.value ? "text-brand" : "text-ink-dim hover:text-ink"
+                flipDisabled ? "opacity-50 cursor-not-allowed" : flipX.value ? "text-brand" : "text-ink-dim hover:text-ink"
               }`}
-              title={locked ? lockedHint : t("properties.flipHorizontal")}
+              title={flipHint("properties.flipHorizontal")}
               aria-label={t("properties.flipHorizontal")}
             >
               <FlipVertical2 size={13} />
             </button>
             <button
-              onClick={() => {
-                if (multiBounds) {
-                  const cy = multiBounds.minY + multiBounds.height / 2;
-                  onCommitSnapshot(
-                    updateActivePageElements(
-                      docRef.current,
-                      mapElements(getActivePage(docRef.current).children, (el) =>
-                        selectedIds.has(el.id) ? mirrorElement(el, "v", cy) : el
-                      )
-                    )
-                  );
-                } else if (primarySelected) {
-                  onCommitSnapshot(
-                    updateActivePageElements(
-                      docRef.current,
-                      mapElements(getActivePage(docRef.current).children, (item) =>
-                        item.id === primarySelected.id
-                          ? isLineElement(item)
-                            ? mirrorElement(item, "v", elementAABB(item).y + elementAABB(item).height / 2)
-                            : { ...item, flipY: !item.flipY }
-                          : item
-                      )
-                    )
-                  );
-                }
-              }}
-              disabled={locked}
+              onClick={() => handleFlip("v")}
+              disabled={flipDisabled}
               className={`${FIELD_BUTTON_CLASS} bg-surface border-rule-strong ${
-                locked ? "opacity-50 cursor-not-allowed" : flipY.value ? "text-brand" : "text-ink-dim hover:text-ink"
+                flipDisabled ? "opacity-50 cursor-not-allowed" : flipY.value ? "text-brand" : "text-ink-dim hover:text-ink"
               }`}
-              title={locked ? lockedHint : t("properties.flipVertical")}
+              title={flipHint("properties.flipVertical")}
               aria-label={t("properties.flipVertical")}
             >
               <FlipHorizontal2 size={13} />
             </button>
         </div>
 
-        {/* Tilt and shear are secondary: two captioned rows of numbers at rest
-            cost more panel than a control most layers never opens. The Typography
-            group's More affordance is the same trade. */}
-        <Button
-          variant="bar"
-          data-transform-more="true"
-          title={t("properties.more")}
-          aria-label={t("properties.more")}
-          aria-expanded={Boolean(moreAnchor)}
-          onClick={(e) => setMoreAnchor((prev) => (prev ? null : e.currentTarget))}
-        >
-          <MoreHorizontal size={12} />
-        </Button>
-
-        {moreAnchor && (
-          <TransformMorePopover
-            anchor={moreAnchor}
-            onClose={() => setMoreAnchor(null)}
+        {layoutLocked && (
+          <OffsetScaleFields
             elementId={singleSelected?.id}
-            tiltX={tiltX}
-            tiltY={tiltY}
-            perspective={perspective}
-            skewX={skewX}
-            skewY={skewY}
+            offsetX={offsetX}
+            offsetY={offsetY}
+            scaleX={scaleX}
+            scaleY={scaleY}
+            scaleLocked={scaleLocked}
+            onToggleScaleLock={() => setScaleLocked((v) => !v)}
             locked={locked}
             lockedHint={lockedHint}
             onMutate={onMutate}
             onDragStart={onDragStart}
             onDragEnd={onDragEnd}
+            stateHooks
           />
         )}
+
+
+        <Button
+          variant="bar"
+          className="relative"
+          data-transform-more="true"
+          data-transform-more-modified={moreModified ? "true" : undefined}
+          title={t("properties.more")}
+          aria-label={t("properties.more")}
+          aria-expanded={Boolean(activeMoreAnchor)}
+          onClick={(e) => toggleMore(e.currentTarget)}
+        >
+          <MoreHorizontal size={12} />
+          {moreModified && <span aria-hidden="true" data-transform-more-dot="true" className={`${MODIFIED_DOT_CLASS} right-1 top-1`} />}
+        </Button>
       </Section>
 
-      <ConstraintsSection primarySelected={primarySelected!} doc={docRef.current} onMutate={onMutate} />
+      {activeMoreAnchor && (
+        <TransformMorePopover
+          anchor={activeMoreAnchor}
+          onClose={() => toggleMore(null)}
+          elementId={singleSelected?.id}
+          offsetX={offsetX}
+          offsetY={offsetY}
+          scaleX={scaleX}
+          scaleY={scaleY}
+          scaleLocked={scaleLocked}
+          onToggleScaleLock={() => setScaleLocked((v) => !v)}
+          tiltX={tiltX}
+          tiltY={tiltY}
+          perspective={perspective}
+          skewX={skewX}
+          skewY={skewY}
+          locked={locked}
+          lockedHint={lockedHint}
+          showOffsetScale={!layoutLocked}
+          onMutate={onMutate}
+          onDragStart={onDragStart}
+          onDragEnd={onDragEnd}
+        />
+      )}
+
+      {!positionLocked && (
+        <ConstraintsSection
+          primarySelected={primarySelected!}
+          doc={docRef.current}
+          onMutate={onMutate}
+        />
+      )}
     </>
   );
 }

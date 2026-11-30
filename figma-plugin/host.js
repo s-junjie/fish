@@ -1,46 +1,8 @@
-/**
- * FISH Export — the sandbox half.
- *
- * Its whole job is to walk the document in memory and post the result to the UI
- * iframe, which is the only half that can write a file — or reach the clipboard,
- * which is the same envelope travelling as text instead of as a zip. Everything
- * that decides what a Figma node MEANS happens in `collect.js`, and everything
- * that decides what the import COSTS happens in `src/core/import/figma-*.ts`;
- * this file makes no mapping and no downgrade decision, because a second opinion
- * about either is how the two import paths start disagreeing
- * (`docs/LESSONS_LEARNED.md` §142).
- *
- * `documentAccess: "dynamic-page"` is mandatory for new plugins and it shapes
- * this file in three ways, all of them load-bearing:
- *
- *   1. `figma.getNodeById` THROWS. `getNodeByIdAsync` is the only way in.
- *   2. `instance.mainComponent` is WRITE-ONLY. `getMainComponentAsync` is the read.
- *   3. Pages are not loaded until asked. Walking a page the plugin never loaded
- *      yields an empty tree, which reads as "the export lost two pages" rather
- *      than as an error — so `loadAllPagesAsync` is awaited before any traversal.
- */
 
 figma.showUI(__html__, { width: 380, height: 460, themeColors: true });
 
-/**
- * The last clipboard copy, as TEXT.
- *
- * Kept for one reason: the UI's receiver asks for a piece that never arrived,
- * and it asks AFTER `runCopy` has returned. The file path has no such memory —
- * its archive is a local — so this is the copy's half of the transport's
- * ask-and-resend contract (`bundle.js`), and 8MB is the most it can ever hold.
- */
-var lastCopy = null;
+var lastArchive = null;
 
-/**
- * What each scope exports, as GIGO PAGES rather than as loose nodes.
- *
- * A group is `{ id, name, nodes, backgroundColor }` — the page, and what sits on
- * it. The page node itself is deliberately NOT in `nodes`: a `PageNode` has no
- * `absoluteBoundingBox`, so the shim emits it with no box and the app drops it
- * together with everything under it. That is not a hypothetical — it is what a
- * real export did, arriving as a document with no layers at all.
- */
 var SCOPES = {
   selection: function () {
     return [pageGroup(figma.currentPage, figma.currentPage.selection.slice())];
@@ -55,7 +17,6 @@ var SCOPES = {
   }
 };
 
-/** One Figma page and its content, in the shape `buildExport` consumes. */
 function pageGroup(page, nodes) {
   return { id: page.id, name: page.name, nodes: nodes, backgroundColor: pageBackground(page) };
 }
@@ -72,13 +33,19 @@ figma.ui.onmessage = async function (message) {
       return;
     }
     if (msg.type === "copy") {
-      figma.ui.postMessage(await runCopy(msg.scope, msg.images !== false));
+      var copyMessage = await runCopy(msg.scope, msg.images !== false);
+      if (copyMessage) figma.ui.postMessage(copyMessage);
       return;
     }
-    if (msg.type === "archive-need" && lastCopy !== null) {
-      // A piece of the copy the iframe never got, asked for by offset. Re-sent
-      // from there, exactly as `postArchive`'s `from` is for.
-      postArchive(function (message) { figma.ui.postMessage(message); }, utf8(lastCopy), 0, msg.from || 0, POST_CHUNK, "copied");
+    if (msg.type === "archive-need" && lastArchive !== null) {
+      postArchive(
+        function (message) { figma.ui.postMessage(message); },
+        lastArchive.bytes,
+        lastArchive.imageCount,
+        msg.from || 0,
+        POST_CHUNK,
+        lastArchive.doneType
+      );
       return;
     }
     if (msg.type === "close") {
@@ -89,26 +56,10 @@ figma.ui.onmessage = async function (message) {
   }
 };
 
-/**
- * Materialise the nodes a scope names.
- *
- * Loading every page is the price of `dynamic-page`, and it is paid here rather
- * than per-scope: a selection lives on the current page, but a node's component
- * may live on another one, and the page-level scope is the same walk with a
- * different root.
- */
 async function resolveScope(scope) {
   if (scope === "file") await figma.loadAllPagesAsync();
   else if (figma.root.children.length > 1) await figma.loadAllPagesAsync();
 
-  // In Figma Slides the page's children are the SLIDE GRID, and the slides sit
-  // two levels below it. Handing the grid over as one root would export the deck
-  // as a single enormous nested frame, which imports as a design with one layer
-  // rather than as a deck with N — so the page/file scopes take the SLIDES as
-  // their roots, in the grid's own row-major order, and each becomes a top-level
-  // element of the exported canvas. That is exactly what the app needs: FISH's
-  // presentation reads one slide per top-level container, so a deck lands as a
-  // deck without the app being told anything about slides at all.
   if (scope !== "selection" && isSlidesDeck()) return [pageGroup(figma.currentPage, slideRoots())];
 
   var pick = SCOPES[scope] || SCOPES.selection;
@@ -130,15 +81,6 @@ function isSlidesDeck() {
   return false;
 }
 
-/**
- * The deck, in order.
- *
- * `getCanvasGrid` is the deck's own reading order — rows top to bottom, and
- * within a row left to right — which is not the same as `findAll`'s tree order
- * and not derivable from geometry once a designer has moved a slide. It is also
- * the only API here that says "these are the slides" rather than "these are the
- * nodes", which is why the empty case below can say what it means.
- */
 function slideRoots() {
   if (typeof figma.getCanvasGrid !== "function") return [];
   var grid = figma.getCanvasGrid() || [];
@@ -155,19 +97,6 @@ function slideRoots() {
   return slides;
 }
 
-/**
- * How big each scope is, before anyone commits to an export.
- *
- * All THREE, every time, rather than the one that is currently picked: the panel
- * shows a count beside every option, and answering only the selected one leaves
- * the other two blank — which reads as "these are empty" rather than as "nobody
- * asked".
- *
- * In a deck the page and file scopes are the SLIDES, so their unit is the slide
- * rather than the layer. Counting layers there would say "5322 layers" for a
- * scope that exports three screens, which is the sort of number that makes a
- * designer hesitate about a file that would have been fine.
- */
 async function describeScopes() {
   if (figma.root.children.length > 1) await figma.loadAllPagesAsync();
 
@@ -192,10 +121,9 @@ async function describeScopes() {
       empty: nodes.length === 0
     });
   }
-  return { type: "scopes", scopes: scopes };
+  return { type: "scopes", scopes: scopes, deck: isSlidesDeck() };
 }
 
-/** Every node in the subtree, the roots included. */
 function countUnder(nodes) {
   var total = 0;
   for (var i = 0; i < nodes.length; i++) {
@@ -205,36 +133,6 @@ function countUnder(nodes) {
   return total;
 }
 
-/**
- * The export itself, up to the point the two packagings diverge.
- *
- * Everything a Figma export costs is paid HERE and paid ONCE: the scope is
- * resolved, every instance's master is looked up, the tree is walked, and the
- * image bytes are read. What happens next — a zip on disk or text on the
- * clipboard — is a packaging decision, and making it after this point is what
- * keeps the two doors from ever walking the document differently.
- *
- * Image bytes are read AFTER the walk and streamed one image per message, because
- * base64 inflates by a third and a single `postMessage` carrying a few dozen
- * megabytes is how the UI iframe stops responding. The map is keyed by imageHash,
- * which is the same key the app calls `imageRef`. Video posters ride the same map,
- * under the clip's hash, because a poster is what the app paints for a video and
- * it has to be resolved by the ref the paint carries.
- */
-/**
- * The file's own variables, and the collections that own their modes.
- *
- * Both are ASYNC in the plugin API (`getLocalVariablesAsync` /
- * `getLocalVariableCollectionsAsync`) while `collect.js` is deliberately a pure
- * synchronous transport that runs under `vm` with no Figma at all — so they are
- * resolved here and handed in, the same way `getMainComponentAsync` resolves the
- * instance ids before the walk. That split is what keeps the transport testable.
- *
- * Carried VERBATIM. A variable's value is filed by MODE ID and only the
- * collection says which id is the default and what the others are called, so the
- * two have to travel together or the app cannot tell a light value from a dark
- * one.
- */
 async function resolveVariables() {
   if (!figma.variables || typeof figma.variables.getLocalVariablesAsync !== "function") return null;
   try {
@@ -243,25 +141,10 @@ async function resolveVariables() {
     if (!variables || variables.length === 0) return null;
     return { variables: variables, collections: collections || [] };
   } catch (err) {
-    // A file with no variables, or an API that will not answer: an export that
-    // carries none is the same export it has always been, not a failed one.
     return null;
   }
 }
 
-/**
- * The file's published styles, with the values they are built from.
- *
- * Four readers rather than one because the plugin API splits them by kind, and
- * each is optional: a build that predates styles on a kind returns nothing and
- * the style simply does not arrive. Same split as `resolveVariables` — the
- * transport under `vm` cannot call Figma, so everything async is resolved here
- * and handed in.
- *
- * A style whose kind the app cannot express (a GRID style) still travels: which
- * one of them FISH can hold is the app's call, and a style dropped here would be
- * a file that looks like it never had one.
- */
 async function resolveStyles() {
   var readers = [
     "getLocalPaintStylesAsync",
@@ -276,8 +159,6 @@ async function resolveStyles() {
       var list = await figma[readers[i]]();
       if (Array.isArray(list)) styles = styles.concat(list);
     } catch (err) {
-      // A kind that will not answer is a kind that does not arrive — the export
-      // is still the export it has always been, not a failed one.
     }
   }
   return styles.length > 0 ? styles : null;
@@ -319,9 +200,6 @@ async function prepareExport(scope, withImages) {
       envelope.images[refs[i]] = "pending";
       imageCount += 1;
     }
-    // After the images, and on the same stream: a poster is a picture like any
-    // other, so it is read the same way, counted the same way, and gated by the
-    // same "Include images" tick — one policy for "do bitmaps travel".
     for (var p = 0; p < posters.length; p++) {
       var poster = await readVideoPoster(posters[p].node);
       done += 1;
@@ -335,47 +213,26 @@ async function prepareExport(scope, withImages) {
   return { envelope: envelope, imageBytes: imageBytes, imageCount: imageCount };
 }
 
-/** The file packaging: a STORED zip, posted to the UI in pieces. */
 async function runExport(scope, withImages) {
   var prepared = await prepareExport(scope, withImages);
   var archive = buildBundle(prepared.envelope, prepared.imageBytes);
+  lastArchive = { bytes: archive, imageCount: prepared.imageCount, doneType: "exported" };
   postArchive(function (message) { figma.ui.postMessage(message); }, archive, prepared.imageCount);
 }
 
-/**
- * The clipboard packaging: the envelope as TEXT, images inlined as data URIs.
- *
- * A zip is bytes and the clipboard is text, so the images travel the other way
- * here — and the app's reader accepts either, because an image value is a
- * locator to it whichever form it takes. Over `COPY_TEXT_LIMIT` the copy is
- * REFUSED with a sentence instead of attempted: the plugin says how big it is
- * and what to do instead, which is the difference between a designer unticking
- * "Include images" and a designer reporting that the copy button does nothing.
- *
- * The text goes over the SAME chunked transport as the file — one protocol, two
- * endings — so a copy the size of a small deck moves without the iframe ever
- * holding all of it in one message.
- */
 async function runCopy(scope, withImages) {
   var prepared = await prepareExport(scope, withImages);
   var text = buildCopyText(prepared.envelope, prepared.imageBytes);
   if (text.length > COPY_TEXT_LIMIT) {
     return { type: "copy-too-big", size: text.length, limit: COPY_TEXT_LIMIT };
   }
-  lastCopy = text;
-  postArchive(function (message) { figma.ui.postMessage(message); }, utf8(text), prepared.imageCount, 0, POST_CHUNK, "copied");
+  var bytes = utf8(text);
+  lastArchive = { bytes: bytes, imageCount: prepared.imageCount, doneType: "copied" };
+  postArchive(function (message) { figma.ui.postMessage(message); }, bytes, prepared.imageCount, 0, POST_CHUNK, "copied");
   return undefined;
 }
 
 
-/**
- * A page's backdrop colour, as REST spells it on a `CANVAS`.
- *
- * A paint rather than a colour: the plugin reports `backgrounds` as a stack and
- * REST reports one `backgroundColor`, so only a single solid paint has a
- * counterpart and anything else is left absent — the app then paints its own
- * default rather than importing a page backdrop that was never there.
- */
 function pageBackground(page) {
   var paints = (page && page.backgrounds) || [];
   for (var i = 0; i < paints.length; i++) {
@@ -389,14 +246,6 @@ function pageBackground(page) {
   return undefined;
 }
 
-/**
- * Every instance's real master, resolved through the async getter.
- *
- * `mainComponent` would be the obvious spelling and it is write-only under
- * `dynamic-page`: reading it returns `undefined`, the app then finds no
- * `componentId`, and every instance promotes to a master synthesised from its own
- * content — which is exactly the fallback this plugin exists to remove.
- */
 async function resolveComponentIds(nodes) {
   var ids = {};
   var every = [];
@@ -405,10 +254,6 @@ async function resolveComponentIds(nodes) {
     for (var j = 0; j < found.length; j++) every.push(found[j]);
   }
 
-  // Reported, because this is where the time goes: one async round trip per
-  // instance, and a real file has about a thousand of them. A button that sits
-  // disabled for ten seconds with a progress bar at zero is indistinguishable
-  // from a plugin that has hung, and the first report of this was exactly that.
   for (var k = 0; k < every.length; k++) {
     if (k % 50 === 0 || k === every.length - 1) {
       figma.ui.postMessage({ type: "progress", done: k, total: every.length, stage: "components" });
@@ -419,7 +264,6 @@ async function resolveComponentIds(nodes) {
   return ids;
 }
 
-/** Every distinct image the collected tree references, in first-seen order. */
 function collectImageHashes(root) {
   var refs = {};
   var order = [];
@@ -439,32 +283,16 @@ function collectImageHashes(root) {
   return order;
 }
 
-/**
- * `getBytesAsync` is the ORIGINAL uploaded bytes — no CDN, no 14-day expiry.
- *
- * They are what they are, and they are big: 38 photographs in one real export
- * totalled 99.6MB once base64 was done to them. Nothing here shrinks them — that
- * is the app's call, made in one place, and a plugin that resized on its own would
- * be making it (`docs/FIGMA_IMPORT_PLAN.md` §0). What this side does is keep them
- * as BYTES, so they never become a string at all.
- */
 async function readImage(hash) {
   var image = figma.getImageByHash(hash);
   if (!image) return null;
   return await image.getBytesAsync();
 }
 
-/**
- * How many nodes sit on a property this API cannot read.
- *
- * A count, not a judgement: the app decides what an unreadable property is worth
- * saying out loud. Reported rather than thrown away because the alternative is a
- * design that imports a little wrong with nothing in the report to explain it.
- */
 function countUnreadable(nodes) {
   var counts = {};
   for (var i = 0; i < nodes.length; i++) {
-    var found = nodes[i].type === "FRAME" || nodes[i].type === "COMPONENT" ? [nodes[i]] : [];
+    var found = UNREADABLE_BY_TYPE[nodes[i].type] ? [nodes[i]] : [];
     var nested = nodes[i].findAll ? nodes[i].findAll(function (n) { return true; }) : [];
     var all = found.concat(nested);
     for (var j = 0; j < all.length; j++) {
@@ -478,19 +306,6 @@ function countUnreadable(nodes) {
   return counts;
 }
 
-/**
- * Video fills in the subtree, which cannot travel at all.
- *
- * A separate walk from `countUnreadable` because the loss is a PAINT rather than
- * a property of a node type, and because the root is the case that matters:
- * dragging a video into Figma makes a lone rectangle with a video fill, and a
- * rectangle carries no `findAll` — the same shape of gap that made this file
- * exist.
- *
- * The count is the whole of what this side can do. A clip's bytes are readable
- * only by handing them to Figma (`figma.createVideoAsync`); there is no
- * `getVideoByHash`, so nothing here can put a video in the export.
- */
 function countVideoFills(nodes) {
   var total = 0;
   for (var i = 0; i < nodes.length; i++) {
@@ -508,7 +323,6 @@ function countVideoFills(nodes) {
   return total;
 }
 
-/** What the export declares it could not read, by property. */
 function unreadableOf(nodes) {
   var counts = countUnreadable(nodes);
   var video = countVideoFills(nodes);
@@ -516,18 +330,6 @@ function unreadableOf(nodes) {
   return counts;
 }
 
-/**
- * Every clip in the scope, with the node that carries it.
- *
- * Keyed by the clip's hash and first-wins, so two layers sharing one clip share
- * one poster. The alternative — a poster per layer — buys a sharper picture in
- * the rare case where the same clip is used at two very different sizes, and pays
- * for it with a picture per layer in every case; the poster travels through the
- * SAME image table either way, so this is a size decision and not a shape one.
- *
- * The root is walked as well as the descendants, because the case that matters is
- * a lone video-filled rectangle, and a RectangleNode carries no `findAll`.
- */
 function videoPosterRefs(nodes) {
   var seen = {};
   var out = [];
@@ -549,19 +351,6 @@ function videoPosterRefs(nodes) {
   return out;
 }
 
-/**
- * The still the layer is showing, as PNG bytes.
- *
- * `exportAsync` renders the NODE rather than the clip, which is exactly what a
- * poster has to be: the frame as that layer draws it — its size, its crop into
- * the clip, its filters — and therefore a picture the app can paint in the
- * layer's place. There is no other door; `figma.getVideoByHash` does not exist
- * (`countVideoFills`).
- *
- * A node the API will not render — a type outside `exportAsync`'s list, a fill
- * inside something it refuses — returns null and is named on the other side
- * rather than thrown, because one clip without a poster must not cost the others.
- */
 async function readVideoPoster(node) {
   try {
     return await node.exportAsync({ format: "PNG" });
@@ -570,14 +359,14 @@ async function readVideoPoster(node) {
   }
 }
 
-/**
- * What the UI needs before anyone touches it: the three scopes, and whether this
- * is a deck — because a deck exports as a row of frames and, unlike a design,
- * has something to say about how it presents. The transitions do come across
- * (`collect.js` reads them, `figma-slide.ts` gives them their meaning), so what
- * the notice has left to warn about is the speaker notes and the approximations.
- */
+if (typeof figma.on === "function") {
+  figma.on("selectionchange", function () {
+    describeScopes().then(function (message) {
+      figma.ui.postMessage(message);
+    });
+  });
+}
+
 describeScopes().then(function (message) {
-  message.deck = isSlidesDeck();
   figma.ui.postMessage(message);
 });

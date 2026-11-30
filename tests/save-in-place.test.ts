@@ -164,11 +164,11 @@ describe("saveInPlace immutability", () => {
 describe("saveDocAsNewFile context return", () => {
   it("returns handle, name, fileId and payloadHash upon successful save", async () => {
     await withFsStubs(async () => {
-      let writtenContent = "";
+      let writtenBytes: Blob | undefined;
       const customHandle = {
         name: "saved-as.fish.html",
         createWritable: async () => ({
-          async write(data: string) { writtenContent = data; },
+          async write(data: Blob) { writtenBytes = data; },
           async close() {}
         })
       };
@@ -191,7 +191,8 @@ describe("saveDocAsNewFile context return", () => {
       expect(res.name).toBe("saved-as.fish.html");
       expect(res.fileId).toBeTruthy();
       expect(res.payloadHash).toBeTruthy();
-      expect(writtenContent).toContain(`content="${res.fileId}"`);
+      expect(writtenBytes).toBeInstanceOf(Blob);
+      expect(await writtenBytes!.text()).toContain(`content="${res.fileId}"`);
     });
   });
 });
@@ -251,13 +252,13 @@ describe("saveDocAsNewFile writes atomically", () => {
         closed: false,
         aborted: false
       };
-      let written = "";
+      let written: Blob | undefined;
       (globalThis as any).window.showSaveFilePicker = async () => ({
         name: "overwrite.fish.html",
         createWritable: async (opts?: unknown) => {
           seen.opts = opts;
           return {
-            write: async (s: string) => {
+            write: async (s: Blob) => {
               written = s;
             },
             truncate: async (size: number) => {
@@ -277,8 +278,10 @@ describe("saveDocAsNewFile writes atomically", () => {
       expect(res.ok).toBe(true);
       expect(seen.opts).toEqual({ keepExistingData: true });
       // Bytes, not characters, and not the file's previous length: the tail of
-      // a longer document would otherwise survive the write.
-      expect(seen.truncatedTo).toBe(new TextEncoder().encode(written).byteLength);
+      // a longer document would otherwise survive the write. A Blob already
+      // knows its own size, so nothing here re-encodes it to count.
+      expect(written).toBeInstanceOf(Blob);
+      expect(seen.truncatedTo).toBe(written!.size);
       expect(seen.closed).toBe(true);
       expect(seen.aborted).toBe(false);
     });

@@ -1,3 +1,4 @@
+import { memo } from "preact/compat";
 import { Play } from "lucide-react";
 import { t } from "../../i18n";
 import type { AutosaveStatus } from "../../core/persistence/autosave-controller";
@@ -12,19 +13,18 @@ import { ZoomControl } from "./ZoomControl";
 interface TitleBarProps {
   hidden: boolean;
   docName: string | null;
-  /** Null until the auto-save controller reports; the bar says nothing rather than guessing. */
   autosaveStatus: AutosaveStatus | null;
-  /** Transient result of a manual save, already localised by the write-back hook. */
   saveStatus: SaveStatusState | null;
   showActivateAutosave: boolean;
   writebackTarget: string | null;
   openedName: string | null;
   filePath?: string;
   fileDirectory?: string;
-  /** Set when a save-as moved this tab onto a file the URL cannot name. */
   savedAsCopyOf?: string | null;
   otherTabActive: boolean;
+  writebackPaused: boolean;
   onActivateAutosave: () => void | Promise<unknown>;
+  onToggleWritebackPaused: (paused: boolean) => void;
   onSave: () => void | Promise<unknown>;
   onSaveAs: () => void | Promise<unknown>;
   onSaveReadOnly: () => void | Promise<unknown>;
@@ -40,22 +40,10 @@ interface TitleBarProps {
   onZoomOut: () => void;
   onZoomFit: () => void;
   onZoomActualSize: () => void;
-  /** Version, check and update. App-level, so it is not the hub's business. */
   updates: UpdateStatus;
 }
 
-/**
- * The window title bar: file identity, auto-save status and activation, manual
- * save/history controls, presentation mode, and the canvas zoom readout.
- *
- * Updates belongs to the file, so it sits at the left immediately after the
- * document name. Zoom is the one live number in the bar and the thing you
- * glance at while the pointer is on the canvas, so it takes the right side;
- * Present keeps the outer corner, past a `rule` seam. Both clusters are
- * carried by the measured `data-ui-panel` edge, so `unobstructedArea` can see
- * them.
- */
-export function TitleBar({
+export const TitleBar = memo(function TitleBar({
   hidden,
   docName,
   autosaveStatus,
@@ -67,7 +55,9 @@ export function TitleBar({
   fileDirectory,
   savedAsCopyOf,
   otherTabActive,
+  writebackPaused,
   onActivateAutosave,
+  onToggleWritebackPaused,
   onSave,
   onSaveAs,
   onSaveReadOnly,
@@ -96,18 +86,13 @@ export function TitleBar({
     >
       <div className="flex items-center gap-2 min-w-0">
         <LogoMenu status={updates} />
-        {/* The document's name — the second of the three `font-sans` places,
-            and the reference layout's own `.tb-title` (13px/600), the only text
-            it draws in sans. It was stock `text-xs` and `ink-dim`, which made
-            the one identity string in the chrome quieter than the metadata. */}
+        {}
         <span data-title-bar-name="true" className="truncate font-sans text-displaySm text-ink max-w-[200px] md:max-w-[320px]">
           {docName ?? t("titlebar.untitled")}
         </span>
       </div>
 
-      {/* Centered Auto-save / Document Hub. The save result borrows this slot
-          while it is up — both report on the same file, so both speak from one
-          place, and the crossfade swaps them without moving the bar. */}
+      {}
       <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 flex items-center">
         <span
           className={`flex items-center transition-opacity duration-base ease-snap ${
@@ -123,7 +108,9 @@ export function TitleBar({
             fileDirectory={fileDirectory}
             savedAsCopyOf={savedAsCopyOf}
             otherTabActive={otherTabActive}
+            writebackPaused={writebackPaused}
             onActivateAutosave={onActivateAutosave}
+            onToggleWritebackPaused={onToggleWritebackPaused}
             onSave={onSave}
             onSaveAs={onSaveAs}
             onSaveReadOnly={onSaveReadOnly}
@@ -163,4 +150,4 @@ export function TitleBar({
       </div>
     </div>
   );
-}
+});

@@ -78,7 +78,7 @@ const out = await page.evaluate(async (doc) => {
   return { repairs: normalized.repairs, beforeFlush, afterFlush, dataUrl };
 }, candidate);
 
-const drop = out.repairs.find((r) => r.message.includes("glowRadius"));
+const drop = out.repairs.find((r) => r.path.includes("glowRadius") || r.message.includes("glowRadius"));
 check("an unimplemented property comes back as a drop", Boolean(drop), drop?.path ?? "missing");
 // The path is a JSON pointer into the candidate, so it locates the offending
 // element by index rather than by id.

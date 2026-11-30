@@ -15,13 +15,6 @@ interface CanvasBackgroundSectionProps {
   onDragEnd?: () => void;
 }
 
-/**
- * The page's canvas colour — the surface its artboards sit on.
- *
- * Nothing here talks about presentation: a slide's backdrop is chosen while the
- * deck is on screen (the deck's own switch), because a setting whose effect is a
- * fullscreen slide cannot be judged from a 288px rail.
- */
 export function CanvasBackgroundSection({
   doc,
   setDoc,

@@ -1,4 +1,5 @@
-import { useState, useEffect, useCallback } from "preact/hooks";
+import { useState, useCallback } from "preact/hooks";
+import { useRefEffect } from "../hooks/lifecycle";
 import { DesignDocument, DesignElement, VideoElement } from "../../core/dsl/types";
 import { embedExternalVideoAsset, isIframeVideoUrl } from "../../core/interactions/video-loader";
 import { formatDuration } from "../duration-format";
@@ -50,30 +51,39 @@ export function VideoSection({
   const originalH = asset?.height || 0;
   const durationSec = asset?.duration || 0;
 
-  // Track live video element on canvas (for direct video files)
-  useEffect(() => {
+  const videoHost = useRefEffect<HTMLDivElement>(() => {
     if (isIframe) return;
-    const video = document.querySelector(`video[data-video-id="${vel.id}"]`) as HTMLVideoElement | null;
-    if (!video) return;
-
-    setIsPlaying(!video.paused);
-    setCurrentTime(video.currentTime || 0);
-
     const onPlay = () => setIsPlaying(true);
     const onPause = () => setIsPlaying(false);
     const onEnded = () => setIsPlaying(false);
-    const onTimeUpdate = () => setCurrentTime(video.currentTime || 0);
-
-    video.addEventListener("play", onPlay);
-    video.addEventListener("pause", onPause);
-    video.addEventListener("ended", onEnded);
-    video.addEventListener("timeupdate", onTimeUpdate);
-
-    return () => {
+    const onTimeUpdate = (e: Event) => setCurrentTime((e.target as HTMLVideoElement).currentTime || 0);
+    let video: HTMLVideoElement | null = null;
+    const unbind = () => {
+      if (!video) return;
       video.removeEventListener("play", onPlay);
       video.removeEventListener("pause", onPause);
       video.removeEventListener("ended", onEnded);
       video.removeEventListener("timeupdate", onTimeUpdate);
+      video = null;
+    };
+    const bind = () => {
+      video = document.querySelector<HTMLVideoElement>(`video[data-video-id="${vel.id}"]`);
+      if (!video) return false;
+      setIsPlaying(!video.paused);
+      setCurrentTime(video.currentTime || 0);
+      video.addEventListener("play", onPlay);
+      video.addEventListener("pause", onPause);
+      video.addEventListener("ended", onEnded);
+      video.addEventListener("timeupdate", onTimeUpdate);
+      return true;
+    };
+    if (bind()) return unbind;
+    const raf = requestAnimationFrame(() => {
+      bind();
+    });
+    return () => {
+      cancelAnimationFrame(raf);
+      unbind();
     };
   }, [vel.id, isIframe]);
 
@@ -104,9 +114,8 @@ export function VideoSection({
   };
 
   return (
-    <Section id="video" title={t("video.title")} data-inspector-section="video">
+    <Section id="video" title={t("video.title")} data-inspector-section="video" hostRef={videoHost}>
 
-      {/* Playback Row */}
       {isIframe ? (
         <div className="flex items-center justify-between p-1.5 bg-raised/50 rounded-ctl border border-rule">
           <div className="flex items-center gap-1.5 text-ink text-meta font-medium">
@@ -118,13 +127,6 @@ export function VideoSection({
       ) : (
         <div className="flex items-center justify-between p-1.5 bg-raised/50 rounded-ctl border border-rule">
           <div className={ROW_CLASS}>
-            {/* A transport toggle is a ROW ACTION, not the committing action of
-                its surface, so it never wears `primary` — the solid brand fill is
-                reserved for one action per surface. `boxed` is the reading that
-                says "pressable" (the hairline) while the video is idle, and
-                `ghost` steps back once it is running and the label already reads
-                "Pause". `h-5 px-2` is `size="text"`'s box spelled out, because
-                `boxed` owns its own box and drops the size's class. */}
             <Button
               variant={isPlaying ? "ghost" : "boxed"}
               size="text"
@@ -151,7 +153,6 @@ export function VideoSection({
           </div>
 
           <div className={ROW_DENSE_CLASS}>
-            {/* Loop toggle */}
             <button
               type="button"
               onClick={() => onMutate((el) => ({ ...el, loop: (el as VideoElement).loop === false ? true : false }), true)}
@@ -164,7 +165,6 @@ export function VideoSection({
               <Repeat size={12} />
             </button>
 
-            {/* Muted toggle */}
             <button
               type="button"
               onClick={() => onMutate((el) => ({ ...el, muted: (el as VideoElement).muted === false ? true : false }), true)}
@@ -180,7 +180,6 @@ export function VideoSection({
         </div>
       )}
 
-      {/* Embed action if external direct video file */}
       {isExternal && !isIframe && (
         <div className="flex items-center justify-end px-0.5">
           <Button
@@ -202,7 +201,6 @@ export function VideoSection({
         </div>
       )}
 
-      {/* Original Size & Duration Card */}
       <div className="flex items-center justify-between p-1.5 bg-raised/40 rounded-ctl border border-rule">
         <span className={SUB_LABEL_CLASS}>{t("video.originalSize")}</span>
         <div className="flex items-center gap-2 font-mono text-meta text-ink-dim">
@@ -211,7 +209,6 @@ export function VideoSection({
         </div>
       </div>
 
-      {/* Native Controls Checkbox (Left-aligned CheckRow matching the clip row) */}
       {!isIframe && (
         <div className="pt-0.5 px-0.5">
           <CheckRow
@@ -223,7 +220,6 @@ export function VideoSection({
         </div>
       )}
 
-      {/* Autoplay in Presentation Mode Checkbox */}
       <div className="pt-0.5 px-0.5">
         <CheckRow
           testId="video-autoplay"

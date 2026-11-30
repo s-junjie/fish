@@ -27,12 +27,10 @@ export interface EffectPanelProps {
   onClose: () => void;
   onChange: (next: Effect, commit?: boolean) => void;
   onCommit?: () => void;
-  /** The undo stream for a token edit saved from its token picker. */
   onCommitSnapshot?: (newDoc: DesignDocument) => void;
   onGestureStart?: () => void;
   onGestureEnd?: () => void;
   isText?: boolean;
-  /** The layer's box, for the fields whose default is a length of it. */
   box?: { w: number; h: number };
 }
 
@@ -66,7 +64,7 @@ export function EffectPanel({
     compute: sidePanelCompute(PANEL_WIDTH, 300)
   });
 
-  useDismiss(true, onClose, panelRef, anchorRef, [
+  const panelHost = useDismiss(onClose, panelRef, anchorRef, [
     "[data-color-panel]",
     "[data-color-token-picker]",
     "[data-number-token-picker]",
@@ -74,11 +72,6 @@ export function EffectPanel({
   ]);
 
   const isShadow = effect.type === "drop-shadow" || effect.type === "inner-shadow";
-  /**
-   * Only a text's DROP shadow lacks spread: it paints as a CSS `text-shadow`,
-   * which has no spread term. A text's inner shadow is still an SVG filter, where
-   * spread is real, so it keeps the field.
-   */
   const hasSpread = !(isText && effect.type === "drop-shadow");
 
   const effectDoc = docRef?.current || doc;
@@ -113,7 +106,6 @@ export function EffectPanel({
         className="pb-1.5 border-b border-rule"
       />
 
-      {/* Content */}
       {isShadow && (
         <div className="space-y-2.5">
           <ColorField
@@ -139,11 +131,6 @@ export function EffectPanel({
             onGestureStart={onGestureStart}
             onGestureEnd={onGestureEnd}
           />
-          {/* Two columns, never four: at four a field in this 268px popover is
-              59px wide, and the key, the well's padding and the token trigger
-              leave ~11px for the value — one and a half digits. Two columns give
-              X/Y and B/S one row each and ~118px per field, which holds a signed
-              four-digit offset with the trigger still in the flow. */}
           <div className={`grid ${hasSpread ? "grid-cols-2" : "grid-cols-3"} gap-1`}>
             <ScrubInput
               label="X"

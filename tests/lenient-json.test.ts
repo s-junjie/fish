@@ -32,4 +32,9 @@ describe("relaxed JSON", () => {
     const src = '{ "a": [1, 2, 3], "b": { "c": "d</e" } }';
     expect(parseLenientJson(src)).toEqual(JSON.parse(src));
   });
+
+  it("accepts the newline padding a document block carries, without trimming it first", () => {
+    const src = '\n  {"a": [1, 2]}\n  ';
+    expect(parseLenientJson(src)).toEqual({ a: [1, 2] });
+  });
 });

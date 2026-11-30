@@ -1,24 +1,63 @@
 import { ContainerElement, DesignElement } from "../dsl/types";
 import { resolveContentInsets } from "../layout/box";
 import { layoutOf } from "../dsl/layout-flat";
+import { gridCellTargets } from "../layout/grid-cell-targets";
+import { mapElements } from "../geometry/tree-ops";
 
 export interface DropSlot {
-  /** Index among the siblings that stay — the dragged children splice in here. */
+  parentId: string;
   index: number;
-  /** World-space box: a thin bar for flex, the target cell for grid. */
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  cell?: { row: number; column: number };
+  columns?: number;
+}
+
+export interface GridCellHit {
+  row: number;
+  column: number;
+  columns: number;
   x: number;
   y: number;
   width: number;
   height: number;
 }
 
-/**
- * The insertion point for a drop inside an auto-layout container, read off the
- * boxes actually on screen. Both parts of the old behaviour are replaced: the
- * order no longer comes from a re-sort of every child (which cannot express
- * "before this one" when the dragged box overlaps it), and the user can see the
- * slot while dragging instead of finding out on release.
- */
+export function gridCellAtPoint(
+  parent: ContainerElement,
+  pointer: { x: number; y: number },
+  parentOrigin?: { x: number; y: number }
+): GridCellHit | null {
+  const layout = layoutOf(parent);
+  if (!layout || layout.mode !== "grid" || layout.masonry === true) return null;
+  const cells = gridCellTargets(parent);
+  if (cells.length === 0) return null;
+  const originX = parentOrigin?.x ?? parent.x;
+  const originY = parentOrigin?.y ?? parent.y;
+  let best = cells[0];
+  let bestDist = Infinity;
+  for (const cell of cells) {
+    const dx = originX + cell.x + cell.width / 2 - pointer.x;
+    const dy = originY + cell.y + cell.height / 2 - pointer.y;
+    const d = dx * dx + dy * dy;
+    if (d < bestDist) {
+      bestDist = d;
+      best = cell;
+    }
+  }
+  return {
+    row: best.row,
+    column: best.column,
+    columns: new Set(cells.map((c) => c.column)).size,
+    x: originX + best.x,
+    y: originY + best.y,
+    width: best.width,
+    height: best.height
+  };
+}
+
 export function computeDropSlot(
   parent: ContainerElement,
   draggedIds: Set<string>,
@@ -29,10 +68,6 @@ export function computeDropSlot(
   if (!layout) return null;
   const children = parent.children ?? [];
   const siblings = children.filter((c) => !draggedIds.has(c.id));
-  // A hidden sibling is out of the flow, so it has no box on screen to aim at —
-  // and it is where the layout pass stopped placing it, which is not where the
-  // user is looking. `index` stays a position among the siblings that stay, so a
-  // hidden one still holds its slot in the array.
   const placeable = siblings.filter((c) => c.visible !== false);
   const [pt, pr, pb, pl] = resolveContentInsets(parent, layout.padding);
   const originX = parentOrigin?.x ?? parent.x;
@@ -43,9 +78,22 @@ export function computeDropSlot(
   const contentH = Math.max(0, parent.height - pt - pb);
   const gap = layout.gap ?? 0;
 
-  // Nothing to displace: the slot is the whole content box.
+  const grid = gridCellAtPoint(parent, pointer, parentOrigin);
+  if (grid) {
+    return {
+      parentId: parent.id,
+      index: 0,
+      cell: { row: grid.row, column: grid.column },
+      columns: grid.columns,
+      x: grid.x,
+      y: grid.y,
+      width: grid.width,
+      height: grid.height
+    };
+  }
+
   if (placeable.length === 0) {
-    return { index: siblings.length, x: contentX, y: contentY, width: contentW, height: contentH };
+    return { parentId: parent.id, index: siblings.length, x: contentX, y: contentY, width: contentW, height: contentH };
   }
 
   let nearest = placeable[0];
@@ -65,22 +113,6 @@ export function computeDropSlot(
   const index = siblings.indexOf(nearest);
   const nearestWorldX = originX + nearest.x;
   const nearestWorldY = originY + nearest.y;
-
-  if (layout.mode === "grid") {
-    // The cell itself is the clearest preview, and inserting before/after the
-    // nearest occupant is decided by which half of it the pointer is in.
-    const before = (layout.placement ?? "row") === "column"
-      ? pointer.y < nearestWorldY + nearest.height / 2
-      : pointer.x < nearestWorldX + nearest.width / 2;
-    return {
-      index: index + (before ? 0 : 1),
-      x: nearestWorldX,
-      y: nearestWorldY,
-      width: nearest.width,
-      height: nearest.height
-    };
-  }
-
   const isRow = layout.direction === "row";
   const before = isRow
     ? pointer.x < nearestWorldX + nearest.width / 2
@@ -88,17 +120,12 @@ export function computeDropSlot(
   const at = before ? index : index + 1;
   if (isRow) {
     const x = before ? nearestWorldX - gap / 2 : nearestWorldX + nearest.width + gap / 2;
-    return { index: at, x, y: contentY, width: 2, height: contentH };
+    return { parentId: parent.id, index: at, x, y: contentY, width: 2, height: contentH };
   }
   const y = before ? nearestWorldY - gap / 2 : nearestWorldY + nearest.height + gap / 2;
-  return { index: at, x: contentX, y, width: contentW, height: 2 };
+  return { parentId: parent.id, index: at, x: contentX, y, width: contentW, height: 2 };
 }
 
-/**
- * The children in their post-drop order: the dragged ones spliced in at
- * `index`, counted among the siblings that stay. Shared by the pointer-driven
- * drop and its tests — a multi-select drop moves the whole selection there.
- */
 export function applyDropSlot(
   parent: ContainerElement,
   draggedIds: Set<string>,
@@ -112,11 +139,26 @@ export function applyDropSlot(
   return [...rest.slice(0, at), ...moving, ...rest.slice(at)];
 }
 
-/**
- * The slot a drop into a *different* container lands in. Reparenting appends,
- * so there is no insertion point to read off the geometry — the whole content
- * box is the honest preview.
- */
+export function applyGridDropCell(
+  elements: DesignElement[],
+  draggedIds: Set<string>,
+  cell: { row: number; column: number },
+  columns: number
+): DesignElement[] {
+  const cols = Math.max(1, columns);
+  let i = 0;
+  return mapElements(elements, (el) => {
+    if (!draggedIds.has(el.id)) return el;
+    const row = cell.row + Math.floor((cell.column + i) / cols);
+    const column = (cell.column + i) % cols;
+    i += 1;
+    return {
+      ...el,
+      "grid-area": { ...(el["grid-area"] ?? {}), row: row + 1, column: column + 1 }
+    };
+  });
+}
+
 export function computeAppendSlot(
   parent: ContainerElement,
   draggedIds: Set<string>,
@@ -129,6 +171,7 @@ export function computeAppendSlot(
   const originX = parentOrigin?.x ?? parent.x;
   const originY = parentOrigin?.y ?? parent.y;
   return {
+    parentId: parent.id,
     index: siblings.length,
     x: originX + pl,
     y: originY + pt,

@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from "preact/hooks";
+import { useCallback, useRef, useState } from "preact/hooks";
+import { useHostLifecycle } from "./lifecycle";
 import { getActivePage } from "../../core/dsl/document-ops";
 import { DesignDocument } from "../../core/dsl/types";
 import { EditorStore } from "../../core/store/editor-store";
@@ -12,7 +13,10 @@ import { createAssetStore } from "../../core/persistence/assets";
 import { shouldWarnBeforeUnload } from "../../core/persistence/unload-guard";
 import { createTimelineStore } from "../../core/persistence/timeline";
 import { FILE_CHANGED_REASON, fileStamp, setFileStamp, rememberFileStamp } from "../../core/persistence/file-stamp";
+import { DEV_SHELL_MISSING } from "../../core/persistence/standalone-shell";
 import { inspectExternalUpdate } from "../../core/persistence/external-update";
+import { reuseUnchangedPayloads } from "../../core/persistence/reuse-heavy-payload";
+import { attachAssetSlices } from "../../core/persistence/asset-slices";
 import {
   persistHandle,
   forgetHandle,
@@ -44,9 +48,13 @@ import {
   setOpenedFileHash,
   adoptFileId,
   payloadHashFromHtml,
-  createEmptyDocument
+  createEmptyDocument,
+  reconcileCommentsWithFile,
+  markDiskSnapshotKnown
 } from "../../core/data-bridge";
 import { createId } from "../../core/id";
+import { resetRenderUris, scheduleTierRelease } from "../../core/assets/render-uri";
+import { clearHtmlEmbedCaches } from "../canvas/html-embed-cache";
 import { applyDocumentTitle } from "../../core/document-title";
 import { withActivePageViewport } from "../../core/interactions/page-ops";
 import type { PageViewport } from "../../core/geometry/viewport";
@@ -55,6 +63,10 @@ import { useSaveStatus } from "./useSaveStatus";
 import { useDirtyBaseline } from "./useDirtyBaseline";
 import { useVersionHistory } from "./useVersionHistory";
 import { registerLaunchQueueConsumer, restoreWritebackOnBoot } from "./file-writeback-boot";
+import { documentFromPayload } from "../../core/persistence/container";
+import { readHtmlSlices } from "../../core/persistence/slice-read";
+import { reconcileCommentsBlock } from "../../core/comments/comments-bridge";
+import { computePayloadHash } from "../../core/persistence/recovery";
 
 export type { SaveStatusKind, SaveStatusState } from "./useSaveStatus";
 
@@ -86,8 +98,9 @@ export function useFileWriteback(
   const seenDiskMtimeRef = useRef<number | null>(null);
   const dismissedDiskMtimeRef = useRef<number | null>(null);
   const checkingDiskRef = useRef(false);
-  // Preserves desired write-back state while standing down for another active tab.
   const writebackWantedRef = useRef(false);
+  const [writebackPaused, setWritebackPausedState] = useState(false);
+  const writebackPausedRef = useRef(false);
 
   const { latestBaseline, markSaved, getLastSavedDoc, isDirty } = useDirtyBaseline(
     store,
@@ -113,11 +126,35 @@ export function useFileWriteback(
       writebackWantedRef.current = true;
       return false;
     }
+    if (writebackPausedRef.current) return true;
+    controller?.enable();
     controller?.setWritebackEnabled(true, { flush: false });
     return true;
   }, []);
 
-  // Viewport is folded in only at write time so panning never enters undo history.
+  const noteSavedBestEffort = useCallback(
+    async (doc: DesignDocument, payloadHash?: string) => {
+      try {
+        await controllerRef.current?.noteFileSaved(doc, payloadHash);
+      } catch (err) {
+        console.warn("FISH: local recovery update failed after file save:", err);
+      }
+    },
+    []
+  );
+
+  const setWritebackPaused = useCallback((paused: boolean) => {
+    writebackPausedRef.current = paused;
+    setWritebackPausedState(paused);
+    const controller = controllerRef.current;
+    if (!controller) return;
+    if (tabRef.current?.isSuperseded()) {
+      writebackWantedRef.current = !paused;
+      return;
+    }
+    controller.setWritebackEnabled(!paused);
+  }, []);
+
   const fileDoc = useCallback(
     () => (viewportRef ? withActivePageViewport(store.getDoc(), viewportRef.current) : store.getDoc()),
     [store]
@@ -125,19 +162,11 @@ export function useFileWriteback(
 
   const urlName = openedFileName() ?? null;
   const openedName = docNameOverride ?? urlName;
-  // After save-as from `file://`, `window.location` still points at the original path.
   const savedAsCopyOf = docNameOverride && urlName && docNameOverride !== urlName ? urlName : null;
-  // Exclude dev bundle routes (e.g. `/__fish_bundle__`) from file-name identity checks.
-  const openedDocName =
+const openedDocName =
     openedName && /\.html?$/i.test(openedName) ? openedName : undefined;
 
-  useEffect(() => {
-    const syncTitle = () => applyDocumentTitle(getFileName(), store.getDoc().name);
-    syncTitle();
-    return store.onHistory(syncTitle);
-  }, [store, openedName, writebackTarget]);
-
-  useEffect(() => {
+  const buildController = (): (() => void) => {
     const backend = hasIndexedDb() ? new IdbBackend() : new MemoryBackend();
     const controller = new AutosaveController({
       getDoc: () => store.getDoc(),
@@ -160,6 +189,7 @@ export function useFileWriteback(
       onStatus: (status) => {
         setAutosaveStatus(status);
         if (status.kind === "file-saved") {
+          setShowActivateAutosave(false);
           markSaved(status.doc);
           setFileUpdated(false);
         } else if (status.kind === "file-conflict") {
@@ -193,8 +223,7 @@ export function useFileWriteback(
       });
       coordinator.start();
       tabRef.current = coordinator;
-      // `visibilitychange` fires immediately even in tabs whose heartbeat timers are throttled.
-      onVisibilityChange = () =>
+onVisibilityChange = () =>
         coordinator.setVisibility(document.visibilityState !== "hidden");
       document.addEventListener("visibilitychange", onVisibilityChange);
     }
@@ -218,8 +247,10 @@ export function useFileWriteback(
       registerLaunchQueueConsumer({
         store,
         controller,
+        latestBaseline,
         markSaved,
         armWriteback,
+        setAutosaveStatus,
         setWritebackTarget,
         setShowActivateAutosave
       });
@@ -231,8 +262,23 @@ export function useFileWriteback(
         tabRef.current?.stop();
         tabRef.current = null;
       };
-    }, [store, fileDoc, comments]);
-
+    };
+  const teardownRef = useRef<(() => void) | null>(null);
+  const builtFor = useRef<{ store: unknown; fileDoc: unknown; comments: unknown } | null>(null);
+  if (
+    !builtFor.current ||
+    builtFor.current.store !== store ||
+    builtFor.current.fileDoc !== fileDoc ||
+    builtFor.current.comments !== comments
+  ) {
+    builtFor.current = { store, fileDoc, comments };
+    teardownRef.current?.();
+    teardownRef.current = buildController();
+  }
+  useHostLifecycle(() => () => {
+    teardownRef.current?.();
+    teardownRef.current = null;
+  });
     const rejectTarget = useCallback(
       async (reason: string, name: string | null, forget: boolean) => {
         if (forget) {
@@ -264,8 +310,7 @@ export function useFileWriteback(
         }
         const perm = await requestWritebackPermission();
         if (perm !== "granted") {
-          // Drop a denied restored handle so the next retry opens the picker instead of looping.
-          if (restored && perm === "denied") {
+if (restored && perm === "denied") {
             setFileHandle(null);
             await forgetHandle(getFileId()).catch(() => undefined);
             setWritebackTarget(writebackTargetName() ?? null);
@@ -284,10 +329,15 @@ export function useFileWriteback(
             const written = store.getDoc();
             const res = await writeBackFile(fileDoc());
             if (!res.ok) {
-              setAutosaveStatus({ kind: "file-unavailable", reason: res.reason ?? "write-failed" });
+              if (res.reason === FILE_CHANGED_REASON) {
+                setFileConflict(true);
+              } else {
+                setAutosaveStatus({ kind: "file-unavailable", reason: res.reason ?? "write-failed" });
+              }
               return;
             }
-            await controllerRef.current?.noteFileSaved(written, res.payloadHash);
+            tabRef.current?.setFileId(getFileId());
+            await noteSavedBestEffort(written, res.payloadHash);
             markSaved(written);
             setAutosaveStatus({ kind: "file-saved", at: new Date().toISOString(), doc: latestBaseline(written) });
           }
@@ -299,7 +349,7 @@ export function useFileWriteback(
           console.error("FISH: enabling auto-save failed:", err);
           setShowActivateAutosave(true);
         }
-  }, [openedDocName, rejectTarget, store, fileDoc, latestBaseline, markSaved, armWriteback]);
+  }, [openedDocName, rejectTarget, store, fileDoc, latestBaseline, markSaved, armWriteback, noteSavedBestEffort]);
 
   const triggerSave = useCallback(async () => {
     const canPickWriteback = typeof window !== "undefined" && typeof (window as any).showOpenFilePicker === "function";
@@ -309,16 +359,18 @@ export function useFileWriteback(
     }
     flashSaveStatus(t("app.saving"), "busy");
     const doc = fileDoc();
-    // Captured before awaiting the write so concurrent edits stay marked unsaved.
-    const sourceDoc = store.getDoc();
+const sourceDoc = store.getDoc();
     try {
       const res = await saveInPlace(doc);
       if (res.success) {
-        await controllerRef.current?.noteFileSaved(doc, res.payloadHash);
+        await noteSavedBestEffort(doc, res.payloadHash);
         if (res.method === "fsa") {
           void persistHandle(getFileId()).catch(() => undefined);
           armWriteback(controllerRef.current);
           setShowActivateAutosave(false);
+          if (tabRef.current?.isSuperseded() !== true) {
+            setAutosaveStatus({ kind: "file-saved", at: new Date().toISOString(), doc: latestBaseline(sourceDoc) });
+          }
         }
         markSaved(sourceDoc);
         setWritebackTarget(writebackTargetName() ?? null);
@@ -327,6 +379,9 @@ export function useFileWriteback(
       } else if (res.error === FILE_CHANGED_REASON) {
         clearSaveStatus();
         setFileConflict(true);
+      } else if (res.error === DEV_SHELL_MISSING) {
+        clearSaveStatus();
+        flashSaveStatus(t("app.saveNeedsShell"), "error");
       } else {
         console.error("FISH: save failed:", res.error ?? "unknown");
         flashSaveStatus(t("app.saveFailed"), "error");
@@ -335,22 +390,31 @@ export function useFileWriteback(
       console.error("FISH: save threw:", err);
       flashSaveStatus(t("app.saveFailed"), "error");
     }
-}, [activateAutosave, showActivateAutosave, store, fileDoc, flashSaveStatus, clearSaveStatus, markSaved, armWriteback]);
+}, [activateAutosave, showActivateAutosave, store, fileDoc, flashSaveStatus, clearSaveStatus, latestBaseline, markSaved, armWriteback, noteSavedBestEffort]);
 
 const loadFromDisk = useCallback(async () => {
   const handle = getFileHandle();
   if (!handle) return;
   try {
     const file = await (handle as { getFile: () => Promise<File> }).getFile();
-    const text = await file.text();
-    const doc = documentFromHtml(text);
-    if (!doc) {
+    const slices = await readHtmlSlices(file);
+    let text = slices?.payloadText ?? "";
+    let parsed = slices ? documentFromPayload(slices.payloadText) : undefined;
+    if (!parsed) {
+      text = await file.text();
+      parsed = documentFromHtml(text);
+    }
+    if (!parsed) {
       flashSaveStatus(t("autosave.loadFromDiskUnreadable"), "error");
       return;
     }
-    const writtenId = FILE_ID_META_RE.exec(text)?.[1];
+    const doc = await attachAssetSlices(file, reuseUnchangedPayloads(store.getDoc(), parsed));
+    const writtenId = slices?.fileId ?? FILE_ID_META_RE.exec(text)?.[1];
     if (writtenId) adoptFileId(writtenId);
+    if (slices) reconcileCommentsBlock(slices.fileId, slices.commentsText);
+    else reconcileCommentsWithFile(text);
     setFileStamp(file.lastModified);
+    markDiskSnapshotKnown(getFileId(), file.lastModified);
     await controllerRef.current?.commitVersion({
       label: t("autosave.beforeLoadFromDisk"),
       kind: "pre-restore"
@@ -363,10 +427,13 @@ const loadFromDisk = useCallback(async () => {
     setPreviewingId(null);
     store.setViewDoc(null);
     store.setReadOnly(null);
+    clearHtmlEmbedCaches();
+    resetRenderUris();
+    scheduleTierRelease();
     store.commit(doc);
-    const hash = payloadHashFromHtml(text);
+    const hash = slices ? computePayloadHash(slices.payloadText) : payloadHashFromHtml(text);
     setOpenedFileHash(hash);
-    await controllerRef.current?.noteFileSaved(store.getDoc(), hash);
+    await noteSavedBestEffort(store.getDoc(), hash);
     markSaved(store.getDoc());
     void persistHandle(getFileId()).catch(() => undefined);
     writebackWantedRef.current = false;
@@ -376,7 +443,7 @@ const loadFromDisk = useCallback(async () => {
     console.error("FISH: load from disk failed:", err);
     flashSaveStatus(t("autosave.loadFromDiskUnreadable"), "error");
   }
-  }, [store, flashSaveStatus, markSaved, armWriteback, setPreviewingId]);
+  }, [store, flashSaveStatus, markSaved, armWriteback, setPreviewingId, noteSavedBestEffort]);
 
 const keepMine = useCallback(async () => {
   const doc = fileDoc();
@@ -386,7 +453,7 @@ const keepMine = useCallback(async () => {
     setAutosaveStatus({ kind: "file-unavailable", reason: res.reason ?? "write-failed" });
     return;
   }
-  await controllerRef.current?.noteFileSaved(source, res.payloadHash);
+  await noteSavedBestEffort(source, res.payloadHash);
   markSaved(source);
   setFileConflict(false);
   setFileUpdated(false);
@@ -395,7 +462,7 @@ const keepMine = useCallback(async () => {
   writebackWantedRef.current = false;
   armWriteback(controllerRef.current);
   flashSaveStatus(t("app.saved"));
-  }, [store, fileDoc, flashSaveStatus, markSaved, armWriteback]);
+  }, [store, fileDoc, flashSaveStatus, markSaved, armWriteback, noteSavedBestEffort]);
 
 const triggerSaveAs = useCallback(async () => {
   flashSaveStatus(t("app.saving"), "busy");
@@ -414,9 +481,12 @@ const triggerSaveAs = useCallback(async () => {
         writebackWantedRef.current = false;
         tabRef.current?.setFileId(getFileId());
         void persistHandle(getFileId()).catch(() => undefined);
-        await controllerRef.current?.noteFileSaved(doc, res.payloadHash);
+        await noteSavedBestEffort(doc, res.payloadHash);
         armWriteback(controllerRef.current);
         setShowActivateAutosave(false);
+        if (tabRef.current?.isSuperseded() !== true) {
+          setAutosaveStatus({ kind: "file-saved", at: new Date().toISOString(), doc: latestBaseline(sourceDoc) });
+        }
       }
       markSaved(sourceDoc);
       setWritebackTarget(res.name ?? writebackTargetName() ?? null);
@@ -424,6 +494,9 @@ const triggerSaveAs = useCallback(async () => {
       flashSaveStatus(t("app.saved"));
     } else if (res.reason === "aborted") {
       clearSaveStatus();
+    } else if (res.reason === DEV_SHELL_MISSING) {
+      clearSaveStatus();
+      flashSaveStatus(t("app.saveNeedsShell"), "error");
     } else {
       console.error("FISH: save-as failed:", res.reason ?? "unknown");
       flashSaveStatus(t("app.saveFailed"), "error");
@@ -432,7 +505,7 @@ const triggerSaveAs = useCallback(async () => {
     console.error("FISH: save-as threw:", err);
     flashSaveStatus(t("app.saveFailed"), "error");
   }
-  }, [openedName, store, fileDoc, clearSaveStatus, flashSaveStatus, markSaved, armWriteback]);
+  }, [openedName, store, fileDoc, clearSaveStatus, flashSaveStatus, latestBaseline, markSaved, armWriteback, noteSavedBestEffort]);
 
 const triggerSaveAsReadOnly = useCallback(async () => {
   flashSaveStatus(t("app.saving"), "busy");
@@ -447,6 +520,9 @@ const triggerSaveAsReadOnly = useCallback(async () => {
         flashSaveStatus(t("app.savedReadOnly"));
   } else if (res.reason === "aborted") {
     clearSaveStatus();
+  } else if (res.reason === DEV_SHELL_MISSING) {
+    clearSaveStatus();
+    flashSaveStatus(t("app.saveNeedsShell"), "error");
   } else {
     console.error("FISH: read-only copy failed:", res.reason ?? "unknown");
     flashSaveStatus(t("app.saveFailed"), "error");
@@ -475,6 +551,7 @@ const triggerNewFile = useCallback(() => {
 
 const checkForExternalUpdate = useCallback(async () => {
   if (checkingDiskRef.current) return;
+  if (writebackPausedRef.current) return;
   checkingDiskRef.current = true;
   try {
     const saved = getLastSavedDoc();
@@ -508,14 +585,17 @@ const checkForExternalUpdate = useCallback(async () => {
   }
   }, [store, latestBaseline, getLastSavedDoc]);
 
-useEffect(() => {
+const externalUpdateRef = useRef(checkForExternalUpdate);
+externalUpdateRef.current = checkForExternalUpdate;
+
+useHostLifecycle(() => {
   if (typeof window === "undefined") return;
   const onFocus = () => {
-    void checkForExternalUpdate();
+    void externalUpdateRef.current();
   };
   const onVisibility = () => {
     if (typeof document !== "undefined" && document.visibilityState === "visible") {
-      void checkForExternalUpdate();
+      void externalUpdateRef.current();
     }
   };
   window.addEventListener("focus", onFocus);
@@ -524,7 +604,7 @@ useEffect(() => {
     window.removeEventListener("focus", onFocus);
     document.removeEventListener("visibilitychange", onVisibility);
   };
-}, [checkForExternalUpdate]);
+});
 
 const dismissFileUpdated = useCallback(() => {
   dismissedDiskMtimeRef.current = seenDiskMtimeRef.current;
@@ -534,9 +614,9 @@ const dismissFileUpdated = useCallback(() => {
 const noteUpdatedFile = useCallback(
   async (payloadHash?: string) => {
     markSaved(store.getDoc());
-    await controllerRef.current?.noteFileSaved(fileDoc(), payloadHash);
+    await noteSavedBestEffort(fileDoc(), payloadHash);
   },
-  [store, fileDoc, markSaved]
+  [store, fileDoc, markSaved, noteSavedBestEffort]
 );
 
 return {
@@ -551,6 +631,8 @@ return {
   otherTabActive,
   fileConflict,
   fileUpdated,
+  writebackPaused,
+  setWritebackPaused,
   loadFromDisk,
   keepMine,
   dismissFileUpdated,

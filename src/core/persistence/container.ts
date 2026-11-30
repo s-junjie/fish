@@ -1,18 +1,19 @@
 import { DesignDocument, AssetRef } from "../dsl/types";
-import { normalizeDesignDocument } from "../dsl/normalize";
+import { normalizeRuntimeDocument } from "../dsl/normalize/runtime-document";
 import type { NormalizationRepair } from "../dsl/normalize/shared";
 import { parseLenientJson } from "../dsl/lenient-json";
 import { syncDocumentBindings } from "../interactions/style-ops";
 import { mintFileId } from "../id";
-import { toDocumentText } from "../document-json";
+import { toDocumentText, toDocumentTextParts } from "../document-json";
 import { insertCoverBlock, stripCoverBlock } from "../cover-block";
 import { documentTitleFor, stampDocumentTitle } from "../document-title";
 import { computePayloadHash } from "./recovery";
 import { FishCommentsDocument } from "../comments/types";
-import { getActiveComments, parseCommentsBlock } from "../comments/comments-bridge";
+import { getActiveComments, loadInitialComments, parseCommentsBlock } from "../comments/comments-bridge";
 import { readFileIdFromShell } from "./file-identity";
 import { stampFilePolicy } from "./file-policy";
 import { getFileName } from "./file-paths";
+import { isAssetMarker, sliceEpoch, sliceKey, slicedAssetFor, type SlicedAsset } from "../assets/asset-source";
 
 export const DOC_BLOCK_RE = /<script\s+id=["']design-doc["'][^>]*>([\s\S]*?)<\/script>/i;
 export const ASSETS_BLOCK_RE = /<script\s+id=["']fish-assets["'][^>]*>([\s\S]*?)<\/script>/i;
@@ -20,27 +21,72 @@ export const BOTH_BLOCKS_RE =
   /(<meta\s+name=["']fish:fileId["'][^>]*>\s*)?<script\s+id=["']design-doc["'][^>]*>[\s\S]*?<\/script>((\s*<script\s+id=["']fish-comments["'][^>]*>[\s\S]*?<\/script>)|(\s*<script\s+id=["']fish-assets["'][^>]*>[\s\S]*?<\/script>))*/i;
 
 let pristineHtml = "";
+let pristineComments: FishCommentsDocument | null = null;
+
+const PAYLOAD_BLOCK_IDS = ["design-doc", "fish-assets", "fish-comments"];
 
 export function setPristineHtml(html: string): void {
   pristineHtml = html;
 }
 
-/**
- * The shell rebuilds its own `<style>` and `<script>` at boot and marks them
- * `data-fish-transient`. Serialising the live document would paste that unpacked
- * copy — the whole bundle in plaintext — into every saved file, and again on the
- * next save of that file, without bound. The payload blocks in the file itself are
- * not transient and must survive, or the file would lose its runtime.
- */
-export function capturePristine(): void {
-  if (typeof document === "undefined") return;
-  const clone = document.documentElement.cloneNode(true) as HTMLElement;
-  const injected = clone.querySelectorAll("[data-fish-transient]");
-  for (let i = 0; i < injected.length; i++) injected[i].remove();
-  pristineHtml = clone.outerHTML;
+export function capturedShell(): string {
+  if (!pristineHtml) capturePristine();
+  return pristineHtml;
 }
 
-/** Put the URIs back, given the parsed `fish-assets` block (if any). */
+function captureComments(): FishCommentsDocument | null {
+  if (typeof document.getElementById !== "function") return null;
+  const comments = loadInitialComments();
+  return comments.threads.length > 0 ? comments : null;
+}
+
+function blankPayloadText(): () => void {
+  const doc = (globalThis as { document?: Document }).document;
+  if (!doc || typeof doc.getElementById !== "function") return () => {};
+  const saved: Array<{ el: Element; text: string }> = [];
+  for (const id of PAYLOAD_BLOCK_IDS) {
+    const el = doc.getElementById(id);
+    if (!el) continue;
+    const text = el.textContent ?? "";
+    if (!text) continue;
+    saved.push({ el, text });
+    el.textContent = "";
+  }
+  return () => {
+    for (const { el, text } of saved) el.textContent = text;
+  };
+}
+
+export function capturePristine(): void {
+  if (typeof document === "undefined") return;
+  pristineComments = captureComments();
+  const restorePayload = blankPayloadText();
+  let clone: HTMLElement;
+  try {
+    clone = document.documentElement.cloneNode(true) as HTMLElement;
+  } finally {
+    restorePayload();
+  }
+  const injected = clone.querySelectorAll("[data-fish-transient]");
+  for (let i = 0; i < injected.length; i++) injected[i].remove();
+  const stamps = clone.querySelectorAll('meta[name="fish:fileId"]');
+  for (let i = 0; i < stamps.length; i++) stamps[i].remove();
+  if (typeof clone.querySelector === "function") {
+    let slotPlaced = false;
+    for (const id of PAYLOAD_BLOCK_IDS) {
+      const el = clone.querySelector(`#${id}`);
+      if (!el) continue;
+      if (slotPlaced) {
+        el.remove();
+        continue;
+      }
+      el.outerHTML = PAYLOAD_SLOT;
+      slotPlaced = true;
+    }
+  }
+  pristineHtml = `<!DOCTYPE html>\n${clone.outerHTML}`;
+}
+
 export function mergeAssets(doc: DesignDocument, uris: Record<string, string>): DesignDocument {
   if (!doc.assets || doc.assets.length === 0) return doc;
   return {
@@ -52,91 +98,162 @@ export function mergeAssets(doc: DesignDocument, uris: Record<string, string>): 
   };
 }
 
-export function parseAssetsBlock(html: string): Record<string, string> {
-  const body = ASSETS_BLOCK_RE.exec(html)?.[1]?.trim();
-  if (!body) return {};
+export function parseAssetsText(text: string): Record<string, string> {
+  if (!/\S/.test(text)) return {};
   try {
-    const parsed = JSON.parse(body);
+    const parsed = JSON.parse(text);
     return parsed && typeof parsed === "object" ? (parsed as Record<string, string>) : {};
   } catch {
     return {};
   }
 }
 
-/**
- * The one way a raw document becomes a live one.
- *
- * Every reader goes through it — the file being opened, the file the user picks
- * as a write-back target, a recovered backup — because they have to agree. If
- * one loader normalized and the others did not, the same content would hash
- * differently and the identity check would refuse the user's own file.
- */
+export function parseAssetsBlock(html: string): Record<string, string> {
+  const body = ASSETS_BLOCK_RE.exec(html)?.[1];
+  if (!body) return {};
+  return parseAssetsText(body);
+}
+
 export function readDocument(raw: unknown): DesignDocument {
   return readDocumentWithRepairs(raw).document;
 }
 
-/**
- * `readDocument` with the repairs kept.
- *
- * The drop import reads a `.fish.html` through here rather than through
- * `documentFromHtml` because the dialog shows how many repairs were applied, and
- * a second normalisation would be a second answer to "is this file intact".
- */
 export function readDocumentWithRepairs(raw: unknown): { document: DesignDocument; repairs: NormalizationRepair[] } {
-  // Materialised last, so a file that only names its styles still paints them:
-  // the renderer reads `el.style` / `el.fills` and never resolves an id.
-  const { document, repairs } = normalizeDesignDocument(raw, { preserveUnknown: true });
+  const { document, repairs } = normalizeRuntimeDocument(raw, { preserveUnknown: true });
   return { document: syncDocumentBindings(document), repairs };
 }
 
-/**
- * The design document block of a `.fish.html`, exactly as the file holds it.
- * `undefined` means the file is not a FISH document at all.
- */
 export function payloadTextFromHtml(html: string): string | undefined {
   const match = DOC_BLOCK_RE.exec(html);
   if (!match) return undefined;
   return match[1];
 }
 
-/**
- * `computePayloadHash` of that block.
- *
- * Empty and unparseable blocks still hash rather than failing: an empty shell is
- * what a freshly built file looks like, and "the file I opened is an empty shell"
- * is a perfectly good baseline to compare against — without it an empty shell had
- * no baseline, the check was skipped, and auto-save could adopt any file in the
- * picker, overwriting one that already had work in it. A block that has been
- * truncated still identifies its file for the same reason the `fileId` stamp
- * does: identity must not depend on being able to read the document.
- */
 export function payloadHashFromHtml(html: string): string | undefined {
   const text = payloadTextFromHtml(html);
   if (text === undefined) return undefined;
   return computePayloadHash(text);
 }
 
-/**
- * The `#fish-assets` block, kept for as long as the asset list it describes.
- *
- * Turned into pretty JSON on every save, that block is 39.6 MB of base64 for a
- * list that only changes when an image is added or replaced — the single largest
- * cost of an auto-save that changed nothing but a text layer. Keyed on the
- * array's identity: documents are updated immutably, and the URIs are derived
- * from that array alone.
- */
-const assetBlockCache = new WeakMap<readonly AssetRef[], string>();
+let assetBlockSlot: { assets: readonly AssetRef[]; epoch: number; blob: Blob } | null = null;
+const assetChunks = new WeakMap<AssetRef, { key: string; file?: SlicedAsset["file"]; blob: Blob }>();
 
-function assetsBlockFor(assets: readonly AssetRef[] | undefined, uris: Record<string, string>): string {
-  if (Object.keys(uris).length === 0) return "";
-  const cached = assets ? assetBlockCache.get(assets) : undefined;
-  if (cached !== undefined) return cached;
-  const block = `\n  <script id="fish-assets" type="application/json">\n${JSON.stringify(uris, null, 2).replace(
+const ASSETS_BLOCK_HEAD = '\n  <script id="fish-assets" type="application/json">\n{\n';
+const ASSETS_BLOCK_TAIL = "\n}\n  </script>";
+
+function assetsBlockText(uris: Record<string, string>): string {
+  return `\n  <script id="fish-assets" type="application/json">\n${JSON.stringify(uris, null, 2).replace(
     /<\//g,
     "\\u003c/"
   )}\n  </script>`;
-  if (assets) assetBlockCache.set(assets, block);
-  return block;
+}
+
+function assetChunk(ref: AssetRef, uri: string | undefined): Blob {
+  const slice = isAssetMarker(ref.uri ?? "") ? slicedAssetFor(ref.uri) : undefined;
+  const key = slice ? `slice:${sliceKey(slice)}` : `uri:${uri ?? ""}`;
+  const cached = assetChunks.get(ref);
+  if (cached && cached.key === key && cached.file === slice?.file) return cached.blob;
+  const blob = slice
+    ? new Blob([`  ${JSON.stringify(ref.id)}: "`, slice.prefix, slice.file.slice(slice.start, slice.end), '"'])
+    : new Blob([`  ${JSON.stringify(ref.id)}: ${JSON.stringify(uri ?? "")}`.replace(/<\//g, "\\u003c/")]);
+  assetChunks.set(ref, { key, file: slice?.file, blob });
+  return blob;
+}
+
+function chunkedAssetsBlock(assets: readonly AssetRef[], uris: Record<string, string>): Blob | null {
+  const wanted = new Set(Object.keys(uris).filter((id) => !isAssetMarker(uris[id] ?? "")));
+  for (const ref of assets) if (isAssetMarker(ref.uri ?? "")) wanted.add(ref.id);
+  const parts: BlobPart[] = [ASSETS_BLOCK_HEAD];
+  const written = new Set<string>();
+  for (const ref of assets) {
+    const uri = uris[ref.id];
+    const fromSlice = isAssetMarker(ref.uri ?? "");
+    if (!fromSlice && (typeof uri !== "string" || isAssetMarker(uri))) continue;
+    if (written.has(ref.id)) continue;
+    written.add(ref.id);
+    if (written.size > 1) parts.push(",\n");
+    parts.push(assetChunk(ref, uri));
+  }
+  if (written.size !== wanted.size) return null;
+  parts.push(ASSETS_BLOCK_TAIL);
+  return new Blob(parts, { type: "text/plain;charset=utf-8" });
+}
+
+function assertAssetBytes(assets: readonly AssetRef[] | undefined): void {
+  for (const ref of assets ?? []) {
+    if (isAssetMarker(ref.uri ?? "") && !slicedAssetFor(ref.uri)) {
+      throw new Error("FISH: an asset marker reached a writer with no bytes behind it");
+    }
+  }
+}
+
+function assetsBlockBlobFor(
+  assets: readonly AssetRef[] | undefined,
+  uris: Record<string, string>
+): Blob | null {
+  assertAssetBytes(assets);
+  const sliced = assets?.filter((ref) => isAssetMarker(ref.uri ?? "")).length ?? 0;
+  const inline = Object.keys(uris).filter((id) => !isAssetMarker(uris[id] ?? "")).length;
+  if (inline === 0 && sliced === 0) return null;
+  if (assets && assetBlockSlot?.assets === assets && assetBlockSlot.epoch === sliceEpoch()) {
+    return assetBlockSlot.blob;
+  }
+  const chunked = assets ? chunkedAssetsBlock(assets, uris) : null;
+  if (!chunked && sliced > 0) throw new Error("FISH: an asset row could not be composed");
+  const blob = chunked ?? new Blob([assetsBlockText(uris)], { type: "text/plain;charset=utf-8" });
+  assetBlockSlot = assets ? { assets, epoch: sliceEpoch(), blob } : null;
+  return blob;
+}
+
+function assetsBlockFor(assets: readonly AssetRef[] | undefined, uris: Record<string, string>): string {
+  assertAssetBytes(assets);
+  if (assets?.some((ref) => isAssetMarker(ref.uri ?? ""))) {
+    throw new Error("FISH: sliced assets can only be written through serializeSelfParts");
+  }
+  const inline = Object.fromEntries(
+    Object.entries(uris).filter(([, uri]) => !isAssetMarker(uri))
+  );
+  if (Object.keys(inline).length === 0) return "";
+  return assetsBlockText(inline);
+}
+
+const PAYLOAD_SLOT = "<!--__FISH_PAYLOAD_SLOT__-->";
+let shellSkeletonCache: { source: string; lightShell: string } | null = null;
+
+export function stripPayloadForShell(html: string): string {
+  if (html.includes(PAYLOAD_SLOT)) return html;
+  if (shellSkeletonCache && shellSkeletonCache.source === html) {
+    return shellSkeletonCache.lightShell;
+  }
+  let lightShell: string;
+  if (BOTH_BLOCKS_RE.test(html)) {
+    lightShell = html.replace(BOTH_BLOCKS_RE, () => PAYLOAD_SLOT);
+  } else if (/<head[^>]*>/i.test(html)) {
+    lightShell = html.replace(/<head[^>]*>/i, (m) => `${m}\n  ${PAYLOAD_SLOT}`);
+  } else {
+    lightShell = `<!DOCTYPE html>\n<html>\n<head>\n  ${PAYLOAD_SLOT}\n</head>\n<body>\n${html}\n</body>\n</html>`;
+  }
+  shellSkeletonCache = { source: html, lightShell };
+  return lightShell;
+}
+
+function prepareShellHalves(
+  targetHtml: string,
+  opts: { title?: string; readOnly: boolean; previewHtml?: string | null }
+): { prefix: string; suffix: string } {
+  let lightShell = stripPayloadForShell(targetHtml);
+  lightShell = stampFilePolicy(lightShell, opts.readOnly);
+  lightShell = stripCoverBlock(lightShell);
+  if (opts.title) lightShell = stampDocumentTitle(lightShell, opts.title);
+  if (opts.previewHtml && isSafePreviewHtml(opts.previewHtml)) {
+    lightShell = insertCoverBlock(lightShell, opts.previewHtml);
+  }
+  const slotAt = lightShell.indexOf(PAYLOAD_SLOT);
+  if (slotAt === -1) return { prefix: lightShell, suffix: "" };
+  return {
+    prefix: lightShell.slice(0, slotAt),
+    suffix: lightShell.slice(slotAt + PAYLOAD_SLOT.length)
+  };
 }
 
 export type PreviewGenerator = (doc: DesignDocument) => string | null;
@@ -146,12 +263,20 @@ export function registerPreviewGenerator(fn: PreviewGenerator | null): void {
   activePreviewGenerator = fn;
 }
 
-/**
- * A generated cover goes into the file, so it may only be markup a parser cannot
- * get lost in: the two markers that delimit it, no script (a cover that writes code
- * into every saved document is a cost the picture never earned), no stray
- * `</noscript>` or `</style>` that would close a region it did not open.
- */
+export type PreviewPrimer = (doc: DesignDocument) => Promise<void>;
+let activePreviewPrimer: PreviewPrimer | null = null;
+
+export function registerPreviewPrimer(fn: PreviewPrimer | null): void {
+  activePreviewPrimer = fn;
+}
+
+export async function awaitPreviewPrime(doc: DesignDocument): Promise<void> {
+  if (!activePreviewPrimer) return;
+  try {
+    await activePreviewPrimer(doc);
+  } catch {}
+}
+
 export function isSafePreviewHtml(html: string): boolean {
   if (!html.includes('data-fish-preview="1"')) return false;
   if (!html.includes('data-fish-preview-end="1"')) return false;
@@ -167,34 +292,25 @@ export function isSafePreviewHtml(html: string): boolean {
   return true;
 }
 
-export function serializeSelf(
+export interface SerializedSelf {
+  blob: Blob;
+  fileId: string;
+  docJsonParts: string[];
+  lightShell: string;
+}
+
+export function serializeSelfParts(
   doc: DesignDocument,
   templateHtml?: string,
   opts?: { freshFileId?: boolean; title?: string; comments?: FishCommentsDocument; readOnly?: boolean }
-): string {
-  // `toDocumentText` folds the live mirror into its page *before* normalizing.
-  // Order matters: normalizing first would read the page record — which is the
-  // pre-drag state while a gesture is in flight — and the drag would be saved as
-  // it looked before it started. It also drops the mirror from the text, so this
-  // block holds one element tree rather than two.
-  const { json, assetUris: uris } = toDocumentText(doc, { pretty: true, assets: "external" });
-  // Only "</" needs escaping: that is the one sequence that can physically
-  // terminate the #design-doc block from inside a string value. Escaping every
-  // "<" also worked, but it made ordinary text unreadable on disk and invisible
-  // to grep.
-  const jsonString = json.replace(/<\//g, "\\u003c/");
-  const jsonScriptBlock = `<script id="design-doc" type="application/json">\n${jsonString}\n  </script>`;
-  // Omitted entirely when there is nothing to hold: an empty block would be
-  // pure noise in every document that has no bitmaps.
-  const assetsScriptBlock = assetsBlockFor(doc.assets, uris);
+): SerializedSelf {
+  const { jsonParts, assetUris: uris } = toDocumentTextParts(doc, { pretty: true, assets: "external" });
+  const assetsBlob = assetsBlockBlobFor(doc.assets, uris);
 
-  let targetHtml = templateHtml ?? pristineHtml;
-  if (!targetHtml) {
-    capturePristine();
-    targetHtml = pristineHtml;
-  }
+  const targetHtml = templateHtml ?? capturedShell();
 
-  const commentsDoc = opts?.comments ?? getActiveComments() ?? parseCommentsBlock(targetHtml);
+  const commentsDoc =
+    opts?.comments ?? getActiveComments() ?? pristineComments ?? parseCommentsBlock(targetHtml);
   const commentsScriptBlock =
     commentsDoc.threads.length === 0
       ? ""
@@ -203,54 +319,87 @@ export function serializeSelf(
           "\\u003c/"
         )}\n  </script>`;
 
-  // Stamp a file identity into the shell the first time we write it. The id has
-  // to be read from the live DOM, never scanned out of the HTML text: the
-  // inlined bundle contains the literal `fish:fileId` in its own source, so a
-  // text search finds the *code* rather than the tag and returns the same
-  // placeholder for every file — one identity shared by everything, which is
-  // exactly the failure this identity is here to prevent.
-  // A "Save As" / "New File" / version export is a new, independent file and must
-  // not inherit the source's `fish:fileId` — that id also keys the recovery
-  // snapshot, version timeline and FSA handle, so sharing it would make two files
-  // collide on one history and one write-back target. Same-file writes (save,
-  // shell upgrade) omit the flag and keep the id they already carry.
+  const fileId = opts?.freshFileId ? mintFileId() : (readFileIdFromShell() ?? mintFileId());
+  const metaTag = `<meta name="fish:fileId" content="${fileId}">`;
+  const title = opts?.title ?? documentTitleFor(getFileName(), doc.name);
+
+  let previewHtml: string | null = null;
+  if (activePreviewGenerator) {
+    try {
+      previewHtml = activePreviewGenerator(doc);
+    } catch (err) {
+      console.warn("FISH: Failed to generate thumbnail preview:", err);
+    }
+  }
+
+  const { prefix, suffix } = prepareShellHalves(targetHtml, {
+    title,
+    readOnly: opts?.readOnly === true,
+    previewHtml
+  });
+
+  const blobParts: BlobPart[] = [
+    prefix,
+    metaTag,
+    '\n  <script id="design-doc" type="application/json">\n',
+    ...jsonParts,
+    "\n  </script>",
+    commentsScriptBlock,
+    ...(assetsBlob ? [assetsBlob] : []),
+    suffix
+  ];
+  const blob = new Blob(blobParts, { type: "text/html;charset=utf-8" });
+  return {
+    blob,
+    fileId,
+    docJsonParts: jsonParts,
+    lightShell: stripPayloadForShell(targetHtml)
+  };
+}
+
+export function serializeSelf(
+  doc: DesignDocument,
+  templateHtml?: string,
+  opts?: { freshFileId?: boolean; title?: string; comments?: FishCommentsDocument; readOnly?: boolean }
+): string {
+  const { json, assetUris: uris } = toDocumentText(doc, { pretty: true, assets: "external" });
+  const jsonString = json.replace(/<\//g, "\\u003c/");
+  const jsonScriptBlock = `<script id="design-doc" type="application/json">\n${jsonString}\n  </script>`;
+  const assetsScriptBlock = assetsBlockFor(doc.assets, uris);
+
+  const targetHtml = templateHtml ?? capturedShell();
+
+  const commentsDoc =
+    opts?.comments ?? getActiveComments() ?? pristineComments ?? parseCommentsBlock(targetHtml);
+  const commentsScriptBlock =
+    commentsDoc.threads.length === 0
+      ? ""
+      : `\n  <script id="fish-comments" type="application/json">\n${JSON.stringify(commentsDoc, null, 2).replace(
+          /<\//g,
+          "\\u003c/"
+        )}\n  </script>`;
+
   const fileId = opts?.freshFileId ? mintFileId() : (readFileIdFromShell() ?? mintFileId());
   const metaTag = `<meta name="fish:fileId" content="${fileId}">`;
 
-  // The replacement is a function, never a template string. A string replacement
-  // is a pattern, not data: `$1` / `$&` / `` $` `` in the document would be
-  // expanded against this regex's captures and splice shell markup into the
-  // JSON — a `$196.4K` label came back as `<meta name="fish:fileId" …>`, which
-  // no longer parses. The CLI writers already pass a function for this reason.
   const injectedBlocks = `${metaTag}\n  ${jsonScriptBlock}${commentsScriptBlock}${assetsScriptBlock}`;
+  const slotAt = targetHtml.indexOf(PAYLOAD_SLOT);
   let resultHtml = "";
-  if (BOTH_BLOCKS_RE.test(targetHtml)) {
+  if (slotAt !== -1) {
+    resultHtml =
+      targetHtml.slice(0, slotAt) + injectedBlocks + targetHtml.slice(slotAt + PAYLOAD_SLOT.length);
+  } else if (BOTH_BLOCKS_RE.test(targetHtml)) {
     resultHtml = targetHtml.replace(BOTH_BLOCKS_RE, () => injectedBlocks);
   } else if (/<head[^>]*>/i.test(targetHtml)) {
-    resultHtml = targetHtml.replace(
-      /<head[^>]*>/i,
-      (m) => `${m}\n  ${injectedBlocks}`
-    );
+    resultHtml = targetHtml.replace(/<head[^>]*>/i, (m) => `${m}\n  ${injectedBlocks}`);
   } else {
     resultHtml = `<!DOCTYPE html>\n<html>\n<head>\n  ${injectedBlocks}\n</head>\n<body>\n${targetHtml}\n</body>\n</html>`;
   }
 
-  // The name of the file being written, when the caller knows it. The tab's own
-  // title is not that answer: a save-as lands in a file this tab never opened,
-  // and an update transplants a shell whose title is the release's, so the title
-  // is derived from the target here rather than read off the page.
   const title = opts?.title ?? documentTitleFor(getFileName(), doc.name);
 
-  // The file's policy, stamped on every write rather than carried over: a save
-  // from the editor is a statement that this file is editable, and a shell that
-  // kept a stale flag could not make that statement.
   resultHtml = stampFilePolicy(resultHtml, opts?.readOnly === true);
-
-  // Remove any existing preview blocks so they never accumulate on re-saves.
   resultHtml = stripCoverBlock(resultHtml);
-
-  // Before the preview is injected: the stamp is scoped to the head, and keeping
-  // it out of the body's half of the function is what proves the scoping.
   if (title) resultHtml = stampDocumentTitle(resultHtml, title);
 
   if (activePreviewGenerator) {
@@ -267,13 +416,18 @@ export function serializeSelf(
   return resultHtml;
 }
 
-/**
- * Parse a `.fish.html` back into a document. Used to recover from a file whose
- * document block we failed to load — the copy we kept before our last write is
- * a full shell, so it goes through the same reader as any other file.
- */
 export function documentFromHtml(html: string): DesignDocument | undefined {
   return readDocumentFromHtml(html)?.document;
+}
+
+export function documentFromPayload(payload: string): DesignDocument | undefined {
+  const body = payload.trim();
+  if (!body) return undefined;
+  try {
+    return readDocumentWithRepairs(parseLenientJson<DesignDocument>(body)).document;
+  } catch {
+    return undefined;
+  }
 }
 
 export interface ReadHtmlDocument {
@@ -286,12 +440,9 @@ export function readDocumentFromHtml(html: string): ReadHtmlDocument | undefined
   const body = match?.[1]?.trim();
   if (!body) return undefined;
   try {
-    // No un-escaping before the parse: `JSON.parse` decodes `\u003c` itself, and
-    // rewriting escapes first corrupts a literal `\u003c` in the payload.
     const read = readDocumentWithRepairs(parseLenientJson<DesignDocument>(body));
     return { document: mergeAssets(read.document, parseAssetsBlock(html)), repairs: read.repairs };
   } catch {
     return undefined;
   }
 }
-

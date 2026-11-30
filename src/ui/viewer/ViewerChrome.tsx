@@ -5,15 +5,6 @@ import { useDismiss } from "../hooks/useDismiss";
 import { MENU_SURFACE_CLASS } from "../menu-style";
 import { ScaleModeIcon } from "../scale-icons";
 
-/**
- * The reader's entire chrome: two floating pills over a full-bleed board.
- *
- * They float rather than dock because a phone screen is the whole budget — a
- * 44px strip top and bottom costs 10% of it, and the document is the content
- * here. They never auto-hide: a control that disappears on a device with no
- * pointer to hover is a control the user has to rediscover, and the tap that
- * would bring it back is also the tap that has to mean "follow this link".
- */
 export interface ViewerPageEntry {
   id: string;
   name: string;
@@ -23,12 +14,9 @@ interface ViewerChromeProps {
   docName: string;
   pages: readonly ViewerPageEntry[];
   pageIndex: number;
-  /** Already formatted (`formatZoomPercent`), so both readers of a zoom agree. */
   zoomLabel: string;
-  /** Null when the file forbids editing: there is nowhere for the door to go. */
   editorHref: string | null;
   readOnly: boolean;
-  /** False when the page has nothing to play; the button is absent, not dead. */
   canPresent: boolean;
   onSelectPage: (index: number) => void;
   onZoomIn: () => void;
@@ -41,13 +29,6 @@ const PILL = "flex items-center gap-0.5 rounded-dock border border-rule-strong b
 const SLOT = "flex h-11 w-11 items-center justify-center rounded-ctl text-ink-dim transition-colors duration-micro ease-snap active:bg-raised";
 const LABEL = "min-w-11 px-1 text-center text-readout text-ink tabular-nums";
 
-/**
- * A page row is 44px, not the menu's 26.
- *
- * `MENU_ITEM_CLASS` pins its height because a pointer can hit a 26px row. A
- * fingertip cannot, and a menu that is the only way to change page on a phone is
- * the last place to keep the desktop metric.
- */
 const PAGE_ROW = "flex h-11 w-full items-center gap-2 rounded-ctl px-2.5 text-left text-ui active:bg-raised";
 
 export function ViewerChrome({
@@ -67,7 +48,7 @@ export function ViewerChrome({
   const [pagesOpen, setPagesOpen] = useState(false);
   const pageButtonRef = useRef<HTMLButtonElement>(null);
   const pageMenuRef = useRef<HTMLDivElement>(null);
-  useDismiss(pagesOpen, () => setPagesOpen(false), pageMenuRef, pageButtonRef);
+  const pageMenuHost = useDismiss(() => setPagesOpen(false), pageMenuRef, pageButtonRef);
 
   const multiPage = pages.length > 1;
   const current = pages[pageIndex];
@@ -100,7 +81,7 @@ export function ViewerChrome({
 
           {pagesOpen && (
             <div
-              ref={pageMenuRef}
+              ref={pageMenuHost}
               role="menu"
               aria-label={t("viewer.pages")}
               className={`${MENU_SURFACE_CLASS} pointer-events-auto absolute left-0 top-full mt-2 max-h-[50vh] w-60 overflow-y-auto overscroll-contain`}
@@ -130,9 +111,6 @@ export function ViewerChrome({
         </div>
 
         {readOnly || !editorHref ? (
-          /* The same pill in the same slot, saying why the door is not there.
-             A control that leads to a refused reload is worse than no control:
-             it promises an editor the file has already decided against. */
           <span
             data-viewer-read-only="true"
             className="pointer-events-auto flex h-11 shrink-0 items-center gap-1.5 rounded-pill border border-rule-strong bg-surface/95 px-3 text-ui text-ink-dim shadow-popover"
@@ -164,10 +142,6 @@ export function ViewerChrome({
           </button>
           <div className="mx-1 h-4 w-px bg-rule-strong" />
           <button type="button" className={SLOT} title={t("viewer.fit")} aria-label={t("viewer.fit")} onClick={onFit}>
-            {/* The deck's own mark, not a corner bracket: a bracket is the deck's
-                FULLSCREEN glyph, and this button is the other statement — put the
-                page back inside the window. `fill`, the same glyph the deck's
-                "Fill screen" row wears, because both say the page meets the frame. */}
             <ScaleModeIcon mode="fill" size={16} />
           </button>
           {canPresent && (

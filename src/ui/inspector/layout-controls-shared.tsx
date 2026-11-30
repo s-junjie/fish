@@ -9,25 +9,10 @@ import { ROW_DENSE_CLASS, ROW_SPREAD_CLASS } from "../row-style";
 
 export type LayoutMode = "free" | "vertical" | "horizontal" | "grid";
 
-/* Matches the section-header add button exactly: a 20px square with a
-   4px radius. They sit in the same column, so a size or radius
-   difference between them reads as two different kinds of control. */
 const STEPPER_BTN = "w-5 h-5 flex items-center justify-center rounded-ctl bg-raised border border-rule-strong text-ink-dim hover:text-ink text-ui leading-none transition-colors duration-micro ease-snap";
 
 export const round2 = (v: number) => Math.round(v * 100) / 100;
 
-/**
- * A track list resized to `count`.
- *
- * `columnSizes` is what the layout pass counts, so a stepper that wrote only
- * `columns` was editing a number nothing reads: the count went up while the
- * children and the track fields stayed put.
- *
- * A px list is scaled back to the content box afterwards — px tracks that merely
- * gained one would push the last track past the frame instead of sharing the
- * room with it. An `fr` list is not scaled: a weight is already a share of
- * whatever is there, so a new track takes one share and the rest keep theirs.
- */
 export function refitTracks(sizes: TrackSize[], count: number, content: number, gap: number): TrackSize[] {
   const next: TrackSize[] =
     count <= sizes.length
@@ -41,12 +26,6 @@ export function refitTracks(sizes: TrackSize[], count: number, content: number, 
   return px.map((s) => round2((s * target) / total));
 }
 
-/**
- * The track list as rows of two, each entry carrying the index its track stores
- * under. The ROW is what a track's unit menu hangs from: a menu anchored to a
- * 29px button can only hang off one of the panel's two edges and overflow the
- * other, while a row is the panel's own inner width.
- */
 export const pairs = (list: TrackSize[]): { track: TrackSize; index: number }[][] => {
   const rows: { track: TrackSize; index: number }[][] = [];
   list.forEach((track, index) => {
@@ -64,12 +43,9 @@ export function StepperRow(props: {
   value: number;
   min: number;
   max: number;
-  /** Which count this is, for the tests that have to press the steppers. */
   axis: string;
   onDragStart: () => void;
   onDragEnd: () => void;
-  /** `discrete` is the buttons' half of the contract: a press is one command,
-      while the scrub beside them is bracketed and must stay transient. */
   onChange: (v: number, discrete?: boolean) => void;
 }) {
   const step = (d: number) =>
@@ -97,14 +73,6 @@ export function StepperRow(props: {
   );
 }
 
-/**
- * The padding block both layout panels end with.
- *
- * It was spelled out once per panel — same `data-stack-spacing` hook, same mode
- * segment, same fields — so a change to one silently left the other behind. The
- * token binding is the only difference: flex binds gap and padding to number
- * tokens, grid does not yet.
- */
 export function LayoutPaddingBlock({
   frame,
   pad,

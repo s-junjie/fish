@@ -4,7 +4,7 @@ FISH is a modern, high-performance vector design editor that lives entirely insi
 
 Open it in Chrome, create professional vector designs, save directly to your local disk, or send the file to anyone. **No installation, no account, no cloud lock-in, and zero external dependencies.**
 
-[**Official Website**](https://fish.themindstudio.cc) • [**Live Editor**](https://dl.fish.themindstudio.cc/stable/fish.html) • [**Agent Kit**](#2-design-with-ai-agents-agent-kit) • [**Releases**](https://github.com/s-junjie/fish/releases/latest)
+[**Official Website**](https://fish.themindstudio.cc) • [**Live Editor**](https://dl.fish.themindstudio.cc/stable/fish.html) • [**Agent Kit**](#2-design-with-ai-agents-agent-kit) • [**Figma & Chrome Plugins**](#3-import-from-figma--the-web-companion-plugins) • [**Releases**](https://github.com/s-junjie/fish/releases/latest)
 
 ---
 
@@ -21,7 +21,6 @@ Open it in Chrome, create professional vector designs, save directly to your loc
 ## What's Not Included (Yet)
 
 - **No Real-Time Collaboration (Yet)**: FISH is strictly local-first and single-player for now. There is no cloud backend, multi-user live cursors, or shared editing.
-- **No Interactive Prototyping**: Slide presentations are supported, but interactive prototyping (state transitions, click triggers, and micro-interactions) is not supported.
 - **No Multi-Language Yet**: The workbench currently operates only in English (internationalization dictionary and locale switching are not yet exposed).
 
 ---
@@ -49,7 +48,7 @@ Add the FISH skill to your agent environment:
 npx skills add https://dl.fish.themindstudio.cc/stable/fish-agent-kit.zip --skill fish-design -y
 ```
 
-*(Alternatively, paste `https://fish.themindstudio.cc/skill.md` into ChatGPT, Claude, or any chat that can read a link. Or download the kit from [Releases](https://github.com/s-junjie/fish/releases/latest)).*
+*(Alternatively, paste `https://dl.fish.themindstudio.cc/skill.md` into ChatGPT, Claude, or any chat that can read a link. Or download the kit from [Releases](https://github.com/s-junjie/fish/releases/latest)).*
 
 #### Sample Prompt for Your Agent
 
@@ -58,6 +57,26 @@ Once the skill is installed, simply point your agent at what you have and tell i
 > *"Use the fish-design skill. Read brand.md and the photos in assets/shots/. Design a pricing page for a two-person photo studio, three plans, the middle one highlighted. Save it as pricing.fish.html."*
 
 The agent will read the DSL guidelines, construct the vector document, validate the layout headlessly, and hand over a ready-to-open `pricing.fish.html` file.
+
+### 3. Import from Figma & the Web (Companion Plugins)
+
+FISH includes two companion plugins for bringing existing Figma designs and live web pages onto your canvas. Neither is published to the Figma Community or Chrome Web Store yet — grab the pre-built archives from [**GitHub Releases**](https://github.com/s-junjie/fish/releases/latest) (or load them from a local clone of this repository) in developer mode.
+
+#### Figma Plugin — FISH Export (Figma & Figma Slides → FISH)
+
+Exports your current selection, page, or entire file (including Figma Slides decks) as a `.zip` archive to drag onto FISH, or copies it directly to the clipboard for `Cmd/Ctrl + V` pasting.
+
+1. **Download**: Grab **`fish-figma-plugin.zip`** from the [latest release](https://github.com/s-junjie/fish/releases/latest) and unzip it anywhere on your computer *(or run `npm run figma:plugin` in a local clone to build `dist-plugins/figma-plugin/`)*.
+2. **Load in Figma Desktop**: Open the Figma desktop app → **Plugins** → **Development** → **Import plugin from manifest...** and select the `manifest.json` file inside the unzipped folder.
+3. **Export or Copy**: Run **FISH Export** in Figma, choose your scope (**Current selection**, **Current page**, or **Whole file**), and click **Copy** (then press `Cmd/Ctrl + V` in FISH) or **Export** (then drag the downloaded `fish-figma-export-*.zip` onto the FISH canvas).
+
+#### Chrome Extension — FISH Capture (Web HTML/CSS → FISH)
+
+Captures any live web element or full page with its computed styles and places it on the clipboard as editable FISH vector layers.
+
+1. **Download**: Grab **`fish-chrome-extension.zip`** from the [latest release](https://github.com/s-junjie/fish/releases/latest) and unzip it *(or use the [`chrome-extension/`](chrome-extension/) folder directly from a local clone)*.
+2. **Load in Chrome**: Open `chrome://extensions/`, toggle on **Developer mode** (top right), click **Load unpacked** (top left), and select the unzipped folder.
+3. **Capture & Paste**: Click **FISH Capture** in your browser toolbar on any webpage, choose **Pick Element** or **Capture Full Page**, then switch to FISH and press `Cmd/Ctrl + V`. See [`chrome-extension/README.md`](chrome-extension/README.md) for details.
 
 ---
 
@@ -80,7 +99,7 @@ Everything else — the canvas, vector editing, components, auto-layout, effects
 
 ## Contributing
 
-Issues and pull requests are welcome. For repo conventions (design tokens, i18n, testing rigs, file-size discipline), read [`AGENTS.md`](AGENTS.md) first — contributors and agents work under the same rules.
+Issues and pull requests are welcome. For repo conventions (architecture, DSL pipeline, design tokens), read [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) and [`docs/DESIGN.md`](docs/DESIGN.md) first.
 
 ---
 

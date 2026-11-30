@@ -1,22 +1,8 @@
-/**
- * The CSS transform surface, folded onto the engine's four geometry fields.
- *
- * The DSL stores a rotated box as `rotation` + optional `flipX` / `flipY`, and a
- * perspective tilt as `rotateX` / `rotateY`. CSS says the same things inside a
- * `transform` string (or the standalone `rotate` / `scale` properties), and an
- * author with CSS in mind writes them there. Without this, `rotate: "45deg"`
- * reached the unknown-key pass and the layer drew square.
- *
- * Only what has a field is absorbed: a uniform scale of 2 is a size, not a
- * transform, and there is nothing here to hold it — it is reported instead of
- * being dropped in silence. `translate` has no field at all.
- */
 
 import { NormalizationRepair } from "./shared";
 
 const ANGLE = /^(-?\d*\.?\d+)(deg|rad|grad|turn)?$/i;
 
-/** An angle in any CSS unit, as degrees (the DSL's only angular unit). */
 export function angleDegrees(raw: unknown): number | undefined {
   if (typeof raw === "number") return Number.isFinite(raw) ? raw : undefined;
   if (typeof raw !== "string") return undefined;
@@ -40,7 +26,6 @@ export function angleDegrees(raw: unknown): number | undefined {
 
 const round = (n: number): number => Math.round(n * 1000) / 1000;
 
-/** A length in px, from `600px` or a bare number. */
 function lengthPx(raw: unknown): number | undefined {
   if (typeof raw === "number") return raw > 0 ? raw : undefined;
   if (typeof raw !== "string") return undefined;
@@ -50,9 +35,26 @@ function lengthPx(raw: unknown): number | undefined {
   return n > 0 ? n : undefined;
 }
 
-/** One `fn(args)` from a transform list, or nothing when the list is malformed. */
+const ROOT_REM = 16;
+
+function translateLengthPx(raw: unknown): number | undefined {
+  if (typeof raw === "number") return Number.isFinite(raw) ? raw : undefined;
+  if (typeof raw !== "string") return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  if (/^[+-]?\d*\.?\d+$/.test(trimmed)) {
+    const n = Number(trimmed);
+    return n === 0 ? 0 : undefined;
+  }
+  const match = /^([+-]?(?:\d+\.?\d*|\.\d+))(px|rem)$/i.exec(trimmed);
+  if (!match) return undefined;
+  const n = Number(match[1]);
+  if (!Number.isFinite(n)) return undefined;
+  return match[2].toLowerCase() === "rem" ? n * ROOT_REM : n;
+}
+
 function* transformFunctions(raw: string): Generator<{ name: string; args: string[] }> {
-  for (const match of raw.matchAll(/([a-z]+)\(([^)]*)\)/gi)) {
+  for (const match of raw.matchAll(/([a-z0-9-]+)\(([^)]*)\)/gi)) {
     yield {
       name: match[1].toLowerCase(),
       args: match[2].split(",").map((part) => part.trim()).filter((part) => part !== "")
@@ -60,7 +62,6 @@ function* transformFunctions(raw: string): Generator<{ name: string; args: strin
   }
 }
 
-/** What a transform said about the fields, and what it could not say. */
 export interface TransformRead {
   rotation?: number;
   flipX?: boolean;
@@ -70,20 +71,15 @@ export interface TransformRead {
   skewX?: number;
   skewY?: number;
   perspective?: number;
-  /** Function names the DSL has no field for, e.g. `translate`, `matrix`. */
+  offsetX?: number;
+  offsetY?: number;
   unsupported: string[];
 }
 
-/**
- * A `scale()` magnitude: `-1` is the flip the DSL stores, `1` is nothing, and
- * anything else is a size the DSL cannot hold.
- */
 function readScale(read: TransformRead, axis: "x" | "y" | "both", value: number, report: (what: string) => void): void {
   if (!Number.isFinite(value)) return;
   if (Math.abs(Math.abs(value) - 1) > 1e-6) {
     report(`scale(${value})`);
-    // A negative scale still flips even when its magnitude is unsupported, so
-    // the mirror the author asked for survives the part that was refused.
     if (value < 0) setFlip(read, axis);
     return;
   }
@@ -95,7 +91,6 @@ function setFlip(read: TransformRead, axis: "x" | "y" | "both"): void {
   if (axis !== "x") read.flipY = true;
 }
 
-/** Read a `transform` / `rotate` / `scale` authored on the element. */
 export function readTransform(el: Record<string, unknown>, onUnsupported: (what: string) => void): TransformRead {
   const read: TransformRead = { unsupported: [] };
 
@@ -173,7 +168,6 @@ export function readTransform(el: Record<string, unknown>, onUnsupported: (what:
           read.unsupported.push(name);
           break;
         }
-        // `skew(a)` is `skewX(a)`, and only `skew` reads a second argument.
         if (name !== "skewy") read.skewX = round(ax);
         if (name !== "skewx") {
           const ay = name === "skew" ? angleDegrees(args[1] ?? 0) : ax;
@@ -188,26 +182,36 @@ export function readTransform(el: Record<string, unknown>, onUnsupported: (what:
         else read.unsupported.push(name);
         break;
       }
+      case "translatex": {
+        const tx = translateLengthPx(args[0]);
+        if (tx !== undefined) read.offsetX = round((read.offsetX ?? 0) + tx);
+        else read.unsupported.push(name);
+        break;
+      }
+      case "translatey": {
+        const ty = translateLengthPx(args[0]);
+        if (ty !== undefined) read.offsetY = round((read.offsetY ?? 0) + ty);
+        else read.unsupported.push(name);
+        break;
+      }
+      case "translate": {
+        const tx = translateLengthPx(args[0]);
+        const ty = args.length > 1 ? translateLengthPx(args[1]) : 0;
+        if (tx !== undefined && ty !== undefined) {
+          read.offsetX = round((read.offsetX ?? 0) + tx);
+          if (args.length > 1) read.offsetY = round((read.offsetY ?? 0) + ty);
+        } else {
+          read.unsupported.push(name);
+        }
+        break;
+      }
       default:
-        // `translate`, `matrix` — no field, named rather than
-        // dropped, so "my transform did nothing" has an answer.
         read.unsupported.push(name);
     }
   }
   return read;
 }
 
-/**
- * Fold a read transform onto the element, letting an explicitly written DSL
- * field win: `rotation` is a statement about the field, a `transform` is a
- * statement about CSS, and the one the author spelled in this dialect outranks
- * the one absorbed from the other.
- *
- * Absorbing is silent, because these are the spellings the writer itself emits
- * (`rotate`, `scale` for a flip, `transform` for the tilt). A repair here fired
- * on every rotated, mirrored or tilted layer of every file on every load, which
- * is one line of `check` output per element and hides the repairs that matter.
- */
 export function absorbTransform(
   el: Record<string, unknown>,
   base: Record<string, unknown>,
@@ -224,7 +228,9 @@ export function absorbTransform(
     ["rotateY", read.rotateY],
     ["perspective", read.perspective],
     ["skewX", read.skewX],
-    ["skewY", read.skewY]
+    ["skewY", read.skewY],
+    ["offsetX", read.offsetX],
+    ["offsetY", read.offsetY]
   ] as const) {
     if (value === undefined || el[field] !== undefined) continue;
     base[field] = value;
@@ -234,8 +240,6 @@ export function absorbTransform(
     ["flipX", read.flipX],
     ["flipY", read.flipY]
   ] as const) {
-    // `flipX: false` is a statement ("do not mirror"), not an absence — a
-    // transform must not turn it into one.
     if (!value || el[field] !== undefined) continue;
     base[field] = true;
   }
@@ -250,18 +254,8 @@ export function absorbTransform(
   }
 }
 
-/** Past this the tangent runs away: 89 is the last angle that is still a box. */
 const SKEW_LIMIT = 89;
 
-/**
- * The skew pair, settled as a PAIR — run after `absorbTransform`, so a shear
- * written in the DSL and one absorbed from CSS meet the same limits.
- *
- * `tan` is unbounded at 90, so each axis is clamped to ±89. And
- * `det = 1 − tan(skewX)·tan(skewY)` is zero at 45/45: a singular transform
- * paints nothing and has no inverse, so the second axis is dropped instead —
- * a layer sheared to a line is not a layer.
- */
 export function settleSkew(base: Record<string, unknown>, path: string, repairs: NormalizationRepair[]): void {
   for (const field of ["skewX", "skewY"] as const) {
     const value = base[field];

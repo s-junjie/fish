@@ -10,10 +10,6 @@ const MENU_GAP = 4;
 const BOTTOM_MARGIN = 20;
 const MENU_WIDTH = 128;
 
-/**
- * Which effect type a new layer gets. Portalled because the style picker clips
- * its own overflow, and the menu is opened from a row at the very bottom of it.
- */
 export function EffectTypeMenu({
   anchor,
   onPick,
@@ -49,7 +45,7 @@ export function EffectTypeMenu({
     }
   });
 
-  useDismiss(true, () => closeRef.current(), ref, { current: anchor });
+  const host = useDismiss(() => closeRef.current(), ref, { current: anchor });
 
   return createPortal(
     <div

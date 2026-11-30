@@ -446,6 +446,41 @@ describe("loadImageAsset modern format pass-through", () => {
     expect(asset.uri).toMatch(/^data:image\/webp;base64,/);
   });
 
+  it("keeps a JPEG's own bytes instead of re-encoding it", async () => {
+    const mock = setupMockImageEnvironment({ width: 1600, height: 1200 });
+    const bytes = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00]);
+    const file = new File([bytes], "photo.jpg", { type: "image/jpeg" });
+
+    const asset = await loadImageAsset(file);
+
+    expect(mock.wasEncodeCalled()).toBe(false);
+    expect(asset.width).toBe(1600);
+    expect(asset.height).toBe(1200);
+    expect(asset.uri).toBe(`data:image/jpeg;base64,${Buffer.from(bytes).toString("base64")}`);
+  });
+
+  it("recognizes a JPEG carrying no type or filename", async () => {
+    const mock = setupMockImageEnvironment({ width: 900, height: 600 });
+    const bytes = new Uint8Array([0xff, 0xd8, 0xff, 0xdb, 0x00, 0x04]);
+    const file = new File([bytes], "", { type: "" });
+
+    const asset = await loadImageAsset(file);
+
+    expect(mock.wasEncodeCalled()).toBe(false);
+    expect(asset.uri).toBe(`data:image/jpeg;base64,${Buffer.from(bytes).toString("base64")}`);
+  });
+
+  it("still downscales a JPEG past the max edge", async () => {
+    const mock = setupMockImageEnvironment({ width: 5000, height: 3000 });
+    const file = new File([new Uint8Array([0xff, 0xd8, 0xff, 0xe0])], "huge.jpg", { type: "image/jpeg" });
+
+    const asset = await loadImageAsset(file);
+
+    expect(mock.wasEncodeCalled()).toBe(true);
+    expect(asset.width).toBe(MAX_IMAGE_EDGE);
+    expect(asset.uri).toMatch(/^data:image\/webp;base64,/);
+  });
+
   it("downscales and re-encodes oversized AVIF images (> MAX_IMAGE_EDGE) as WebP", async () => {
     const mock = setupMockImageEnvironment({ width: 5000, height: 3000 });
     const file = new File(["avif-content"], "huge.avif", { type: "image/avif" });

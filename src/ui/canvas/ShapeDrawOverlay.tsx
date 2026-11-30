@@ -15,7 +15,6 @@ export function ShapeDrawOverlay({ draft, zoom }: ShapeDrawOverlayProps) {
   const strokeW = 1 / zoom;
   const isLine = draft.kind === "line";
 
-  // Pill badge calculation
   let badgeText = "";
   let badgeX = 0;
   let badgeY = 0;
@@ -38,8 +37,8 @@ export function ShapeDrawOverlay({ draft, zoom }: ShapeDrawOverlayProps) {
   const badgeH = 18 / zoom;
 
   return (
-    <g className="pointer-events-none select-none">
-      {/* Draft Shape Rendering */}
+    <g data-overlay="true" className="pointer-events-none select-none">
+      {}
       {draft.kind === "box" && (
         <>
           {(draft.tool === "rect" || draft.tool === "frame") && (
@@ -67,43 +66,41 @@ export function ShapeDrawOverlay({ draft, zoom }: ShapeDrawOverlayProps) {
           )}
 
           {draft.tool === "polygon" && (
-            <g transform={`translate(${draft.x}, ${draft.y})`}>
-              <path
-                d={polygonToPathData({
-                  id: "draft_poly",
-                  type: "polygon",
-                  width: draft.width,
-                  height: draft.height,
-                  sides: 5,
-                  x: 0,
-                  y: 0
-                } as PolygonElement)}
-                fill="none"
-                stroke={CANVAS_SELECT}
-                strokeWidth={strokeW}
-              />
-            </g>
+            <path
+              transform={`translate(${draft.x}, ${draft.y})`}
+              d={polygonToPathData({
+                id: "draft_poly",
+                type: "polygon",
+                width: draft.width,
+                height: draft.height,
+                sides: 5,
+                x: 0,
+                y: 0
+              } as PolygonElement)}
+              fill="none"
+              stroke={CANVAS_SELECT}
+              strokeWidth={strokeW}
+            />
           )}
 
           {draft.tool === "star" && (
-            <g transform={`translate(${draft.x}, ${draft.y})`}>
-              <path
-                d={starToPathData({
-                  id: "draft_star",
-                  type: "star",
-                  width: draft.width,
-                  height: draft.height,
-                  points: 5,
-                  innerRadius: 0.382,
-                  cornerSmoothing: 0,
-                  x: 0,
-                  y: 0
-                } as StarElement)}
-                fill="none"
-                stroke={CANVAS_SELECT}
-                strokeWidth={strokeW}
-              />
-            </g>
+            <path
+              transform={`translate(${draft.x}, ${draft.y})`}
+              d={starToPathData({
+                id: "draft_star",
+                type: "star",
+                width: draft.width,
+                height: draft.height,
+                points: 5,
+                innerRadius: 0.382,
+                cornerSmoothing: 0,
+                x: 0,
+                y: 0
+              } as StarElement)}
+              fill="none"
+              stroke={CANVAS_SELECT}
+              strokeWidth={strokeW}
+            />
           )}
 
           {draft.tool === "text" && (
@@ -133,7 +130,7 @@ export function ShapeDrawOverlay({ draft, zoom }: ShapeDrawOverlayProps) {
         />
       )}
 
-      {/* Floating Dimension Pill Badge */}
+      {}
       <g transform={`translate(${badgeX - badgeW / 2}, ${badgeY})`}>
         <rect
           width={badgeW}

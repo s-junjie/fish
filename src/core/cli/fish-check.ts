@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
+import { pathToFileURL } from "node:url";
 import { findBrowser, getChromeFlags, runBrowser } from "./browser";
 import { normalizeDesignDocument } from "../dsl/normalize";
 import { syncDocumentBindings } from "../interactions/style-ops";
@@ -22,25 +23,7 @@ import type { InkFinding } from "../audit/text-ink";
 import { readDocument } from "./doc-source";
 import type { Source } from "./doc-source";
 
-// ---------------------------------------------------------------------------
-// check
-// ---------------------------------------------------------------------------
 
-/**
- * A remote asset is the one thing in `doc.assets` that can make a delivered file
- * wrong rather than merely large. A `.fish.html` is meant to be self-contained, so
- * a link to someone else's server paints an empty box the moment the file is
- * opened offline, on a network that blocks the host, or after the host retires
- * the path — and nothing about the document says so.
- *
- * Size is deliberately not reported here. A document carrying four 4096px
- * photographs is a normal document, and a guardrail that fires on normal
- * documents is one nobody reads.
- *
- * Info by default and a verdict only under `--strict-assets`: storing a URL is a
- * legitimate state, because the workbench's own URL insert produces it and
- * embedding is a choice the author makes afterwards.
- */
 function assetDiagnostics(
   doc: DesignDocument,
   strict: boolean
@@ -48,10 +31,6 @@ function assetDiagnostics(
   const assets = doc.assets ?? [];
   const out: { level: "info" | "error"; message: string; elementId?: string }[] = [];
 
-  // A dangling id is an error in every environment, so it is not gated by
-  // `--strict-assets`: the layer has no bitmap, paints nothing, and the rest of
-  // the document is valid enough that `check`, `shot` and the renderer all agree
-  // it is fine. This is the only place that can say otherwise before it ships.
   for (const ref of danglingAssetRefs(doc)) {
     const what =
       ref.property === "posterAssetId"
@@ -78,10 +57,6 @@ function assetDiagnostics(
     });
   }
 
-  // Deleting a layer removes the paint, never the asset, so the bytes of a
-  // photograph taken out of the artwork stay embedded and nothing else says so.
-  // Info in every environment: an asset kept for the next round is a legitimate
-  // state, and this is the number that makes the decision possible.
   const unused = unusedAssetIds(doc);
   if (unused.length > 0) {
     const bytes = assets.filter((a) => unused.includes(a.id)).reduce((sum, a) => sum + (a.uri ? (dataUriBytes(a.uri) ?? 0) : 0), 0);
@@ -95,29 +70,13 @@ function assetDiagnostics(
   return out;
 }
 
-/**
- * The picture, measured: open the document in a browser and ask where the glyphs
- * actually landed.
- *
- * This is the only check here that cannot be answered from the document, and it
- * exists because the document can be entirely correct while the page is wrong.
- * `?report=1&audit=1` makes the shell measure its own text boxes and publish the
- * result into `#fish-report`, which `--dump-dom` collects — the same channel
- * `export` uses to find out how large a window to ask for.
- *
- * Every way this can fail returns a sentence rather than nothing. A missing
- * audit section means the shell was built before this existed, and reporting that
- * as "0 findings" would be a clean bill of health for a page nobody measured.
- */
 type InkAudit = {
   findings: InkFinding[];
   checked: number;
   skipped: Array<{ elementId: string; reason: string }>;
   zoom: number;
-  /** Screen px the shell actually graded at, echoed back so a summary can say it. */
   tolerance?: { x: number; y: number };
   fontsReady?: boolean;
-  /** The rules the file's own runtime looked for — see `auditRuleDrift`. */
   rules?: string[];
 };
 
@@ -135,9 +94,6 @@ function auditInk(src: Source, tolerance?: number, pageId?: string): InkAudit | 
   try {
     const pageQuery = pageId ? `&page=${encodeURIComponent(pageId)}` : "";
     const toleranceQuery = tolerance !== undefined ? `&auditTolerance=${tolerance}` : "";
-    // A generous virtual-time budget: the page waits for `document.fonts.ready`
-    // before it measures, because a fallback face moves every glyph and turns a
-    // 1px rule into noise.
     const dom = runBrowser(
       browser,
       [
@@ -145,7 +101,7 @@ function auditInk(src: Source, tolerance?: number, pageId?: string): InkAudit | 
         "--virtual-time-budget=10000",
         "--window-size=1440,900",
         "--dump-dom",
-        `file://${abs}?view=canvas&report=1&audit=1${pageQuery}${toleranceQuery}`
+        `${pathToFileURL(abs).href}?view=canvas&report=1&audit=1${pageQuery}${toleranceQuery}`
       ],
       { step: "text ink audit", maxBuffer: 20 * 1024 * 1024 }
     );
@@ -230,7 +186,6 @@ export function check(
     audit: boolean;
     auditTolerance?: number;
     page?: string;
-    /** Comma-separated page ids or names to exclude from visual grading. */
     skipPage?: string;
     allPages?: boolean;
   }
@@ -253,9 +208,6 @@ export function check(
   }
   const { src, value } = read;
 
-  // Materialised before it is graded: a text that names a text style and carries
-  // no `style` is a text the canvas paints at the default 24px, and `validate`
-  // has to see the size the renderer will use, not the one the author omitted.
   const { document: normalized, repairs } = normalizeDesignDocument(value);
   const synced = syncDocumentBindings(normalized);
 
@@ -271,13 +223,6 @@ export function check(
     targetPage = { id: found.id, name: found.name, canvas: found.canvas };
   }
 
-  // A page named here is not a deliverable: the component library a document
-  // keeps beside its artwork is laid out, but grading it as content measures
-  // master boxes against a backdrop no instance paints. Structural findings
-  // stay — a broken master breaks every instance — and so does the page itself
-  // in the file. A mistyped name is refused rather than silently skipping
-  // nothing, because "0 findings" and "the page you meant was never skipped"
-  // are indistinguishable in the summary an agent reads.
   const skippedPages: Array<{ id: string; name: string }> = [];
   for (const query of (opts.skipPage ?? "").split(",").map((s) => s.trim()).filter(Boolean)) {
     const found = findPage(synced, query);
@@ -310,7 +255,11 @@ export function check(
       : preparedSingle!.findings;
   const diagnostics = validateDocument(document, { skipVisualPages: skipIds });
   const assetFindings = assetDiagnostics(document, opts.strictAssets);
-  const fontFindings = fontDiagnostics(document, opts.strictAssets);
+  const docDir = path.dirname(path.resolve(src.file));
+  const fontFindings = fontDiagnostics(document, opts.strictAssets, (fontSrc) => {
+    const resolved = path.isAbsolute(fontSrc) ? fontSrc : path.resolve(docDir, fontSrc);
+    return fs.existsSync(resolved);
+  });
   const adjustFindings = adjustDiagnostics(document);
 
   let pageRecords: PageCheckRecord[] | null = null;
@@ -341,8 +290,6 @@ export function check(
     ink = opts.audit && graded ? auditInk(src, opts.auditTolerance, targetPage?.id) : null;
   }
 
-  // Graded here, not by the runtime that measured: which findings may fail a build
-  // is the gate's judgement, and the file's own runtime can be from another build.
   const inkFindings = (ink && typeof ink !== "string" ? ink.findings : []).map((finding) => ({
     level: inkGateLevel(finding),
     message: finding.message,
@@ -402,7 +349,9 @@ export function check(
   const skippedNote =
     skippedPages.length > 0 ? ` · skipping ${skippedPages.map((p) => `${p.id} "${p.name}"`).join(", ")}` : "";
   const headerScope = pageRecords
-    ? `${pageRecords.length} page(s)${pageRecords.length > 0 ? ` (${pageRecords.map((r) => r.id).join(", ")})` : ""}${skippedNote}`
+    ? skippedPages.length > 0
+      ? `${pageRecords.length + skippedPages.length} pages: ${pageRecords.length} graded, ${skippedPages.length} skipped (${skippedPages.map((p) => p.name || p.id).join(", ")})`
+      : `${pageRecords.length} page(s)${pageRecords.length > 0 ? ` (${pageRecords.map((r) => r.id).join(", ")})` : ""}`
     : `${targetPage ? `page "${targetPage.name}" (${targetPage.id}) · ` : ""}canvas ${canvas?.width}×${canvas?.height}${skippedNote}`;
   console.log(`${src.file}\n  v${document.version} · ${headerScope} · ${elementCount} elements`);
   if (skippedPages.length > 0) {
@@ -433,15 +382,6 @@ export function check(
   return ok ? 0 : 1;
 }
 
-/**
- * The audit as JSON, with the rule-set question answered rather than left to the
- * reader.
- *
- * `ok` is the same word it is at the top level: nothing in this block failed. A
- * block that reads `{"ok": true, "findings": [{"level": "error"}]}` is a pass an
- * agent has no reason to doubt; "the audit ran" is what the block's presence
- * already says.
- */
 function inkJson(ink: InkAudit | string | null): Record<string, unknown> {
   if (typeof ink === "string") return { ok: false, error: ink };
   if (!ink) return { ok: false, error: "the audit did not run" };
@@ -449,19 +389,10 @@ function inkJson(ink: InkAudit | string | null): Record<string, unknown> {
   return { ok: !ink.findings.some((f) => f.level === "error"), ...ink, ...(drift ? { ruleDrift: drift } : {}) };
 }
 
-/**
- * What the picture says, in one block.
- *
- * An audit that could not run is printed as a failure of the CHECK, not as a
- * clean bill: "0 findings" and "the browser never answered" look identical in a
- * summary line, and the second one is the state an agent would happily ship from.
- */
 function inkSummary(ink: InkAudit | string | null): string {
   if (typeof ink === "string") return `  ink audit: NOT RUN — ${ink}`;
   if (!ink) return "  ink audit: NOT RUN";
   const skipped = ink.skipped.length === 0 ? "" : ` (${ink.skipped.length} skipped)`;
-  // The tolerance is screen px after the zoom scaling, so it is stated: a grade
-  // of "0 findings" at ±8px is not the same claim as one at ±1px.
   const grade = ink.tolerance ? ` ±${Math.round(ink.tolerance.x * 10) / 10}px` : "";
   const lines = [
     `  ink audit: ${ink.checked} text box(es) measured at ${ink.zoom}×${grade} — ${ink.findings.length} finding(s)${skipped}`

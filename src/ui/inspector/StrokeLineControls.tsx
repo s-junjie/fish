@@ -5,32 +5,15 @@ import { ScrubInput } from "../ScrubInput";
 import { t } from "../../i18n";
 import { SUB_LABEL_CLASS } from "../label-tier";
 
-/**
- * The stroke settings that describe the LINE rather than the paint: cap, join,
- * miter limit and the dash pattern.
- *
- * Split out of `StrokeSection` because they are the only stroke controls that do
- * not appear on the collapsed row, so folding them into that file would bury the
- * per-side weight grid under a fourth sibling list of unrelated inputs.
- */
 
 interface StrokeLineControlsProps {
   stroke: Stroke;
-  /** Applies a patch. `discrete` means "one undo step", used for enum toggles. */
   onChange: (patch: Partial<Stroke>, discrete: boolean) => void;
   onDragStart: () => void;
   onDragEnd: () => void;
-  /** Cap and join only mean something where a line can end or turn. */
   showCapJoin: boolean;
 }
 
-/**
- * What the Solid / Dashed / Dotted switch reads as.
- *
- * `dashArray` is the setting and `style` is only its shorthand, so a custom
- * pattern wins in all directions: `style: "solid"` or `"dotted"` with an explicit
- * pattern still edits/draws as dashed, and an empty one ignores `style: "dashed"`.
- */
 const isDashed = (s: Stroke): boolean =>
   (s.dashArray && s.dashArray.length > 0 && s.dashArray.some((v) => v > 0)) ||
   (s.style === "dashed" && !(s.dashArray && s.dashArray.length > 0));
@@ -50,12 +33,9 @@ export function StrokeLineControls({
   const styleValue = dotted ? "dotted" : dashed ? "dashed" : "solid";
   const pattern = stroke.dashArray && stroke.dashArray.length > 0 ? stroke.dashArray : [...DEFAULT_DASH];
   const odd = pattern.length % 2 === 1;
-  /** Dash and gap slots pair up; an odd pattern has one unmatched length. */
   const dash = pattern[0] ?? 0;
   const gap = pattern[1] ?? 0;
 
-  // ScrubInput already brackets its own value changes with onDragStart/onDragEnd,
-  // so this must not open or close another gesture around them.
   const setPattern = (next: number[]) =>
     onChange({ dashArray: next, style: next.length > 0 ? "dashed" : "solid" }, false);
 
@@ -126,8 +106,7 @@ export function StrokeLineControls({
 
       {showCapJoin && (
         <>
-          {/* Cap and join are the two places a stroke's ENDS and its TURNS are
-              drawn differently, so each option explains itself on hover. */}
+          {}
           <div className="space-y-1">
             <span className={SUB_LABEL_CLASS}>{t("paint.cap")}</span>
             <SegmentedControl<string>

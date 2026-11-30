@@ -10,6 +10,7 @@ import { topLayer } from "../dsl/paint-stack";
 import { DEFAULT_ELEMENT_COLOR } from "../dsl/defaults";
 import { elementPivot, elementTransformMatrix } from "./transforms";
 import { isIdentityMatrix, transformPoint } from "./matrix";
+import { findParentById, isContainer, mapElements } from "./tree-ops";
 
 interface PolygonClippingApi {
   union(geom: unknown, ...geoms: unknown[]): unknown;
@@ -143,13 +144,6 @@ export function booleanRings(op: BooleanOp, rings: Ring[]): Ring[] {
   return booleanPolygons(op, rings.map((r) => [r] as Ring[]));
 }
 
-/**
- * The same operation over inputs that may each be a compound shape.
- *
- * `polygon-clipping` takes MultiPolygons, so an element with a hole has to
- * arrive as several rings in ONE polygon — passing its rings as separate
- * operands would union the hole shut.
- */
 export function booleanPolygons(op: BooleanOp, polygons: Ring[][]): Ring[] {
   const inputs = polygons.filter((p) => p.some((r) => r.length >= 3));
   if (inputs.length === 0) return [];
@@ -180,14 +174,6 @@ export interface RingPathData {
   height: number;
 }
 
-/**
- * Turns result rings back into path data.
- *
- * The rings are polylines — that is the only currency `polygon-clipping` deals
- * in — so each one is fitted back into cubics here. Emitting the vertices as
- * `L` commands would turn a circle into an 80-gon, which is the difference
- * between a boolean that looks right and one that visibly faceting.
- */
 export function ringsToPathData(rings: Ring[]): RingPathData | null {
   const valid = rings.filter((r) => r.length >= 3);
   if (valid.length === 0) return null;
@@ -205,10 +191,6 @@ export function ringsToPathData(rings: Ring[]): RingPathData | null {
     }
   }
 
-  // `d` lives in the element's OWN coordinate space, so the ring's world
-  // coordinates have to come back off by the box origin. Emitting them as they
-  // are doubles the offset: a shape drawn at (200, 200) lands at (400, 400), off
-  // the viewport, and the boolean reads as having deleted everything.
   const local = (p: Pt): Pt => ({ x: p.x - minX, y: p.y - minY });
 
   const anchors: Array<Pt & { m?: true }> = [];
@@ -219,7 +201,6 @@ export function ringsToPathData(rings: Ring[]): RingPathData | null {
     const base = anchors.length;
     for (let i = 0; i < fitted.anchors.length; i++) {
       const p = local(fitted.anchors[i]);
-      // Only a ring's FIRST anchor begins a subpath; the rest are ordinary points.
       anchors.push(i === 0 && base > 0 ? { x: p.x, y: p.y, m: true } : { x: p.x, y: p.y });
     }
     let a = base;
@@ -250,16 +231,6 @@ export function ringsToPathData(rings: Ring[]): RingPathData | null {
   };
 }
 
-/**
- * One element's outlines as separate rings in WORLD space — the space the
- * renderer paints it in, because the result is written back as a path that
- * carries no transform of its own.
- *
- * `polygon-clipping` has no matrix, so an operand's `rotation` / `flipX` /
- * `flipY` has to reach the points. Left unapplied, a turned element was clipped
- * as its unturned box: a square minus its own 45° twin came back EMPTY, and a
- * turned operand's overlap was wrong everywhere it differed from its box.
- */
 export function elementToRings(el: DesignElement): Ring[] {
   const rings = localRings(el);
   if (rings.length === 0) return rings;
@@ -274,13 +245,6 @@ export function elementToRings(el: DesignElement): Ring[] {
   );
 }
 
-/**
- * The same outlines before the element's own transform: absolute canvas
- * coordinates with `rotation` still to be applied.
- *
- * A `path` may carry several subpaths, and each is its own ring: reading them
- * as one would draw a bridge across the hole.
- */
 function localRings(el: DesignElement): Ring[] {
   if (el.type === "rect") {
     const radii = Array.isArray(el.borderRadius)
@@ -295,10 +259,6 @@ function localRings(el: DesignElement): Ring[] {
     return [polygonRing(el.x, el.y, el.width, el.height, el.sides || 5)];
   }
   if (el.type === "star") {
-    // Through `pathRing` rather than a hand-built vertex ring: a smoothed star's
-    // corners are curves, and `pathModelRing` already samples those per segment,
-    // so the boolean sees the outline the renderer draws instead of a pointed
-    // approximation of it.
     const ring = pathRing(starToPathData(el), el.x, el.y);
     return ring ? [ring] : [];
   }
@@ -317,24 +277,38 @@ export function performBooleanOperation(
   selectedIds: Set<string>,
   op: BooleanOp
 ): { doc: DesignDocument; newElementId: string | null } {
-  const activePage = getActivePage(doc);
-  const elements = activePage.children;
-  const selectedElements = elements.filter((el) => selectedIds.has(el.id));
-  if (selectedElements.length < 2) return { doc, newElementId: null };
+  const roots = getActivePage(doc).children;
+  const selected: DesignElement[] = [];
+  const collect = (list: DesignElement[]) => {
+    for (const el of list) {
+      if (selectedIds.has(el.id)) selected.push(el);
+      if (isContainer(el)) collect(el.children || []);
+    }
+  };
+  collect(roots);
+  if (selected.length < 2) return { doc, newElementId: null };
+
+  const parentIds = new Set(
+    selected.map((el) => {
+      const parent = findParentById(roots, el.id);
+      return parent ? parent.id : null;
+    })
+  );
+  if (parentIds.size !== 1) return { doc, newElementId: null };
+  const parentId = [...parentIds][0] as string | null;
 
   const polygons: Ring[][] = [];
-  for (const el of selectedElements) {
+  for (const el of selected) {
     const rings = elementToRings(el);
     if (rings.length > 0) polygons.push(rings);
   }
-
   if (polygons.length < 2) return { doc, newElementId: null };
 
   const resultRings = booleanPolygons(op, polygons);
   const pathData = ringsToPathData(resultRings);
   if (!pathData) return { doc, newElementId: null };
 
-  const firstEl = selectedElements[0] as any;
+  const firstEl = selected[0] as any;
   const newId = createId("bool_path");
   const compoundPath: PathElement = {
     id: newId,
@@ -346,27 +320,35 @@ export function performBooleanOperation(
     height: pathData.height,
     d: pathData.d,
     fills: firstEl.fills || [{ type: "solid", color: DEFAULT_ELEMENT_COLOR }],
-    // Relying on winding would make every hole depend on which operand happened
-    // to be first; even-odd reads a nested ring as a hole either way round.
     fillRule: "evenodd",
     ...(firstEl.strokes ? { strokes: firstEl.strokes } : {})
   };
 
-  const newElements: DesignElement[] = [];
-  let inserted = false;
-  for (const el of elements) {
-    if (selectedIds.has(el.id)) {
-      if (!inserted) {
-        newElements.push(compoundPath);
-        inserted = true;
+  const operandIds = new Set(selected.map((el) => el.id));
+  const replaceInLevel = (list: DesignElement[]): DesignElement[] => {
+    const out: DesignElement[] = [];
+    let inserted = false;
+    for (const el of list) {
+      if (operandIds.has(el.id)) {
+        if (!inserted) {
+          out.push(compoundPath);
+          inserted = true;
+        }
+      } else {
+        out.push(el);
       }
-    } else {
-      newElements.push(el);
     }
-  }
-
-  return {
-    doc: updateActivePageElements(doc, newElements),
-    newElementId: newId
+    return out;
   };
+
+  const next =
+    parentId === null
+      ? replaceInLevel(roots)
+      : mapElements(roots, (el) =>
+          el.id === parentId && isContainer(el)
+            ? { ...el, children: replaceInLevel(el.children || []) }
+            : el
+        );
+
+  return { doc: updateActivePageElements(doc, next), newElementId: newId };
 }

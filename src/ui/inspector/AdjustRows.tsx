@@ -16,7 +16,6 @@ import { RotateCcw } from "lucide-react";
 import { Section } from "./SectionHeader";
 
 interface AdjustRowsProps {
-  /** The fold's identity and the group's e2e hook. */
   sectionId: string;
   title: string;
   filter: ColorFilter | undefined;

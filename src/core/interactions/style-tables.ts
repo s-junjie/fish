@@ -1,14 +1,3 @@
-/**
- * The two design-system tables a document carries, handed to the read path and
- * the write path together.
- *
- * `doc.tokens[]` is a value and `doc.styles[]` is a set of declarations, and an
- * id lives in exactly one of them. Every reader therefore needs BOTH tables, and
- * the two used to travel as one `Map<string, DesignStyle>` built from
- * `doc.styles` — a shape that cannot say which table an id was found in, which
- * is what let a token lookup quietly resolve against a style table. One object
- * also makes the compiler name every call site when the shape changes.
- */
 
 import type {
   DesignDocument,
@@ -25,39 +14,23 @@ export function styleTables(doc: Pick<DesignDocument, "tokens" | "styles">): Sty
   return { tokens: doc.tokens ?? [], styles: doc.styles ?? [] };
 }
 
-/**
- * The lookup maps a document's tables are read through, kept for as long as the
- * arrays they describe.
- *
- * `syncDualStorage` asks once per element, and a page has a thousand of them: the
- * two maps were rebuilt a thousand times per normalize from the same two arrays,
- * which measured 4.2 ms of a 4.2 ms pass. A table is replaced wholesale rather
- * than edited in place (every writer maps it into a new array), so identity is
- * the version, and the size check catches the one writer that appends.
- */
-const styleMaps = new WeakMap<readonly DesignStyle[], Map<string, DesignStyle>>();
-const tokenMaps = new WeakMap<readonly DesignToken[], Map<string, DesignToken>>();
+const styleMaps = new WeakMap<readonly DesignStyle[], { map: Map<string, DesignStyle>; length: number }>();
+const tokenMaps = new WeakMap<readonly DesignToken[], { map: Map<string, DesignToken>; length: number }>();
 
 export function tokenMap(tokens: readonly DesignToken[]): Map<string, DesignToken> {
   const cached = tokenMaps.get(tokens);
-  if (cached && cached.size === tokens.length) return cached;
+  if (cached && cached.length === tokens.length) return cached.map;
   const map = new Map(tokens.map((token) => [token.id, token]));
-  tokenMaps.set(tokens, map);
+  tokenMaps.set(tokens, { map, length: tokens.length });
   return map;
 }
 
 export function styleMap(styles: readonly DesignStyle[]): Map<string, DesignStyle> {
   const cached = styleMaps.get(styles);
-  if (cached && cached.size === styles.length) return cached;
+  if (cached && cached.length === styles.length) return cached.map;
   const map = new Map(styles.map((style) => [style.id, style]));
-  styleMaps.set(styles, map);
+  styleMaps.set(styles, { map, length: styles.length });
   return map;
 }
 
-/**
- * `modes[mode] ?? value` — the arithmetic lives in the DSL (`dsl/token-value`),
- * because the normalize-time `$token` resolver has to answer it too and the two
- * answers must be the same one. Re-exported here for the sync pass and the
- * inspector, which have always read them from this module.
- */
 export { colorTokenValue, numberTokenValue } from "../dsl/token-value";

@@ -259,12 +259,12 @@ describe("validateDocument", () => {
     expect(diags[0].message).toContain("canvas.background");
   });
 
-  it("reports children entirely outside their parent frame as info", () => {
+  it("reports children entirely outside their parent frame as warning", () => {
     const inner = pathEl("stray", 900, 900, 50, 50, "M 0 0 L 50 50");
     const parent = frame("card", 10, 10, 200, 200, [inner]);
     const diags = validateDocument(doc([parent]));
     expect(diags).toHaveLength(1);
-    expect(diags[0].level).toBe("info");
+    expect(diags[0].level).toBe("warning");
     expect(diags[0].elementId).toBe("stray");
   });
 

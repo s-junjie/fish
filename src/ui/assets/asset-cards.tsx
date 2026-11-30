@@ -13,22 +13,20 @@ import type { ComponentEntry } from "../../core/interactions/component-inventory
 import type { AssetInsertPayload } from "../../core/plugins/types";
 import type { AssetRef, DesignDocument, DesignElement, ComponentElement, InstanceElement } from "../../core/dsl/types";
 import { dragPayload } from "../../core/plugins";
+import { imageRenderUri } from "../../core/assets/render-uri";
 
 export { dragPayload };
 
 export type AssetsViewMode = "grid" | "list";
 export type CardInsertHandler = ((payload: AssetInsertPayload, worldX?: number, worldY?: number) => void) | undefined;
 
-/** The preview box every card in the panel wears — the two tabs are one grid. */
 export const CARD_PREVIEW_CLASS =
   "relative w-full overflow-hidden rounded-swatch border border-rule bg-inset group-hover:border-brand aspect-[4/3] transition-colors";
 
-/** The caption row under a grid preview box — shared by Images and Components. */
 export const CARD_CAPTION_CLASS = "flex items-start gap-1 pt-1";
 const CARD_NAME_CLASS = "flex-1 min-w-0 text-row leading-snug text-ink line-clamp-2 break-words";
 const CARD_COUNT_CLASS = "shrink-0 pt-[1px] text-meta text-ink-muted tabular-nums";
 
-/** Unified list row & thumbnail — shared by Images and Components in list view. */
 const LIST_ROW_CLASS =
   "group relative flex items-center gap-2 px-1.5 py-1 min-h-[38px] rounded-ctl hover:bg-raised transition-colors duration-micro ease-snap cursor-default";
 const LIST_PREVIEW_CLASS =
@@ -36,34 +34,35 @@ const LIST_PREVIEW_CLASS =
 const LIST_NAME_CLASS = "block truncate text-row leading-snug text-ink";
 const LIST_META_CLASS = "flex items-center gap-1 min-w-0 text-meta leading-snug text-ink-muted";
 
-/**
- * One document asset. Same card/row structure as a component so the two tabs
- * read as one library the switch moves between.
- *
- * A video draws an icon and its clock instead of a frame: the panel never
- * decodes video to show a thumbnail, and an `<img>` pointed at an `.mp4` is a
- * broken-image box, which is the one thing a card must never be.
- */
+export function assetPreviewUri(asset: AssetRef): string {
+  return imageRenderUri(asset, 256, 256);
+}
+
 export const AssetCard = memo(AssetCardView, (prev, next) =>
   prev.asset === next.asset &&
+  prev.previewSrc === next.previewSrc &&
   prev.isVideo === next.isVideo &&
   prev.usage === next.usage &&
   prev.onInsert === next.onInsert &&
+  prev.onContextMenu === next.onContextMenu &&
   prev.viewMode === next.viewMode
 );
 
 function AssetCardView({
   asset,
+  previewSrc,
   isVideo,
   usage = 0,
   onInsert,
+  onContextMenu,
   viewMode = "grid"
 }: {
   asset: AssetRef;
+  previewSrc: string;
   isVideo: boolean;
-  /** How many places paint this asset; 0 is the card that can be cleaned up. */
   usage?: number;
   onInsert: CardInsertHandler;
+  onContextMenu?: (e: MouseEvent, asset: AssetRef) => void;
   viewMode?: AssetsViewMode;
 }) {
   const payload: AssetInsertPayload = { assetId: asset.id };
@@ -79,6 +78,7 @@ function AssetCardView({
         draggable={true}
         onDragStart={(e) => dragPayload(e, payload)}
         onClick={() => onInsert?.(payload)}
+        onContextMenu={(e) => onContextMenu?.(e as MouseEvent, asset)}
         data-asset-asset={asset.id}
         data-asset-kind={isVideo ? "video" : "image"}
         className={LIST_ROW_CLASS}
@@ -90,9 +90,11 @@ function AssetCardView({
             </div>
           ) : (
             <img
-              src={asset.uri}
+              src={previewSrc}
               alt={asset.name}
               draggable={false}
+              loading="lazy"
+              decoding="async"
               className="block w-full h-full object-contain pointer-events-none"
             />
           )}
@@ -128,6 +130,7 @@ function AssetCardView({
       draggable={true}
       onDragStart={(e) => dragPayload(e, payload)}
       onClick={() => onInsert?.(payload)}
+      onContextMenu={(e) => onContextMenu?.(e as MouseEvent, asset)}
       data-asset-asset={asset.id}
       data-asset-kind={isVideo ? "video" : "image"}
       className="group cursor-default"
@@ -139,9 +142,11 @@ function AssetCardView({
           </div>
         ) : (
           <img
-            src={asset.uri}
+            src={previewSrc}
             alt={asset.name}
             draggable={false}
+            loading="lazy"
+            decoding="async"
             className="block w-full h-full object-contain pointer-events-none"
           />
         )}
@@ -174,13 +179,6 @@ function AssetCardView({
 const SELECTION_NONE: Set<string> = new Set();
 const NOOP = () => {};
 
-/**
- * Thumbnails paint the real renderer, not a simplified preview: a component can
- * carry gradients, masks, effects and nested instances, and a second renderer
- * would silently drift from the canvas. The stub context disables every
- * interactive path (selection, drag-over, text editing) — ids stay in canvas
- * coordinates so `url(#…)` defs the canvas already emitted still resolve.
- */
 export function thumbnailContext(docRef: { current: DesignDocument }): NodeRenderContext {
   return {
     selectedIds: SELECTION_NONE,
@@ -239,24 +237,13 @@ function ComponentCardView({
   ctx: NodeRenderContext;
   onInsert: CardInsertHandler;
   onLocate?: (componentId: string) => void;
-  /** Variant count when representing a component set. */
   count?: number;
   name?: string;
-  /** Set cards only: reveal the members, so one of them can be inserted. */
   onToggleVariants?: () => void;
   expanded?: boolean;
-  /**
-   * What the arrow targets, when it is not the entry itself. A set card points at
-   * the set node; a member card has nothing else to point at.
-   */
   locateId?: string;
-  /**
-   * A member of a set. One diamond rather than four: inside an expanded set the
-   * card is a VARIANT, and the mark is the only thing that says so at a glance.
-   */
   variant?: boolean;
   viewMode?: AssetsViewMode;
-  /** In list view, align standalone components with component sets that have a chevron. */
   reserveExpanderSlot?: boolean;
 }) {
   const payload: AssetInsertPayload = { componentId: entry.id };
@@ -275,11 +262,6 @@ function ComponentCardView({
         : displayName;
   const bw = Math.max(1, el.width || 1);
   const bh = Math.max(1, el.height || 1);
-  // The canvas culls its <defs> by viewport and only emits them for the active
-  // page, so a thumbnail cannot borrow them: an offscreen or off-page component
-  // would lose its gradients, clips and filters. Each thumbnail carries its own
-  // — plus the master of every instance it nests, because CanvasDefs resolves
-  // an instance by looking its master up inside the very list it is given.
   const defElements = useMemo(() => {
     const doc = ctx.docRef.current;
     const own = flattenElements([el]);

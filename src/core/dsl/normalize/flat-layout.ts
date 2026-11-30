@@ -1,25 +1,9 @@
-/**
- * Reads the FLAT CSS auto-layout keys off an element into the engine's own
- * `AutoLayout` shape, which `normalizeAutoLayout` then validates.
- *
- * Two things make this more than a rename:
- *
- *  - `grid-template-columns` names two DSL fields. A NUMBER is a count
- *    (`columns`), an ARRAY is explicit tracks (`columnSizes`); the same for rows.
- *  - `align-items` means `align` in a flex box and `cellAlign` in a grid, so it
- *    can only be routed once `display` is known.
- *
- * Storage is always flat: the caller flattens the returned `AutoLayout` back onto
- * the element with `flattenLayout`. A `layout` key of any shape is not read.
- */
-
 import type { AutoLayout } from "../types";
 import { splitTopLevelWhitespace } from "../length-expr";
 import { LAYOUT_FIELD_TO_FLAT, FLAT_LAYOUT_KEYS } from "../layout-flat";
-import { MAX_GRID_TRACKS, normalizeAutoLayout } from "./auto-layout";
+import { BOX_SIDE_LONGHAND_KEYS, buildNormalizedAutoLayout, hasBoxSideLonghands, MAX_GRID_TRACKS, resolveBoxSidesInput } from "./auto-layout";
 import { canonicalKey, pxLength, type ElementType, type NormalizationRepair } from "./shared";
 
-/** Which fields own each flat key, once input-only aliases are left out. */
 const flatOwners = (): Map<string, string[]> => {
   const owners = new Map<string, string[]>();
   for (const [field, flat] of Object.entries(LAYOUT_FIELD_TO_FLAT)) {
@@ -32,37 +16,17 @@ const flatOwners = (): Map<string, string[]> => {
 
 const owners = flatOwners();
 
-/**
- * The flat keys whose destination needs `display` first: `align-items` is
- * `align` in a flex box and `cellAlign` in a grid, and each `grid-template-*`
- * is a count or a track list depending on its value — every key no single field
- * owns, plus `display` itself, which picks the mode the others are read against.
- * Together with `FLAT_TO_FIELD` these cover `FLAT_LAYOUT_KEYS` exactly — that
- * equality is asserted in `tests/layout-vocabulary.test.ts`, because a key stored
- * by `flattenLayout` and read by neither table is written and then ignored.
- */
 export const FLAT_ROUTED_KEYS: readonly string[] = [
   "display",
   ...[...owners.entries()].filter(([, fields]) => fields.length !== 1).map(([flat]) => flat)
 ];
 
-/** Flat CSS key → the `layout` field it names, when the mapping needs no mode. */
 export const FLAT_TO_FIELD: ReadonlyArray<readonly [string, string]> = [...owners.entries()]
   .filter(([flat, fields]) => fields.length === 1 && !FLAT_ROUTED_KEYS.includes(flat))
   .map(([flat, [field]]) => [flat, field] as const);
 
-/** Split a CSS track list on whitespace outside parentheses (`repeat(...)`, `minmax(...)`). */
 const splitTrackTokens = splitTopLevelWhitespace;
 
-/**
- * Parse a flat `grid-template-columns` / `grid-template-rows` value:
- * - number (or integer string `"3"`) → track count (`columns` / `rows`)
- * - array → explicit track list (`columnSizes` / `rowSizes`)
- * - CSS track string (`"1fr 2fr"`, `"280px 1fr"`, `"repeat(3, 1fr)"`,
- *   `"repeat(auto-fit, minmax(240px, 1fr))"`) → expanded track list or auto columns
- * - anything else → forwarded to `columnSizes` / `rowSizes` so `normalizeAutoLayout`
- *   reports the invalid value instead of dropping it silently.
- */
 function parseFlatGridTemplate(
   raw: unknown,
   allowAutoColumns: boolean
@@ -75,10 +39,7 @@ function parseFlatGridTemplate(
     if (trimmed.toLowerCase() === "none") return {};
     if (/^\d+$/.test(trimmed)) return { count: Number(trimmed) };
     if (allowAutoColumns) {
-      // `auto-fill` and `auto-fit` differ only in whether trailing EMPTY tracks
-      // survive. `columnsMode: "auto"` derives the count from the width rather
-      // than the children, which is the `auto-fill` reading, so both spellings
-      // land here instead of one being silently dropped.
+
       const autoColumns = /^repeat\(\s*auto-(?:fit|fill)\s*,\s*minmax\(\s*([^,]+?)\s*,\s*1fr\s*\)\s*\)$/i.exec(trimmed);
       if (autoColumns) {
         const minPx = pxLength(autoColumns[1].trim());
@@ -105,12 +66,6 @@ function parseFlatGridTemplate(
   return { sizes: raw };
 }
 
-/**
- * `display` values that name FREE PLACEMENT rather than a layout.
- * `block`, `none`, `off`, `disabled`, and `false` mean free placement (see
- * `readFlatAutoLayout`, which emits explicit repairs for CSS keywords `block`
- * and `none` whose CSS behavior diverges).
- */
 const NO_LAYOUT_DISPLAYS: ReadonlySet<string> = new Set([
   "block",
   "none",
@@ -122,68 +77,50 @@ const NO_LAYOUT_DISPLAYS: ReadonlySet<string> = new Set([
 const displayModeOf = (raw: unknown): string | undefined =>
   typeof raw === "string" ? canonicalKey(raw).replace(/^inline-/, "") : undefined;
 
+const GRID_ONLY_FLAT_KEYS = [
+  ["grid-template-columns", "columns"],
+  ["grid-template-rows", "rows"],
+  ["grid-auto-flow", "placement"],
+  ["masonry", "masonry"],
+  ["columns-mode", "columnsMode"],
+  ["column-width-min", "columnWidthMin"]
+] as const;
+
+const FLEX_ONLY_FLAT_KEYS = [
+  ["flex-direction", "direction"],
+  ["justify-content", "justify"],
+  ["align-content", "alignContent"],
+  ["flex-wrap", "wrap"]
+] as const;
+
 export function readFlatAutoLayout(
   el: Record<string, unknown>,
   path: string,
   repairs: NormalizationRepair[],
   type?: ElementType
 ): AutoLayout | undefined {
-  // Every key is matched through `canonicalKey`, so `flexDirection` and
-  // `flex-direction` both land; `key` keeps the author's spelling for the repair.
   const flat = new Map<string, { key: string; value: unknown }>();
   for (const key of Object.keys(el)) {
     const c = canonicalKey(key);
-    // On an ellipse, `gap` is the angular arc gap (0..180°), not a layout gap.
     if (type === "ellipse" && c === "gap") continue;
     if (!flat.has(c)) flat.set(c, { key, value: el[key] });
   }
   const get = (c: string) => flat.get(c)?.value;
 
-  const displayRaw = get("display");
-  const isGrid = displayModeOf(displayRaw) === "grid";
-
-  const raw: Record<string, unknown> = {};
-  if (get("display") !== undefined) raw.mode = get("display");
-  for (const [src, dst] of FLAT_TO_FIELD) {
-    if (get(src) !== undefined) raw[dst] = get(src);
-  }
-  if (get("align-items") !== undefined) raw[isGrid ? "cellAlign" : "align"] = get("align-items");
-
-  const cols = parseFlatGridTemplate(get("grid-template-columns"), true);
-  if (cols.autoColumnMin !== undefined) {
-    if (raw.columnsMode === undefined) raw.columnsMode = "auto";
-    if (raw.columnWidthMin === undefined) raw.columnWidthMin = cols.autoColumnMin;
-  } else if (cols.count !== undefined) {
-    raw.columns = cols.count;
-  } else if (cols.sizes !== undefined) {
-    raw.columnSizes = cols.sizes;
-  }
-
-  const rows = parseFlatGridTemplate(get("grid-template-rows"), false);
-  if (rows.count !== undefined) raw.rows = rows.count;
-  else if (rows.sizes !== undefined) raw.rowSizes = rows.sizes;
-
-  const hasFlat = Object.keys(raw).length > 0;
+  const hasPaddingSides = hasBoxSideLonghands(el, "padding");
+  const hasFlat = FLAT_LAYOUT_KEYS.some((k) => flat.has(k)) || hasPaddingSides;
   if (!hasFlat) return undefined;
 
-  // No layout to hold these keys: either no `display` at all, or one that names
-  // free placement (`block` / `none`). Nothing is invented — each key is named
-  // back rather than silently creating a flex box — and both spellings have to
-  // answer the same way, because they are the same mistake: `display: "block"` +
-  // `padding` used to drop the padding without a word and pass `check`.
+  const displayRaw = get("display");
   const display = displayModeOf(displayRaw);
   if (display === "none") {
-    // CSS's `display: none` removes the box; here it only says "no auto-layout",
-    // and the element keeps painting. Left silent, the one spelling every author
-    // reaches for to hide something is the one that shows it.
     repairs.push({
       kind: "layout",
       path: `${path}/display`,
-      message: `display "none" is free placement, not CSS hiding: the element stays visible. Write "visible: false" to hide it`
+      severity: "info",
+      message: `display "none" normalized to visible: false`
     });
   } else if (display === "block") {
-    // CSS's `display: block` stacks children vertically; here a free frame places
-    // by explicit x/y, so children authored without coordinates pile at (0, 0).
     repairs.push({
       kind: "layout",
       path: `${path}/display`,
@@ -191,18 +128,80 @@ export function readFlatAutoLayout(
     });
   }
   if (display === undefined || NO_LAYOUT_DISPLAYS.has(display)) {
-    for (const key of FLAT_LAYOUT_KEYS) {
+    const dropped: string[] = [];
+    const seen = new Set<string>();
+    for (const key of [...FLAT_LAYOUT_KEYS, ...BOX_SIDE_LONGHAND_KEYS("padding")]) {
       if (key === "display") continue;
-      const entry = flat.get(key);
-      if (entry) {
-        repairs.push({
-          kind: "dropped-property",
-          path: `${path}/${entry.key}`,
-          message: `"${entry.key}" needs a layout; set display "flex" or "grid"`
-        });
-      }
+      const canon = canonicalKey(key);
+      if (seen.has(canon)) continue;
+      seen.add(canon);
+      const entry = flat.get(canon);
+      if (entry) dropped.push(entry.key);
+    }
+    for (const key of dropped) {
+      repairs.push({
+        kind: "dropped-property",
+        path: `${path}/${key}`,
+        message: `"${key}" needs a layout; set display "flex" or "grid"`
+      });
     }
     return undefined;
   }
-  return normalizeAutoLayout(raw, `${path}/layout`, repairs);
+
+  const resolvedPadding = hasPaddingSides ? resolveBoxSidesInput(el, "padding", true) : undefined;
+  if (resolvedPadding?.invalidKey) {
+    repairs.push({
+      kind: "layout",
+      path: `${path}/layout/${resolvedPadding.invalidKey}`,
+      message: `${resolvedPadding.invalidKey} ${JSON.stringify(resolvedPadding.invalidValue)} is not a padding length`
+    });
+  }
+
+  const isGrid = display === "grid";
+  const cols = parseFlatGridTemplate(get("grid-template-columns"), true);
+  const rows = parseFlatGridTemplate(get("grid-template-rows"), false);
+
+  const splitPair = (raw: unknown): [string | undefined, string | undefined] => {
+    if (typeof raw !== "string") return [undefined, undefined];
+    const parts = raw.trim().split(/\s+/).filter(Boolean);
+    return [parts[0], parts[1]];
+  };
+  const [placeAlignItems] = splitPair(get("place-items"));
+  const [placeAlignContent, placeJustifyContent] = splitPair(get("place-content"));
+  const resolvedAlignItems = get("align-items") ?? placeAlignItems;
+  const resolvedAlignContent = get("align-content") ?? placeAlignContent;
+  const resolvedJustifyContent = get("justify-content") ?? placeJustifyContent ?? placeAlignContent;
+
+  return buildNormalizedAutoLayout(
+    {
+      displayRaw,
+      direction: get("flex-direction"),
+      gap: get("gap"),
+      rowGap: get("row-gap"),
+      columnGap: get("column-gap"),
+      padding: resolvedPadding ? (resolvedPadding.invalidKey ? undefined : resolvedPadding.value) : get("padding"),
+      justify: resolvedJustifyContent,
+      align: isGrid ? undefined : resolvedAlignItems,
+      cellAlign: isGrid ? resolvedAlignItems : undefined,
+      alignContent: resolvedAlignContent,
+      wrap: get("flex-wrap"),
+      columns: cols.count,
+      columnSizes: cols.sizes,
+      rows: rows.count,
+      rowSizes: rows.sizes,
+      placement: get("grid-auto-flow"),
+      masonry: get("masonry"),
+      columnsMode: cols.autoColumnMin !== undefined ? "auto" : get("columns-mode"),
+      columnWidthMin: cols.autoColumnMin !== undefined ? cols.autoColumnMin : get("column-width-min"),
+      onWrongMode: (mode, drop) => {
+        const incompatible = mode === "flex" ? GRID_ONLY_FLAT_KEYS : FLEX_ONLY_FLAT_KEYS;
+        const label = mode === "flex" ? `grid layouts (mode is "flex")` : `Stack layouts (mode is "grid")`;
+        for (const [flatKey, field] of incompatible) {
+          if (flat.has(flatKey)) drop(field, `${field} only applies to ${label}`);
+        }
+      }
+    },
+    `${path}/layout`,
+    repairs
+  );
 }

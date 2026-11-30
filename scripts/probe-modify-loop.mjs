@@ -1,33 +1,3 @@
-/**
- * The read -> modify metric that gates storing layout keys under their CSS name.
- *
- * Structural assertions prove the rename is COMPLETE; they cannot prove it was
- * WORTH making. The modify loop is where the stored spelling pays off: the agent
- * reads a stored document and writes a patch. A CSS name it already knows costs
- * nothing; a DSL name it has to translate costs a rework on every pass.
- *
- * This replays a fixed corpus of critique -> patch rounds against TWO stores of
- * the same geometry:
- *
- *   - the DSL store the engine keeps today, and
- *   - a CSS-named store, via `scripts/lib/modify-loop-shim.mjs` (designed: the
- *     agent reads `display:flex` / `font-size` / `position`, and the patch it
- *     writes in CSS is translated back to DSL by the shim, standing in for the
- *     readers a CSS-named store would need).
- *
- * Per round it counts the patch entries the store fails to honour, split into
- * these classes:
- *   - wrongLevel    — honoured only after a nesting repair (`did you mean …`)
- *   - unrecognized  — dropped, with a repair saying so
- *   - silent        — not honoured and nothing reported at all
- *   - divergence    — legal CSS the engine never honours in EITHER vocabulary
- *
- * The delta (DSL rework − CSS rework) is the rename's price. Small delta: a
- * CSS-named store does not earn its keep.
- *
- *   node scripts/probe-modify-loop.mjs
- *   npm run probe:modify-loop
- */
 
 import * as esbuild from "esbuild";
 import crypto from "node:crypto";
@@ -40,9 +10,6 @@ import { toCssStore, toDslStore } from "./lib/modify-loop-shim.mjs";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const corpusPath = path.join(root, "scripts/fixtures/modify-loop-corpus.json");
 
-// ---------------------------------------------------------------------------
-// load the normalizer (the engine's own reader) as a runnable module
-// ---------------------------------------------------------------------------
 
 async function loadNormalizer() {
   const bundle = await esbuild.build({
@@ -69,9 +36,6 @@ async function loadNormalizer() {
   }
 }
 
-// ---------------------------------------------------------------------------
-// tiny tree helpers
-// ---------------------------------------------------------------------------
 
 const isObject = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 
@@ -109,19 +73,6 @@ const readPath = (obj, dotted) =>
 
 const repairKey = (r) => `${r.kind}|${r.path}|${r.message}`;
 
-/**
- * Remove a patch property's existing home from the store before the flat patch is
- * merged.
- *
- * The patch is written in CSS spelling — the agent thinks in CSS — so it names a
- * property the element may already carry under another spelling (`gap` next to
- * `layout.gap = 8`, `font-size` next to `style.fontSize = 20`). Merging the flat
- * key leaves BOTH, and the engine's own "already set" rule then drops the flat
- * entry: the round reads as rework when the edit was simply overridden. A real
- * editor SETS the property, so clear its home first and merge the patch as the
- * override it is. `toDslStore` names each home from the same map the CSS
- * column uses, so the two columns stay symmetric.
- */
 function clearPatchHomes(el, homes) {
   for (const [key, value] of Object.entries(homes)) {
     if (key === "id" || key === "type" || key === "children") continue;
@@ -143,9 +94,6 @@ function claimRepairs(normalizer, doc, element, id, baseRepairs) {
   };
 }
 
-// ---------------------------------------------------------------------------
-// the two stores
-// ---------------------------------------------------------------------------
 
 const STORES = {
   dsl: { label: "DSL", toStore: (el) => el, fromStore: (el) => el },
@@ -156,8 +104,6 @@ function runStore(normalizer, corpus, store) {
   const totals = { honoured: 0, wrongLevel: 0, unrecognized: 0, silent: 0, divergence: 0, rework: 0 };
 
   for (const round of corpus.rounds) {
-    // A fresh clone per round: normalization and the patch both touch the tree,
-    // and a mutated base would let one round's edit leak into the next.
     const base = structuredClone(corpus.base);
     const baseEl = findById(base, round.target);
     if (!baseEl) throw new Error(`corpus target "${round.target}" not in base`);
@@ -171,9 +117,6 @@ function runStore(normalizer, corpus, store) {
       continue;
     }
 
-    // The agent WRITES in CSS spelling; the store may already hold the property
-    // under another spelling. Clear that home so the patch overrides it instead of
-    // colliding with the engine's "already set" drop rule (see `clearPatchHomes`).
     clearPatchHomes(storeEl, toDslStore({ ...round.patch, type: storeEl.type }));
     const patched = { ...storeEl, ...round.patch };
     const dslPatched = store.fromStore(patched);
@@ -193,7 +136,6 @@ function runStore(normalizer, corpus, store) {
   return totals;
 }
 
-// ---------------------------------------------------------------------------
 
 async function main() {
   const raw = fs.readFileSync(corpusPath);
@@ -221,9 +163,6 @@ async function main() {
   console.log(`\nmodify-loop corpus: ${corpus.rounds.length} rounds  (sha256:${hash})`);
   const sentences = String(corpus.note).split(". ").map((s) => s.trim()).filter(Boolean);
   console.log(`  ${sentences[0].replace(/\.$/, "")}.\n`);
-  // The verdict is only as strong as the corpus. A synthetic placeholder must say
-  // so on stdout, not only in the JSON note — a reader who sees only the delta
-  // line would take "gate does NOT open" as a finding when it is a placeholder.
   const synthetic = sentences.find((s) => /synthetic placeholder/i.test(s));
   if (synthetic) console.log(`  WARNING: ${synthetic.replace(/\.$/, "")}.\n`);
   for (const row of rows) console.log("  " + render(row));

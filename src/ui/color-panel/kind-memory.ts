@@ -9,13 +9,6 @@ export interface GradientGeometry {
   radius?: number;
 }
 
-/**
- * What each kind last painted.
- *
- * A kind switch rebuilds the paint from scratch, so without this the framing
- * chosen on an image layer, or the angle aimed on a linear one, was thrown away
- * every time the user stepped through another kind and came back.
- */
 export interface KindMemory {
   image: ImagePaint | null;
   pattern: PatternPaint | null;
@@ -30,13 +23,6 @@ export const emptyKindMemory = (): KindMemory => ({
   geometry: {}
 });
 
-/**
- * Records the geometry a kind switch must not lose.
- *
- * The recorded fields ARE the carry-over set, per kind: a re-entered radial keeps
- * its centre and radius but is drawn at its default rotation, so it records no
- * angle.
- */
 export function rememberPaint(memory: KindMemory, paint: Paint): void {
   switch (paint.type) {
     case "image":
@@ -64,7 +50,6 @@ export function rememberPaint(memory: KindMemory, paint: Paint): void {
   }
 }
 
-/** The image paint to re-point at, or `null` when the document has no bitmap. */
 export function imageSwitchPaint(memory: KindMemory, assets: AssetRef[]): ImagePaint | null {
   const remembered = memory.image;
   const reusable = !!remembered && assets.some((a) => a.id === remembered.assetId && !!a.uri);
@@ -80,13 +65,11 @@ export function imageSwitchPaint(memory: KindMemory, assets: AssetRef[]): ImageP
   };
 }
 
-/** A motif with no colour would be a layer that paints nothing. */
 export function patternSwitchPaint(memory: KindMemory, color: string): PatternPaint {
   if (memory.pattern) return { ...memory.pattern };
   return { type: "pattern", motif: "dots", tile: { width: 16, height: 16 }, foreground: color };
 }
 
-/** The gradient paint a switch to `kind` produces, carrying the geometry remembered for it. */
 export function gradientSwitchPaint(
   kind: GradientKind,
   current: Paint,
@@ -107,8 +90,6 @@ export function gradientSwitchPaint(
     toOffset: nextStops[nextStops.length - 1].offset
   };
   const geometry = memory.geometry[kind];
-  // A live gradient's own angle wins over the remembered linear one: only a
-  // non-gradient paint falls back to memory.
   const linearAngle = active
     ? (current as { angle?: number }).angle ?? 90
     : geometry?.angle ?? 90;

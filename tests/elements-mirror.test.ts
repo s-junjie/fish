@@ -2,6 +2,8 @@ import { describe, it, expect } from "vitest";
 import type { DesignDocument } from "../src/core/dsl/types";
 import { adoptTopLevelElements, getActivePage } from "../src/core/dsl/document-ops";
 import { normalizeDesignDocument } from "../src/core/dsl/normalize";
+import { normalizeRuntimeDocument } from "../src/core/dsl/normalize/runtime-document";
+import { readDocument } from "../src/core/persistence/container";
 import { serializeSelf } from "../src/core/data-bridge";
 
 /**
@@ -32,6 +34,16 @@ describe("a document with no `pages`, only top-level elements", () => {
     expect(getActivePage(doc).children).toHaveLength(1);
     expect(getActivePage(doc).children[0]).toMatchObject({ id: "r1", x: 1, y: 2 });
     expect(doc.pages).toHaveLength(1);
+  });
+
+  it("adopts top-level elements in normalizeRuntimeDocument and container readDocument", () => {
+    const runtime = normalizeRuntimeDocument(raw, { preserveUnknown: true }).document;
+    expect(getActivePage(runtime).children).toHaveLength(1);
+    expect(getActivePage(runtime).children[0]).toMatchObject({ id: "r1", x: 1, y: 2 });
+
+    const viaContainer = readDocument(raw);
+    expect(getActivePage(viaContainer).children).toHaveLength(1);
+    expect(getActivePage(viaContainer).children[0].id).toBe("r1");
   });
 });
 

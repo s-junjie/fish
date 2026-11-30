@@ -4,14 +4,17 @@ import type { DesignElement, RectElement } from "../../core/dsl/types";
 import type { ImagePaint } from "../../core/dsl/image-fill";
 import {
   useState,
-  useEffect,
   useRef,
   createId,
   firstImagePaint,
   getActivePage,
   mapElements,
-  updateActivePageElements
+  updateActivePageElements,
+  assetUri,
+  useAssetDisplayUri,
+  useCallback
 } from "../_host";
+import { useRefEffect } from "../_host/ref-effect";
 import { SpinnerGlyph } from "../_shared/glyphs";
 import { getStrings } from "./i18n";
 import {
@@ -26,7 +29,7 @@ import {
   COLOR_PRESETS
 } from "./engine/types";
 import { FILM_PRESETS, type FilmPreset } from "./engine/film";
-import { processImageToCanvas, processToDataUri } from "./engine/pipeline";
+import { processImageToCanvas, processToCanvas } from "./engine/pipeline";
 
 export interface PhotoFxPluginViewProps {
   context: PluginHostContext;
@@ -41,8 +44,25 @@ import {
   InstrumentSlider
 } from "./FxControls";
 
-/** Tallest the preview box may get; width follows the photo's own ratio below it. */
 const PREVIEW_MAX_HEIGHT = 200;
+
+function parentWorldOrigin(
+  list: DesignElement[],
+  targetId: string,
+  originX = 0,
+  originY = 0
+): { x: number; y: number } | null {
+  for (const el of list) {
+    if (el.id === targetId) return { x: originX, y: originY };
+    const children = (el as { children?: DesignElement[] }).children;
+    if (!Array.isArray(children)) continue;
+    const sx = (el as { scrollX?: number }).scrollX || 0;
+    const sy = (el as { scrollY?: number }).scrollY || 0;
+    const hit = parentWorldOrigin(children, targetId, originX + el.x - sx, originY + el.y - sy);
+    if (hit) return hit;
+  }
+  return null;
+}
 
 export function PhotoFxPluginView({ context }: PhotoFxPluginViewProps) {
   const { ui, docRef, primarySelected, commitSnapshot, notify, locale } = context;
@@ -54,11 +74,12 @@ export function PhotoFxPluginView({ context }: PhotoFxPluginViewProps) {
   const [loading, setLoading] = useState(false);
   const [processing, setProcessing] = useState(false);
 
-  // Preview zoom & pan
   const [previewZoom, setPreviewZoom] = useState(1);
   const [panOffset, setPanOffset] = useState({ x: 0, y: 0 });
   const [isPanning, setIsPanning] = useState(false);
   const panStartRef = useRef({ x: 0, y: 0, startPanX: 0, startPanY: 0 });
+  const zoomRef = useRef(previewZoom);
+  zoomRef.current = previewZoom;
 
   const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const previewFrameRef = useRef<HTMLDivElement | null>(null);
@@ -66,26 +87,19 @@ export function PhotoFxPluginView({ context }: PhotoFxPluginViewProps) {
   const optionsRef = useRef(options);
   const renderPreviewRef = useRef<(img: HTMLImageElement, opt: PhotoFxOptions) => void>(() => {});
 
-  // The preview box takes the photo's own ratio: a 16:9 frame letterboxes or crops
-  // every portrait, and the crop reads as a wrong result rather than a small one.
   const [imageAspect, setImageAspect] = useState<number | null>(null);
 
-  // Identify selected image fill & asset
   const imageFill = primarySelected ? firstImagePaint(primarySelected) ?? null : null;
   const currentAsset = imageFill
     ? (docRef.current.assets || []).find((a) => a.id === imageFill.assetId)
     : null;
 
-  const activeImageUri = imageFill && currentAsset?.uri ? currentAsset.uri : null;
+  const activeImage = useAssetDisplayUri(imageFill ? currentAsset?.uri : null);
+  const activeImageUri = activeImage.value;
   const hasImage = Boolean(activeImageUri);
 
-  // Load image when active URI changes
-  useEffect(() => {
-    if (!activeImageUri) {
-      loadedImageRef.current = null;
-      return;
-    }
-
+  const imageHost = useRefEffect<HTMLDivElement>(() => {
+    if (!activeImageUri) return;
     setLoading(true);
     const img = new Image();
     img.crossOrigin = "anonymous";
@@ -100,53 +114,60 @@ export function PhotoFxPluginView({ context }: PhotoFxPluginViewProps) {
       setLoading(false);
     };
     img.src = activeImageUri;
+    return () => {
+      img.onload = null;
+      img.onerror = null;
+      if (loadedImageRef.current === img) loadedImageRef.current = null;
+    };
   }, [activeImageUri]);
 
   const triggerPreview = (img: HTMLImageElement | null, opt: PhotoFxOptions) => {
     if (!img || !previewCanvasRef.current || !primarySelected) return;
-    // Render into device pixels, not CSS pixels. A 280px bitmap shown in a 250px
-    // box on a 2x display is upscaled 1.8x, which blurs every bar edge into a
-    // grey smear — the screen pattern reads soft even though the mask is hard.
     const frame = previewFrameRef.current;
     const frameW = frame?.clientWidth || previewCanvasRef.current.clientWidth || 240;
     const frameH =
       frame?.clientHeight || Math.round(frameW / (imageAspect || img.naturalWidth / img.naturalHeight));
     const dpr = Math.min(3, window.devicePixelRatio || 1);
-    // Zoom re-renders instead of only scaling the bitmap: CSS-scaling a 320px
-    // canvas is the fastest way to make a hard screen look like a soft one, and
-    // zoom is exactly where the ruling gets judged.
-    const scale = Math.min(4, Math.max(1, previewZoom));
+    const scale = Math.min(4, Math.max(1, zoomRef.current));
     const maxDimension = Math.min(
       1536,
       Math.max(240, Math.round(Math.max(frameW, frameH) * dpr * scale))
     );
-    // Grid must keep the same frequency relative to the element on canvas, so the
-    // preview shows the ruling the applied result will print at.
     processImageToCanvas(img, previewCanvasRef.current, opt, maxDimension, primarySelected.width);
   };
   renderPreviewRef.current = triggerPreview;
   optionsRef.current = options;
 
-  // The frame resizes with the photo's ratio after load; re-render at the new size.
-  useEffect(() => {
-    const frame = previewFrameRef.current;
-    if (!frame || typeof ResizeObserver === "undefined") return;
+  const previewFrameHost = useRefEffect<HTMLDivElement>((el) => {
+    previewFrameRef.current = el;
+    if (typeof ResizeObserver === "undefined") return;
     let last = "";
     const observer = new ResizeObserver(() => {
-      const key = `${frame.clientWidth}x${frame.clientHeight}`;
+      const key = `${el.clientWidth}x${el.clientHeight}`;
       if (key === last) return;
       last = key;
       const img = loadedImageRef.current;
       if (img) renderPreviewRef.current(img, optionsRef.current);
     });
-    observer.observe(frame);
-    return () => observer.disconnect();
+    observer.observe(el);
+    return () => {
+      observer.disconnect();
+      if (previewFrameRef.current === el) previewFrameRef.current = null;
+    };
   }, [hasImage, imageAspect]);
 
-  useEffect(() => {
+  const frameHost = useCallback((el: HTMLDivElement | null) => {
+    previewFrameHost(el);
+    activeImage.host(el);
+  }, [previewFrameHost, activeImage.host]);
+
+  const applyZoom = (next: number) => {
+    zoomRef.current = next;
+    setPreviewZoom(next);
+    if (next === 1) setPanOffset({ x: 0, y: 0 });
     const img = loadedImageRef.current;
     if (img) renderPreviewRef.current(img, optionsRef.current);
-  }, [previewZoom]);
+  };
 
   const updateOpt = <K extends keyof PhotoFxOptions>(key: K, val: PhotoFxOptions[K]) => {
     const next = { ...options, [key]: val };
@@ -188,22 +209,16 @@ export function PhotoFxPluginView({ context }: PhotoFxPluginViewProps) {
       const activePage = getActivePage(docRef.current);
       const pageChildren = activePage.children || [];
 
-      // High-res bitmap PNG asset (fast, reliable, zero DOM/SVG stall)
-      const result = await processToDataUri(
-        loadedImageRef.current,
-        options,
-        2048,
-        primarySelected.width
-      );
+      const canvas = processToCanvas(loadedImageRef.current, options, 2048, primarySelected.width);
 
       const baseName = currentAsset?.name || primarySelected.name || "photo";
       const newAsset = {
         id: createId("asset"),
-        name: `${baseName}-fx.png`,
-        mimeType: "image/png",
-        uri: result.uri,
-        width: result.width,
-        height: result.height
+        name: `${baseName}-fx.webp`,
+        mimeType: "image/webp",
+        uri: assetUri(canvas),
+        width: canvas.width,
+        height: canvas.height
       };
 
       let nextElements: DesignElement[];
@@ -219,13 +234,15 @@ export function PhotoFxPluginView({ context }: PhotoFxPluginViewProps) {
           return { ...el, fills: nextFills };
         });
       } else {
-        // Place directly ON TOP of current element on canvas
+        const origin =
+          parentWorldOrigin(pageChildren, primarySelected.id) ??
+          { x: 0, y: 0 };
         const newRectEl: RectElement = {
           id: createId("rect"),
           name: `${primarySelected.name || "Layer"} (Photo FX)`,
           type: "rect",
-          x: primarySelected.x,
-          y: primarySelected.y,
+          x: origin.x + primarySelected.x,
+          y: origin.y + primarySelected.y,
           width: primarySelected.width,
           height: primarySelected.height,
           rotation: (primarySelected as any).rotation,
@@ -233,8 +250,6 @@ export function PhotoFxPluginView({ context }: PhotoFxPluginViewProps) {
             {
               type: "image",
               assetId: newAsset.id,
-              // Keep the source layer's framing: forcing "fill" stretches a
-              // cover-cropped photo and moves every face off its crop.
               fit: imageFill?.fit ?? "cover",
               ...(imageFill?.focalPoint ? { focalPoint: imageFill.focalPoint } : {}),
               enabled: true
@@ -266,15 +281,10 @@ export function PhotoFxPluginView({ context }: PhotoFxPluginViewProps) {
     }
   };
 
-  // Wheel zoom handler for preview
   const handlePreviewWheel = (e: WheelEvent) => {
     e.preventDefault();
     const delta = e.deltaY < 0 ? 0.25 : -0.25;
-    setPreviewZoom((cur) => {
-      const next = Math.max(1, Math.min(4, Number((cur + delta).toFixed(2))));
-      if (next === 1) setPanOffset({ x: 0, y: 0 });
-      return next;
-    });
+    applyZoom(Math.max(1, Math.min(4, Number((zoomRef.current + delta).toFixed(2)))));
   };
 
   const handlePointerDown = (e: PointerEvent) => {
@@ -326,11 +336,14 @@ export function PhotoFxPluginView({ context }: PhotoFxPluginViewProps) {
   }
 
   return (
-    <div className="flex flex-col h-full select-none font-sans text-ui text-ink" data-fish-plugin="fish.photo-fx">
-      {/* 1. FIXED TOP: Live Zoomable Preview Box (Pinned, never scrolls) */}
+    <div
+      ref={imageHost}
+      className="flex flex-col h-full select-none font-sans text-ui text-ink"
+      data-fish-plugin="fish.photo-fx"
+    >
       <div className="p-3 pb-2 flex-none flex justify-center">
         <div
-          ref={previewFrameRef}
+          ref={frameHost}
           className={`relative rounded-ctl overflow-hidden border border-rule bg-inset select-none ${
             previewZoom > 1 ? (isPanning ? "cursor-grabbing" : "cursor-grab") : ""
           }`}
@@ -344,13 +357,13 @@ export function PhotoFxPluginView({ context }: PhotoFxPluginViewProps) {
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
           onDblClick={() => {
-            setPreviewZoom((z) => (z > 1 ? 1 : 2));
+            const next = previewZoom > 1 ? 1 : 2;
             setPanOffset({ x: 0, y: 0 });
+            applyZoom(next);
           }}
         >
           <div className="absolute inset-0 opacity-20" style={checkerboardStyle} />
 
-          {/* Scaled & Panned Canvas Wrapper */}
           <div
             style={{
               transform: `scale(${previewZoom}) translate(${panOffset.x}px, ${panOffset.y}px)`,
@@ -368,17 +381,10 @@ export function PhotoFxPluginView({ context }: PhotoFxPluginViewProps) {
             </div>
           )}
 
-          {/* Zoom Control Badge */}
           <div className="absolute top-2 right-2 flex items-center gap-1 bg-panel/85 backdrop-blur-sm border border-rule rounded-sm px-1 py-0.5 text-unit text-ink-dim shadow-panel z-10">
             <button
               type="button"
-              onClick={() => {
-                setPreviewZoom((z) => {
-                  const next = Math.max(1, Number((z - 0.5).toFixed(1)));
-                  if (next === 1) setPanOffset({ x: 0, y: 0 });
-                  return next;
-                });
-              }}
+              onClick={() => applyZoom(Math.max(1, Number((previewZoom - 0.5).toFixed(1))))}
               className="hover:text-ink px-1 cursor-pointer font-mono font-medium"
               title="Zoom out"
             >
@@ -386,17 +392,14 @@ export function PhotoFxPluginView({ context }: PhotoFxPluginViewProps) {
             </button>
             <span
               className="font-mono tabular-nums text-ink px-1 cursor-pointer"
-              onClick={() => {
-                setPreviewZoom(1);
-                setPanOffset({ x: 0, y: 0 });
-              }}
+              onClick={() => applyZoom(1)}
               title="Reset zoom (100%)"
             >
               {Math.round(previewZoom * 100)}%
             </span>
             <button
               type="button"
-              onClick={() => setPreviewZoom((z) => Math.min(4, Number((z + 0.5).toFixed(1))))}
+              onClick={() => applyZoom(Math.min(4, Number((previewZoom + 0.5).toFixed(1))))}
               className="hover:text-ink px-1 cursor-pointer font-mono font-medium"
               title="Zoom in"
             >
@@ -406,16 +409,14 @@ export function PhotoFxPluginView({ context }: PhotoFxPluginViewProps) {
         </div>
       </div>
 
-      {/* 2. SCROLLABLE MIDDLE: Settings and Sliders */}
       <div className="flex-1 overflow-y-auto px-3 pb-3 space-y-2.5">
-        {/* Style Category Picker */}
         <div className="grid grid-cols-4 gap-1 p-0.5 bg-inset border border-rule rounded-swatch text-row">
           <button
             type="button"
             onClick={() => updateOpt("fxCategory", "print")}
             className={`py-1 rounded-sm text-center font-medium transition-colors cursor-pointer ${
               options.fxCategory === "print"
-                ? "bg-panel text-ink shadow-xs border border-rule/50"
+                ? "bg-panel text-ink shadow-panel border border-rule/50"
                 : "text-ink-dim hover:text-ink"
             }`}
           >
@@ -426,7 +427,7 @@ export function PhotoFxPluginView({ context }: PhotoFxPluginViewProps) {
             onClick={() => updateOpt("fxCategory", "film")}
             className={`py-1 rounded-sm text-center font-medium transition-colors cursor-pointer ${
               options.fxCategory === "film"
-                ? "bg-panel text-ink shadow-xs border border-rule/50"
+                ? "bg-panel text-ink shadow-panel border border-rule/50"
                 : "text-ink-dim hover:text-ink"
             }`}
           >
@@ -437,7 +438,7 @@ export function PhotoFxPluginView({ context }: PhotoFxPluginViewProps) {
             onClick={() => updateOpt("fxCategory", "glitch")}
             className={`py-1 rounded-sm text-center font-medium transition-colors cursor-pointer ${
               options.fxCategory === "glitch"
-                ? "bg-panel text-ink shadow-xs border border-rule/50"
+                ? "bg-panel text-ink shadow-panel border border-rule/50"
                 : "text-ink-dim hover:text-ink"
             }`}
           >
@@ -448,7 +449,7 @@ export function PhotoFxPluginView({ context }: PhotoFxPluginViewProps) {
             onClick={() => updateOpt("fxCategory", "mosaic")}
             className={`py-1 rounded-sm text-center font-medium transition-colors cursor-pointer ${
               options.fxCategory === "mosaic"
-                ? "bg-panel text-ink shadow-xs border border-rule/50"
+                ? "bg-panel text-ink shadow-panel border border-rule/50"
                 : "text-ink-dim hover:text-ink"
             }`}
           >
@@ -456,13 +457,10 @@ export function PhotoFxPluginView({ context }: PhotoFxPluginViewProps) {
           </button>
         </div>
 
-        {/* 1. PRINT SETTINGS */}
         {options.fxCategory === "print" && (
           <>
-            {/* Pattern Section */}
             <SectionHeader title={strings.mode} />
 
-            {/* Mode Dropdown */}
             <div className="flex items-center justify-between h-[25px]">
               <span className="text-meta text-ink-dim">{strings.mode}</span>
               <div className="w-40">
@@ -471,7 +469,9 @@ export function PhotoFxPluginView({ context }: PhotoFxPluginViewProps) {
                   onChange={(val) => {
                     const nextMode = val as PatternMode;
                     if ((nextMode === "lines" || nextMode === "bars") && options.angle === 45) {
-                      setOptions((prev) => ({ ...prev, mode: nextMode, angle: 0 }));
+                      const next = { ...options, mode: nextMode, angle: 0 };
+                      setOptions(next);
+                      if (loadedImageRef.current) triggerPreview(loadedImageRef.current, next);
                     } else {
                       updateOpt("mode", nextMode);
                     }
@@ -486,7 +486,6 @@ export function PhotoFxPluginView({ context }: PhotoFxPluginViewProps) {
               </div>
             </div>
 
-            {/* Dither Algorithm Dropdown (conditional on dither mode) */}
             {options.mode === "dither" && (
               <div className="flex items-center justify-between h-[25px]">
                 <span className="text-meta text-ink-dim">{strings.ditherType}</span>
@@ -504,7 +503,6 @@ export function PhotoFxPluginView({ context }: PhotoFxPluginViewProps) {
               </div>
             )}
 
-            {/* Grid Geometry Controls (Instrument-styled sliders) */}
             {options.mode !== "dither" && (
               <>
                 <InstrumentSlider
@@ -533,7 +531,6 @@ export function PhotoFxPluginView({ context }: PhotoFxPluginViewProps) {
               </>
             )}
 
-            {/* Tuning Controls */}
             <InstrumentSlider
               label={strings.contrast}
               value={options.contrast}
@@ -582,7 +579,6 @@ export function PhotoFxPluginView({ context }: PhotoFxPluginViewProps) {
               </button>
             </div>
 
-            {/* Transition / Fade Section */}
             <SectionHeader title={strings.transition} />
 
             <div className="flex items-center justify-between h-[25px]">
@@ -646,7 +642,6 @@ export function PhotoFxPluginView({ context }: PhotoFxPluginViewProps) {
           </>
         )}
 
-        {/* 2. FILM SETTINGS */}
         {options.fxCategory === "film" && (
           <>
             <SectionHeader title="Film Stock" />
@@ -658,7 +653,7 @@ export function PhotoFxPluginView({ context }: PhotoFxPluginViewProps) {
                   onClick={() => applyFilmPreset(preset)}
                   className={`flex flex-col items-center justify-center p-2 rounded-ctl border text-center transition-all cursor-pointer ${
                     options.filmPreset === preset.id
-                      ? "bg-brand/10 border-brand text-ink shadow-xs"
+                      ? "bg-brand/10 border-brand text-ink shadow-panel"
                       : "bg-surface border-rule hover:border-rule-strong text-ink-dim hover:text-ink"
                   }`}
                 >
@@ -721,7 +716,6 @@ export function PhotoFxPluginView({ context }: PhotoFxPluginViewProps) {
           </>
         )}
 
-        {/* 3. GLITCH SETTINGS */}
         {options.fxCategory === "glitch" && (
           <>
             <SectionHeader title="Glitch Parameters" />
@@ -755,7 +749,6 @@ export function PhotoFxPluginView({ context }: PhotoFxPluginViewProps) {
           </>
         )}
 
-        {/* 4. MOSAIC SETTINGS */}
         {options.fxCategory === "mosaic" && (
           <>
             <SectionHeader title="Mosaic Parameters" />
@@ -771,7 +764,6 @@ export function PhotoFxPluginView({ context }: PhotoFxPluginViewProps) {
           </>
         )}
 
-        {/* Color Section (Print, Glitch, Mosaic) */}
         {options.fxCategory !== "film" && (
           <>
             <SectionHeader title={strings.colorMode} />
@@ -791,7 +783,6 @@ export function PhotoFxPluginView({ context }: PhotoFxPluginViewProps) {
 
         {options.colorMode === "duotone" && (
           <>
-            {/* Palettes */}
             <div className="flex items-center justify-between h-[25px]">
               <span className="text-meta text-ink-dim">{strings.presets}</span>
               <div className="flex items-center gap-1.5">
@@ -815,7 +806,6 @@ export function PhotoFxPluginView({ context }: PhotoFxPluginViewProps) {
               </div>
             </div>
 
-            {/* Ink Color - Uses Host App Native ColorField */}
             <div className="flex items-center justify-between h-[25px]">
               <span className="text-meta text-ink-dim w-20 flex-none">{strings.darkColor}</span>
               <div className="w-44 flex-none">
@@ -846,7 +836,6 @@ export function PhotoFxPluginView({ context }: PhotoFxPluginViewProps) {
               </div>
             </div>
 
-            {/* Paper Color & Transparent Toggle - Uses Host App Native ColorField */}
             <div className="flex items-center justify-between h-[25px]">
               <span className="text-meta text-ink-dim w-20 flex-none">{strings.lightColor}</span>
               <div className="flex items-center gap-1.5 w-44 flex-none justify-end">
@@ -895,7 +884,6 @@ export function PhotoFxPluginView({ context }: PhotoFxPluginViewProps) {
           </>
         )}
 
-        {/* Destination Section */}
         <SectionHeader title={strings.applyMode} />
 
         <div className="flex items-center justify-between h-[25px]">
@@ -912,7 +900,6 @@ export function PhotoFxPluginView({ context }: PhotoFxPluginViewProps) {
         </div>
       </div>
 
-      {/* 3. FIXED FOOTER: Commit Action Button */}
       <div className="p-3 border-t border-rule bg-panel flex items-center justify-end flex-none">
         <Button
           variant="primary"

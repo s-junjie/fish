@@ -3,8 +3,8 @@ import { normalizeFillStack } from "../paint";
 import { normalizeStrokes } from "../stroke";
 import type { ElementBranch } from "./shared";
 
-export const normalizeEllipse: ElementBranch = ({ el, base, path, repairs }) => {
-  const fills = normalizeFillStack(el, path, repairs);
+export const normalizeEllipse: ElementBranch = ({ el, base, path, repairs, authoredHooks }) => {
+  const fills = normalizeFillStack(el, path, repairs, authoredHooks);
   if (fills !== undefined) {
     base.fills = fills;
   } else {
@@ -20,8 +20,6 @@ export const normalizeEllipse: ElementBranch = ({ el, base, path, repairs }) => 
   const strokes = normalizeStrokes(el, path, repairs);
   if (strokes) base.strokes = strokes;
 
-  // Optional: only written when supplied, so a document that never set a
-  // sweep survives a normalize round-trip byte-identical.
   const sweep = asNumber(el.sweep);
   if (sweep !== undefined) base.sweep = Math.min(360, Math.max(0, sweep));
   const innerRadius = asNumber(el.innerRadius);

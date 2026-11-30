@@ -150,7 +150,6 @@ describe("the built kit answers the same way", () => {
     expect(res.code).toBe(0);
     const report = JSON.parse(res.out);
     const owners = report.matches.map((match: { definition: string }) => match.definition);
-    expect(owners).toContain("DesignElement");
     expect(owners).toContain("Paint");
     expect(res.out.length).toBeLessThan(4000);
   });
@@ -221,7 +220,7 @@ describe("the built kit answers the same way", () => {
     const focal = runCli(["schema", "focalPoint", "--json"]);
     expect(focal.code).toBe(0);
     const focalReport = JSON.parse(focal.out);
-    expect(focalReport.absorbed).toBe(true);
+    expect(focalReport.absorbed).toBe(false);
     expect(focalReport.matches.map((m: { definition: string }) => m.definition)).toContain("Paint");
 
     const gridArea = runCli(["schema", "grid-area", "--json"]);

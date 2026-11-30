@@ -1,14 +1,5 @@
 import type { CornerRadius } from "./types";
 
-/**
- * Shared CSS math & length-expression parser/evaluator (`%`, `px`, `rem`,
- * `calc()`, `min()`, `max()`, `clamp()`).
- *
- * Used once across `resolve-values` (compile-time constant folding), element
- * normalization (`width` / `height` / `min*` / `max*` / `border-radius`), and
- * runtime layout passes so dynamic percentages re-evaluate identically when a
- * container changes size.
- */
 
 type ValueKind = "len" | "num";
 
@@ -48,13 +39,6 @@ const round2 = (n: number): number => {
   return Object.is(r, -0) ? 0 : r;
 };
 
-/**
- * Split whitespace-separated CSS tokens while keeping `calc(...)` intact.
- *
- * The one implementation: `border` shorthands, `border-radius`, spacing
- * shorthands, track lists and `var()` rewriting all read a CSS value this way,
- * and five copies of it meant five answers to `rgba(1, 2, 3)`.
- */
 export function splitTopLevelWhitespace(input: string): string[] {
   const out: string[] = [];
   let depth = 0;
@@ -65,8 +49,6 @@ export function splitTopLevelWhitespace(input: string): string[] {
       depth++;
       if (start === -1) start = i;
     } else if (ch === ")") {
-      // Clamped: a stray `)` in a value the author typed must not stop every
-      // following space from splitting.
       depth = Math.max(0, depth - 1);
       if (start === -1) start = i;
     } else if (depth === 0 && /\s/.test(ch)) {
@@ -82,7 +64,6 @@ export function splitTopLevelWhitespace(input: string): string[] {
   return out;
 }
 
-/** Split on top-level `/` (for `border-radius` `rx / ry`), never inside `calc()`. */
 export function splitTopLevelSlash(input: string): string[] {
   const parts: string[] = [];
   let depth = 0;
@@ -124,7 +105,6 @@ function tokenize(input: string, rootRem: number): Token[] | undefined {
       const tail = input.slice(j);
       const unit = /^(px|rem|%)/i.exec(tail)?.[1]?.toLowerCase();
       if (!unit) {
-        // Reject unsupported unit suffixes attached directly to a number (e.g. `2em`, `50vw`).
         if (/^[a-z%]/i.test(tail)) return undefined;
         tokens.push({ t: "num", v: val });
       } else if (unit === "%") {
@@ -420,14 +400,12 @@ function formatAstRaw(node: AstNode): string {
   }
 }
 
-/** Constant px/unitless evaluator matching `resolve-values` (`undefined` when `%` appears). */
 export function evalConstantPx(input: string, rootRem = 16): number | undefined {
   const parsed = parseAst(input.trim(), rootRem);
   if (!parsed || astHasPercent(parsed.ast)) return undefined;
   return evalAst(parsed.ast, 0);
 }
 
-/** Simplifies constant arithmetic / `rem` / `var` inside a single length or math expression. */
 export function simplifyLengthExpr(input: string, rootRem = 16): string | undefined {
   const parsed = parseAst(input.trim(), rootRem);
   if (!parsed) return undefined;
@@ -440,7 +418,6 @@ export function simplifyLengthExpr(input: string, rootRem = 16): string | undefi
   return formatAst(parsed.ast);
 }
 
-/** Evaluate any CSS length expression against a container dimension in px. */
 export function evalLengthExpr(expr: string, refPx: number, rootRem = 16): number | undefined {
   if (!Number.isFinite(refPx)) return undefined;
   const parsed = parseAst(expr.trim(), rootRem);
@@ -458,11 +435,6 @@ export interface ParsedDynamicLength {
   constantPx?: number;
 }
 
-/**
- * Parses `width` / `height` / `min*` / `max*` CSS values that contain `%` or
- * `calc`/`min`/`max`/`clamp` expressions. Pure `px`/`rem`/constant numbers
- * fold into `constantPx`; `%`-bearing expressions keep canonical `expr`.
- */
 export function parseDynamicLength(raw: unknown, rootRem = 16): ParsedDynamicLength | undefined {
   if (typeof raw !== "string") return undefined;
   const trimmed = raw.trim();
@@ -480,7 +452,6 @@ export function parseDynamicLength(raw: unknown, rootRem = 16): ParsedDynamicLen
       if (lin.px < 0) return undefined;
       return { hasPercent: false, constantPx: round2(lin.px) };
     }
-    // Reject purely negative percentage expressions like `"-50%"`.
     if (lin.pct < 0 && lin.px <= 0) return undefined;
     const expr =
       Math.abs(lin.px) < 1e-9
@@ -488,8 +459,6 @@ export function parseDynamicLength(raw: unknown, rootRem = 16): ParsedDynamicLen
         : `calc(${roundNum(lin.pct)}% ${lin.px > 0 ? "+" : "-"} ${roundNum(Math.abs(lin.px))}px)`;
     return { hasPercent: true, expr };
   }
-  // Non-linear (`min`/`max`/`clamp` mixing `%` and `px`): reject only if
-  // definitively negative across sample box widths.
   const s1 = evalAst(parsed.ast, 10);
   const s2 = evalAst(parsed.ast, 1000);
   if (s1 === undefined || s2 === undefined || (s1 < 0 && s2 < 0)) return undefined;
@@ -551,11 +520,6 @@ export interface ResolvedBorderRadiusSpec {
   expr?: string;
 }
 
-/**
- * Parses and evaluates a CSS `border-radius` expression (including `/`
- * elliptical radii `rx / ry`, 1-4 corner shorthand, `%`, `px`, `rem`, and
- * `calc`/`min`/`max`/`clamp`) against `{ width, height }`.
- */
 export function resolveDynamicBorderRadius(
   raw: string,
   box: { width: number; height: number },

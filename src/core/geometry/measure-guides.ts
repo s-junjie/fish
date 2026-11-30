@@ -7,7 +7,6 @@ export interface MeasureLine {
   y2: number;
   distance: number;
   axis: "x" | "y";
-  // Where to position the numeric pill
   labelX: number;
   labelY: number;
 }
@@ -19,10 +18,6 @@ export interface MeasureResult {
   isParent: boolean;
 }
 
-/**
- * Computes Figma-style measurement lines between a reference element bounding box
- * and a target element bounding box.
- */
 export function computeMeasurement(
   refBox: Rect,
   targetBox: Rect,
@@ -42,7 +37,6 @@ export function computeMeasurement(
   const targetTop = targetBox.y;
   const targetBottom = targetBox.y + targetBox.height;
 
-  // Case 1: Target contains reference (e.g. parent frame)
   const isContained =
     targetLeft <= refLeft &&
     targetRight >= refRight &&
@@ -50,7 +44,6 @@ export function computeMeasurement(
     targetBottom >= refBottom;
 
   if (isTargetParent || isContained) {
-    // Top distance
     const topDist = Math.round(refTop - targetTop);
     if (topDist > 0) {
       lines.push({
@@ -65,7 +58,6 @@ export function computeMeasurement(
       });
     }
 
-    // Bottom distance
     const btmDist = Math.round(targetBottom - refBottom);
     if (btmDist > 0) {
       lines.push({
@@ -80,7 +72,6 @@ export function computeMeasurement(
       });
     }
 
-    // Left distance
     const leftDist = Math.round(refLeft - targetLeft);
     if (leftDist > 0) {
       lines.push({
@@ -95,7 +86,6 @@ export function computeMeasurement(
       });
     }
 
-    // Right distance
     const rightDist = Math.round(targetRight - refRight);
     if (rightDist > 0) {
       lines.push({
@@ -113,18 +103,14 @@ export function computeMeasurement(
     return { lines, targetBox, referenceBox: refBox, isParent: true };
   }
 
-  // Case 2: Sibling or disjoint elements
-  // Horizontal relation: left of, right of, or overlapping horizontally
   const refIsLeft = refRight <= targetLeft;
   const refIsRight = refLeft >= targetRight;
   const horizOverlap = !refIsLeft && !refIsRight;
 
-  // Vertical relation: above, below, or overlapping vertically
   const refIsAbove = refBottom <= targetTop;
   const refIsBelow = refTop >= targetBottom;
   const vertOverlap = !refIsAbove && !refIsBelow;
 
-  // Compute common overlapping midpoint, or fallback to center
   const commonY = horizOverlap
     ? (Math.max(refTop, targetTop) + Math.min(refBottom, targetBottom)) / 2
     : refMidY;
@@ -132,7 +118,6 @@ export function computeMeasurement(
     ? (Math.max(refLeft, targetLeft) + Math.min(refRight, targetRight)) / 2
     : refMidX;
 
-  // Horizontal gap line
   if (refIsLeft) {
     const dist = Math.round(targetLeft - refRight);
     lines.push({
@@ -159,7 +144,6 @@ export function computeMeasurement(
     });
   }
 
-  // Vertical gap line
   if (refIsAbove) {
     const dist = Math.round(targetTop - refBottom);
     lines.push({

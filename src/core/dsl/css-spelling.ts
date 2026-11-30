@@ -1,58 +1,17 @@
 import type { DesignElement } from "./types";
 import { overflowAxes, type OverflowFields } from "./overflow";
+import { REGISTRY_CSS_KEY_MAP } from "./property-runtime";
 
-/**
- * The element keys the FILE spells differently from the runtime.
- *
- * Storage keeps the engine's camelCase: it is an implementation detail no author
- * sees, and renaming it would touch every reader, every layout pass and every
- * geometry test for no gain — the only surface an author or a model ever touches
- * is the text in `#design-doc`. So the spelling happens once, here, on the way
- * out, and the reader's existing CSS aliases take it back on the way in.
- *
- * Some of these are not a rename but a re-shape: `rotation` becomes a CSS angle,
- * `flipX` becomes one axis of `scale`, `style` becomes flat `font-*` keys. The
- * target is listed here so `tests/css-spelling.test.ts` can prove every
- * camelCase key in the vocabulary has a decision, and `spellElement` below is
- * what actually writes the value.
- */
-export const CSS_KEY_MAP: Readonly<Record<string, string>> = {
-  borderRadius: "border-radius",
-  blendMode: "mix-blend-mode",
-  overflow: "overflow",
-  overflowX: "overflow-x",
-  overflowY: "overflow-y",
-  scrollX: "scroll-x",
-  scrollY: "scroll-y",
-  scrollBehavior: "scroll-behavior",
-  visible: "visibility",
-  fillRule: "fill-rule",
-  rotation: "rotate",
-  flipX: "scale",
-  flipY: "scale",
-  rotateX: "transform",
-  rotateY: "transform",
-  skewX: "transform",
-  skewY: "transform",
-  maskMode: "mask-mode",
-  maskInvert: "mask-invert",
-  minWidth: "min-width",
-  maxWidth: "max-width",
-  minHeight: "min-height",
-  maxHeight: "max-height",
-  style: "(flattened)"
-};
+export const CSS_KEY_MAP: Readonly<Record<string, string>> = REGISTRY_CSS_KEY_MAP;
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === "object" && !Array.isArray(value);
 
-/** Lengths CSS requires a unit on, except zero — which CSS writes bare. */
 const px = (value: unknown): unknown => {
   if (typeof value !== "number") return value;
   return value === 0 ? "0" : `${value}px`;
 };
 
-/** CSS's 1-4 value side shorthand, in top/right/bottom/left order. */
 function cssSides(value: unknown): unknown {
   if (!Array.isArray(value) || value.length !== 4 || value.some((n) => typeof n !== "number")) {
     return typeof value === "number" ? px(value) : value;
@@ -64,7 +23,6 @@ function cssSides(value: unknown): unknown {
   return `${px(top)} ${px(right)} ${px(bottom)} ${px(left)}`;
 }
 
-/** Explicit grid tracks as CSS's track list; a count is already CSS-shaped. */
 function cssTracks(value: unknown): unknown {
   if (!Array.isArray(value)) return value;
   return value
@@ -76,13 +34,11 @@ function cssTracks(value: unknown): unknown {
     .join(" ");
 }
 
-/** One axis of a grid placement: `"2 / span 2"`, `"2"`, or `"span 2"`. */
 function cssGridAxis(start: unknown, span: unknown): string | undefined {
   if (typeof start !== "number") return typeof span === "number" ? `span ${span}` : undefined;
   return typeof span === "number" ? `${start} / span ${span}` : `${start}`;
 }
 
-/** The values whose CSS vocabulary is not the stored one. */
 const CSS_VALUES: Readonly<Record<string, (value: unknown) => unknown>> = {
   visible: (value) => (value === false ? "hidden" : "visible"),
   x: px,
@@ -105,11 +61,6 @@ const CSS_VALUES: Readonly<Record<string, (value: unknown) => unknown>> = {
   margin: cssSides
 };
 
-/**
- * `style` fields whose CSS property exists and is read back at the top level.
- * The inverse of `css-absorb.FLAT_TEXT_KEYS`, plus `color` — CSS's text ink,
- * which the reader folds into `style.color` and then derives the fill from.
- */
 export const FLAT_STYLE_KEYS: Readonly<Record<string, string>> = {
   fontFamily: "font-family",
   fontSize: "font-size",
@@ -128,64 +79,10 @@ export const FLAT_STYLE_KEYS: Readonly<Record<string, string>> = {
   textShadow: "text-shadow"
 };
 
-/** camelCase keys that stay, because CSS has no property that means them. */
-const grouped = (keys: string[], why: string): Record<string, string> =>
-  Object.fromEntries(keys.map((key) => [key, why]));
-
-/**
- * Enumerated rather than inferred: the gate in `tests/css-spelling.test.ts`
- * requires every camelCase key in `CANONICAL_KEYS` to appear either above or
- * here, so a new field cannot quietly land back in the file as camelCase. Each
- * entry carries why it is exempt, since "no CSS equivalent" is a claim.
- */
-export const NO_CSS_EQUIVALENT: Readonly<Record<string, string>> = {
-  ...grouped(
-    [
-      "layoutGrow", "pathData", "viewBox", "whiteSpace", "textColor", "linkUrl",
-      "focalPoint", "imageCrop", "backgroundColor", "borderColor", "borderWidth",
-      "borderStyle", "borderTopWidth", "borderRightWidth", "borderBottomWidth", "borderLeftWidth",
-      "borderTopColor", "borderRightColor", "borderBottomColor", "borderLeftColor",
-      "borderTopStyle", "borderRightStyle", "borderBottomStyle", "borderLeftStyle",
-      "boxShadow", "objectFit", "cornerRadius", "strokeWidth",
-      "strokeSides", "borderSides", "strokeTopWeight", "strokeRightWeight",
-      "strokeBottomWeight", "strokeLeftWeight", "strokeSide", "borderSide",
-      "flexGrow", "boxSizing",
-      "scrollLeft", "scrollTop"
-    ],
-    "an input spelling: normalize folds it into another field and never writes it back"
-  ),
-  ...grouped(
-    [
-      "componentId", "setId", "variantProperties", "variantGroupProperties", "overrides",
-      "cornerSmoothing", "onPath", "startAngle", "innerRadius", "isMask", "fillEnabled",
-      "alwaysLive", "cachedTitle", "cachedFavicon", "sizeOverride", "instanceScale", "spans", "arrow",
-      "arrowhead", "autoplay", "loop", "muted", "controls", "srcdoc",
-      "slide", "themeMode", "numberMode", "assetId", "posterAssetId",
-      // A statement about the composition, not a painting rule: CSS has no
-      // property for "these siblings are allowed to sit on top of each other".
-      "overlap",
-      // A ruler over the box, not a style: CSS's nearest neighbours (`background`
-      // tiling, `padding`) are a different contract, so there is nothing to
-      // rename it into.
-      "layoutGuides"
-    ],
-    "a design primitive or embed option CSS has no property for"
-  ),
-  ...grouped(
-    ["tokenBindings", "fillStyleId", "strokeStyleId", "effectStyleId", "textStyleId", "layoutGuideStyleId", "link"],
-    "engine bookkeeping: a binding, a style link or a prototype action"
-  )
-};
-
-/** Whether a key may be written to the file as-is despite not being CSS. */
-export const isCssExempt = (key: string): boolean => key in NO_CSS_EQUIVALENT || key in CSS_KEY_MAP;
-
-/** A radius is CSS's side shorthand too: `[8, 16, 8, 16]` → `8px 16px`. */
 function cssRadius(value: unknown): unknown {
   return cssSides(value);
 }
 
-/** The text panel's style object, as the CSS properties it is made of. */
 function flattenStyle(style: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   const leftovers: Record<string, unknown> = {};
@@ -200,14 +97,21 @@ function flattenStyle(style: Record<string, unknown>): Record<string, unknown> {
     else if (field === "textDecoration" && Array.isArray(value)) out[cssKey] = value.join(" ");
     else out[cssKey] = value;
   }
-  // A style field with no CSS name (`tokenBindings`) keeps the object it lives in.
+
   if (Object.keys(leftovers).length > 0) out.style = leftovers;
   return out;
 }
 
-/** One element, spelled for the file. Recurses into `children`. */
-function spellElement(el: Record<string, unknown>): Record<string, unknown> {
-  const { rotation, flipX, flipY, rotateX, rotateY, skewX, skewY, borderRadius, style, sizing, "grid-area": gridArea, overflow, overflowX, overflowY, scrollX, scrollY, ...rest } = el;
+const toKebab = (key: string): string => key.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);
+
+const spellPropKey = (key: string): string => {
+  const mapped = CSS_KEY_MAP[key];
+  if (mapped && mapped !== "(flattened)") return mapped;
+  return FLAT_STYLE_KEYS[key] ?? toKebab(key);
+};
+
+export function spellElement(el: Record<string, unknown>): Record<string, unknown> {
+  const { rotation, flipX, flipY, rotateX, rotateY, skewX, skewY, borderRadius, borderRadiusY, borderRadiusExpr, style, sizing, "grid-area": gridArea, overflow, overflowX, overflowY, scrollX, scrollY, ...rest } = el;
   const out: Record<string, unknown> = {};
 
   for (const [key, value] of Object.entries(rest)) {
@@ -219,10 +123,6 @@ function spellElement(el: Record<string, unknown>): Record<string, unknown> {
     out[cssKey] = CSS_VALUES[key]?.(value) ?? value;
   }
 
-  // CSS's own structure: one shorthand when both axes agree, two longhands when
-  // they must differ. `visible` is never written — it is the initial value, so
-  // its absence IS the value, and every `overflow` in the file means a box that
-  // was deliberately made to clip.
   const axes = overflowAxes({ overflow, overflowX, overflowY } as OverflowFields);
   if (axes.x === axes.y) {
     if (axes.x !== "visible") out.overflow = axes.x;
@@ -238,8 +138,8 @@ function spellElement(el: Record<string, unknown>): Record<string, unknown> {
     out["scroll-y"] = px(scrollY);
   }
 
-  let spelledBorderRadiusY: unknown;
-  let spelledBorderRadiusExpr: unknown;
+  const spelledBorderRadiusY = borderRadiusY;
+  const spelledBorderRadiusExpr = borderRadiusExpr;
   if (isObject(sizing)) {
     const {
       minWidth,
@@ -252,8 +152,6 @@ function spellElement(el: Record<string, unknown>): Record<string, unknown> {
       maxWidthExpr,
       minHeightExpr,
       maxHeightExpr,
-      borderRadiusY,
-      borderRadiusExpr,
       ...sizingRest
     } = sizing;
     if (typeof widthExpr === "string") {
@@ -272,8 +170,6 @@ function spellElement(el: Record<string, unknown>): Record<string, unknown> {
     else if (minHeight !== undefined) out["min-height"] = px(minHeight);
     if (maxHeightExpr !== undefined) out["max-height"] = maxHeightExpr;
     else if (maxHeight !== undefined) out["max-height"] = px(maxHeight);
-    spelledBorderRadiusY = borderRadiusY;
-    spelledBorderRadiusExpr = borderRadiusExpr;
     if (Object.keys(sizingRest).length > 0) out.sizing = sizingRest;
   } else if (sizing !== undefined) {
     out.sizing = sizing;
@@ -289,8 +185,7 @@ function spellElement(el: Record<string, unknown>): Record<string, unknown> {
   }
 
   if (rotation !== undefined) out.rotate = `${rotation}deg`;
-  // `flipX: false` is never stored — the reader only keeps a true — so a flip is
-  // written by its presence, and a negative axis is the only way CSS says it.
+
   const sx = flipX === true ? -1 : 1;
   const sy = flipY === true ? -1 : 1;
   if (sx === -1 || sy === -1) out.scale = `${sx} ${sy}`;
@@ -314,16 +209,43 @@ function spellElement(el: Record<string, unknown>): Record<string, unknown> {
   }
 
   if (isObject(style)) {
-    // Only text carries a style object the flat surface reads.
     if (el.type === "text") Object.assign(out, flattenStyle(style));
     else out.style = style;
+  }
+  if (el.type === "text" && Array.isArray(out.fills) && out.fills.length === 1) {
+    const f = out.fills[0] as Record<string, unknown> | undefined;
+    if (
+      f &&
+      f.type === "solid" &&
+      f.enabled !== false &&
+      f.opacity === undefined &&
+      !f.tokenId &&
+      (!f.blendMode || f.blendMode === "normal") &&
+      typeof f.color === "string"
+    ) {
+      out.color = f.color;
+      delete out.fills;
+    }
+  }
+  if (Array.isArray(out.overrides)) {
+    out.overrides = out.overrides.map((ov) =>
+      isObject(ov) && typeof ov.property === "string"
+        ? { ...ov, property: spellPropKey(ov.property) }
+        : ov
+    );
+  }
+  if (isObject(out.tokenBindings)) {
+    const spelledBindings: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(out.tokenBindings)) {
+      spelledBindings[spellPropKey(k)] = v;
+    }
+    out.tokenBindings = spelledBindings;
   }
   return out;
 }
 
 const spellChild = (child: unknown): unknown => (isObject(child) ? spellElement(child) : child);
 
-/** A whole document, in the dialect the file speaks. */
 export function applyCssSpelling(plain: Record<string, unknown>): Record<string, unknown> {
   const pages = plain.pages;
   if (!Array.isArray(pages)) return plain;

@@ -60,7 +60,7 @@ const seed = async () => {
     { tokens: TOKENS, styles: STYLES, elements: ELEMENTS }
   );
   await page.waitForTimeout(400);
-  await page.click('[data-testid="inspector-tab-design-system"]');
+  await page.click('[data-testid="inspector-tab-design"]');
   await page.waitForTimeout(200);
 };
 

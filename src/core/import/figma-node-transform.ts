@@ -22,15 +22,10 @@ export interface NodeTransform {
   matrix: { a: number; b: number; c: number; d: number; tx: number; ty: number } | null;
 }
 
-/** Figma's `rotation` is CCW while the DSL/SVG `rotate()` is CW on a y-down canvas. */
 export function declaredRotationDeg(node: FigmaNode): number | undefined {
   return typeof node.rotation === "number" ? -node.rotation : undefined;
 }
 
-/**
- * Decomposes `node.relativeTransform` once per node for flip, shear, rotation,
- * and placement.
- */
 export function analyzeNodeTransform(node: FigmaNode): NodeTransform {
   const m = node.relativeTransform;
   if (Array.isArray(m) && Array.isArray(m[0]) && Array.isArray(m[1])) {
@@ -38,7 +33,6 @@ export function analyzeNodeTransform(node: FigmaNode): NodeTransform {
     const [c, d, ty] = m[1];
     if ([a, b, c, d].every((v) => typeof v === "number" && Number.isFinite(v))) {
       const flipY = a * d - b * c < 0;
-      // Figma writes rows, SVG columns: transpose `[a,b;c,d]` before decomposing.
       const raw = readAffine({ a, b: c, c: b, d, e: 0, f: 0 });
       const fields: FigmaTransformFields | undefined = raw
         ? {
@@ -62,7 +56,6 @@ export function analyzeNodeTransform(node: FigmaNode): NodeTransform {
   return { flipY: false, fields: undefined, rotation, rotated, matrix: null };
 }
 
-/** Line flips cannot use `flipY` on a level segment; absorb mirror into angle. */
 export function figmaLineRotation(node: FigmaNode, xform: NodeTransform): number | undefined {
   const size = node.size;
   const m = node.relativeTransform;

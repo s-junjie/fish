@@ -1,4 +1,5 @@
-import { useState, useEffect, useMemo, useRef } from "preact/hooks";
+import { useState, useMemo, useRef, useCallback } from "preact/hooks";
+import { createPortal } from "preact/compat";
 import { memo } from "./memo";
 import { t } from "../i18n";
 import { LayoutGrid, LayoutList, Trash2, Upload } from "lucide-react";
@@ -6,7 +7,11 @@ import { Button } from "./Button";
 import { SegmentedControl } from "./SegmentedControl";
 import { TEXT_FIELD_CLASS } from "./ScrubInput";
 import { FILE_DROP_BUTTON_CLASS, FILE_DROP_RESTING_CLASS } from "./file-drop-style";
-import { AssetCard, AssetsViewMode, ComponentCard, thumbnailContext } from "./assets/asset-cards";
+import { ContextMenu } from "./context-menu/ContextMenu";
+import { exportAssetOriginal } from "../core/assets/export-asset";
+import { renderUriRevision } from "../core/assets/render-uri";
+import { useSignalValue } from "./hooks/useSignalValue";
+import { AssetCard, assetPreviewUri, AssetsViewMode, ComponentCard, thumbnailContext } from "./assets/asset-cards";
 import { filterAssets, filterComponentItems } from "./assets/asset-filter";
 import { groupComponentSets } from "../core/interactions/component-inventory";
 import { videoAssetIds } from "../core/interactions/video-loader";
@@ -17,9 +22,7 @@ import type { AssetRef, DesignDocument } from "../core/dsl/types";
 export interface AssetsPanelProps {
   assets: AssetRef[];
   components: ComponentEntry[];
-  /** Live document — thumbnails resolve nested instances through it. */
   docRef: { current: DesignDocument };
-  /** Asset id → how many places point at it; counted by the shell, not here. */
   usage?: Map<string, number>;
   onInsert?: (payload: AssetInsertPayload, worldX?: number, worldY?: number) => void;
   onLocateComponent?: (componentId: string) => void;
@@ -31,11 +34,6 @@ const EMPTY_HINT_CLASS = "px-2 py-6 text-center text-row leading-snug text-ink-m
 const DEBOUNCE_MS = 150;
 const VIEW_MODE_STORAGE_KEY = "fish_assets_view_mode_v1";
 
-/**
- * A member's caption inside an expanded set: its coordinates, without the set's
- * name above it. `Size · Hover` under a `Size` card says everything the member's
- * own `Size=Small, State=Hover` name says, in a third of the width.
- */
 function coordsLabel(coords: Record<string, string> | undefined): string | undefined {
   const values = Object.values(coords ?? {});
   return values.length > 0 ? values.join(" · ") : undefined;
@@ -95,6 +93,7 @@ export const AssetsPanel = memo(function AssetsPanelInner({
   onImportComponents,
   onCleanUnused
 }: AssetsPanelProps) {
+  useSignalValue(renderUriRevision);
   const [docTab, setDocTab] = useState<"images" | "components">(() =>
     assets.length === 0 && components.length > 0 ? "components" : "images"
   );
@@ -103,14 +102,18 @@ export const AssetsPanel = memo(function AssetsPanelInner({
       const saved = window.localStorage?.getItem(VIEW_MODE_STORAGE_KEY);
       if (saved === "grid" || saved === "list") return saved;
     } catch {
-      // ignore in sandboxed environments without allow-same-origin
-    }
+}
     return "grid";
   });
   const [query, setQuery] = useState("");
   const [search, setSearch] = useState("");
-  /** Which variant sets are showing their members. */
-  const [expandedSets, setExpandedSets] = useState<Set<string>>(new Set());
+const [assetMenu, setAssetMenu] = useState<{ x: number; y: number; asset: AssetRef } | null>(null);
+  const openAssetMenu = useCallback((e: MouseEvent, asset: AssetRef) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setAssetMenu({ x: e.clientX, y: e.clientY, asset });
+  }, []);
+const [expandedSets, setExpandedSets] = useState<Set<string>>(new Set());
   const toggleSetExpanded = (setId: string) =>
     setExpandedSets((prev) => {
       const next = new Set(prev);
@@ -119,18 +122,19 @@ export const AssetsPanel = memo(function AssetsPanelInner({
       return next;
     });
 
-  useEffect(() => {
+  const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const changeViewMode = (next: AssetsViewMode) => {
+    setViewMode(next);
     try {
-      window.localStorage?.setItem(VIEW_MODE_STORAGE_KEY, viewMode);
+      window.localStorage?.setItem(VIEW_MODE_STORAGE_KEY, next);
     } catch {
-      // ignore in sandboxed environments without allow-same-origin
-    }
-  }, [viewMode]);
-
-  useEffect(() => {
-    const id = setTimeout(() => setSearch(query), DEBOUNCE_MS);
-    return () => clearTimeout(id);
-  }, [query]);
+}
+  };
+  const changeQuery = (next: string) => {
+    setQuery(next);
+    if (searchTimer.current) clearTimeout(searchTimer.current);
+    searchTimer.current = setTimeout(() => setSearch(next), DEBOUNCE_MS);
+  };
 
   const docAssets = useMemo(() => filterAssets(assets, search), [assets, search]);
 
@@ -141,8 +145,7 @@ export const AssetsPanel = memo(function AssetsPanelInner({
 
   const thumbCtx = useMemo(() => thumbnailContext(docRef), [docRef]);
 
-  // One document walk shared by every card, instead of one per card per render.
-  const videoIds = videoAssetIds(docRef.current);
+const videoIds = videoAssetIds(docRef.current);
 
   const unusedCount = assets.filter((a) => (usage?.get(a.id) ?? 0) === 0).length;
   const hasSets = docComponents.some((c) => c.kind === "set");
@@ -169,7 +172,7 @@ export const AssetsPanel = memo(function AssetsPanelInner({
               name="asset-search"
               value={query}
               placeholder={t("assets.search")}
-              onInput={(e) => setQuery((e.target as HTMLInputElement).value)}
+              onInput={(e) => changeQuery((e.target as HTMLInputElement).value)}
               data-testid="assets-search"
               className={`${TEXT_FIELD_CLASS} flex-1 cursor-text`}
             />
@@ -197,7 +200,7 @@ export const AssetsPanel = memo(function AssetsPanelInner({
                 }
               ]}
               value={viewMode}
-              onChange={setViewMode}
+              onChange={changeViewMode}
               rowProps={{ "data-asset-view-toggle": "true" }}
               className="shrink-0"
             />
@@ -205,7 +208,6 @@ export const AssetsPanel = memo(function AssetsPanelInner({
         )}
       </div>
 
-      {/* Items container */}
       <div className="flex-1 min-h-0 overflow-y-auto px-2 pb-2" data-asset-scroll data-asset-view={viewMode}>
         {docTab === "images" && docAssets.length === 0 && (
           <div className={EMPTY_HINT_CLASS}>
@@ -218,9 +220,11 @@ export const AssetsPanel = memo(function AssetsPanelInner({
               <AssetCard
                 key={a.id}
                 asset={a}
+                previewSrc={assetPreviewUri(a)}
                 isVideo={videoIds.has(a.id)}
                 usage={usage?.get(a.id) ?? 0}
                 onInsert={onInsert}
+                onContextMenu={openAssetMenu}
                 viewMode={viewMode}
               />
             ))}
@@ -307,10 +311,6 @@ export const AssetsPanel = memo(function AssetsPanelInner({
         )}
       </div>
 
-      {/* The panel's one destructive action, docked under the grid rather than
-          beside the search: a control that deletes sits where a list is read,
-          not where it is filtered. Absent, not disabled, when there is nothing
-          to delete — a greyed-out row is still a row claiming a decision. */}
       {docTab === "images" && unusedCount > 0 && onCleanUnused && (
         <div className="shrink-0 border-t border-rule px-2 py-2">
           <Button
@@ -327,6 +327,26 @@ export const AssetsPanel = memo(function AssetsPanelInner({
           </Button>
         </div>
       )}
+      {assetMenu &&
+        createPortal(
+          <ContextMenu
+            x={assetMenu.x}
+            y={assetMenu.y}
+            onClose={() => setAssetMenu(null)}
+            entries={[
+              {
+                id: "exportOriginal",
+                label: t("assets.exportOriginal"),
+                title: t("assets.exportOriginalTitle"),
+                disabled: !assetMenu.asset.uri,
+                onSelect: () => {
+                  void exportAssetOriginal(assetMenu.asset);
+                }
+              }
+            ]}
+          />,
+          document.body
+        )}
     </div>
   );
 }, assetsPanelPropsEqual);

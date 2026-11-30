@@ -185,4 +185,22 @@ describe("the frame holds the glyphs", () => {
       true
     );
   });
+
+  /**
+   * A run may be larger than its paragraph and may carry its own colour. Cutting
+   * every glyph from the element's one face at the element's one size made a
+   * rich text outline as if the runs had never been there.
+   */
+  it("cuts each character at its run's size and in its run's ink", () => {
+    const lines: OutlineLine[] = [
+      { text: "AD", xs: [0, 900], baselineY: 0, runs: [undefined, { font, fontSize: FONT_SIZE / 2, color: "#00FF00" }] }
+    ];
+    const frame = outline({ fills: [{ type: "solid", color: "#FF0000" }] }, lines);
+    const [a, d] = childrenOf(frame);
+    // 'A' is 800 units wide at scale 1; 'D' is 200 units, halved here.
+    expect(a.width).toBeCloseTo(800, 5);
+    expect(d.width).toBeCloseTo(100, 5);
+    expect(d.fills).toEqual([{ type: "solid", color: "#00FF00" }]);
+    expect(a.fills).toEqual([{ type: "solid", color: "#FF0000" }]);
+  });
 });

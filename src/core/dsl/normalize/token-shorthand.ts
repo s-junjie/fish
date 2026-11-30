@@ -1,17 +1,3 @@
-/**
- * `$token` and `var(--name)` shorthands: an author (or an agent) writes the
- * token's name where a value belongs, and normalize turns it into the stored
- * pair the renderer reads — the reference AND the value, exactly as the
- * inspector's bind command writes them.
- *
- * Why this pass runs BEFORE `resolveValueTokens` over the raw document:
- * - Only the document carries `tokens[]` and mode maps, which decide which token
- *   a name refers to, whether its type matches the slot, and its active value.
- * - Running before `resolveValueTokens` lets whole-value `var(--name)` in a
- *   bindable slot bind live (`tokenId` / `tokenBindings`), while explicit
- *   `doc.variables` win first and compound `calc(... var(--name))` or
- *   unbindable slots fall back to `createTokenVarResolver`.
- */
 
 import { numberModeOf, themeOf } from "../token-value";
 import {
@@ -22,7 +8,7 @@ import {
   withoutNumberBinding,
   writeNumberValue
 } from "../token-bindings";
-import { expandFourSides } from "./auto-layout";
+import { expandFourSides, hasBoxSideLonghands } from "./auto-layout";
 import { splitTopLevelWhitespace } from "../length-expr";
 import { cornerRadiusInput, parseBorderShorthand, parseRadiusString } from "./stroke";
 import type { Variables } from "./resolve-values";
@@ -55,30 +41,15 @@ export {
   type TokenRefTable
 };
 
-// ---------------------------------------------------------------------------
-// the slot tables
-// ---------------------------------------------------------------------------
 
-/**
- * Element-level colour aliases. `fills` already present wins, which is the
- * precedence `normalizeFillStack` applies today.
- */
 const COLOR_ALIASES: ReadonlyArray<readonly [string, "fills"]> = [
   ["background-color", "fills"],
   ["background", "fills"],
   ["color", "fills"]
 ];
 
-/** Paint stacks whose entries carry a colour of their own. */
 const COLOR_STACKS: readonly string[] = ["fills", "strokes", "effects"];
 
-/**
- * Number slots: the author's key (canonical, kebab) → the stored property name,
- * which is also the `tokenBindings` key. Only keys with a reader are here; the
- * per-side stroke weights (`border-top-width`, `strokeTopWeight`) are input
- * aliases folded into `strokes[].sides` during normalize, so a binding recorded
- * for them would be written and never read.
- */
 const NUMBER_SLOTS: Readonly<Record<string, string>> = {
   gap: "gap",
   "row-gap": "row-gap",
@@ -100,10 +71,8 @@ const NUMBER_SLOTS: Readonly<Record<string, string>> = {
   "letter-spacing": "letterSpacing"
 };
 
-/** Type slots: read only on a text layer, which is decided by the element type. */
 const TYPE_SLOTS: ReadonlySet<string> = new Set(["fontSize", "lineHeight", "letterSpacing"]);
 
-/** Padding object side keys mapped to the stored 4-tuple binding names. */
 const PADDING_SIDE_PROPS: Readonly<Record<string, string>> = {
   top: "paddingTop",
   t: "paddingTop",
@@ -117,7 +86,6 @@ const PADDING_SIDE_PROPS: Readonly<Record<string, string>> = {
 
 const PADDING_TUPLE_BINDINGS = ["paddingTop", "paddingRight", "paddingBottom", "paddingLeft"] as const;
 
-/** Slots that exist in CSS and in this dialect, but not as a token binding. */
 const REFUSED_NUMBER_SLOTS: Readonly<Record<string, string>> = {
   "border-top-width": "a per-side stroke weight is an input alias; bind `strokeWidth`",
   "border-right-width": "a per-side stroke weight is an input alias; bind `strokeWidth`",
@@ -125,24 +93,14 @@ const REFUSED_NUMBER_SLOTS: Readonly<Record<string, string>> = {
   "border-left-width": "a per-side stroke weight is an input alias; bind `strokeWidth`"
 };
 
-/**
- * Every key this pass reads, for the rigs: a slot added here without a case in
- * the table-driven test is a slot nothing grades (AGENTS.md §5.1 — the test
- * derives from this list, it does not restate it).
- */
 export const TOKEN_SHORTHAND_KEYS = {
   color: [...COLOR_ALIASES.map(([key]) => key), "border-color", ...COLOR_STACKS],
   number: Object.keys(NUMBER_SLOTS)
 } as const;
 
-/** Author's key → the stored property (and `tokenBindings` key) it names. */
 export const TOKEN_SHORTHAND_BINDINGS: Readonly<Record<string, string>> = NUMBER_SLOTS;
 
-// ---------------------------------------------------------------------------
-// the walk
-// ---------------------------------------------------------------------------
 
-/** A paint, a stroke row or an effect: its own `color`, nested `paint`, plus a gradient's stops. */
 function applyToPaint(
   entry: unknown,
   ctx: TokenSlotContext,
@@ -167,10 +125,6 @@ function applyToPaint(
     edit().color = applied.color;
     edit().tokenId = applied.token.id;
   } else {
-    // Only a row that stated NO new reference is re-materialised from its own
-    // `tokenId`. Doing it unconditionally read the INPUT's id, so a row that
-    // rebinds — `{ tokenId: "tok_old", color: "$new" }` — was bound to the new
-    // token and had the old one written back a line later.
     const bound = lookupToken(entry.tokenId, ctx.table);
     if (bound) {
       const color = colorOf(bound, ctx);
@@ -199,7 +153,6 @@ function applyToPaint(
   return out ?? entry;
 }
 
-/** One element: colour slots, number slots, existing references, then children. */
 function applyToElement(
   el: Record<string, unknown>,
   ctx: TokenSlotContext,
@@ -209,20 +162,12 @@ function applyToElement(
   let out = el;
   const edit = () => (out === el ? (out = { ...el }) : out);
 
-  // One canonicalisation per key for the whole element: `canonicalKey` is the
-  // only string work this pass does per key, and three separate scans for the
-  // colour aliases, the border colour and the number slots tripled it on every
-  // element of every document that declares a token table.
   const byCanon = new Map<string, string>();
   for (const key of Object.keys(el)) {
     const canon = canonicalKey(key);
     if (!byCanon.has(canon)) byCanon.set(canon, key);
   }
 
-  // --- the element's own mode override, inherited down its subtree ----------
-  // `themeMode` is documented as "this container and its subtree" and `mode-ops`
-  // walks it that way when a mode is edited, so the value written here has to
-  // agree with what that walk would produce.
   const mode: TokenSlotContext =
     (typeof el.themeMode === "string" && el.themeMode) || (typeof el.numberMode === "string" && el.numberMode)
       ? {
@@ -232,7 +177,6 @@ function applyToElement(
         }
       : ctx;
 
-  // --- colour aliases -----------------------------------------------------
   for (const [key, target] of COLOR_ALIASES) {
     const own = byCanon.get(key);
     if (own === undefined) continue;
@@ -257,10 +201,6 @@ function applyToElement(
     break;
   }
 
-  // --- border colour -----------------------------------------------------
-  // `border` is the structured slot (`normalizeStroke` reads `border.tokenId`).
-  // A string `border` is the CSS shorthand, which this pass does not rewrite:
-  // merging a colour into it would silently drop the width and style it carries.
   const borderColorKey = byCanon.get("border-color");
   const borderColorResolved = borderColorKey ? resolveSlotRef(el[borderColorKey], mode.table, mode.vars) : null;
   if (borderColorKey && borderColorResolved) {
@@ -282,11 +222,6 @@ function applyToElement(
     }
   }
 
-  // --- `border` shorthand or structured border object --------------------
-  // Split by the parser that already knows `<width> || <style> || <color>`, then
-  // lowered onto the structured object `normalizeStroke` reads — so the width and
-  // style the author wrote survive, which is the whole reason not to rewrite the
-  // string in place.
   if (typeof el.border === "string") {
     const parsed = parseBorderShorthand(el.border);
     const resolved = parsed?.color ? resolveSlotRef(parsed.color, mode.table, mode.vars) : null;
@@ -309,9 +244,6 @@ function applyToElement(
     else if (rewritten !== el.border) edit().border = rewritten;
   }
 
-  // A per-side shorthand shares ONE colour for the whole stroke, so a token
-  // inside it cannot be attributed to a single side. Named and refused rather
-  // than merged into `border`, which would silently move the width.
   for (const side of ["border-top", "border-right", "border-bottom", "border-left"]) {
     const value = el[side];
     if (typeof value !== "string") continue;
@@ -325,9 +257,6 @@ function applyToElement(
     });
   }
 
-  // A shadow STRING is parsed into effects later (`effects.ts`), so the colour
-  // token inside it has nowhere to land from here. Reported instead of left to
-  // paint a shadow whose colour is the literal `$x`.
   if (typeof el.boxShadow === "string" && el.boxShadow.includes("$")) {
     const ref = parseBoxShadows(el.boxShadow)
       .map((shadow) => parseTokenRef(shadow.color))
@@ -341,7 +270,6 @@ function applyToElement(
     }
   }
 
-  // --- paint stacks ------------------------------------------------------
   for (const stack of COLOR_STACKS) {
     const value = el[stack];
     if (!Array.isArray(value)) continue;
@@ -359,7 +287,6 @@ function applyToElement(
     if (changed) edit()[stack] = next;
   }
 
-  // --- number slots ------------------------------------------------------
   for (const [canonical, own] of byCanon) {
     const binding = NUMBER_SLOTS[canonical];
     const refused = REFUSED_NUMBER_SLOTS[canonical];
@@ -391,13 +318,7 @@ function applyToElement(
       continue;
     }
 
-    // `writeNumberValue` moves the VALUE; `bindNumberToken` also records the
-    // binding and clears the spelling it supersedes. Both come from the DSL so
-    // an author's `$radius-card` lands on the same shape the inspector writes.
     let next = bindNumberToken(out, binding, applied.token.id, applied.value);
-    // A stroke weight with no stroke row yet: `bindNumberToken` moves the rows it
-    // finds and writes nothing when there are none, so the scalar the stroke
-    // reader falls back to is written here.
     if (binding === "strokeWidth" && !Array.isArray(el.strokes)) {
       next = { ...next, strokeWidth: applied.value };
     }
@@ -405,7 +326,27 @@ function applyToElement(
     if (own !== binding) delete (out as Record<string, unknown>)[own];
   }
 
-  // --- padding per-side object / array / multi-value shorthand ----------
+  for (const [sideCanon, sideProp] of [
+    ["padding-top", "paddingTop"],
+    ["padding-right", "paddingRight"],
+    ["padding-bottom", "paddingBottom"],
+    ["padding-left", "paddingLeft"]
+  ] as const) {
+    const own = byCanon.get(sideCanon);
+    if (own === undefined) continue;
+    const resolved = resolveSlotRef(el[own], mode.table, mode.vars);
+    if (!resolved) continue;
+    const applied = finishNumberSlot(resolved, mode, `${path}/${own}`, repairs);
+    if (!applied) {
+      delete edit()[own];
+      continue;
+    }
+    const draft = edit();
+    draft[own] = applied.value;
+    const cleared = withoutNumberBinding(draft.tokenBindings as Record<string, string> | undefined, sideProp) ?? {};
+    draft.tokenBindings = { ...cleared, [sideProp]: applied.token.id };
+  }
+
   if (isPlainObject(out.padding)) {
     const rawPad = out.padding as Record<string, unknown>;
     const nextPad: Record<string, unknown> = { ...rawPad };
@@ -480,20 +421,11 @@ function applyToElement(
     }
   }
 
-  // --- rich text spans[].style -------------------------------------------
   if (Array.isArray(out.spans)) {
     const nextSpans = applyToSpans(out.spans, mode, path, repairs);
     if (nextSpans !== out.spans) edit().spans = nextSpans;
   }
 
-  // --- existing references, by name --------------------------------------
-  // The documented spelling is `tokenId: "<id>"`, and an id is minted. Accepting
-  // the NAME there too costs one lookup and makes the published dialect usable
-  // by the author who cannot read an id out of the file.
-  //
-  // Read from `out`, not from `el`: the number-slot pass above may have just
-  // bound a NEW token to one of these props, and replaying the input's binding
-  // would write the old id — and the old value — straight back over it.
   const bindings = out.tokenBindings;
   if (isPlainObject(bindings)) {
     for (const [prop, bound] of Object.entries(bindings)) {
@@ -504,9 +436,6 @@ function applyToElement(
         reportSlotError("type", String(bound), `${path}/tokenBindings/${prop}`, "number", repairs);
         continue;
       }
-      // The recorded binding is a POINTER: rewriting it here is what makes a
-      // document that named its tokens by hand keep pointing at the same entry
-      // after the id is resolved.
       const draft = edit();
       draft.tokenBindings = { ...(draft.tokenBindings as Record<string, string>), [prop]: token.id };
       if (CORNER_SLOTS[prop] !== undefined && draft.borderRadius === undefined) {
@@ -526,8 +455,8 @@ function applyToElement(
       }
       const deferPaddingShape =
         PADDING_SLOTS[prop] !== undefined &&
-        isPlainObject(out.padding) &&
-        Object.values(out.padding).some((v) => typeof v !== "number");
+        (hasBoxSideLonghands(out, "padding") ||
+          (isPlainObject(out.padding) && Object.values(out.padding).some((v) => typeof v !== "number")));
       if (!deferPaddingShape) {
         out = writeNumberValue(out, prop, value);
       }
@@ -544,7 +473,6 @@ function applyToElement(
     }
   }
 
-  // --- children ----------------------------------------------------------
   if (Array.isArray(el.children)) {
     let changed = false;
     const children = el.children.map((child, index) => {
@@ -559,7 +487,6 @@ function applyToElement(
   return out;
 }
 
-/** Resolves `$token` / `var(--name)` inside `spans[].style` against active element modes (spans hold no persistent `tokenId`). */
 function applyToSpans(
   spans: unknown[],
   mode: TokenSlotContext,
@@ -603,7 +530,6 @@ function applyToSpans(
   return changed ? nextSpans : spans;
 }
 
-/** Resolves paint stacks and typography bindings inside a `doc.styles[]` entry. */
 function applyToStyleEntry(
   entry: Record<string, unknown>,
   base: TokenSlotContext,
@@ -666,11 +592,6 @@ function applyToStyleEntry(
   return out;
 }
 
-/**
- * One element, rewritten. The `op: patch` / `replace` / `insert` verbs use this
- * directly: they hand over the props they were given, not a whole document, and
- * a patch that names a token has to land the same shape a full load would.
- */
 export function applyTokenShorthandsToElement(
   el: Record<string, unknown>,
   tokens: unknown,
@@ -705,13 +626,6 @@ function applyToCanvas(
   return out ?? rawCanvas;
 }
 
-/**
- * Rewrite every `$token` and `var(--name)` token reference in a raw document.
- *
- * Returns the document it was given when `doc.tokens` is empty, so a
- * document that does not use the feature pays one array scan per token table and
- * nothing else — no copies, no repairs, byte-identical output.
- */
 export function applyTokenShorthandsToDocument(
   source: Record<string, unknown>,
   repairs: NormalizationRepair[],

@@ -1,42 +1,104 @@
-export function stableHash(str: string): string {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < str.length; i++) {
+export const FNV1A_INIT = 0x811c9dc5;
+
+export function fnv1aStep(h: number, str: string, start = 0, end = str.length): number {
+  for (let i = start; i < end; i++) {
     h ^= str.charCodeAt(i);
     h = Math.imul(h, 0x01000193);
   }
+  return h;
+}
+
+export function fnv1aFinish(h: number): string {
   return (h >>> 0).toString(16).padStart(8, "0");
 }
 
-/**
- * Longest string `cachedHash` will remember by value.
- *
- * The cache was introduced for the strings a document repeats on every
- * snapshot, and the expensive one is not a string at all — it is a whole
- * bitmap: `data:image/png;base64,…` runs to megabytes, and the measured file
- * carries 39.6 MB of them. A `Map` keyed by that string keeps the bitmap alive
- * for as long as the entry survives, which is "until 4,096 other keys arrive"
- * — gigabytes for a session that pastes many images and then deletes them.
- * Small strings (page JSON, text content) are bounded by `MAX_CACHED_CHARS`, so
- * they stay worth caching; big ones go through `objectHash`, whose key is the
- * object that owns the string.
- */
+export function stableHash(str: string): string {
+  return fnv1aFinish(fnv1aStep(FNV1A_INIT, str));
+}
+
+function yieldToMain(): Promise<void> {
+  const sched = (globalThis as { scheduler?: { yield?: () => Promise<void> } }).scheduler;
+  if (sched && typeof sched.yield === "function") return sched.yield();
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+const isWhitespace = (code: number): boolean =>
+  code === 0x20 || code === 0x09 || code === 0x0a || code === 0x0d || code === 0x0b || code === 0x0c || code === 0xa0;
+
+export function stableHashTrimmed(text: string): string {
+  let start = 0;
+  let end = text.length;
+  while (start < end && isWhitespace(text.charCodeAt(start))) start += 1;
+  while (end > start && isWhitespace(text.charCodeAt(end - 1))) end -= 1;
+  return fnv1aFinish(fnv1aStep(FNV1A_INIT, text, start, end));
+}
+
+export async function stableHashPartsAsync(
+  parts: readonly string[],
+  chunkChars = 512_000
+): Promise<string> {
+  let firstPart = -1;
+  let firstOffset = 0;
+  for (let p = 0; p < parts.length; p++) {
+    const s = parts[p];
+    for (let i = 0; i < s.length; i++) {
+      if (!isWhitespace(s.charCodeAt(i))) {
+        firstPart = p;
+        firstOffset = i;
+        break;
+      }
+    }
+    if (firstPart !== -1) break;
+  }
+  if (firstPart === -1) return fnv1aFinish(FNV1A_INIT);
+
+  let lastPart = firstPart;
+  let lastOffset = parts[firstPart].length;
+  for (let p = parts.length - 1; p >= firstPart; p--) {
+    const s = parts[p];
+    const min = p === firstPart ? firstOffset : 0;
+    let found = -1;
+    for (let i = s.length - 1; i >= min; i--) {
+      if (!isWhitespace(s.charCodeAt(i))) {
+        found = i + 1;
+        break;
+      }
+    }
+    if (found !== -1) {
+      lastPart = p;
+      lastOffset = found;
+      break;
+    }
+  }
+
+  let h = FNV1A_INIT;
+  let processedSinceYield = 0;
+  for (let p = firstPart; p <= lastPart; p++) {
+    const s = parts[p];
+    let pos = p === firstPart ? firstOffset : 0;
+    const end = p === lastPart ? lastOffset : s.length;
+    while (pos < end) {
+      const budget = chunkChars - processedSinceYield;
+      const stepEnd = Math.min(end, pos + budget);
+      h = fnv1aStep(h, s, pos, stepEnd);
+      processedSinceYield += stepEnd - pos;
+      pos = stepEnd;
+      if (processedSinceYield >= chunkChars && (pos < end || p < lastPart)) {
+        processedSinceYield = 0;
+        await yieldToMain();
+      }
+    }
+  }
+  return fnv1aFinish(h);
+}
+
 const MAX_CACHED_CHARS = 65_536;
-/** Ceiling on everything the literal cache holds: 4,096 entries of 64 KB each. */
 const MAX_CACHED_TOTAL_CHARS = 4_000_000;
 const MAX_CACHED_ENTRIES = 4096;
 
 let cachedChars = 0;
 const hashCache = new Map<string, string>();
 
-/**
- * `stableHash` with the result remembered for the exact string it hashed.
- *
- * Documents carry their bitmaps inline, so the same page JSON is hashed again
- * on every snapshot and every identity check. The strings are immutable and
- * carried across commits by reference, so the cache never goes stale; it is
- * capped rather than unbounded because a session that pastes many one-off
- * images would otherwise retain every string it ever saw.
- */
 export function cachedHash(str: string): string {
   if (str.length > MAX_CACHED_CHARS) return stableHash(str);
   const hit = hashCache.get(str);
@@ -53,23 +115,9 @@ export function cachedHash(str: string): string {
 
 const objectHashes = new WeakMap<object, { str: string; hash: string }>();
 
-/**
- * `cachedHash` for a bulky string an object owns — an `AssetRef`'s bitmap URI.
- *
- * Keying the digest by the owner is what makes it releasable: an asset ref
- * survives across commits, so the second snapshot of an unchanged image costs
- * nothing, and once the document (and the undo entries) let go of the ref, the
- * WeakMap lets the digest and the bitmap go with it.
- *
- * The string is compared before the entry is reused. Same object, different
- * bytes is a real case (a replaced image), and returning the old digest there
- * would file a new bitmap under the old one's key.
- */
 export function objectHash(owner: object, str: string): string {
   if (str.length <= MAX_CACHED_CHARS) return cachedHash(str);
   const cached = objectHashes.get(owner);
-  // By reference on the fast path: both sides are the same string object, and
-  // comparing 5 MB of base64 by value would cost as much as hashing it.
   if (cached && cached.str === str) return cached.hash;
   const hash = stableHash(str);
   objectHashes.set(owner, { str, hash });

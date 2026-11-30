@@ -1,17 +1,3 @@
-/**
- * Filling in the bitmaps an import could not reach.
- *
- * A page opened from disk arrives as text, so `src="assets/hero.jpg"` has no
- * base to resolve against and the picture is lost while its box survives. The
- * bytes exist on the same disk — they are just not in the file the user handed
- * over. This is the other half: match what the page asked for against the files
- * in a folder the user picks afterwards, and put the pictures back on the
- * elements that are already placed.
- *
- * Matching is by path, never by order: the folder may be the page's own
- * directory, its parent, or its `assets/` subdirectory, and a file is the right
- * one only if the page's URL is a tail of its path.
- */
 
 import type { AssetRef, DesignDocument, DesignElement, ImagePaint } from "../dsl/types";
 import { getActivePage, updateActivePageElements } from "../dsl/document-ops";
@@ -20,31 +6,19 @@ import { cropFromPosition } from "../geometry/image-crop";
 import { createId } from "../id";
 import type { MissingAsset, MissingPaint } from "./html-types";
 
-/** One file in the picked folder, with the path the picker gave it. */
 export interface FolderFile {
-  /** e.g. `demo/assets/hero.jpg` — the browser's `webkitRelativePath`. */
   path: string;
   file: File;
 }
 
-/** A missing URL whose bytes were found, already inlined. */
 export interface ResolvedAsset {
   url: string;
   name: string;
-  /** data URI, same shape the import's own asset pass produces. */
   uri: string;
   width: number;
   height: number;
 }
 
-/**
- * The path a page's URL names, with `.`/`..` collapsed and the query dropped.
- *
- * `undefined` for anything that is not a relative path: an absolute URL was
- * never missing for want of a folder, and a URL that climbs out of the page's
- * own directory (`../logo.png`) has no base to climb from, so no folder the
- * user picks can be shown to be the right one.
- */
 export function normalizeRelative(url: string): string | undefined {
   let value = url.trim();
   if (!value || value.startsWith("//") || value.startsWith("#")) return undefined;
@@ -53,7 +27,6 @@ export function normalizeRelative(url: string): string | undefined {
   try {
     value = decodeURIComponent(value);
   } catch {
-    // A percent sign that is not an escape: match it as written.
   }
   const parts: string[] = [];
   for (const segment of value.split("/")) {
@@ -68,7 +41,6 @@ export function normalizeRelative(url: string): string | undefined {
   return parts.length > 0 ? parts.join("/") : undefined;
 }
 
-/** Every file in the folder, keyed by its normalized path. */
 export function indexFolder(files: readonly FolderFile[]): Map<string, File> {
   const index = new Map<string, File>();
   for (const entry of files) {
@@ -78,18 +50,6 @@ export function indexFolder(files: readonly FolderFile[]): Map<string, File> {
   return index;
 }
 
-/**
- * The file that satisfies `url`, or `undefined`.
- *
- * Three passes, each weaker than the last, because the user picks a folder
- * without being told which one: the page's own directory, a directory above it
- * (the URL is then a tail of the path), and finally a bare filename — the last
- * only when exactly one file in the folder carries it.
- *
- * Every pass declines a TIE rather than picking one: two `assets/hero.jpg` in
- * different branches of the tree is a guess, and a wrong photo is worse than an
- * empty box the user can see is empty.
- */
 export function matchAsset(url: string, index: Map<string, File>): File | undefined {
   const key = normalizeRelative(url);
   if (!key) return undefined;
@@ -121,13 +81,6 @@ export function matchAsset(url: string, index: Map<string, File>): File | undefi
   return byName;
 }
 
-/**
- * One file from the picked folder, inlined and measured.
- *
- * The size is the bitmap's own, because the import solved its crop framing
- * against exactly that number: a `cover` framing computed from a wrong natural
- * size is a photo framed on nothing in particular.
- */
 export async function readFolderImage(
   file: File
 ): Promise<{ uri: string; width: number; height: number } | null> {
@@ -149,7 +102,6 @@ async function measure(uri: string): Promise<{ width: number; height: number }> 
     bitmap.close();
     return size;
   } catch {
-    // A format `createImageBitmap` will not decode still has an `<img>` answer.
     return new Promise((resolve) => {
       const image = new Image();
       image.onload = () => resolve({ width: image.naturalWidth, height: image.naturalHeight });
@@ -159,13 +111,6 @@ async function measure(uri: string): Promise<{ width: number; height: number }> 
   }
 }
 
-/**
- * Put the pictures back on the elements that are waiting for them.
- *
- * The paint was solved during the import, so attaching is mostly an id and an
- * asset. Elements the user has since deleted are skipped, and a URL with no
- * bytes stays on the missing list rather than being silently forgotten.
- */
 export function attachMissingAssets(
   doc: DesignDocument,
   missing: readonly MissingAsset[],
@@ -220,13 +165,6 @@ export function attachMissingAssets(
   };
 }
 
-/**
- * The framing, now that the bitmap's own size is known.
- *
- * `object-position` is a fraction of the overflow, so the import could only keep
- * it: the box belongs to the element and the size to the folder, and this is the
- * one moment both are in hand.
- */
 function solveCrop(entry: MissingAsset, bytes: ResolvedAsset, target: DesignElement): MissingPaint {
   const { paint, position } = entry;
   if (!position || paint.fit === "fill" || bytes.width <= 0 || bytes.height <= 0) return paint;

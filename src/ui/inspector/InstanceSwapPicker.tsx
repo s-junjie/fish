@@ -1,14 +1,14 @@
-import { useState, useRef, useEffect, useMemo } from "preact/hooks";
+import { useState, useRef, useMemo } from "preact/hooks";
 import { t } from "../../i18n";
 import { ChevronDown, Check, Search } from "lucide-react";
 import { POPOVER_SURFACE_CLASS } from "../menu-style";
 import { useDismiss } from "../hooks/useDismiss";
+import { focusOnMount } from "../hooks/lifecycle";
 import { ComponentMark, VariantSetMark } from "../ComponentMark";
 
 export interface SwapPickerOption {
   id: string;
   label: string;
-  /** A set's frame or a single component — the list mixes both, so each row says which. */
   kind?: "set" | "component";
   disabled?: boolean;
   refusal?: string;
@@ -16,11 +16,6 @@ export interface SwapPickerOption {
 
 const LIST_MAX_HEIGHT = 200;
 
-/**
- * Picking the component an instance projects, with a search box.
- *
- * Rendered as a floating popover aligned with `POPOVER_SURFACE_CLASS` and `FontFamilyPicker`.
- */
 export function InstanceSwapPicker({
   options,
   value,
@@ -39,7 +34,6 @@ export function InstanceSwapPicker({
   const triggerRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
 
   const close = () => {
     setOpen(false);
@@ -47,13 +41,7 @@ export function InstanceSwapPicker({
     triggerRef.current?.focus();
   };
 
-  useDismiss(open, close, panelRef, triggerRef);
-
-  useEffect(() => {
-    if (!open) return;
-    const timer = window.setTimeout(() => inputRef.current?.focus(), 0);
-    return () => clearTimeout(timer);
-  }, [open]);
+  const panelHost = useDismiss(close, panelRef, triggerRef);
 
   const current = options.find((o) => o.id === value);
   const needle = query.trim().toLowerCase();
@@ -62,15 +50,13 @@ export function InstanceSwapPicker({
     [options, needle]
   );
 
-  useEffect(() => {
-    if (highlight >= matches.length) setHighlight(Math.max(0, matches.length - 1));
-  }, [matches, highlight]);
+  const activeIndex = Math.min(highlight, Math.max(0, matches.length - 1));
 
-  useEffect(() => {
-    if (!open || !listRef.current) return;
-    const row = listRef.current.children[highlight] as HTMLElement | undefined;
+  const selectRow = (index: number) => {
+    setHighlight(index);
+    const row = listRef.current?.children[index] as HTMLElement | undefined;
     row?.scrollIntoView({ block: "nearest" });
-  }, [open, highlight, matches]);
+  };
 
   const commit = (opt: SwapPickerOption) => {
     if (opt.disabled) return;
@@ -83,13 +69,13 @@ export function InstanceSwapPicker({
     const count = matches.length;
     if (e.key === "ArrowDown") {
       e.preventDefault();
-      setHighlight((h) => (count === 0 ? 0 : (h + 1) % count));
+      selectRow(count === 0 ? 0 : (activeIndex + 1) % count);
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
-      setHighlight((h) => (count === 0 ? 0 : (h - 1 + count) % count));
+      selectRow(count === 0 ? 0 : (activeIndex - 1 + count) % count);
     } else if (e.key === "Enter") {
       e.preventDefault();
-      const opt = matches[highlight];
+      const opt = matches[activeIndex];
       if (opt) commit(opt);
     } else if (e.key === "Escape") {
       e.preventDefault();
@@ -111,7 +97,7 @@ export function InstanceSwapPicker({
             setOpen(true);
           }
         }}
-        className="relative w-full min-w-0 flex items-center h-[25px] bg-inset rounded-swatch pl-[7px] pr-6 font-sans text-ui text-ink hover:bg-surface focus:outline-none cursor-default transition-colors duration-micro ease-snap text-left"
+        className="relative w-full min-w-0 flex items-center h-[25px] bg-inset rounded-swatch pl-[7px] pr-6 text-row text-ink hover:bg-surface focus:outline-none cursor-default transition-colors duration-micro ease-snap text-left"
       >
         <span className="truncate min-w-0">{current?.label ?? t("component.missingComponent")}</span>
         <ChevronDown
@@ -124,7 +110,7 @@ export function InstanceSwapPicker({
 
       {open && (
         <div
-          ref={panelRef}
+          ref={panelHost}
           data-swap-picker="true"
           role="dialog"
           className={`absolute left-0 right-0 top-full mt-1 overflow-hidden shadow-popover ${POPOVER_SURFACE_CLASS}`}
@@ -132,8 +118,7 @@ export function InstanceSwapPicker({
           <div className="flex items-center gap-1.5 px-2 py-1.5 border-b border-rule-strong">
             <Search size={12} className="text-ink-dim shrink-0" />
             <input
-              ref={inputRef}
-              autoFocus
+              ref={focusOnMount}
               name="component-search"
               value={query}
               data-swap-search="true"
@@ -152,7 +137,7 @@ export function InstanceSwapPicker({
           >
             {matches.map((o, i) => {
               const isSelected = o.id === value;
-              const isHighlighted = i === highlight;
+              const isHighlighted = i === activeIndex;
               return (
                 <button
                   key={o.id}

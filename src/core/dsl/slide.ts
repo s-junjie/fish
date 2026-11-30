@@ -1,14 +1,7 @@
-import { DesignElement, ElementType, SlideDirection, SlideEasing, SlideSpec, SlideTransition } from "./types";
+import { DesignElement, ElementType, SlideDirection, SlideEasing, SlideFrameSpec, SlideSpec, SlideTransition } from "./types";
 import { SLIDE_DIRECTIONS, SLIDE_EASINGS, SLIDE_TRANSITIONS } from "./schema-enums";
-import { asNumber, canonicalKey, isPlainObject } from "./normalize/shared";
+import { asBoolean, asNumber, canonicalKey, isPlainObject } from "./normalize/shared";
 
-/**
- * The types that may carry `slide` and present as a slide when they sit at the
- * top level of a page. One list because the normalizer, the deck, the inspector
- * and the canvas pairing lines all answer "is this a slide" — a second spelling
- * is how a slide that plays has no transition controls, or a `slide` the loader
- * silently drops.
- */
 export const SLIDE_HOST_TYPES = [
   "frame",
   "component",
@@ -25,24 +18,17 @@ export function isSlideHostType(type: string): boolean {
 }
 
 export function isSlideHost(el: DesignElement): el is SlideHostElement {
-  // A section is a frame, but a region of the page rather than a screen on it.
   if (el.type === "frame" && el.section === true) return false;
   return isSlideHostType(el.type);
 }
 
-/**
- * `duration_ms` / `durationMs` / `Duration` all land on `durationMs`.
- *
- * Stripped rather than canonicalised: `canonicalKey` turns `_` into `-`, which
- * makes `duration_ms` and `durationMs` two different keys — exactly the pair an
- * agent and the schema are most likely to disagree on.
- */
-const FIELDS: Record<string, keyof SlideSpec> = {
+const FIELDS: Record<string, keyof SlideFrameSpec> = {
   transition: "transition",
   durationms: "durationMs",
   duration: "durationMs",
   easing: "easing",
-  direction: "direction"
+  direction: "direction",
+  skip: "skip"
 };
 
 const fieldKey = (v: string) => v.trim().toLowerCase().replace(/[^a-z0-9]/g, "");
@@ -54,21 +40,10 @@ function inList<T extends string>(list: readonly T[], value: unknown): T | undef
   return (list as readonly string[]).includes(key) ? (key as T) : undefined;
 }
 
-/**
- * A transition's numbers are content, so an out-of-range duration is CLAMPED
- * rather than dropped: an author who typed `6000` gets six seconds, not a cut
- * they have to debug. An unrecognised word is dropped instead, because there is
- * no nearest value to fall back on and guessing `morph` for `morphh` would put
- * motion where the author asked for none.
- *
- * Returns `undefined` for anything that carries no usable field so the key stays
- * off the element entirely: a deck that sets no transitions must serialize
- * byte-for-byte as it did before this existed.
- */
-export function normalizeSlide(raw: unknown): SlideSpec | undefined {
+export function normalizeSlide(raw: unknown): SlideFrameSpec | undefined {
   if (!isPlainObject(raw)) return undefined;
 
-  const out: SlideSpec = {};
+  const out: SlideFrameSpec = {};
   for (const key of Object.keys(raw)) {
     const field = FIELDS[fieldKey(key)];
     const value = raw[key];
@@ -93,6 +68,10 @@ export function normalizeSlide(raw: unknown): SlideSpec | undefined {
       case "direction": {
         const d = inList(SLIDE_DIRECTIONS, value);
         if (d) out.direction = d as SlideDirection;
+        break;
+      }
+      case "skip": {
+        if (asBoolean(value) === true) out.skip = true;
         break;
       }
     }

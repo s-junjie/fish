@@ -1,21 +1,3 @@
-// RFC 1951 inflate, raw (no zlib/gzip wrapper), in plain JavaScript.
-//
-// Why this exists instead of `DecompressionStream`: that API needs Safari 16.4 /
-// Firefox 113 / Chrome 80, and a shell that a user opens by double-clicking must
-// not have a browser floor. It is also promise-based, so the runtime would mount
-// in a later task — in a document that is hidden or rendered off-screen, timers
-// are throttled and no frame is delivered, so nothing paints until whoever is
-// looking has looked. Decoding synchronously inside the loader's own
-// parser-inserted script mounts the app before DOMContentLoaded, exactly as the
-// uncompressed build does.
-//
-// Huffman decoding follows zlib's `puff`: canonical codes walked one bit at a
-// time against per-length symbol counts. It is not the fastest inflate there is,
-// but it is short enough to read, and `tests/shell-compression.test.ts` holds it
-// against node's zlib over every stored/fixed/dynamic block shape.
-//
-// The `export` is stripped by scripts/compress-shell.mjs when inlining this into
-// the shell, so the loader needs no module system.
 
 const MAX_BITS = 15;
 
@@ -160,7 +142,6 @@ function inflateBlock(state, literalTree, distanceTree) {
       const distance = DIST_BASE[distanceSymbol] + getBits(state, DIST_EXTRA[distanceSymbol]);
       if (distance > state.outPos) throw new Error("inflate: distance reaches before the output start");
       reserve(state, length);
-      // byte at a time: length may exceed distance, which is the overlap case
       let from = state.outPos - distance;
       for (let i = 0; i < length; i++) state.out[state.outPos++] = state.out[from++];
     }

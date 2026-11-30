@@ -15,15 +15,6 @@ export interface SnapResult {
   guides: GuideLine[];
 }
 
-/**
- * The magnet's reach under the hand, in SCREEN pixels.
- *
- * Every comparison below is in document units, so it is divided by the caller's
- * zoom before use. A constant in document units grows with the zoom instead:
- * at 2000% a 6-unit magnet reaches 120 screen px, which makes an edge
- * impossible to place near a sibling — the drag is swallowed by the guide long
- * before the pointer gets where the user is aiming.
- */
 export const SNAP_REACH_PX = 6;
 
 const snapReach = (zoom: number): number => SNAP_REACH_PX / (zoom > 0 ? zoom : 1);
@@ -36,27 +27,14 @@ interface SnapCandidate {
   end: number;
 }
 
-/**
- * Resize snapping: unlike a drag (the whole box moves), only the edges the
- * handle controls may snap — the anchored edges must stay put, otherwise
- * stretching toward a sibling's opposite edge would look like a move.
- */
-export function calculateResizeSnapping(
-  handle: ResizeHandleType,
+function collectEdgeSnapCandidates(
   bounds: { x: number; y: number; width: number; height: number },
-  zoom: number,
   canvasWidth?: number,
   canvasHeight?: number,
   siblingElements: DesignElement[] = [],
   guideLines?: GuideLineSet
-): { x: number; y: number; width: number; height: number; guides: GuideLine[] } {
-  let x = bounds.x;
-  let y = bounds.y;
-  let width = bounds.width;
-  let height = bounds.height;
-  const guides: GuideLine[] = [];
-  const reach = snapReach(zoom);
-
+): { vCandidates: SnapCandidate[]; hCandidates: SnapCandidate[] } {
+  const { x, y, width, height } = bounds;
   const vCandidates: SnapCandidate[] = [];
   const hCandidates: SnapCandidate[] = [];
 
@@ -100,14 +78,73 @@ export function calculateResizeSnapping(
     );
   }
 
-  const snapEdge = (value: number, candidates: SnapCandidate[]): SnapCandidate | null => {
-    let best: SnapCandidate | null = null;
-    for (const c of candidates) {
-      const d = Math.abs(value - c.pos);
-      if (d <= reach && (!best || d < Math.abs(value - best.pos))) best = c;
-    }
-    return best;
-  };
+  return { vCandidates, hCandidates };
+}
+
+function nearestCandidate(value: number, candidates: SnapCandidate[], reach: number): SnapCandidate | null {
+  let best: SnapCandidate | null = null;
+  for (const c of candidates) {
+    const d = Math.abs(value - c.pos);
+    if (d <= reach && (!best || d < Math.abs(value - best.pos))) best = c;
+  }
+  return best;
+}
+
+export function calculatePointSnapping(
+  point: { x: number; y: number },
+  zoom: number,
+  canvasWidth?: number,
+  canvasHeight?: number,
+  siblingElements: DesignElement[] = [],
+  guideLines?: GuideLineSet
+): { x: number; y: number; guides: GuideLine[] } {
+  const reach = snapReach(zoom);
+  const { vCandidates, hCandidates } = collectEdgeSnapCandidates(
+    { x: point.x, y: point.y, width: 0, height: 0 },
+    canvasWidth,
+    canvasHeight,
+    siblingElements,
+    guideLines
+  );
+  const guides: GuideLine[] = [];
+  let x = point.x;
+  let y = point.y;
+
+  const vHit = nearestCandidate(x, vCandidates, reach);
+  if (vHit) {
+    x = vHit.pos;
+    guides.push({ orientation: "vertical", position: vHit.pos, start: vHit.start, end: vHit.end });
+  }
+  const hHit = nearestCandidate(y, hCandidates, reach);
+  if (hHit) {
+    y = hHit.pos;
+    guides.push({ orientation: "horizontal", position: hHit.pos, start: hHit.start, end: hHit.end });
+  }
+  return { x, y, guides };
+}
+
+export function calculateResizeSnapping(
+  handle: ResizeHandleType,
+  bounds: { x: number; y: number; width: number; height: number },
+  zoom: number,
+  canvasWidth?: number,
+  canvasHeight?: number,
+  siblingElements: DesignElement[] = [],
+  guideLines?: GuideLineSet
+): { x: number; y: number; width: number; height: number; guides: GuideLine[] } {
+  let x = bounds.x;
+  let y = bounds.y;
+  let width = bounds.width;
+  let height = bounds.height;
+  const guides: GuideLine[] = [];
+  const reach = snapReach(zoom);
+  const { vCandidates, hCandidates } = collectEdgeSnapCandidates(
+    bounds,
+    canvasWidth,
+    canvasHeight,
+    siblingElements,
+    guideLines
+  );
 
   const movesLeft = handle === "ml" || handle === "tl" || handle === "bl";
   const movesRight = handle === "mr" || handle === "tr" || handle === "br";
@@ -115,7 +152,7 @@ export function calculateResizeSnapping(
   const movesBottom = handle === "bm" || handle === "bl" || handle === "br";
 
   if (movesLeft) {
-    const hit = snapEdge(x, vCandidates);
+    const hit = nearestCandidate(x, vCandidates, reach);
     if (hit) {
       const right = x + width;
       x = hit.pos;
@@ -123,7 +160,7 @@ export function calculateResizeSnapping(
       guides.push({ orientation: "vertical", position: hit.pos, start: hit.start, end: hit.end });
     }
   } else if (movesRight) {
-    const hit = snapEdge(x + width, vCandidates);
+    const hit = nearestCandidate(x + width, vCandidates, reach);
     if (hit) {
       width = hit.pos - x;
       guides.push({ orientation: "vertical", position: hit.pos, start: hit.start, end: hit.end });
@@ -131,7 +168,7 @@ export function calculateResizeSnapping(
   }
 
   if (movesTop) {
-    const hit = snapEdge(y, hCandidates);
+    const hit = nearestCandidate(y, hCandidates, reach);
     if (hit) {
       const bottom = y + height;
       y = hit.pos;
@@ -139,7 +176,7 @@ export function calculateResizeSnapping(
       guides.push({ orientation: "horizontal", position: hit.pos, start: hit.start, end: hit.end });
     }
   } else if (movesBottom) {
-    const hit = snapEdge(y + height, hCandidates);
+    const hit = nearestCandidate(y + height, hCandidates, reach);
     if (hit) {
       height = hit.pos - y;
       guides.push({ orientation: "horizontal", position: hit.pos, start: hit.start, end: hit.end });
@@ -150,24 +187,12 @@ export function calculateResizeSnapping(
 }
 
 interface AxisCandidate {
-  /** Where the target lands on this axis if this candidate wins. */
   delta: number;
-  /** The guide line the candidate draws, and the span it covers. */
   position: number;
   start: number;
   end: number;
 }
 
-/**
- * Move snapping: the NEAREST candidate on each axis wins, and only guides
- * collinear with the winning delta are drawn.
- *
- * The loop this replaced let every candidate within reach overwrite the result,
- * so the last sibling listed won over the truly nearest one and a single drag
- * could light up several guides on different X coordinates while the element
- * sat on none of them. Collecting per axis and taking the minimum `|delta|`
- * gives one answer per axis; the collinear filter keeps the guides honest.
- */
 export function calculateSnapping(
   draggingBounds: { x: number; y: number; width: number; height: number },
   zoom: number,
@@ -210,8 +235,6 @@ export function calculateSnapping(
     const gxEnd = Math.max(targetBottom, sibBottom);
     const gyStart = Math.min(targetLeft, sib.x);
     const gyEnd = Math.max(targetRight, sibRight);
-    // Edge-to-edge alignment plus the abutment that touches the sibling's
-    // opposite edge.
     for (const c of [
       { delta: sib.x - targetLeft, position: sib.x },
       { delta: sib.x + sib.width / 2 - targetCenterX, position: sib.x + sib.width / 2 },
@@ -232,13 +255,6 @@ export function calculateSnapping(
     }
   }
 
-  /**
-   * A guide edge takes any of the box's three lines, the same way a sibling's
-   * edge does: aligning the LEFT of a card to a column line, its CENTRE, or its
-   * RIGHT are three different intents and all three are worth a magnet. The span
-   * is the guide's own drawn extent, so the line that appears is the band edge
-   * the author can actually see.
-   */
   if (guideLines) {
     for (const span of guideLines.vertical) {
       for (const delta of [span.position - targetLeft, span.position - targetCenterX, span.position - targetRight]) {

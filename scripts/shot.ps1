@@ -7,7 +7,7 @@
   .\shot.ps1 design.fish.html out.png
   .\shot.ps1 design.fish.html out.png -Scale 2
   .\shot.ps1 design.fish.html out.png -Element hero-title
-  .\shot.ps1 design.fish.html out.png -Debug
+  .\shot.ps1 design.fish.html out.png -DebugMode
 #>
 
 [CmdletBinding()]
@@ -105,7 +105,7 @@ try {
       $scriptMatch = [regex]::Match($fileHead, '<script id="design-doc"[^>]*>(.*?)</script>', [System.Text.RegularExpressions.RegexOptions]::Singleline)
       if ($scriptMatch.Success) {
         $inner = $scriptMatch.Groups[1].Value
-        $canvasMatch = [regex]::Match($inner, '"canvas"\s*:\s*\{([^}]*)\}', [System.Text.RegularExpressions.RegexOptions]::Singleline)
+        $canvasMatch = [regex]::Match($inner, '"canvas"\s*:\s*(\{(?:[^{}]|(?<o>\{)|(?<-o>\}))*\}(?(o)(?!)))', [System.Text.RegularExpressions.RegexOptions]::Singleline)
         if ($canvasMatch.Success) {
           $canvasBody = $canvasMatch.Groups[1].Value
           $wMatch = [regex]::Match($canvasBody, '"width"\s*:\s*(\d+)')

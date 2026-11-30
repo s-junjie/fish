@@ -9,9 +9,12 @@ import { AXIS_DOWNGRADE_MESSAGES, resolveAxisDetail, type SizingAxis } from "./g
 import { hexToRgb, parseColorAlpha } from "./geometry/color-utils";
 import { getGradientStops } from "./geometry/gradient-utils";
 import { validateTokenRefs } from "./validate-tokens";
+import { validateTextSpanShadows } from "./validate-text-spans";
 import { overrideProblem } from "./interactions/override-audit";
 import { DEFAULT_FONT_SIZE } from "./dsl/normalize/text-sizing";
+import { maxFontSizeOf } from "./layout/text-sizing";
 import { computePathBounds, parsePathData } from "./geometry/path-data";
+import { estimatedTextWidth } from "./geometry/text-advance";
 
 const PAINT_TYPES: ReadonlySet<string> = new Set(PAINT_TYPE_LIST);
 
@@ -27,25 +30,17 @@ function estimateTextLines(content: string, fontSize: number, boxWidth: number):
   const raw = content.split("\n");
   let lines = 0;
   for (const line of raw) {
-    const estWidth = line.length * fontSize * 0.6;
+    const estWidth = estimatedTextWidth(line, fontSize);
     lines += Math.max(1, Math.ceil(estWidth / Math.max(1, boxWidth)));
   }
   return lines;
 }
 
-/**
- * Grid authoring mistakes that render silently. A grid needs a width: it does
- * not grow one from its children unless it is told to hug, and a content box
- * narrower than its gaps leaves cells with no room at all — both paint a frame
- * that looks empty instead of broken.
- */
 function checkGridBox(el: DesignElement, out: CompileDiagnostic[]) {
   if (el.type !== "frame" && el.type !== "component") return;
   const layout = layoutOf(el);
   if (!layout || layout.mode !== "grid") return;
 
-  // The declaration, not the resolved mode: `resolveAxis` downgrades a hug it
-  // cannot honour, and the point here is to name the authoring mistake.
   const declaresHugWidth =
     el.sizing?.width === "fit-content" || el.sizing?.width === "max-content";
   const declaresFillWidth = el.sizing?.width === "fill";
@@ -64,10 +59,6 @@ function checkGridBox(el: DesignElement, out: CompileDiagnostic[]) {
     });
   }
 
-  // A `fill` width has no authored number to inspect. Its real width comes from
-  // the parent's layout pass, so width-derived checks (cell room, auto columns,
-  // row arithmetic) wait for the laid-out document rather than measuring the
-  // stale 0 the document happened to store.
   if (!(el.width > 0)) return;
 
   const [, pr, , pl] = resolveContentInsets(el, layout.padding);
@@ -84,8 +75,16 @@ function checkGridBox(el: DesignElement, out: CompileDiagnostic[]) {
     });
   }
 
-  const childCount = (el as ContainerElement).children?.length ?? 0;
-  const { rows, used } = gridRowCount(layout, contentW, childCount);
+  const flowChildren = ((el as ContainerElement).children ?? []).filter(
+    (c) => c.visible !== false && c.position !== "absolute"
+  );
+  const childCount = flowChildren.length;
+  const { rows, used } = gridRowCount(
+    layout,
+    contentW,
+    childCount,
+    flowChildren.map((c) => c["grid-area"])
+  );
   if (layout.rows !== undefined && rows > used) {
     out.push({
       level: "warning",
@@ -94,9 +93,6 @@ function checkGridBox(el: DesignElement, out: CompileDiagnostic[]) {
     });
   }
 
-  // `placement: "column"` reads `rows` as the stride, so a large `rows` packs every
-  // child into the first column(s) and the declared `columns` go unused — which
-  // matches CSS grid but not what "Cols 3 / Rows 4" reads like in the inspector.
   if (layout.placement === "column" && layout.rows !== undefined && childCount > 0) {
     const reachedColumns = Math.min(columns, Math.ceil(childCount / Math.max(1, Math.round(layout.rows))));
     if (reachedColumns < columns) {
@@ -109,11 +105,6 @@ function checkGridBox(el: DesignElement, out: CompileDiagnostic[]) {
   }
 }
 
-/**
- * A size declaration the engine cannot honour is resolved to something else at
- * paint time. Without this check the downgrade is invisible: the top-level frame
- * that asked to fill simply paints at 0x0, and `check` says nothing.
- */
 function checkAxisDowngrades(el: DesignElement, parent: ContainerElement | null, out: CompileDiagnostic[]) {
   for (const axis of ["width", "height"] as const satisfies readonly SizingAxis[]) {
     if ((axis === "width" ? el.sizing?.width : el.sizing?.height) !== "fill") continue;
@@ -127,20 +118,9 @@ function checkAxisDowngrades(el: DesignElement, parent: ContainerElement | null,
     });
   }
 }
-
-/** A stroke paints through `paint` when it has one, and through `color` otherwise. */
 const strokePaintsOf = (el: DesignElement): Paint[] =>
   (el.strokes ?? []).map((stroke) => stroke.paint).filter((paint): paint is Paint => Boolean(paint));
 
-/**
- * A bare `lineHeight` is a font-size MULTIPLIER (CSS's `<number>`), so a pixel
- * value written without its unit multiplies the line box instead of setting it:
- * `24` on a 24px font is a 576px line. The overflow estimate below cannot catch
- * that one — an inflated line makes a hug-height text taller, and a hug taller
- * than its content is exactly what `fit-content` asked for. Above 4 nothing
- * plausible remains (real ratios live between 0.8 and 4), and every token-bound
- * leading arrives as `"<n>px"` (`numberTokenPropValue`).
- */
 function checkLineHeightUnit(el: DesignElement, out: CompileDiagnostic[]) {
   if (el.type !== "text") return;
   const lineHeight = (el as TextElement).style?.lineHeight;
@@ -175,11 +155,6 @@ function checkElement(
           elementId: el.id
         });
       } else {
-        // The other half of the same invariant, and the one that used to be
-        // silent: `d` is not a viewBox, so a box resized without its outline
-        // leaves the drawing sitting in a corner at its old size. Both axes at a
-        // THIRD or less is not an optical margin — it is a shape whose box was
-        // written at another scale.
         const drawnW = ext.maxX - ext.minX;
         const drawnH = ext.maxY - ext.minY;
         if (drawnW <= el.width * 0.3 && drawnH <= el.height * 0.3) {
@@ -193,19 +168,6 @@ function checkElement(
     }
   }
 
-  // A text box whose height the engine derives from its content cannot overflow
-  // by authoring mistake — the estimate only applies to authored heights. Nor can
-  // one that declares a line clamp: being cut is what maxLines was asked for, so
-  // reporting it would flag the author's own instruction. Nor one inside a
-  // master: the authored box is a template every instance re-derives (its own
-  // size through the constraint/layout pass) and whose text it may override, so
-  // the estimate grades a box nothing paints at those numbers — an instance that
-  // does inherit the clipping shows it on canvas instead.
-  // `visual` is false on a page the caller excluded (`check --skip-page`): the
-  // box a master is authored in is not the box any instance paints, so grading
-  // it as deliverable content is a verdict on a page nobody ships. What stays is
-  // everything structural — paints, paths, grid cells, axis downgrades — because
-  // a broken master breaks every instance that points at it.
   if (
     visual &&
     el.type === "text" &&
@@ -218,7 +180,10 @@ function checkElement(
   ) {
     const fontSize = el.style?.fontSize || DEFAULT_FONT_SIZE;
     const lines = estimateTextLines(el.content ?? "", fontSize, el.width);
-    const lineH = resolveDynamicLineHeight(fontSize, el.style?.lineHeight);
+    const lineH = resolveDynamicLineHeight(
+      maxFontSizeOf({ ...el.style, fontFamily: el.style?.fontFamily ?? "", fontSize }, el.spans),
+      el.style?.lineHeight
+    );
     if (lines * lineH > el.height + 1) {
       out.push({
         level: "warning",
@@ -233,8 +198,6 @@ function checkElement(
   checkAxisDowngrades(el, parent, out);
   checkLineHeightUnit(el, out);
 
-  // A content-driven size on a container with no layout pass to compute it: the
-  // element keeps the box it was authored with, and nothing says why.
   if (
     (el.type === "frame" || el.type === "component" || el.type === "componentSet") &&
     !layoutOf(el) &&
@@ -262,9 +225,6 @@ function checkElement(
   }
 }
 
-/**
- * Relative luminance conforming to WCAG 2.1 (0..1).
- */
 function relativeLuminance(hex: string): number {
   const { r, g, b } = hexToRgb(hex);
   const a = [r, g, b].map((v) => {
@@ -274,7 +234,6 @@ function relativeLuminance(hex: string): number {
   return a[0] * 0.2126 + a[1] * 0.7152 + a[2] * 0.0722;
 }
 
-/** WCAG contrast ratio: 1:1 to 21:1. */
 function contrastRatio(hex1: string, hex2: string): number {
   const l1 = relativeLuminance(hex1);
   const l2 = relativeLuminance(hex2);
@@ -300,24 +259,6 @@ function suggestAccessibleColor(inkHex: string, bgHex: string): string {
   }
 }
 
-/**
- * The colours a paint stack can put on a pixel, or `undefined` when none of them
- * can say.
- *
- * Gradients answer with EVERY stop, because each stop is a colour a glyph or a
- * backdrop ends up wearing: reading only `from` is how a legible white-to-orange
- * wordmark got measured as black and reported at 1.1:1 against a dark card, and
- * how a card painted light-to-dark got treated as whichever end came first.
- *
- * A layer too faint to cover what is under it does not answer either — that is
- * what keeps a translucent glass panel from being read as the backdrop — and an
- * image or pattern never answers at all: text over a photo can sit on any
- * colour, so a verdict there is a guess dressed as a measurement.
- *
- * Nothing authored at all still has to resolve, which is what `fallback` is
- * for: an omitted text colour is black and an omitted canvas is white, and both
- * are real decisions the engine already makes when it paints.
- */
 function paintableColors(paints: Paint[] | undefined, fallback?: string): string[] | undefined {
   if (!paints || paints.length === 0) return fallback ? [fallback] : undefined;
   for (let i = paints.length - 1; i >= 0; i--) {
@@ -332,7 +273,6 @@ function paintableColors(paints: Paint[] | undefined, fallback?: string): string
   return undefined;
 }
 
-/** What a text sitting straight on the canvas is read against. */
 function canvasBackdropColor(background: unknown): string[] | undefined {
   return paintableColors(background ? ([background as Paint] as Paint[]) : [], "#FFFFFF");
 }
@@ -341,12 +281,6 @@ const rawOf = (el: DesignElement): Record<string, unknown> => el as unknown as R
 
 const EDGE = 0.5;
 
-/**
- * Types whose fill paints their BOX. A text's fills are its glyph ink and a
- * path's fill follows its curve, so neither can answer "what colour is behind
- * this box" — the first version of this scan read a sibling headline's ink as a
- * backdrop and reported the demo's own headings at 1.0:1 against themselves.
- */
 const BOX_PAINTERS: ReadonlySet<string> = new Set([
   "frame",
   "component",
@@ -363,19 +297,8 @@ const BOX_PAINTERS: ReadonlySet<string> = new Set([
 const numOf = (value: unknown, fallback = 0): number =>
   typeof value === "number" && Number.isFinite(value) ? value : fallback;
 
-/** Where an element lands, in its parent's coordinates. */
 type PlacedBox = { x: number; y: number; w: number; h: number };
 
-/**
- * Where every element actually lands, keyed by id.
- *
- * The stored `x`/`y` of a child inside an auto-layout container is whatever was
- * written there last — zero for a document authored as JSON, and the previous
- * pass's numbers for one the editor saved. Comparing those to decide "is this
- * sibling behind that text" answers a question about a layout that does not
- * exist, so the scan asks the layout pass instead. It is the same pass
- * `geometryReport` runs, and it costs about a millisecond on a hundred elements.
- */
 function layoutBoxes(roots: DesignElement[]): Map<string, PlacedBox> {
   const boxes = new Map<string, PlacedBox>();
   const collect = (els: DesignElement[] | undefined) => {
@@ -388,8 +311,6 @@ function layoutBoxes(roots: DesignElement[]): Map<string, PlacedBox> {
   try {
     collect(relayoutDocumentTree(roots));
   } catch {
-    // A document malformed enough to break the layout pass still has to be
-    // reported, not to crash the reporter: fall back to what it stores.
     collect(roots);
   }
   return boxes;
@@ -402,10 +323,13 @@ const boxOf = (el: DesignElement, boxes: Map<string, PlacedBox>): PlacedBox => {
   return { x: numOf(any.x), y: numOf(any.y), w: numOf(any.width), h: numOf(any.height) };
 };
 
-/** Does `outer`'s box contain `inner`'s? Both sit in the same parent's coordinates. */
-function coversBox(outer: DesignElement, inner: DesignElement, boxes: Map<string, PlacedBox>): boolean {
-  const o = boxOf(outer, boxes);
-  const i = boxOf(inner, boxes);
+interface PainterSummary {
+  box: PlacedBox;
+  colors: string[] | null;
+  blocks: boolean;
+}
+
+function boxCovers(o: PlacedBox, i: PlacedBox): boolean {
   if (o.w <= EDGE || o.h <= EDGE) return false;
   return (
     o.x <= i.x + EDGE &&
@@ -415,147 +339,114 @@ function coversBox(outer: DesignElement, inner: DesignElement, boxes: Map<string
   );
 }
 
-/** Do the two boxes share any area? Both are `boxOf` answers, so one space. */
-function intersectsBox(a: DesignElement, b: DesignElement, boxes: Map<string, PlacedBox>): boolean {
-  const p = boxOf(a, boxes);
-  const q = boxOf(b, boxes);
+function boxesIntersect(p: PlacedBox, q: PlacedBox): boolean {
   return p.x < q.x + q.w && p.x + p.w > q.x && p.y < q.y + q.h && p.y + p.h > q.y;
 }
 
-/**
- * What a child is painted on, given the siblings painted before it.
- *
- * The fill of the container was the only backdrop this check could see, so a
- * white label over a photograph — the photograph being a sibling rect rather
- * than the card's own fill — was measured against the canvas white and reported
- * at 1.0:1, with a recommendation to make the text near-black. The picture was
- * fine; the backdrop was wrong.
- *
- * Scanning backwards from the child finds the topmost sibling whose box contains
- * it. A sibling that paints nothing is transparent and the scan continues past
- * it; one this check can reduce to colours answers; one it cannot (an image, a
- * gradient too faint to cover, anything translucent or blended) answers "unknown"
- * and stops the check, because a verdict there would be a guess.
- *
- * Partial overlap is deliberately not enough: a badge that clips a corner of the
- * text box says nothing about the colour behind the glyphs.
- */
+function summarizePainter(el: DesignElement, boxes: Map<string, PlacedBox>): PainterSummary | null {
+  const any = rawOf(el);
+  if (any.visible === false) return null;
+  if (!BOX_PAINTERS.has(String(any.type ?? ""))) return null;
+  const fills = (Array.isArray(any.fills) ? (any.fills as Paint[]) : []).filter((p) => p && p.enabled !== false);
+  if (fills.length === 0) return null;
+  const colors = paintableColors(fills) ?? null;
+  const effects = Array.isArray(any.effects) ? (any.effects as { type?: string; enabled?: boolean }[]) : [];
+  const blocks =
+    (typeof any.opacity === "number" && any.opacity < 0.5) ||
+    (typeof any.blendMode === "string" && any.blendMode !== "normal") ||
+    Boolean(any.adjust || any.filter) ||
+    effects.some(
+      (e) => e?.enabled !== false && (e.type === "layer-blur" || e.type === "backdrop-blur" || e.type === "liquid-glass")
+    );
+  return { box: boxOf(el, boxes), colors, blocks };
+}
+
 function backdropOver(
-  siblings: DesignElement[],
-  index: number,
+  painters: readonly PainterSummary[],
   target: DesignElement,
   inherited: string[] | null,
   boxes: Map<string, PlacedBox>
 ): string[] | null {
-  for (let i = index - 1; i >= 0; i--) {
-    const sibling = siblings[i];
-    const any = rawOf(sibling);
-    if (any.visible === false) continue;
-    if (!BOX_PAINTERS.has(String(any.type ?? ""))) continue;
-    const fills = (Array.isArray(any.fills) ? (any.fills as Paint[]) : []).filter((p) => p && p.enabled !== false);
-    if (!coversBox(sibling, target, boxes)) {
-      // A surface that only OVERLAPS still paints under some of the glyphs — a
-      // photograph the text runs past, a cover image larger than its label. When
-      // that surface cannot be reduced to a colour the answer is UNKNOWN, not the
-      // canvas: falling through here reported white text on a photo at 1.0:1
-      // against #FFFFFF, which is a wrong conclusion and not a missing one. A
-      // partially covering SOLID is left alone — a badge over a corner of the box
-      // says nothing about the colour behind the glyphs.
-      if (fills.length > 0 && paintableColors(fills) === undefined && intersectsBox(sibling, target, boxes)) {
-        return null;
-      }
+  if (painters.length === 0) return inherited;
+  const targetBox = boxOf(target, boxes);
+  for (let i = painters.length - 1; i >= 0; i--) {
+    const p = painters[i];
+    if (!boxCovers(p.box, targetBox)) {
+      if (p.colors === null && boxesIntersect(p.box, targetBox)) return null;
       continue;
     }
-    // A wrapper that paints nothing of its own is not the backdrop; whatever it
-    // contains is, and this walk resolves that when it descends into the wrapper.
-    if (fills.length === 0) continue;
-    if (typeof any.opacity === "number" && any.opacity < 0.5) return null;
-    if (typeof any.blendMode === "string" && any.blendMode !== "normal") return null;
-    if (any.adjust || any.filter) return null;
-    const effects = Array.isArray(any.effects) ? (any.effects as { type?: string; enabled?: boolean }[]) : [];
-    if (effects.some((e) => e?.enabled !== false && (e.type === "layer-blur" || e.type === "backdrop-blur"))) return null;
-    return paintableColors(fills) ?? null;
+    if (p.blocks) return null;
+    return p.colors;
   }
   return inherited;
 }
 
-/**
- * Checks text visibility using standard WCAG 2.1 contrast ratio.
- * High-saturation hues (like pure red #E00000 or bright blue on dark backgrounds)
- * are properly recognized by human perceptual luminance, and when contrast falls below
- * 3.0:1 (unreadable), actionable alternative color recommendations are supplied to agents.
- */
 function checkInvisibleText(el: DesignElement, backdrop: string[] | null, out: CompileDiagnostic[]) {
   if (el.type !== "text" || !backdrop) return;
-  const ink = paintableColors(el.fills, el.style?.color ?? "#000000");
+  const firstSpanColor = el.spans?.find((s) => s.text.length > 0 && s.style?.color)?.style?.color;
+  const ink = firstSpanColor ? [firstSpanColor] : paintableColors(el.fills, el.style?.color ?? "#000000");
   if (!ink) return;
-  // Every colour the glyphs wear against every colour underneath them: one
-  // unreadable pairing is one part of the word that cannot be read, so the
-  // reported ratio is the worst there is.
-  let worst: { ink: string; surface: string; ratio: number } | null = null;
+  const gradient = backdrop.length > 1;
+  let worst: { ink: string; surface: string; ratio: number; best: number } | null = null;
   for (const rawInk of ink) {
     const { hex6, alphaPct } = parseColorAlpha(rawInk);
-    // A fully transparent ink paints nothing at all: it is a decision, and
-    // reading it as the `hex6` it happens to carry reported a contrast failure
-    // with a colour suggestion for text that is invisible on purpose.
     if (alphaPct === 0) continue;
+    let lowest = Number.POSITIVE_INFINITY;
+    let at = "";
+    let highest = 0;
     for (const rawSurface of backdrop) {
       const surface = parseColorAlpha(rawSurface).hex6;
       const ratio = contrastRatio(hex6, surface);
-      if (ratio >= 3.0) continue;
-      if (!worst || ratio < worst.ratio) worst = { ink: hex6, surface, ratio };
+      if (ratio < lowest) {
+        lowest = ratio;
+        at = surface;
+      }
+      if (ratio > highest) highest = ratio;
     }
+    if (highest >= 3.0) continue;
+    if (!worst || lowest < worst.ratio) worst = { ink: hex6, surface: at, ratio: lowest, best: highest };
   }
   if (!worst) return;
-  const suggested = suggestAccessibleColor(worst.ink, worst.surface);
   out.push({
     level: "info",
-    message: `Text "${el.name || el.id}" contrast ratio is ${worst.ratio.toFixed(1)}:1 against backdrop ${worst.surface.toUpperCase()} (below readable 3:1; will not read). Recommended readable color: ${suggested}.`,
+    message: gradient
+      ? `Text "${el.name || el.id}" contrast ratio is ${worst.best.toFixed(1)}:1 at best across the backdrop gradient (${worst.ratio.toFixed(1)}:1 at ${worst.surface.toUpperCase()}; below readable 3:1 on every stop; will not read).`
+      : `Text "${el.name || el.id}" contrast ratio is ${worst.ratio.toFixed(1)}:1 against backdrop ${worst.surface.toUpperCase()} (below readable 3:1; will not read). Recommended readable color: ${suggestAccessibleColor(worst.ink, worst.surface)}.`,
     elementId: el.id
   });
 }
 
-/** The line grid a text's content wraps to, from the same 0.6em estimator everywhere. */
-function estimateTextBlock(el: TextElement): { lines: number; maxLineLen: number; lineH: number; fontSize: number } {
+function estimateTextBlock(el: TextElement): { lines: number; maxLineWidth: number; lineH: number } {
   const fontSize = el.style?.fontSize || DEFAULT_FONT_SIZE;
-  const lineH = resolveDynamicLineHeight(fontSize, el.style?.lineHeight);
+  const lineH = resolveDynamicLineHeight(
+    maxFontSizeOf({ ...el.style, fontFamily: el.style?.fontFamily ?? "", fontSize }, el.spans),
+    el.style?.lineHeight
+  );
   const boxW = typeof el.width === "number" && el.width > 0 ? el.width : 0;
   let lines = 0;
-  let maxLineLen = 0;
+  let maxLineWidth = 0;
   for (const line of (el.content ?? "").split("\n")) {
-    if (line.length > maxLineLen) maxLineLen = line.length;
-    lines += boxW > 0 ? Math.max(1, Math.ceil((line.length * fontSize * 0.6) / boxW)) : 1;
+    const width = estimatedTextWidth(line, fontSize);
+    if (width > maxLineWidth) maxLineWidth = width;
+    lines += boxW > 0 ? Math.max(1, Math.ceil(width / boxW)) : 1;
   }
-  return { lines, maxLineLen, lineH, fontSize };
+  return { lines, maxLineWidth, lineH };
 }
 
-/**
- * The area a text paints, not the box it was given.
- *
- * A 140px box holding two 67px lines is 73px of empty paper, and grading that
- * slack as a collision reported paragraphs whose glyphs never met. The vertical
- * extent is the line BLOCK, placed by `vertical-align`; the horizontal extent is
- * the box when the text wraps (its lines fill it) and the estimated advance when
- * it does not, shifted by the text's own alignment. A `fit-content` height IS the
- * measured line block, so the stored box is used as-is.
- */
 function inkRectOf(el: TextElement): { x: number; y: number; width: number; height: number } {
   const x = typeof el.x === "number" ? el.x : 0;
   const y = typeof el.y === "number" ? el.y : 0;
   const boxW = typeof el.width === "number" && el.width > 0 ? el.width : 0;
   const boxH = typeof el.height === "number" && el.height > 0 ? el.height : 0;
-  const { lines, maxLineLen, lineH, fontSize } = estimateTextBlock(el);
+  const { lines, maxLineWidth, lineH } = estimateTextBlock(el);
 
   const measured = el.sizing?.height === "fit-content";
-  // The block the BOX can show: a fixed box shorter than its line block already
-  // reports that as a text-height finding, and letting the spill enlarge this
-  // rect would report one defect twice — as a collision it cannot prove.
   const inkH = measured ? boxH : boxH > 0 ? Math.min(boxH, Math.max(1, lines * lineH)) : Math.max(1, lines * lineH);
   const slack = Math.max(0, boxH - inkH);
   const alignY = el.style?.verticalAlign;
   const top = y + (alignY === "middle" ? slack / 2 : alignY === "bottom" ? slack : 0);
 
-  const advance = Math.max(1, maxLineLen * fontSize * 0.6);
+  const advance = Math.max(1, maxLineWidth);
   const wraps = lines > 1 || (boxW > 0 && advance > boxW);
   const inkW = wraps && boxW > 0 ? boxW : boxW > 0 ? Math.min(boxW, advance) : advance;
   const alignX = el.style?.align;
@@ -574,9 +465,6 @@ function checkOverlappingTextChildren(
 ) {
   const isAutoLayout = layoutOf(parent)?.mode === "flex" || layoutOf(parent)?.mode === "grid";
   if (isAutoLayout) return;
-  // The author's one-word answer to the question geometry cannot answer — said
-  // once on the composition root, inherited by everything it holds. See
-  // `OverlapFields`.
   if (overlapAllowed) return;
   const children = parent.children ?? [];
   const textChildren = children.filter((c): c is TextElement => c.type === "text" && c.visible !== false);
@@ -588,25 +476,13 @@ function checkOverlappingTextChildren(
     for (let j = i + 1; j < boxes.length; j++) {
       const a = boxes[i];
       const b = boxes[j];
-      // A `fit-content` height is the MEASURER's opinion of the text, not an
-      // edge anyone painted: on a real cover it read 137px where the browser
-      // painted 92, and the pair was reported as 58% overlapping. Grading a
-      // derived axis grades the estimator, so a pair that involves one is not a
-      // collision claim this check can make.
       if (a.el.sizing?.height === "fit-content" || b.el.sizing?.height === "fit-content") continue;
       const interX = Math.max(0, Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x));
       const interY = Math.max(0, Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y));
       const interArea = interX * interY;
       const minArea = Math.min(a.width * a.height, b.width * b.height);
       if (minArea <= 0 || interArea <= 0) continue;
-      // One block inside the other is LAYERING, not a collision: a wordmark set
-      // over a display glyph is how that composition is built, and the
-      // 0.6em-per-character estimate of a 400px glyph swallows every label
-      // anywhere near it.
       if (interArea / minArea >= 0.98) continue;
-      // A quarter of the smaller block, not 8% of it. The block is estimated from
-      // a character count (`estimateTextBlock`), so a threshold below that
-      // estimator's own error would report the estimator, not the layout.
       if (interArea / minArea <= 0.25) continue;
       out.push({
         level: inMaster ? "info" : "warning",
@@ -618,12 +494,6 @@ function checkOverlappingTextChildren(
   }
 }
 
-/**
- * Descend into a run of siblings, asking each what it is painted on.
- *
- * The root of a page is the same question as the inside of a frame: a full-bleed
- * photograph placed under a headline is a sibling at either level.
- */
 function walkSiblings(
   siblings: DesignElement[],
   parent: ContainerElement | null,
@@ -634,8 +504,18 @@ function walkSiblings(
   visual = true,
   overlapAllowed = false
 ) {
+  const painters: PainterSummary[] = [];
   for (let i = 0; i < siblings.length; i++) {
-    walk(siblings[i], parent, out, backdropOver(siblings, i, siblings[i], backdrop, boxes), boxes, inMaster, visual, overlapAllowed);
+    const el = siblings[i];
+    const elBackdrop =
+      visual && (el.type === "text" || isContainer(el))
+        ? backdropOver(painters, el, backdrop, boxes)
+        : null;
+    walk(el, parent, out, elBackdrop, boxes, inMaster, visual, overlapAllowed);
+    if (visual) {
+      const painter = summarizePainter(el, boxes);
+      if (painter) painters.push(painter);
+    }
   }
 }
 
@@ -658,8 +538,10 @@ function walk(
         el.y + el.height <= 0.5 ||
         el.y >= parent.height - 0.5;
       if (noOverlap) {
+        const parentClips = (parent as { overflow?: string }).overflow === "hidden";
+        const parentAllowsOverlap = overlapAllowed || (parent as unknown as { overlap?: string }).overlap === "allowed";
         out.push({
-          level: "info",
+          level: parentClips || parentAllowsOverlap ? "info" : "warning",
           message: `Element "${el.name || el.id}" lies entirely outside its parent frame "${parent.name || parent.id}"`,
           elementId: el.id
         });
@@ -676,22 +558,12 @@ function walk(
     const hasBackdropBlur = (el.effects ?? []).some(
       (e) => (e?.type === "backdrop-blur" || e?.type === "liquid-glass") && e?.enabled !== false
     );
-    // A surface the check cannot reduce to colours — glass, an image fill — hands
-    // `null` down, which is "unknown" and stops the check rather than guessing.
     const nextBackdrop = (hasFills && !own) || hasBackdropBlur ? null : (own ?? backdrop);
-    // Each child asks what is under IT: an earlier sibling that covers it is a
-    // better answer than the container's own fill, and a wrapper with no fill of
-    // its own passes the answer down to the text inside it.
     walkSiblings(el.children ?? [], el, out, nextBackdrop, boxes, inMaster || el.type === "component" || el.type === "componentSet", visual, overlapAllowedHere);
   }
 }
 
 
-/**
- * The masters a master's own subtree instantiates, at any depth — the edges of
- * the componentId graph. An instance nested inside a plain frame counts the same
- * as one directly under the root: resolution reaches both identically.
- */
 function nestedMasterIds(comp: ComponentElement): string[] {
   const out: string[] = [];
   const walk = (els: DesignElement[] | undefined) => {
@@ -699,8 +571,6 @@ function nestedMasterIds(comp: ComponentElement): string[] {
       if (el.type === "instance") {
         const cid = (el as { componentId?: string }).componentId;
         if (cid) out.push(cid);
-        // A nested instance's own children belong to ITS master, not to this one,
-        // so following them here would report edges the graph does not have.
         continue;
       }
       if (el.type === "frame" || el.type === "component") {
@@ -712,54 +582,45 @@ function nestedMasterIds(comp: ComponentElement): string[] {
   return out;
 }
 
-/**
- * True when following nested instances from `startId` can come back to it. The
- * walk carries the current path rather than everything seen, so a diamond (two
- * masters sharing a third) is not mistaken for a loop.
- */
-function reachesItself(startId: string, components: Map<string, ComponentElement>): boolean {
+function reachesItself(
+  startId: string,
+  components: Map<string, ComponentElement>,
+  safe: Set<string>,
+  depsCache: Map<string, string[]>
+): boolean {
   const path = new Set<string>();
   const walk = (id: string): boolean => {
+    if (safe.has(id)) return false;
     if (path.has(id)) return true;
     const comp = components.get(id);
     if (!comp) return false;
     path.add(id);
-    for (const next of nestedMasterIds(comp)) {
+    let deps = depsCache.get(id);
+    if (!deps) {
+      deps = nestedMasterIds(comp);
+      depsCache.set(id, deps);
+    }
+    for (const next of deps) {
       if (walk(next)) {
         path.delete(id);
         return true;
       }
     }
     path.delete(id);
+    safe.add(id);
     return false;
   };
   return walk(startId);
 }
 
-/**
- * Pre-compile document validation: catches authoring mistakes that render
- * silently (path data outside its local box, text wrapping past its box,
- * unknown paints, unsupported canvas backgrounds). Pure logic, no DOM.
- *
- * `skipVisualPages` names pages that are not deliverable content — a component
- * library laid out on its own page. Their elements are still walked (a broken
- * master is an error every instance inherits) but nothing that grades the page
- * as a picture: contrast, text overlap, and the text-height estimate.
- */
 export function validateDocument(
   input: DesignDocument,
   options: { skipVisualPages?: ReadonlySet<string> } = {}
 ): CompileDiagnostic[] {
   const skipVisual = options.skipVisualPages ?? new Set<string>();
-  // `fish check` and the editor both hand this whatever they hold, and a
-  // single-page document may carry its tree at the top level.
   const doc = adoptTopLevelElements(input);
   const out: CompileDiagnostic[] = [];
 
-  // An instance whose master is unreachable paints a dashed empty box, and what
-  // to do about it is not discoverable from the canvas. A master can live on ANY
-  // page, so this has to be a document-level check rather than part of the walk.
-  // The same pass indexes the masters, which the cycle check below needs.
   const componentById = new Map<string, ComponentElement>();
   const nodeById = new Map<string, DesignElement>();
   const instances: DesignElement[] = [];
@@ -779,10 +640,6 @@ export function validateDocument(
   for (const inst of instances) {
     const componentId = (inst as { componentId?: string }).componentId;
     if (!componentId || componentById.has(componentId)) continue;
-    // A master authored as a `frame` is the common slip, and the node really is
-    // in the document — only the type gate keeps it out of the index. Reporting
-    // it as absent sends the author hunting a missing asset instead of at the
-    // one-word difference that is the actual fix.
     const shadow = nodeById.get(componentId);
     out.push({
       level: "error",
@@ -793,10 +650,6 @@ export function validateDocument(
     });
   }
 
-  // An instance's box is its own: it is filled from the master at load when
-  // omitted, but an explicit 0 is kept. That is the one remaining way to author
-  // an instance whose chrome (fill, stroke, radius) has nothing to paint on, so
-  // name it here rather than letting the canvas show only the children.
   for (const inst of instances) {
     const instance = inst as InstanceElement;
     const master = componentById.get(instance.componentId);
@@ -816,18 +669,11 @@ export function validateDocument(
     });
   }
 
-  // An override is addressed by id into the master's subtree, and neither a wrong
-  // id nor a misspelled property is refused anywhere: the resolution walks past it,
-  // the canvas paints the master's value, and the one text the author meant to
-  // change is the one that stays silent. The document is still "valid", so this is
-  // the only place that can name it.
   for (const inst of instances) {
     const instance = inst as InstanceElement;
     const overrides = instance.overrides ?? [];
     if (overrides.length === 0) continue;
     const master = componentById.get(instance.componentId);
-    // A broken `componentId` is already an error above; without a master there is
-    // no subtree to address and a second finding would only repeat the first.
     if (!master) continue;
     const bad = overrides
       .map((override) => overrideProblem(master, override, doc))
@@ -842,14 +688,10 @@ export function validateDocument(
     });
   }
 
-  // A master that reaches itself through nested instances can never finish
-  // resolving, and every write path refuses to build one — but a document also
-  // arrives from outside (an agent editing the JSON block, an import), and there
-  // the loop is invisible until the canvas stops painting. Resolution now stops
-  // at the repeat, so the damage is bounded, but a warning naming the master is
-  // the only clue the author gets.
+  const safeComponents = new Set<string>();
+  const depsCache = new Map<string, string[]>();
   for (const [id, comp] of componentById) {
-    if (!reachesItself(id, componentById)) continue;
+    if (!reachesItself(id, componentById, safeComponents, depsCache)) continue;
     out.push({
       level: "warning",
       message: `Main component "${comp.name || id}" uses itself through nested instances — it paints down to the repeat and stops there, and nothing inside the loop is editable. Break it by pointing the nested instance at a different component.`,
@@ -857,11 +699,6 @@ export function validateDocument(
     });
   }
 
-  /**
-   * A child that is not a component is cloned by nothing and resolved by nothing,
-   * so it sits inside a definition box and never appears in a single instance —
-   * invisible rather than broken.
-   */
   for (const page of doc.pages && doc.pages.length > 0 ? doc.pages : []) {
     for (const set of flattenElements(page.children || [])) {
       if (set.type !== "componentSet") continue;
@@ -910,9 +747,7 @@ export function validateDocument(
     walkSiblings(children, null, out, canvasBackdropColor(doc.canvas?.background) ?? null, layoutBoxes(children));
   }
 
-  // Design-token references are checked separately because they resolve against
-  // `doc.tokens[]` and `doc.styles[]` — document-level tables the per-element
-  // walk never sees.
   out.push(...validateTokenRefs(doc));
+  out.push(...validateTextSpanShadows(doc));
   return out;
 }

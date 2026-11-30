@@ -77,6 +77,25 @@ describe("FISH Boolean Operations Engine", () => {
     expect(getActivePage(newDoc).children[0].id).toBe(newElementId);
   });
 
+  it("booleans nested siblings in place and keeps the result in their parent", () => {
+    const frameEl: DesignElement = {
+      id: "f", type: "frame", x: 100, y: 100, width: 400, height: 300,
+      children: [
+        { id: "a", type: "rect", x: 10, y: 10, width: 100, height: 100 },
+        { id: "b", type: "rect", x: 60, y: 10, width: 100, height: 100 }
+      ]
+    } as DesignElement;
+    const base = updateActivePageElements(createEmptyDocument(), [frameEl]);
+    const { doc: next, newElementId } = performBooleanOperation(base, new Set(["a", "b"]), "union");
+    expect(newElementId).not.toBeNull();
+    const f = getActivePage(next).children[0] as any;
+    expect(f.children).toHaveLength(1);
+    expect(f.children[0].id).toBe(newElementId);
+    expect(f.children[0].type).toBe("path");
+    expect(f.children[0].x).toBe(10);
+    expect(f.children[0].y).toBe(10);
+  });
+
   it("reads a turned element's outline where it is painted, not where its box is stored", () => {
     const b = boundsOf(elementToRings(square(45)));
     const span = 100 * Math.SQRT2;

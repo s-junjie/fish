@@ -29,7 +29,6 @@ async function ensureContentScript(tabId) {
     const res = await chrome.tabs.sendMessage(tabId, { action: "ping" });
     if (res && res.status === "pong") return true;
   } catch {
-    // Ping failed, inject script
   }
 
   try {
@@ -37,7 +36,6 @@ async function ensureContentScript(tabId) {
       target: { tabId },
       files: ["content.js"]
     });
-    // Wait for listener registration
     await new Promise((r) => setTimeout(r, 80));
     return true;
   } catch (err) {
@@ -122,7 +120,6 @@ btnPage?.addEventListener("click", async () => {
       html: response.html
     };
 
-    // Modern async clipboard API in extension popup context
     const jsonStr = JSON.stringify(payload);
     await navigator.clipboard.writeText(jsonStr);
 

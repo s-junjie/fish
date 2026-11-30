@@ -1,7 +1,7 @@
-import { HtmlEmbedElement } from "../../core/dsl/types";
+import { AssetRef, HtmlEmbedElement } from "../../core/dsl/types";
 import { formatCssCornerRadius } from "../../core/geometry/shape-path";
 import { htmlNameFromUrl, resolveHtmlSource } from "../../core/interactions/html-embed-loader";
-import { injectSnapshotHelper } from "../../core/interactions/html-embed-snapshot";
+import { imageRenderUri } from "../../core/assets/render-uri";
 import { t } from "../../i18n";
 import {
   CANVAS_BADGE_SURFACE,
@@ -10,34 +10,52 @@ import {
   CANVAS_GUIDE
 } from "./canvas-colors";
 import { CANVAS_CHROME_TEXT } from "./canvas-text";
+import { imageDisplayScale } from "./device-scale";
+import { scopedDefId, scopedDefUrl } from "./defs-prefix";
 import { NodeRenderContext } from "./NodeRenderContext";
+import { drawsCanvas, embedSourceKey, injectedSrcdoc } from "./html-embed-cache";
 
-/**
- * What the framed document is allowed to do.
- *
- * `allow-same-origin` is deliberately absent from BOTH branches, and it is the
- * load-bearing omission. An `srcdoc` document inherits the embedding page's
- * origin, so granting it same-origin access would let a picked `.html` reach
- * straight into the app — its DOM, its `localStorage`, and the IndexedDB that
- * holds every autosave backup and file handle. Without the token the frame is
- * forced into an opaque origin and can do none of that.
- */
 export const HTML_EMBED_SANDBOX = "allow-scripts allow-forms allow-popups allow-modals";
+export const MIN_LIVE_HTML_ZOOM = 0.08;
+export const MIN_LIVE_HTML_SCREEN_PX = 64;
 
 export interface SvgHtmlEmbedNodeProps {
   el: HtmlEmbedElement;
   shapeLocalD: string;
   resolveAssetUri?: (assetId: string) => string | undefined;
-  /**
-   * The node's own selected state, already resolved by `renderNodeList`.
-   *
-   * It used to be read off `ctx.selectedIds`, which made every node's memo
-   * compare the whole set — the expensive half of a selection change. A leaf
-   * has no descendants to pass it to, so the prop is its only source.
-   */
   isSelected?: boolean;
   ctx: NodeRenderContext;
   onDoubleClick: (e: MouseEvent) => void;
+}
+
+const frameRefs = new Map<string, (node: HTMLIFrameElement | null) => void>();
+
+function frameRef(id: string): (node: HTMLIFrameElement | null) => void {
+  const cached = frameRefs.get(id);
+  if (cached) return cached;
+  let current: HTMLIFrameElement | null = null;
+  const ref = (node: HTMLIFrameElement | null) => {
+    if (node) {
+      current = node;
+      return;
+    }
+    const last = current;
+    current = null;
+    frameRefs.delete(id);
+    if (!last) return;
+    last.removeAttribute("srcdoc");
+    last.setAttribute("src", "about:blank");
+  };
+  frameRefs.set(id, ref);
+  return ref;
+}
+
+function posterAssetOf(el: HtmlEmbedElement, ctx: NodeRenderContext): AssetRef | undefined {
+  if (!el.posterAssetId) return undefined;
+  return (
+    ctx.registry?.getAsset(el.posterAssetId) ??
+    ctx.docRef?.current?.assets?.find((a) => a.id === el.posterAssetId)
+  );
 }
 
 export function SvgHtmlEmbedNode({
@@ -48,46 +66,45 @@ export function SvgHtmlEmbedNode({
   ctx,
   onDoubleClick
 }: SvgHtmlEmbedNodeProps) {
-  const radiusStyle = formatCssCornerRadius(el.borderRadius, el.sizing?.borderRadiusY, el.width, el.height);
+  const defsPrefix = ctx.defsPrefix ?? "";
+  const radiusStyle = formatCssCornerRadius(el.borderRadius, el.borderRadiusY, el.width, el.height);
 
-  /**
-   * Two states, and selecting is the trigger.
-   *
-   * Present mode IS the page: the frame takes the pointer and the viewer
-   * scrolls and clicks inside it. On the canvas an embed is only ever a
-   * PREVIEW — mounted the moment its layer is selected, so the author looks at
-   * the real thing rather than a poster that may be a version behind.
-   *
-   * The pointer is NOT handed over with it. A frame that hit-tests swallows
-   * the press that starts a drag, so a selected preview would be a layer that
-   * cannot be moved; keeping `pointerEvents: none` leaves the hit path below
-   * owning the press, and only present mode ever gives the page the mouse.
-   *
-   * `alwaysLive` is the opt-out from "selected is the trigger": the layer asks
-   * to stay mounted at rest, which costs a running document but is the only
-   * way a page that animates on its own is ever seen moving. It changes
-   * nothing else — the pointer still belongs to the canvas, so the layer is
-   * still draggable in front of its own content.
-   */
-  const isPresent = ctx.frameTitles === false;
+  const isPresent = ctx.presentMode ?? ctx.frameTitles === false;
   const isSelectedHere = !isPresent && (isSelected ?? ctx.selectedIds.has(el.id));
-  const isMountLive = isPresent || isSelectedHere || el.alwaysLive === true;
+  const hasSource = Boolean(el.src || el.srcdoc);
+  const fitsLiveLod =
+    isPresent ||
+    (ctx.zoom >= MIN_LIVE_HTML_ZOOM &&
+      Math.min(el.width, el.height) * ctx.zoom >= MIN_LIVE_HTML_SCREEN_PX);
+  const isMountLive = hasSource && fitsLiveLod && (isPresent || isSelectedHere || el.alwaysLive === true);
+
+  const posterAsset = posterAssetOf(el, ctx);
+  const inline = isMountLive && !el.src ? resolveHtmlSource(ctx.docRef?.current ?? {}, el.srcdoc) : "";
+  const inlineKey = inline ? embedSourceKey(el) : null;
+  const source: Record<string, string> | null = !isMountLive
+    ? null
+    : el.src
+      ? { src: el.src }
+      : inline
+        ? {
+            srcdoc:
+              posterAsset?.uri || !drawsCanvas(inline, inlineKey)
+                ? inline
+                : injectedSrcdoc(el.id, inline, inlineKey)
+          }
+        : null;
+
+  const releaseFrame = frameRef(el.id);
 
   const pe = isPresent ? "auto" : "none";
   const commonStyle = { overflow: "hidden", borderRadius: radiusStyle, pointerEvents: pe } as const;
-  const inline = resolveHtmlSource(ctx.docRef?.current ?? {}, el.srcdoc);
-  const hasSource = Boolean(el.src || inline);
 
-  const posterUri = el.posterAssetId
-    ? (resolveAssetUri
-        ? resolveAssetUri(el.posterAssetId)
-        : (ctx.registry?.getAsset(el.posterAssetId) ??
-           ctx.docRef?.current?.assets?.find((a) => a.id === el.posterAssetId))?.uri)
-    : undefined;
-
-  const source: Record<string, string> = el.src
-    ? { src: el.src }
-    : { srcdoc: injectSnapshotHelper(inline, el.id) };
+  const posterScale = imageDisplayScale(ctx.zoom);
+  const posterUri = posterAsset?.uri
+    ? imageRenderUri(posterAsset, el.width * posterScale, el.height * posterScale)
+    : el.posterAssetId && resolveAssetUri
+      ? resolveAssetUri(el.posterAssetId)
+      : undefined;
 
   const cx = Math.round(el.width / 2);
   const cy = Math.round(el.height / 2);
@@ -103,11 +120,8 @@ export function SvgHtmlEmbedNode({
       onMouseDown={(e) => ctx.onElementMouseDown(e, el)}
       onDblClick={onDoubleClick}
     >
-      {isMountLive && hasSource ? (
+      {source ? (
         <foreignObject x={0} y={0} width={el.width} height={el.height} style={commonStyle}>
-          {/* No `position: relative` here: WebKit drops the wrapping `<g>`'s
-              transform for a foreignObject whose HTML content establishes a
-              containing block, and paints the embed at the page origin. */}
           <div
             style={{
               width: "100%",
@@ -117,6 +131,7 @@ export function SvgHtmlEmbedNode({
             }}
           >
             <iframe
+              ref={releaseFrame}
               data-html-embed-id={el.id}
               {...source}
               title={titleText}
@@ -133,17 +148,18 @@ export function SvgHtmlEmbedNode({
         </foreignObject>
       ) : posterUri ? (
         <>
-          <clipPath id={`clip-html-${el.id}`}>
+          <clipPath id={scopedDefId(defsPrefix, `clip-html-${el.id}`)}>
             <path d={shapeLocalD} />
           </clipPath>
           <image
             href={posterUri}
+            data-asset-id={posterAsset?.id ?? el.posterAssetId}
             x={0}
             y={0}
             width={el.width}
             height={el.height}
             preserveAspectRatio="none"
-            clipPath={`url(#clip-html-${el.id})`}
+            clipPath={scopedDefUrl(defsPrefix, `clip-html-${el.id}`)}
           />
         </>
       ) : (
@@ -163,7 +179,7 @@ export function SvgHtmlEmbedNode({
                   y={cy - 36}
                   width={20}
                   height={20}
-                  preserveAspectRatio="contain"
+                  preserveAspectRatio="xMidYMid meet"
                 />
               ) : (
                 <circle cx={cx} cy={cy - 26} r={10} fill="none" stroke={CANVAS_GUIDE} strokeWidth={1} />

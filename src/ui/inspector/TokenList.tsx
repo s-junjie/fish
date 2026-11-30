@@ -9,14 +9,11 @@ import { PaintDropIndicator } from "./PaintDropIndicator";
 import { PaintDragGhost } from "../PaintDragGhost";
 import { usePaintStackDrag } from "../hooks/usePaintStackDrag";
 
-/** One row, resolved: the colour list and the number list differ only in here. */
 export interface TokenListRow {
   id: string;
   name: string;
   subtitle: string;
-  /** The 24px mark at the top of the card — a swatch, or a category glyph. */
   preview: ComponentChildren;
-  /** What the drag ghost shows instead of the row. */
   ghostSwatch: string;
   ghostLabel: string;
 }
@@ -24,7 +21,6 @@ export interface TokenListRow {
 interface TokenListProps<T> {
   tokens: T[];
   row: (token: T) => TokenListRow;
-  /** Attributes and copy the two axes name differently. */
   rootAttr: Record<string, string>;
   sectionId: string;
   sectionTitle: string;
@@ -39,15 +35,9 @@ interface TokenListProps<T> {
   onDelete: (token: T) => void;
   onOpen: (id: string, anchor: HTMLElement) => void;
   onNew: (anchor: HTMLElement) => void;
-  /** The editor, portalled by the caller: identity, not layout, is per-axis. */
   editor?: ComponentChildren;
 }
 
-/**
- * The Tokens tab's list, in the one shape both axes wear. The two lists were 75%
- * the same code and had drifted: only one carried the `stopPropagation` that
- * keeps a grip press from also opening the card's editor.
- */
 export function TokenList<T>({
   tokens,
   row,
@@ -122,8 +112,6 @@ export function TokenList<T>({
                         data-token-handle={item.id}
                         title={t("styles.reorder")}
                         onPointerDown={(e) => beginDrag(uiPos, e)}
-                        /* The grip sits inside the card that opens the editor: a
-                           press that ends here is a grab, not a click. */
                         onClick={(e) => e.stopPropagation()}
                         className="text-ink-muted hover:text-ink p-0 shrink-0 cursor-grab active:cursor-grabbing touch-none -ml-1 -mr-1"
                       >

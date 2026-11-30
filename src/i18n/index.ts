@@ -5,11 +5,6 @@ import { KEYS, VALUES } from "virtual:fish-i18n-table";
 export { en };
 export type Dict = typeof en;
 
-// The build rewrites `t("typography.decorationStrikethrough")` to `t(142)`, so a
-// call site carries an array slot instead of a key path. Only a key the source
-// can name at runtime — a template path, or a `labelKey` in a table that
-// `t(item.labelKey)` reads — arrives as a string, and only those keys are in
-// `KEYS`. Decoding waits for the first of them; the common path never sees it.
 const KEY_SEPARATOR = "\u0001";
 
 let currentLang = "en";
@@ -52,12 +47,6 @@ export function setLanguage(lang: string): void {
   }
 }
 
-/**
- * A locale is a value array in slot order; a nested object is accepted only so a
- * caller can hand over a dictionary that reads like `en.ts`, and it lays out the
- * keys the shipped table kept. A missing translation keeps the English string,
- * never the key path.
- */
 export function registerLanguage(lang: string, dict: Record<string, unknown> | string[]): void {
   if (Array.isArray(dict)) {
     dictionaries[lang] = dict;

@@ -1,9 +1,3 @@
-/**
- * Number tokens: one px value per token, with one value per mode.
- *
- * The same split as colour tokens — a value lives in `doc.tokens[]`, a set of
- * declarations lives in `doc.styles[]` — so nothing here touches `doc.styles`.
- */
 
 import {
   DesignDocument,
@@ -18,12 +12,6 @@ import { getActivePage } from "../dsl/document-ops";
 import { createId } from "../id";
 import { bindNumberToken, CORNER_SLOTS, PADDING_SLOTS, numberTokenPropValue, parsePaddingTuple } from "../dsl/token-bindings";
 
-/**
- * The write shape and the two constants live in the DSL: a `$token` shorthand
- * and the inspector's bind command must produce the same layer, so the lowering
- * is one function rather than two. Re-exported here because every existing
- * caller (and the sync pass) reads them from this module.
- */
 export { CORNER_SLOTS, PADDING_SLOTS, numberTokenPropValue, parsePaddingTuple };
 
 export function isNumberToken(token: DesignToken): token is NumberToken {
@@ -71,7 +59,6 @@ export function findNumberToken(tokens: readonly DesignToken[], tokenId?: string
   return tokens.find((token): token is NumberToken => token.type === "number" && token.id === tokenId);
 }
 
-/** Put a reordered number list back into place among the other token types. */
 export function mergeNumberTokenOrder(
   tokens: readonly DesignToken[],
   reordered: readonly NumberToken[]
@@ -80,12 +67,6 @@ export function mergeNumberTokenOrder(
   return tokens.map((token) => (token.type === "number" ? reordered[cursor++] ?? token : token));
 }
 
-/**
- * How many layer, text-style and effect references bind a number token.
- *
- * Counted from `pages` only for the same reason `countTokenUses` is: the active
- * page is mirrored onto `getActivePage(doc).children`, and counting both reports one binding twice.
- */
 export function countNumberTokenUses(doc: DesignDocument, tokenId: string): number {
   let count = 0;
   for (const token of doc.tokens ?? []) {

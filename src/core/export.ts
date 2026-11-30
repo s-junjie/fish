@@ -7,7 +7,9 @@ import { injectFontFaces, pruneUnusedDefs } from "./export-defs";
 import { inlineExternalImages } from "./export-images";
 import { bakeHtmlEmbeds } from "./export-html-embed";
 import { restoreSourceUris } from "./assets/render-uri";
+import { materializeDocument } from "./assets/asset-source";
 import { wrapLinkedElements } from "./export-links";
+import { INTERACTION_ATTRIBUTE } from "./dsl/interactions";
 import {
   allowedIdsForBucket,
   BackdropPlan,
@@ -36,7 +38,6 @@ export interface ExportOptions {
   allowedElementIds?: Set<string>;
 }
 
-/** A backdrop blurred to a bitmap, in root user-space coordinates. */
 export interface BakedBackdrop {
   uri: string;
   x: number;
@@ -47,13 +48,11 @@ export interface BakedBackdrop {
 
 export interface PreparedSvg {
   svg: SVGSVGElement;
-  /** Null when the document has no splittable backdrop, or the canvas cannot filter. */
   plan: BackdropPlan | null;
 }
 
 export interface RasterizedExport {
   canvas: HTMLCanvasElement;
-  /** One entry per planned backdrop; consumed by the vector export. */
   backdrops: Map<string, BakedBackdrop>;
 }
 
@@ -65,132 +64,71 @@ export async function prepareSvgForExport(
   allowedElementIds?: Set<string>
 ): Promise<PreparedSvg> {
   const clone = sourceSvg.cloneNode(true) as SVGSVGElement;
-  // The live canvas paints bitmaps through runtime `blob:` handles. Nothing
-  // outside this tab can resolve one, so the clone gets the document's own
-  // `data:` URIs back before any pass reads an href.
-  restoreSourceUris(clone);
+  restoreSourceUris(clone, doc);
   clone.removeAttribute("style");
-  // The editor's pan and zoom ride a stage group rather than the root's style
-  // (see `stageTransform` in CanvasArea — a CSS transform anywhere above the
-  // canvas costs it every backdrop blur). It is view state like the style was,
-  // so it is unwrapped here too: left in place, every export would come back
-  // painted through whatever the canvas happened to be showing.
   for (const stage of Array.from(clone.querySelectorAll("[data-stage-transform='true']"))) {
     stage.replaceWith(...Array.from(stage.childNodes));
   }
-  // The root carries the workbench's Tailwind layout classes, which mean
-  // nothing outside the app and are noise in a file someone will open.
   clone.removeAttribute("class");
   clone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
   clone.setAttribute("width", String(bounds.width * scale));
   clone.setAttribute("height", String(bounds.height * scale));
   clone.setAttribute("viewBox", `${bounds.x} ${bounds.y} ${bounds.width} ${bounds.height}`);
 
-  // Strip edit chrome. `data-hit` is the generous click target under every
-  // element: invisible, so a raster never showed it, but in a vector file it is
-  // a transparent 10px-stroked sibling that swallows clicks and that an importer
-  // would faithfully turn into a shape.
-  //
-  // The second three are the canvas's own definition of painted chrome
-  // (`LIVE_CHROME_SELECTOR` in `CanvasArea.tsx`), which is the set the zoom
-  // variable is written onto. Leaving them in shipped a copy of the editor's
-  // viewport state — `--fish-zoom: 0.53` and the pan offsets — inside the file,
-  // where they mean nothing and cannot be re-derived. The two lists are answers
-  // to the same question, so they are spelled from one place.
   const overlays = clone.querySelectorAll(EXPORT_CHROME_SELECTOR);
   overlays.forEach((el) => el.remove());
 
-  // Filter elements if allowedElementIds is specified
   if (allowedElementIds && allowedElementIds.size > 0) {
     retainSelection(clone, allowedElementIds);
   }
 
-  // Restore any attribute suppressed by the live viewport's shadow LOD pass, so
-  // an export taken at extreme zoom still carries every authored shadow. Clips
-  // need no such pass: `applyBackdropLod` never releases one.
   for (const g of Array.from(clone.querySelectorAll("[data-shadow-chain]"))) {
     const chain = g.getAttribute("data-shadow-chain");
     if (chain) g.setAttribute("filter", chain);
   }
 
-  // Backdrop divs first: they have to leave before the `foreignObject` pass,
-  // which would otherwise read one as an empty text run. Pruning runs AFTER
-  // that pass: a text paints its fill through CSS on the canvas and through
-  // `fill="url(#…)"` once converted, so the def is only reachable at the end.
   const targets = extractBackdropTargets(clone);
   injectFontFaces(clone, doc);
 
-  // Convert HTML foreignObjects to pure SVG elements
   convertForeignObjectsToSvg(clone, doc);
   pruneUnusedDefs(clone);
 
-  // A framed page cannot be carried as markup, so it becomes a bitmap here —
-  // before the tilt pass, which then warps the same pixels a tilted embed shows.
   await bakeHtmlEmbeds(clone, doc, scale);
 
-  // Inlining external http/https image hrefs to data URIs ensures the
-  // SVG-as-<img> decode during rasterization (PNG) is not blocked by browser CORS sandbox.
-  await inlineExternalImages(clone);
+  await inlineExternalImages(clone, doc);
 
-  // The perspective tilt, in every format: markup cannot carry a projection
-  // (static SVG has no projective transform, and the SVG-as-`<img>` decode
-  // this file rasterizes through flattens CSS 3D on SVG elements to an
-  // affine), so each tilted layer re-projects into a bitmap here — the one
-  // preparation step all four export entry points share. A tilted layer
-  // therefore ships as a baked bitmap; untilted layers stay vector.
   await bakeTiltedElements(clone, doc, scale);
 
   const plan = targets.length > 0 ? planBackdropLayers(clone, targets) : null;
-  // LAST, after the plan is computed. Every pass above decides membership by
-  // ancestry, and an `<a>` inserted between a group and the root would change
-  // what `retainSelection` and the backdrop plan consider a parent.
   wrapLinkedElements(clone);
   return { svg: clone, plan: plan && supportsCanvasFilter() ? plan : null };
 }
 
-/**
- * Attributes that make a node paint itself or its subtree. Dropped off a doomed
- * ancestor: `filter` is its shadow, and `data-shadow-chain` is the same reference
- * the export re-applies after this pass — leave that one and the shadow comes
- * back. `style` carries its blend mode; `mask` and `opacity` are its effects.
- */
 const SELF_PAINT_ATTRS = ["filter", "opacity", "mask", "style", "data-shadow-chain", "data-shadow-reach"];
 
-/**
- * Reduce the clone to the selected subtrees.
- *
- * Two things make this harder than deleting every node whose id is not in the
- * set. Instance children paint under derived ids (`<instanceId>_<masterNodeId>`)
- * that the selection — enumerated from the document tree — never mints, so
- * membership has to be decided by ancestry. And a doomed node is frequently an
- * ANCESTOR of a kept one: selecting a card inside a page leaves the page itself
- * doomed. Removing it took the whole subtree with it, so every export of a nested
- * selection produced an empty canvas at the right size — the worst kind of export
- * bug, because nothing errors.
- *
- * So a doomed ancestor stays, as a carrier of the transform chain that gives its
- * children their coordinates, minus everything it paints. Stripping it is a walk
- * and not a `<g>` rebuild because a container's own painting is not on the
- * `[data-element-id]` node: the fill, the hit target and the strokes are CHILD
- * nodes. A rebuild that carried the children over carried the background with
- * them, so every selection taken inside a filled frame or card exported that
- * fill across the whole crop — a transparent-background export that was not
- * transparent.
- *
- * The carrier gives up its `data-element-id` for the same reason the old rebuild
- * did: it is the id the backdrop plan keys layers on and reads as a layer-split
- * barrier (`export-backdrop`), and an ancestor that is not in the selection is
- * neither. Leaving it keyed painted a selected frosted panel twice and cost it
- * its blur.
- */
-function retainSelection(clone: SVGSVGElement, allowedElementIds: Set<string>): void {
+interface LayerScope {
+  buckets: Map<string, number>;
+  layer: number;
+}
+
+function retainSelection(
+  clone: SVGSVGElement,
+  allowedElementIds: Set<string>,
+  scope?: LayerScope
+): void {
   const isKept = (el: Element): boolean => {
     const id = el.getAttribute("data-element-id");
-    return !!id && allowedElementIds.has(id);
+    if (!id) return false;
+    return scope ? scope.buckets.get(id) === scope.layer : allowedElementIds.has(id);
   };
 
-  /** Kept itself, or inside a kept subtree — where every node paints. */
   const survives = (el: Element): boolean => {
+    if (scope) {
+      for (let node: Element | null = el; node; node = node.parentElement) {
+        if (node.hasAttribute("data-element-id")) return isKept(node);
+      }
+      return false;
+    }
     for (let node: Element | null = el; node; node = node.parentElement) {
       if (isKept(node)) return true;
     }
@@ -200,7 +138,6 @@ function retainSelection(clone: SVGSVGElement, allowedElementIds: Set<string>): 
   const holdsSurvivor = (el: Element): boolean =>
     survives(el) || Array.from(el.querySelectorAll("[data-element-id]")).some(isKept);
 
-  /** Drop the children that paint `el` itself, keeping only the path to the selection. */
   const stripPaint = (el: Element): void => {
     for (const child of Array.from(el.children)) {
       if (survives(child)) continue;
@@ -224,11 +161,10 @@ function retainSelection(clone: SVGSVGElement, allowedElementIds: Set<string>): 
     for (const name of SELF_PAINT_ATTRS) g.removeAttribute(name);
     stripPaint(g);
     g.removeAttribute("data-element-id");
-    g.removeAttribute("data-link");
+    g.removeAttribute(INTERACTION_ATTRIBUTE);
   }
 }
 
-/** One `<img>` decode of the whole document, which is all the no-backdrop path needs. */
 export async function rasterizeSvg(
   svg: SVGSVGElement,
   bounds: ExportBounds,
@@ -238,32 +174,30 @@ export async function rasterizeSvg(
   const svgStr = serializer.serializeToString(svg);
   const svgBlob = new Blob([svgStr], { type: "image/svg+xml;charset=utf-8" });
   const blobUrl = URL.createObjectURL(svgBlob);
+  try {
+    const img = new Image();
+    await new Promise<void>((resolve, reject) => {
+      img.onload = () => resolve();
+      img.onerror = (e) => reject(e);
+      img.src = blobUrl;
+    });
 
-  const img = new Image();
-  await new Promise<void>((resolve, reject) => {
-    img.onload = () => resolve();
-    img.onerror = (e) => reject(e);
-    img.src = blobUrl;
-  });
+    const canvas = makeCanvas(bounds, scale);
+    const ctx = canvas.getContext("2d");
+    if (!ctx) {
+      throw new Error("Failed to get 2D canvas context");
+    }
 
-  const canvas = makeCanvas(bounds, scale);
-  const ctx = canvas.getContext("2d");
-  if (!ctx) {
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+
+    return canvas;
+  } finally {
     URL.revokeObjectURL(blobUrl);
-    throw new Error("Failed to get 2D canvas context");
   }
-
-  ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = "high";
-  ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-  URL.revokeObjectURL(blobUrl);
-
-  return canvas;
 }
 
-/**
- * The single raster entry every export goes through.
- */
 export async function renderSvgToCanvas(
   prepared: PreparedSvg,
   bounds: ExportBounds,
@@ -275,16 +209,6 @@ export async function renderSvgToCanvas(
   return await rasterizeLayered(prepared, bounds, scale, prepared.plan);
 }
 
-/**
- * Replay the paint order so each backdrop sees what was behind it.
- *
- * Costs one raster per layer, and there is one layer per backdrop. That is left
- * deliberately unoptimized: collapsing layers needs an AABB intersection test
- * against each backdrop, and an AABB is only safe if it accounts for rotation,
- * where the stored box understates the real footprint and an understating test
- * puts an element inside a blur it is not behind. A handful of extra decodes is
- * not worth a class of export that is wrong only at 45 degrees.
- */
 async function rasterizeLayered(
   prepared: PreparedSvg,
   bounds: ExportBounds,
@@ -320,7 +244,7 @@ async function layerSvg(
   layer: number
 ): Promise<SVGSVGElement> {
   const clone = base.cloneNode(true) as SVGSVGElement;
-  retainSelection(clone, allowedIdsForBucket(plan, layer));
+  retainSelection(clone, allowedIdsForBucket(plan, layer), { buckets: plan.buckets, layer });
   return clone;
 }
 
@@ -344,10 +268,6 @@ function paintBackdrop(
   const matrix = deviceMatrix(target, bounds.x, bounds.y, scale);
   const path = targetClipPath(target);
 
-  // A frosted panel shows the blurred backdrop, never the sharp one behind it,
-  // so the clipped region is replaced rather than drawn over. The clip is fixed
-  // in device space as soon as it is set, which is why the transform can go back
-  // to identity before the clear and the blit.
   ctx.save();
   ctx.setTransform(matrix);
   ctx.clip(path);
@@ -357,14 +277,6 @@ function paintBackdrop(
   ctx.restore();
 }
 
-/**
- * The same pixels as a bitmap the vector export can embed.
- *
- * Captured at one image pixel per user unit regardless of the export scale: the
- * source is already blurred, so a larger bitmap would cost bytes and resolve
- * nothing. Rotated backdrops come out as their bounding box, which is fine for a
- * bitmap that is about to be blurred.
- */
 function captureBackdrop(
   ctx: CanvasRenderingContext2D,
   target: BackdropTarget,
@@ -415,7 +327,6 @@ function makeCanvas(bounds: ExportBounds, scale: number): HTMLCanvasElement {
   return canvas;
 }
 
-/** Everything the three exporters need, resolved once from the live canvas. */
 interface PreparedExport {
   prepared: PreparedSvg;
   bounds: ExportBounds;
@@ -427,6 +338,7 @@ async function prepareExport(
   container: HTMLElement | null,
   options?: ExportOptions
 ): Promise<PreparedExport> {
+  doc = await materializeDocument(doc);
   if (!container) throw new Error("Canvas container element is required");
   const svgEl = container.querySelector("svg");
   if (!svgEl) throw new Error("SVG element not found in canvas container");
@@ -459,17 +371,6 @@ export async function exportCanvasAsDataUrl(
   return canvas.toDataURL("image/png");
 }
 
-/**
- * The vector the raster is made from, so the export is the same drawing in two
- * formats rather than two drawings. Everything the engine resolved — tokens to
- * hex, `fill-rule`, blend modes, the `foreignObject` to `<text>` rewrite — is
- * already on the DOM by the time this is called.
- *
- * Async because a frosted backdrop cannot be written as markup: `backdrop-filter`
- * is honoured by no SVG consumer and a `<foreignObject>` by fewer still, so the
- * blur is baked into a clipped bitmap. That needs the same raster pass the PNG
- * needs, and the pass has to see the layers in order.
- */
 export async function exportCanvasAsSvgString(
   doc: DesignDocument,
   container: HTMLElement | null,
@@ -478,7 +379,7 @@ export async function exportCanvasAsSvgString(
   const { prepared, bounds, scale } = await prepareExport(doc, container, options);
   if (prepared.plan) {
     const { backdrops } = await renderSvgToCanvas(prepared, bounds, scale);
-    insertBakedBackdrops(prepared.svg, prepared.plan, backdrops);
+    insertBakedBackdrops(prepared.svg, prepared.plan, backdrops, bounds.x, bounds.y);
   }
   return new XMLSerializer().serializeToString(prepared.svg);
 }
@@ -514,17 +415,6 @@ export async function exportCanvasAsBlob(
   });
 }
 
-/**
- * Bake the export scale into a PNG's `pHYs` chunk so it re-imports at its design
- * size.
- *
- * `image-loader` sizes a pasted image as `naturalPixels / density`, and reads
- * `density` from the filename (`@2x`) or from `pHYs` DPI. The Export panel gets
- * the scale from its filename; a clipboard PNG has no name, so without this it
- * pastes at Nx — a 2x copy lands twice as big as the layer it came from. Writing
- * `density` here makes the paste path divide by it, which is the "paste at 0.5x"
- * the copy asks for. An existing `pHYs` is replaced, never duplicated.
- */
 export async function withPngDensity(blob: Blob, scale: number): Promise<Blob> {
   if (scale <= 1) return blob;
   const bytes = new Uint8Array(await blob.arrayBuffer());
@@ -552,7 +442,7 @@ export async function withPngDensity(blob: Blob, scale: number): Promise<Blob> {
   }
   if (ihdrEnd < 0) return blob;
 
-  const ppu = Math.round(2835 * scale); // 72 DPI == 2835 pixels per metre
+  const ppu = Math.round(2835 * scale);
   const data = new Uint8Array(9);
   data[0] = (ppu >>> 24) & 0xff;
   data[1] = (ppu >>> 16) & 0xff;
@@ -562,11 +452,11 @@ export async function withPngDensity(blob: Blob, scale: number): Promise<Blob> {
   data[5] = (ppu >>> 16) & 0xff;
   data[6] = (ppu >>> 8) & 0xff;
   data[7] = ppu & 0xff;
-  data[8] = 1; // unit: metres
+  data[8] = 1;
 
   const chunk = new Uint8Array(21);
   chunk[0] = 0; chunk[1] = 0; chunk[2] = 0; chunk[3] = 9;
-  chunk[4] = 0x70; chunk[5] = 0x48; chunk[6] = 0x59; chunk[7] = 0x73; // "pHYs"
+  chunk[4] = 0x70; chunk[5] = 0x48; chunk[6] = 0x59; chunk[7] = 0x73;
   chunk.set(data, 8);
   const crc = pngCrc32(chunk.subarray(4, 17));
   chunk[17] = (crc >>> 24) & 0xff;

@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from "preact/hooks";
+import { useCallback, useRef, useState } from "preact/hooks";
+import { focusAndSelectOnMount, mergeRefs, useRefEffect } from "./hooks/lifecycle";
 import { useWindowKeydown } from "./hooks/useWindowKeydown";
 import { createPortal } from "preact/compat";
 import { MoreHorizontal, X } from "lucide-react";
@@ -10,22 +11,14 @@ import { INLINE_RENAME_INPUT_CLASS } from "./rename-style";
 import { ContextMenu, type ContextMenuEntry } from "./context-menu/ContextMenu";
 import { ROW_SPREAD_GAP_CLASS } from "./row-style";
 
-/** How long a row click waits to learn it was the first of a double-click. */
 const CLICK_SETTLE_MS = 300;
 
 interface HistoryPanelProps {
   versions: VersionSummary[];
-  /** The version the canvas is showing, if any — the row it belongs to wears the selection wash. */
   previewingId: string | null;
-  /**
-   * Stowed with the chrome when Tab clears the screen — like every other
-   * panel, it slides away while history mode itself stays on.
-   */
   hidden?: boolean;
   onClose: () => void;
-  /** Loads a version onto the canvas. */
   onPreview: (id: string) => void | Promise<void>;
-  /** Leaves the version and returns to the live document; the panel stays open. */
   onExitPreview: () => void;
   onRestore: (id: string) => void;
   onName: (id: string, label: string) => void;
@@ -44,15 +37,6 @@ function formatTime(iso: string): string {
   return d.toLocaleString();
 }
 
-/**
- * Line one of a row: the version's identity, never its timestamp.
- *
- * A `label` only names the version when the user wrote it — an auto, restored
- * or pre-restore record carries a default in `label`, so those are named from
- * `kind` instead. Printing `createdAt` here (the old fallback for an unnamed
- * row) put the same time twice on one row and left the list with nothing to
- * scan for.
- */
 function versionName(v: VersionSummary): string {
   if (v.named && v.label) return v.label;
   if (v.kind === "pre-restore") return t("history.beforeRestore");
@@ -60,15 +44,6 @@ function versionName(v: VersionSummary): string {
   return t("history.auto");
 }
 
-/**
- * What a row's `⋯` offers.
- *
- * The three actions were one icon each on the row — a restore and an export
- * competing with the row's own name, and a destructive one sitting beside them
- * where a stray click finds it. They are one menu now, with delete in a group
- * of its own behind a separator so the pointer has to travel between "use this
- * version" and "throw it away".
- */
 function versionMenu(
   v: VersionSummary,
   handlers: Pick<HistoryPanelProps, "onRestore" | "onExport" | "onDelete">
@@ -77,8 +52,6 @@ function versionMenu(
     { id: "restore", label: t("history.restore"), onSelect: () => handlers.onRestore(v.id) },
     { id: "export", label: t("history.export"), onSelect: () => handlers.onExport(v.id) }
   ];
-  // The controller refuses to delete a named version, so its row is absent
-  // rather than shown dead — the rule the icon row followed before it.
   if (!v.named) {
     entries.push(
       { separator: true },
@@ -92,15 +65,9 @@ export function HistoryPanel(props: HistoryPanelProps) {
   const { versions, onClose, onName, previewingId, onPreview, onExitPreview, hidden = false } = props;
   const [namingId, setNamingId] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
-  // The anchor is kept, not re-queried: the menu has to outlive any re-render
-  // of the row it was opened from, and the button is stable for its lifetime.
   const [menu, setMenu] = useState<{ id: string; el: HTMLElement } | null>(null);
-  const renameRef = useRef<HTMLInputElement>(null);
+  const panelHost = useRefEffect<HTMLDivElement>(() => clearPendingToggle);
 
-  // A double-click is two clicks. Toggling on the first would enter the preview
-  // and leave it again before the rename field opened — the canvas swapping
-  // under a rename that never asked for it — so the toggle waits out the second
-  // click. Single-click latency is paid in a load that is async anyway.
   const pendingToggle = useRef<number | null>(null);
   const clearPendingToggle = useCallback(() => {
     if (pendingToggle.current !== null) {
@@ -108,7 +75,6 @@ export function HistoryPanel(props: HistoryPanelProps) {
       pendingToggle.current = null;
     }
   }, []);
-  useEffect(() => clearPendingToggle, [clearPendingToggle]);
 
   const scheduleToggle = useCallback(
     (v: VersionSummary) => {
@@ -122,14 +88,6 @@ export function HistoryPanel(props: HistoryPanelProps) {
     [clearPendingToggle, previewingId, onPreview, onExitPreview]
   );
 
-  // Escape peels the panel off one layer at a time: a rename in progress (the
-  // field's own handler takes it, and this listener stands clear of editable
-  // targets per AGENTS §8), then a pending click, then the preview, then the
-  // panel itself. The open `⋯` menu answers Escape before this runs and is
-  // still open when it does, so the menu alone closes.
-  //
-  // Tab is not a key this panel listens for: it hides the chrome, and the panel
-  // goes with it as `hidden` — sliding out without leaving history mode.
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.isComposing || e.keyCode === 229) return;
     if (e.key !== "Escape") return;
@@ -146,17 +104,7 @@ export function HistoryPanel(props: HistoryPanelProps) {
     }
     onClose();
   };
-  useWindowKeydown(onKeyDown, [menu, previewingId, onExitPreview, onClose, clearPendingToggle]);
-
-  // The input only exists once `namingId` lands, so focus has to wait a frame.
-  useEffect(() => {
-    if (!namingId) return;
-    const raf = requestAnimationFrame(() => {
-      renameRef.current?.focus();
-      renameRef.current?.select();
-    });
-    return () => cancelAnimationFrame(raf);
-  }, [namingId]);
+  const keyHost = useWindowKeydown(onKeyDown, [menu, previewingId, onExitPreview, onClose, clearPendingToggle]);
 
   const startNaming = useCallback((v: VersionSummary) => {
     setNamingId(v.id);
@@ -183,6 +131,7 @@ export function HistoryPanel(props: HistoryPanelProps) {
 
   return (
     <div
+      ref={mergeRefs(panelHost, keyHost)}
       data-history-panel="true"
       style={{ top: TITLE_BAR_HEIGHT }}
       className={`fixed right-0 bottom-0 w-72 bg-panel border-l border-rule z-50 flex flex-col transition-transform duration-slide ease-slide ${
@@ -190,7 +139,6 @@ export function HistoryPanel(props: HistoryPanelProps) {
       }`}
     >
       <div className="flex items-center justify-between px-4 py-3 border-b border-rule">
-        {/* A panel/popover title: the third of the three `font-sans` places. */}
         <span className="font-sans text-displaySm text-ink">{t("history.title")}</span>
         <Button size="icon" variant="ghost" onClick={onClose} title={t("history.close")} aria-label={t("history.close")}>
           <X size={13} />
@@ -209,9 +157,6 @@ export function HistoryPanel(props: HistoryPanelProps) {
                 data-history-row={v.id}
                 data-previewing={previewing ? "true" : undefined}
                 onClick={(e) => {
-                  // The field and the menu own their clicks: neither may be
-                  // read as "this row, please" — a toggle under a rename or an
-                  // open menu is a state change nobody asked for.
                   const target = e.target as HTMLElement;
                   if (target.closest("button, input")) return;
                   scheduleToggle(v);
@@ -223,7 +168,7 @@ export function HistoryPanel(props: HistoryPanelProps) {
                 <div className={ROW_SPREAD_GAP_CLASS}>
                   {namingId === v.id ? (
                     <input
-                      ref={renameRef}
+                      ref={focusAndSelectOnMount}
                       data-history-rename={v.id}
                       type="text"
                       name="history-name"
@@ -233,9 +178,6 @@ export function HistoryPanel(props: HistoryPanelProps) {
                       onInput={(e) => setDraft((e.target as HTMLInputElement).value)}
                       onBlur={() => commitName(v.id)}
                       onKeyDown={(e) => {
-                        // Enter while an IME is composing selects a candidate,
-                        // it does not mean "done" — committing here would save a
-                        // half-typed label.
                         if ((e as KeyboardEvent).isComposing || (e as KeyboardEvent).keyCode === 229) return;
                         if ((e as KeyboardEvent).key === "Enter") {
                           e.preventDefault();
@@ -247,12 +189,6 @@ export function HistoryPanel(props: HistoryPanelProps) {
                       className={`${INLINE_RENAME_INPUT_CLASS} min-w-0 flex-1`}
                     />
                   ) : (
-                    /* Double-click renames in place, the way a layer row does:
-                       the name is the field, so the field has to take the
-                       name's slot rather than open a second row of controls.
-                       The click that preceded it was a click on this row, so
-                       its pending toggle is cancelled here rather than being
-                       allowed to land mid-rename. */
                     <span
                       title={t("history.renameHint")}
                       onDblClick={() => {
@@ -269,8 +205,6 @@ export function HistoryPanel(props: HistoryPanelProps) {
                       <span className="truncate">{versionName(v)}</span>
                     </span>
                   )}
-                  {/* One control, not three: the actions are a menu, so the row
-                      keeps its name and its meta line as the only things on it. */}
                   <Button
                     size="icon"
                     variant="ghost"
@@ -295,9 +229,6 @@ export function HistoryPanel(props: HistoryPanelProps) {
           </ul>
         )}
       </div>
-      {/* Portalled: the list scrolls, and a menu inside it would be clipped by
-          its own overflow the first time it opened near the bottom. It mounts
-          after the panel, so at the same z-index it paints above it. */}
       {menu && menuVersion &&
         createPortal(
           <ContextMenu anchor={menu.el} entries={versionMenu(menuVersion, props)} onClose={closeMenu} />,

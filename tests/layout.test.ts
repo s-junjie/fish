@@ -804,7 +804,7 @@ describe("layoutAlignSelf", () => {
 
   it("is dropped, not defaulted, when it names something else", () => {
     const { document, repairs } = normalizeDesignDocument({
-      elements: [{ type: "rect", width: 10, height: 10, "align-self": "baseline" }]
+      elements: [{ type: "rect", width: 10, height: 10, "align-self": "middle" }]
     });
     expect(getActivePage(document).children[0]["align-self"]).toBeUndefined();
     expect(repairs.some((r) => r.path.endsWith("/align-self"))).toBe(true);
@@ -1266,5 +1266,38 @@ describe("a turned child inside auto layout", () => {
     // ...which puts the stored anchor 70.71 to the right of it.
     expect(res.children[0].x).toBeCloseTo(80.71, 2);
     expect(res.children[0].y).toBeCloseTo(10, 6);
+  });
+
+  it("lays out tilted children using their projected envelope and hugs tightly", () => {
+    const c1 = { id: "a", type: "rect", x: 0, y: 0, width: 200, height: 100, rotateY: 60, perspective: 800 } as RectElement;
+    const c2 = { id: "b", type: "rect", x: 0, y: 0, width: 200, height: 100, rotateY: 60, perspective: 800 } as RectElement;
+    const res = applyAutoLayout(stack([c1, c2], { sizing: { width: "fit-content", height: "fit-content" } as const }));
+    const p1 = elementRotatedAABB(res.children[0]);
+    const p2 = elementRotatedAABB(res.children[1]);
+    expect(p1.width).toBeLessThan(120);
+    expect(p1.x).toBeCloseTo(10, 1);
+    expect(p1.y).toBeCloseTo(10, 1);
+    expect(p2.x - (p1.x + p1.width)).toBeCloseTo(20, 1);
+    expect(res.width).toBeCloseTo(10 + p1.width + 20 + p2.width + 10, 1);
+    expect(res.height).toBeCloseTo(10 + p1.height + 10, 1);
+  });
+
+  it("solves fill sizing against the tilted projected envelope", () => {
+    const tilted = {
+      id: "a",
+      type: "rect",
+      x: 0,
+      y: 0,
+      width: 100,
+      height: 100,
+      rotateY: 45,
+      perspective: 800,
+      sizing: { width: "fill" }
+    } as RectElement;
+    const res = applyAutoLayout(stack([tilted], { width: 320, height: 200 }));
+    const p = elementRotatedAABB(res.children[0]);
+    expect(p.x).toBeCloseTo(10, 1);
+    expect(p.width).toBeCloseTo(300, 1);
+    expect(res.children[0].width).toBeGreaterThan(300);
   });
 });

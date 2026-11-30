@@ -7,15 +7,10 @@ import { PAINT_ROW_CLASS, PAINT_ROW_RULE_IDLE, PAINT_ROW_RULE_OPEN } from "./pai
 import { Button } from "../Button";
 import { Minus } from "lucide-react";
 
-/** One guide as a row of text — the same wording the layer panel uses. */
-/** A nominal box, so `retargetGuide` can seed a fixed band's width. A style has
- *  no frame of its own — the number it seeds is only a starting point, and the
- *  author overrides it in the very next field. */
 const GUIDE_BOX = { width: 800, height: 600 };
 
 const noop = () => {};
 
-/** One guide, in the words a designer uses for it. */
 function guideLabel(guide: LayoutGuide): string {
   if (guide.kind === "grid") return t("layoutGuide.summary.grid", { size: guide.size ?? 8 });
   return t(guide.kind === "columns" ? "layoutGuide.summary.columns" : "layoutGuide.summary.rows", {
@@ -23,15 +18,6 @@ function guideLabel(guide: LayoutGuide): string {
   });
 }
 
-/**
- * A guide style's body: the fields, one block per guide.
- *
- * There is NO list of guides above them. The fields already start with the kind,
- * and a row that restates "13 columns" over a Count of 13 was a second place to
- * read one fact — it existed only so a style could hold several rulers, which is
- * rare enough to handle inline: each block carries its own remove button beside
- * the kind select, and the `+` in Properties appends.
- */
 export function GuideRows({
   guides,
   doc,

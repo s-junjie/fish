@@ -1,23 +1,16 @@
-import { DesignDocument, DesignElement, Page } from "../dsl/types";
+import { DesignDocument, DesignElement, InstanceElement, Interaction, Page } from "../dsl/types";
 import { getActivePage } from "../dsl/document-ops";
 import { Rect } from "../geometry/bounds";
 import { contentBounds, elementRotatedAABB } from "../geometry/element-bounds";
 import { readingOrder } from "../geometry/reading-order";
-import { findElementById } from "../geometry/tree-ops";
-import { isSlideHostType } from "../dsl/slide";
+import { findElementById, flattenElements } from "../geometry/tree-ops";
+import { isSlideHost, isSlideHostType, type SlideHostElement } from "../dsl/slide";
+import { findMasterComponent } from "../interactions/component-inventory";
 import { resolveInstanceSelection } from "../interactions/instance-resolve";
 
-/**
- * What makes a top-level element a slide. An `html` embed and a component
- * instance fill a screen by themselves, so both belong beside the containers:
- * a slide paints only its own root, and one that is not a candidate was not
- * merely un-playable in presentation — it was not painted at all.
- */
-function isSlideCandidate(el: DesignElement): boolean {
+function isPlayableHost(el: DesignElement): el is SlideHostElement {
   return (
     isSlideHostType(el.type) &&
-    // A section names a group of screens; it is not one itself. Presenting it
-    // would put the whole region on stage as a single slide.
     !(el.type === "frame" && el.section === true) &&
     el.visible !== false &&
     (el.width ?? 0) > 0 &&
@@ -25,125 +18,221 @@ function isSlideCandidate(el: DesignElement): boolean {
   );
 }
 
+function collectPlayableHosts(
+  elements: readonly DesignElement[],
+  originX = 0,
+  originY = 0,
+  out: DesignElement[] = [],
+  inheritedSkip = false
+): DesignElement[] {
+  for (const el of elements) {
+    if (el.type === "frame" && el.section === true) {
+      if (el.visible === false || !Array.isArray(el.children)) continue;
+      collectPlayableHosts(
+        el.children,
+        originX + el.x,
+        originY + el.y,
+        out,
+        inheritedSkip || el.slide?.skip === true
+      );
+      continue;
+    }
+    if (!isPlayableHost(el)) continue;
+    const needsOffset = originX !== 0 || originY !== 0;
+    const needsSkip = inheritedSkip && el.slide?.skip !== true;
+    if (!needsOffset && !needsSkip) {
+      out.push(el);
+    } else {
+      out.push({
+        ...el,
+        ...(needsOffset ? { x: el.x + originX, y: el.y + originY } : {}),
+        ...(needsSkip ? { slide: { ...el.slide, skip: true } } : {})
+      } as DesignElement);
+    }
+  }
+  return out;
+}
+
+function isDirectOrSectionChild(elements: readonly DesignElement[], id: string): boolean {
+  for (const el of elements) {
+    if (el.id === id) return true;
+    if (el.type === "frame" && el.section === true && Array.isArray(el.children)) {
+      if (isDirectOrSectionChild(el.children, id)) return true;
+    }
+  }
+  return false;
+}
+
+export function isTopLevelSlideHost(elements: readonly DesignElement[], target: DesignElement): target is SlideHostElement {
+  return isSlideHost(target) && isDirectOrSectionChild(elements, target.id);
+}
+
+export function isTopLevelSection(elements: readonly DesignElement[], target: DesignElement): boolean {
+  return target.type === "frame" && target.section === true && isDirectOrSectionChild(elements, target.id);
+}
+
+export function mergeStageAllElements(
+  pageElements: readonly DesignElement[],
+  stageElements: readonly DesignElement[]
+): DesignElement[] {
+  const flatStage = flattenElements(stageElements as DesignElement[]);
+  if (flatStage.length === 0) return pageElements as DesignElement[];
+  const stageMap = new Map(flatStage.map((el) => [el.id, el]));
+  const result = pageElements.map((el) => stageMap.get(el.id) ?? el);
+  for (const el of flatStage) {
+    if (!pageElements.some((e) => e.id === el.id)) {
+      result.push(el);
+    }
+  }
+  return result;
+}
+
+export function overlayOnlyFrameIds(
+  elements: readonly DesignElement[],
+  startFrameId?: string,
+  doc?: DesignDocument
+): Set<string> {
+  const overlayTargets = new Set<string>();
+  const navTargets = new Set<string>();
+  const collect = (interactions?: readonly Interaction[]) => {
+    for (const it of interactions ?? []) {
+      if (!it.frame) continue;
+      if (it.action === "open-overlay" || it.action === "swap-overlay") {
+        overlayTargets.add(it.frame);
+      } else if (it.action === "navigate") {
+        navTargets.add(it.frame);
+      }
+    }
+  };
+  for (const el of flattenElements(elements as DesignElement[])) {
+    collect(el.interactions);
+    if (doc && el.type === "instance") {
+      const master = findMasterComponent(doc, (el as InstanceElement).componentId);
+      if (master) {
+        for (const node of flattenElements([master])) collect(node.interactions);
+      }
+    }
+  }
+  const out = new Set<string>();
+  for (const id of overlayTargets) {
+    if (!navTargets.has(id) && id !== startFrameId) out.add(id);
+  }
+  return out;
+}
+
 export interface PresentationFrame {
   id: string;
-  /** The elements this slide paints. A single artboard, or the whole page. */
   elements: DesignElement[];
-  /** World-space box to fit into the screen. */
   bounds: Rect;
 }
 
-/** Sentinel id for the synthetic slide a page with no artboards presents as. */
 export const PAGE_FRAME_ID = "__page__";
 
-/**
- * The slides of a document: one per top-level slide host (container, `html`
- * embed or component instance) on the active page, in READING ORDER — rows top
- * to bottom, and within a row left to right, the way the canvas is laid out and
- * the way a presenter means them.
- *
- * Not the array order and not the layer panel's. `elements[]` is paint order and
- * the panel is that reversed, so both are a function of when things were added
- * rather than where they sit: nudge one artboard 40px to the left and a
- * presentation deck reshuffles itself. `readingOrder` is the one place that
- * decides, because a deck's order is a property of the page's geometry.
- *
- * A hidden candidate is not a slide. `visible:false` already means "does not
- * occupy layout", and a slide nobody can see is not one anybody meant to
- * present; including it would put a blank screen in the middle of the deck.
- *
- * A zero-area candidate is skipped for the same reason and by the same test: a
- * 0-width frame is a legal stored value (the normalizer clamps to `Math.max(0,
- * …)` rather than rejecting it), and as a slide it fits to 1:1 and shows an
- * empty screen with the counter still counting it.
- *
- * A page built without artboards still presents, as itself — one slide holding
- * every visible element on it. An empty page has no slides at all.
- */
+export function overlayFrames(elements: readonly DesignElement[]): PresentationFrame[] {
+  const candidates = collectPlayableHosts(elements).map((el) => ({
+    el,
+    bounds: elementRotatedAABB(el)
+  }));
+  return readingOrder(candidates, (c) => c.bounds).map((c) => ({
+    id: c.el.id,
+    elements: [c.el],
+    bounds: c.bounds
+  }));
+}
+
+export function overlayFrameById(elements: readonly DesignElement[], id: string): PresentationFrame | null {
+  const el = collectPlayableHosts(elements).find((item) => item.id === id);
+  if (!el) return null;
+  return { id: el.id, elements: [el], bounds: elementRotatedAABB(el) };
+}
+
 export function presentationFrames(doc: DesignDocument, page?: Page): PresentationFrame[] {
-  // `page` is the override for a host that is showing a page the DOCUMENT is not
-  // on: the phone reader switches pages without committing one, so `activePageId`
-  // still names the page the editor last had open and a deck built from it would
-  // play a different page than the one on screen.
-  const elements = (page ?? getActivePage(doc)).children || [];
-  const slides = slideOrder(elements);
+  const targetPage = page ?? getActivePage(doc);
+  const elements = targetPage.children || [];
+  const overlayOnly = overlayOnlyFrameIds(elements, targetPage.startFrameId, doc);
+  const slides = slideOrder(elements, overlayOnly);
   if (slides.length > 0) {
     return slides.map((el) => ({ id: el.id, elements: [el], bounds: elementRotatedAABB(el) }));
   }
 
-  const bounds = contentBounds(elements);
+  const stageElements = elements.filter((el) => !overlayOnly.has(el.id));
+  const bounds = contentBounds(stageElements);
   if (!bounds || bounds.width <= 0 || bounds.height <= 0) return [];
-  return [{ id: PAGE_FRAME_ID, elements, bounds }];
+  return [{ id: PAGE_FRAME_ID, elements: stageElements, bounds }];
 }
 
-/**
- * The pages a deck can be switched to, in document order.
- *
- * A page with no slides is left out rather than listed and disabled: a deck's
- * page menu is a list of destinations, and a page that plays nothing is not one
- * — picking it would put a blank screen on stage with a counter still counting.
- *
- * Read from the STORED geometry, without laying anything out: this runs for every
- * page each time the deck is opened, and a reflow per page would be a deck that
- * takes a second to appear. A page whose frames are all zero-area before layout
- * is therefore not offered — which is the same verdict `presentationFrames`
- * reaches for it, so the menu and the stage agree about what a slide is.
- */
 export function presentablePages(doc: DesignDocument): Page[] {
   const pages = doc.pages && doc.pages.length > 0 ? doc.pages : [getActivePage(doc)];
   return pages.filter((page) => presentationFrames(doc, page).length > 0);
 }
 
-/**
- * The top-level elements that will present, in the order they will present in.
- *
- * The deck's order is a property of the PAGE'S GEOMETRY, not of the array, and
- * this is the one place that decides it — so anything that has to line up with
- * the presentation has to ask this rather than read `elements`. That includes
- * the inspector: a slide's transition describes the next one IN THE DECK, which
- * is not the next one in the array once a designer has dragged a slide anywhere.
- */
-export function slideOrder(elements: readonly DesignElement[]): DesignElement[] {
-  const candidates = elements
-    .filter(isSlideCandidate)
+export function slideOrder(
+  elements: readonly DesignElement[],
+  excludedIds: ReadonlySet<string> = overlayOnlyFrameIds(elements)
+): DesignElement[] {
+  const candidates = collectPlayableHosts(elements)
+    .filter((el) => !excludedIds.has(el.id))
     .map((el) => ({ el, bounds: elementRotatedAABB(el) }));
   return readingOrder(candidates, (c) => c.bounds).map((c) => c.el);
 }
 
-/**
- * The slide a presenter would arrive on after `id`, in the same reading order
- * the deck plays in. Null for the last slide, for an id that is not a slide,
- * and for the synthetic page slide — which has no sibling to transition to.
- *
- * Both readers of a morph need this and must agree: the canvas draws the
- * pairing and the inspector lists it, and two copies of this lookup is how one
- * of them ends up naming a different next slide.
- */
-export function nextSlideOf(frames: PresentationFrame[], id: string): DesignElement | null {
+export function nextSlideOf(frames: readonly PresentationFrame[], id: string): DesignElement | null {
   const at = frames.findIndex((f) => f.elements.length === 1 && f.elements[0].id === id);
-  return at >= 0 && at < frames.length - 1 ? frames[at + 1].elements[0] ?? null : null;
+  if (at < 0) return null;
+  const next = deckStepIndex(frames, at, 1);
+  return next >= 0 ? frames[next].elements[0] ?? null : null;
 }
 
-/**
- * Resolves the slide index to begin presenting from.
- *
- * If any element inside a top-level presentation frame (or an instance node)
- * is selected, returns that slide's index so presentation starts directly from
- * that frame. Falls back to index 0 when nothing is selected or no candidate matches.
- */
-export function findPresentationSlideIndex(
+export function isSkippedSlide(frame: PresentationFrame): boolean {
+  const el = frame.elements.length === 1 ? frame.elements[0] : null;
+  return Boolean(el && isSlideHost(el) && el.slide?.skip === true);
+}
+
+export function deckStepIndex(
+  frames: readonly PresentationFrame[],
+  from: number,
+  direction: 1 | -1
+): number {
+  for (let at = from + direction; at >= 0 && at < frames.length; at += direction) {
+    if (!isSkippedSlide(frames[at])) return at;
+  }
+  return -1;
+}
+
+export function deckEdgeIndex(frames: readonly PresentationFrame[], direction: 1 | -1): number {
+  return direction === 1 ? deckStepIndex(frames, -1, 1) : deckStepIndex(frames, frames.length, -1);
+}
+
+export function presentationFrameIdOf(
   frames: PresentationFrame[],
   doc: DesignDocument,
-  primarySelectedId: string | null
-): number {
-  if (!primarySelectedId) return 0;
-  const ownerInstanceId = resolveInstanceSelection(doc, primarySelectedId)?.instanceId;
-  const foundIdx = frames.findIndex((f) =>
+  elementId: string | null
+): string | null {
+  if (!elementId) return null;
+  const ownerInstanceId = resolveInstanceSelection(doc, elementId)?.instanceId;
+  const hit = frames.find((f) =>
     f.elements.some(
       (root) =>
-        findElementById([root], primarySelectedId) !== null ||
+        findElementById([root], elementId) !== null ||
         (Boolean(ownerInstanceId) && findElementById([root], ownerInstanceId!) !== null)
     )
   );
-  return foundIdx >= 0 ? foundIdx : 0;
+  return hit?.id ?? null;
+}
+
+export function findPresentationSlideIndex(
+  frames: PresentationFrame[],
+  doc: DesignDocument,
+  primarySelectedId: string | null,
+  page?: Page
+): number {
+  const id = presentationFrameIdOf(frames, doc, primarySelectedId);
+  const at = id ? frames.findIndex((f) => f.id === id) : -1;
+  if (at >= 0) return at;
+  const startId = (page ?? getActivePage(doc)).startFrameId;
+  if (startId) {
+    const startIndex = frames.findIndex((f) => f.id === startId);
+    if (startIndex >= 0) return startIndex;
+  }
+  return 0;
 }

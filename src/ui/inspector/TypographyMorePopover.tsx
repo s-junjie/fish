@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "preact/hooks";
+import { useRef } from "preact/hooks";
 import { createPortal } from "preact/compat";
 import { Minus, ArrowDownFromLine } from "lucide-react";
 import type { TextStyle } from "../../core/dsl/types";
@@ -10,7 +10,8 @@ import { SUB_LABEL_CLASS } from "../label-tier";
 import { ROW_SPREAD_GAP_CLASS } from "../row-style";
 import { useAnchoredPosition, placementStyle, sidePanelCompute } from "../hooks/useAnchoredPosition";
 import { useDismiss } from "../hooks/useDismiss";
-import { setPickerOpen } from "../hooks/picker-focus";
+import { mergeRefs } from "../hooks/lifecycle";
+import { usePickerFocus } from "../hooks/picker-focus";
 import { POPOVER_WIDTH } from "./StylePickerPopover";
 import { DecorationRow, CaseRow } from "./typography-fields";
 import { NumeralsMark } from "./NumeralsMark";
@@ -34,11 +35,6 @@ interface TypographyMorePopoverProps {
   onDragEnd: () => void;
 }
 
-/**
- * Secondary type controls (decoration, case, numerals, truncation) anchored to
- * the More button so the inspector keeps only the primary type and alignment
- * rows visible at rest.
- */
 export function TypographyMorePopover({
   anchor,
   onClose,
@@ -57,8 +53,10 @@ export function TypographyMorePopover({
   onDragEnd
 }: TypographyMorePopoverProps) {
   const panelRef = useRef<HTMLDivElement | null>(null);
+  const panelHost = usePickerFocus(panelRef);
   const anchorRef = useRef<HTMLElement | null>(anchor);
   anchorRef.current = anchor;
+  const dismissHost = useDismiss(onClose, panelRef, anchorRef);
 
   const pos = useAnchoredPosition({
     anchorRef,
@@ -66,18 +64,10 @@ export function TypographyMorePopover({
     deps: [styleOwnsType, maxLines !== undefined],
     compute: sidePanelCompute(POPOVER_WIDTH, 240)
   });
-  useDismiss(true, onClose, panelRef, anchorRef);
-
-  // The shortcut layer listens in capture, so Escape would reach it first and
-  // clear the selection — taking this popover's host section with it.
-  useEffect(() => {
-    setPickerOpen(true);
-    return () => setPickerOpen(false);
-  }, []);
-
+  
   return createPortal(
     <div
-      ref={panelRef}
+      ref={mergeRefs(panelHost, dismissHost)}
       role="dialog"
       aria-label={t("typography.settings")}
       data-typography-more-popover="true"

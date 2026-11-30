@@ -76,6 +76,12 @@ describe("every CSS spelling inside `style` reaches the field the renderer reads
         expect(el.effects?.[0]?.type).toBe("drop-shadow");
         return;
       }
+      if (target === "color") {
+        const el = textOf([{ id: "t", type: "text", content: "Home", width: 72, height: 24, style: authored }]);
+        expect(el.style.color).toBeUndefined();
+        expect(el.fills?.[0]).toEqual({ type: "solid", color: "#112233" });
+        return;
+      }
       const style = styleOf(authored);
       expect(style[target as keyof typeof style]).toEqual(STORED[target]);
     });
@@ -114,7 +120,7 @@ describe("a style key nothing reads is reported, never swallowed", () => {
     expect(result.repairs).toEqual([
       expect.objectContaining({
         kind: "dropped-property",
-        path: "/elements/0/style/aling",
+        path: "/pages/0/children/0/style/aling",
         message: expect.stringContaining('"aling"')
       })
     ]);
@@ -134,7 +140,7 @@ describe("a style key nothing reads is reported, never swallowed", () => {
     ]);
     expect((getActivePage(result.document).children[0] as TextElement).style.align).toBe("left");
     expect(result.repairs).toEqual([
-      expect.objectContaining({ path: "/elements/0/style/textAlign" })
+      expect.objectContaining({ path: "/pages/0/children/0/style/textAlign" })
     ]);
   });
 
@@ -155,7 +161,7 @@ describe("element level and style level are one statement, whatever the spelling
         { id: "t", type: "text", content: "x", "text-align": "left", style: { fontSize: 14, [inner]: "center" } }
       ]);
       expect((getActivePage(result.document).children[0] as TextElement).style.align).toBe("center");
-      expect(result.repairs).toEqual([expect.objectContaining({ path: "/elements/0/text-align" })]);
+      expect(result.repairs).toEqual([expect.objectContaining({ path: "/pages/0/children/0/text-align" })]);
     }
   });
 

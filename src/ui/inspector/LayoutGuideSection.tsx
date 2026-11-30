@@ -22,15 +22,10 @@ import { t } from "../../i18n";
 
 type GuidedFrame = FrameElement | ComponentElement;
 
-/**
- * A new guide is a COLUMN rule — the one an author reaches for, and the one the
- * plan opens with: five bands, 20px gutter, no inset.
- */
 function newGuide(): LayoutGuide {
   return { kind: "columns", count: 5, align: "stretch", gutter: 20, margin: 0 };
 }
 
-/** Showing a guide again DELETES the flag rather than writing `true`: absence is what "drawn" means. */
 function toggleVisible(guide: LayoutGuide): LayoutGuide {
   const next = { ...guide };
   if (next.visible === false) delete next.visible;
@@ -38,25 +33,6 @@ function toggleVisible(guide: LayoutGuide): LayoutGuide {
   return next;
 }
 
-/**
- * The rulers a frame is measured against, as a section of its own.
- *
- * ONE ROW PER GUIDE, and the settings live in a popover anchored to that row —
- * the shape Figma uses, and the reason is the same one the fill and effect rows
- * have: a guide's every field is read against the canvas while you drag it, so
- * nothing here may push the drawing away. The inspector stays one line per ruler.
- *
- * The section sits directly above EXPORT: everything above paints the box, this
- * measures it, and export is what happens next.
- *
- * There is deliberately no empty-state menu of the three kinds: `+` is the entry
- * point, and a set of buttons offering three kinds before the author has decided
- * to have a guide is a question they have not been asked yet.
- *
- * Only a frame or a component has one: a `componentSet` is fitted to its variants
- * on every load, so its box is not stable, and an instance's geometry belongs to
- * its master. Both refusals are reported by the normalizer.
- */
 export function LayoutGuideSection({
   primarySelected,
   doc,
@@ -85,22 +61,12 @@ export function LayoutGuideSection({
     ? ((doc.styles ?? []).find((style) => style.id === frame.layoutGuideStyleId) as LayoutGuideStyle | undefined)
     : undefined;
 
-  /**
-   * The style action every other appearance section has: the same Library button,
-   * the same picker, the same create-then-apply commit. A guide has no binding
-   * channel, so "apply" is a copy and `boundStyle` is always undefined — the
-   * button reads as unbound, which is the truth.
-   */
   const styleAction = useStyleBindAction<LayoutGuideStyle>({
     styleType: "layoutGuide",
     boundStyle,
     docRef,
     currentSelection: { type: "layoutGuide", guides, ...(frame ? { elementId: frame.id } : {}) },
-    // Binding writes the id AND the ruler, the way a fill style writes
-    // `fillStyleId` and `fills`: from then on the style is the source, and editing
-    // it in the design system moves this frame too.
     bind: bindLayoutGuideStyle,
-    // Unlinking keeps the guides: a detached ruler goes on measuring.
     unbind: (el) => unbindLayoutGuideStyle(el),
     onMutate,
     onCommitSnapshot,
@@ -117,9 +83,6 @@ export function LayoutGuideSection({
       commit
     );
 
-  // Resolved at render rather than closed in an effect: a popover whose row no
-  // longer exists has nothing to point at, and the selection may already be on
-  // another frame by the time this runs.
   const openIndex = open && open.frameId === frame.id && open.index < guides.length ? open.index : null;
 
   return (
@@ -163,9 +126,6 @@ export function LayoutGuideSection({
         const summary = guideSummary(guide, frame);
         const KindIcon = GUIDE_KIND_ICON[guide.kind];
         return (
-          // The same card a fill / stroke / effect row is: one bordered row, the
-          // controls that act on it inside it. A guide is a thing in a list, not a
-          // disclosure widget — no chevron, the whole row opens its settings.
           <div
             key={`${index}:${guide.kind}`}
             data-layout-guide-row={guide.kind}
@@ -183,9 +143,7 @@ export function LayoutGuideSection({
                 guide.visible === false ? "opacity-50" : ""
               }`}
             >
-              {/* A 24-viewBox glyph at 14 draws ~12px of ink; the fill row's
-                  swatch above is a full 14px block, so at 14 the mark reads as
-                  undersized and inset. Same slot, the icon at 16. */}
+              {}
               <span className="shrink-0 h-3.5 w-3.5 flex items-center text-ink-dim" aria-hidden="true">
                 <KindIcon size={16} className="-ml-0.5" />
               </span>

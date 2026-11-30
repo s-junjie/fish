@@ -1,17 +1,12 @@
-import { useEffect, useState } from "preact/hooks";
+import { useRef, useState } from "preact/hooks";
+import { useRefEffect } from "./lifecycle";
 
-/**
- * Tracks an element's border-box size. Reading `getBoundingClientRect()` inside
- * a render body forces a synchronous layout flush on every frame; observing the
- * size instead keeps the read out of the render path.
- */
-export function useElementSize(ref: { current: HTMLElement | null }) {
+export function useElementSize<T extends HTMLElement = HTMLElement>(): [
+  { width: number; height: number },
+  (el: T | null) => void
+] {
   const [size, setSize] = useState({ width: 0, height: 0 });
-
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-
+  const host = useRefEffect<T>((el) => {
     const apply = () => {
       const rect = el.getBoundingClientRect();
       setSize((prev) =>
@@ -20,12 +15,10 @@ export function useElementSize(ref: { current: HTMLElement | null }) {
           : { width: rect.width, height: rect.height }
       );
     };
-
     apply();
     const observer = new ResizeObserver(apply);
     observer.observe(el);
     return () => observer.disconnect();
-  }, []);
-
-  return size;
+  });
+  return [size, host];
 }

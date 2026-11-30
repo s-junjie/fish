@@ -8,10 +8,6 @@ interface PaintStackSwatchProps {
   className?: string;
 }
 
-/**
- * Previews a paint stack the way the canvas composites it: every layer stacked,
- * bottom-first, over a checkerboard so translucency reads as translucency.
- */
 export function PaintStackSwatch({ paints, imageUri, className = "w-4 h-4" }: PaintStackSwatchProps) {
   const layers = paintStackLayers(paints, imageUri);
   return (

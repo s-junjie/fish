@@ -68,7 +68,6 @@ export function restoreWritebackOnBoot(params: BootRestoreParams): void {
 
   void loadHandle(getFileId())
     .then(async () => {
-      // Settle fork and reclaim abandoned rows before reading history or recovery.
       await controller.ready();
       await controller.reclaimAbandonedForks();
       controller.enable();
@@ -87,6 +86,7 @@ export function restoreWritebackOnBoot(params: BootRestoreParams): void {
         if (restored) setPendingRecovery(restored);
         else setLoadFailed(true);
       }
+      if (controller.isWritebackEnabled()) return;
       const perm = await queryWritebackPermission();
       if (perm === "granted") {
         const check = await verifyRestoredHandle(
@@ -95,7 +95,6 @@ export function restoreWritebackOnBoot(params: BootRestoreParams): void {
           openedDocName
         );
         if (check.ok) {
-          // Verified handle already matches disk; arm without flushing to avoid racing font rebaselining.
           if (armWriteback(controller)) {
             setAutosaveStatus({
               kind: "file-saved",
@@ -115,15 +114,19 @@ export function restoreWritebackOnBoot(params: BootRestoreParams): void {
     })
     .catch((err) => {
       console.error("FISH: auto-save startup failed:", err);
-      setShowActivateAutosave(true);
+      controller.enable();
+      if (!controller.isWritebackEnabled()) setShowActivateAutosave(true);
+      setWritebackTarget(writebackTargetName() ?? null);
     });
 }
 
 export interface LaunchQueueParams {
   store: EditorStore;
   controller: AutosaveController;
+  latestBaseline: (doc: DesignDocument) => DesignDocument;
   markSaved: (doc: DesignDocument) => void;
   armWriteback: (controller: AutosaveController) => boolean;
+  setAutosaveStatus: (status: AutosaveStatus | null) => void;
   setWritebackTarget: (target: string | null) => void;
   setShowActivateAutosave: (show: boolean) => void;
 }
@@ -137,8 +140,16 @@ export function registerLaunchQueueConsumer(params: LaunchQueueParams): void {
     return;
   }
 
-  const { store, controller, markSaved, armWriteback, setWritebackTarget, setShowActivateAutosave } =
-    params;
+  const {
+    store,
+    controller,
+    latestBaseline,
+    markSaved,
+    armWriteback,
+    setAutosaveStatus,
+    setWritebackTarget,
+    setShowActivateAutosave
+  } = params;
 
   (window as any).launchQueue.setConsumer(async (launchParams: { files?: any[] }) => {
     const handle = launchParams?.files?.[0];
@@ -160,7 +171,13 @@ export function registerLaunchQueueConsumer(params: LaunchQueueParams): void {
         markSaved(store.getDoc());
       }
       void persistHandle(getFileId()).catch(() => undefined);
-      armWriteback(controller);
+      if (armWriteback(controller)) {
+        setAutosaveStatus({
+          kind: "file-saved",
+          at: new Date().toISOString(),
+          doc: latestBaseline(store.getDoc())
+        });
+      }
       setWritebackTarget(handle.name ?? writebackTargetName() ?? null);
       applyDocumentTitle(handle.name, store.getDoc().name);
       setShowActivateAutosave(false);

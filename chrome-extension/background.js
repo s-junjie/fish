@@ -1,14 +1,6 @@
-/**
- * FISH Capture Chrome Extension — Background Service Worker
- *
- * Runs in the extension background with host_permissions: ["<all_urls>"].
- * Bypasses webpage CORS restrictions to fetch image binaries directly
- * from third-party CDNs (Pinterest, Dribbble, Unsplash, etc.) and
- * convert them into Base64 Data URIs for offline self-contained FISH documents.
- */
 
 const FETCH_TIMEOUT_MS = 8000;
-const MAX_IMAGE_BYTES = 15 * 1024 * 1024; // 15 MB safety ceiling per bitmap
+const MAX_IMAGE_BYTES = 15 * 1024 * 1024;
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (!message || typeof message !== "object") return;
@@ -21,13 +13,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       .catch((err) => {
         sendResponse({ success: false, error: err?.message || String(err), results: {} });
       });
-    return true; // Keep message port open for async response
+    return true;
   }
 });
 
-/**
- * Concurrently fetch and convert an array of URLs to Base64 Data URIs.
- */
 async function inlineAllImages(urls) {
   const results = {};
   if (!Array.isArray(urls) || urls.length === 0) return results;
@@ -62,9 +51,6 @@ async function inlineAllImages(urls) {
   return results;
 }
 
-/**
- * Fetch a single image URL and encode it as a Data URI.
- */
 async function fetchImageAsDataUrl(rawUrl) {
   const url = (rawUrl || "").trim();
   if (!url || !/^https?:\/\//i.test(url)) return null;
@@ -73,7 +59,6 @@ async function fetchImageAsDataUrl(rawUrl) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
 
-    // `cache: "force-cache"` leverages images already loaded by the page
     const resp = await fetch(url, {
       signal: controller.signal,
       cache: "force-cache",
@@ -96,9 +81,6 @@ async function fetchImageAsDataUrl(rawUrl) {
   }
 }
 
-/**
- * Convert an ArrayBuffer into Base64 safely using chunking to avoid stack limits.
- */
 function bufferToBase64(buffer) {
   const bytes = new Uint8Array(buffer);
   const len = bytes.byteLength;
@@ -110,9 +92,6 @@ function bufferToBase64(buffer) {
   return btoa(binary);
 }
 
-/**
- * Determine the MIME type from header or URL extension.
- */
 function detectMimeType(headerType, url) {
   if (headerType && headerType.startsWith("image/")) {
     return headerType.split(";")[0].trim().toLowerCase();

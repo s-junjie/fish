@@ -1,13 +1,14 @@
-import { useEffect, useMemo, useState } from "preact/hooks";
+import { useMemo, useState } from "preact/hooks";
 import { AlertTriangle, X } from "lucide-react";
 import { t } from "../i18n";
 import type { DesignDocument, DesignElement } from "../core/dsl/types";
 import { getActivePage } from "../core/dsl/document-ops";
-import { fontStatusSnapshot, textFontStatus, subscribeFontStatus, refreshFontStatus } from "../core/fonts/font-status";
+import { fontStatusRevision, fontStatusSnapshot, textFontStatus, refreshFontStatus } from "../core/fonts/font-status";
 import type { FontUsage } from "../core/fonts/font-status";
 import { replaceFontFamily } from "../core/interactions/font-replace";
 import { flattenElements } from "../core/geometry/tree-ops";
-import { closeMissingFonts, missingFontsState, subscribeMissingFonts } from "./missing-fonts";
+import { closeMissingFonts, missingFontsState } from "./missing-fonts";
+import { useSignalValue } from "./hooks/useSignalValue";
 import { useWindowKeydown } from "./hooks/useWindowKeydown";
 import { Button } from "./Button";
 import { SegmentedControl } from "./SegmentedControl";
@@ -15,14 +16,6 @@ import { FontFamilyPicker } from "./inspector/FontFamilyPicker";
 import { ROW_CLASS } from "./row-style";
 import { SUB_LABEL_CLASS } from "./label-tier";
 
-/**
- * One line of "how much of the file this costs".
- *
- * Built from the counts rather than from a template with three placeholders:
- * a run of `0` is not information, and `0 text styles` in a list of three
- * numbers is the kind of line a reader stops reading. Each part is its own key
- * so a language with different plural rules can answer per part.
- */
 function usageLine(entry: FontUsage): string {
   const parts: string[] = [];
   if (entry.texts > 0) {
@@ -37,7 +30,6 @@ function usageLine(entry: FontUsage): string {
   return parts.join(" · ");
 }
 
-/** The layers under `ids` that a replacement in the SELECTION scope would touch. */
 function missingUsers(elements: DesignElement[], ids?: ReadonlySet<string>): number {
   let count = 0;
   for (const el of flattenElements(elements)) {
@@ -50,54 +42,30 @@ function missingUsers(elements: DesignElement[], ids?: ReadonlySet<string>): num
 
 interface MissingFontsDialogProps {
   doc: DesignDocument;
-  /** One history entry for one replacement: the whole point is that it is undoable. */
   commitSnapshot: (doc: DesignDocument) => void;
   selectedIds: ReadonlySet<string>;
 }
 
-/**
- * The one surface the missing-font state has: why a double-click did not open a
- * caret, and what to do about it.
- *
- * It is a dialog rather than a toast because everything here is a CHOICE — which
- * family replaces which, over what — and a toast that removes itself in four
- * seconds cannot carry a choice. It is not docked to a panel either: the layer
- * row already marks the file, so this is only ever opened deliberately.
- *
- * Two scopes, because they are two different intentions and the panel can count
- * them: the layers the author has selected (their fix, now) and the whole
- * document (the file's fix, including the shared text styles a single layer
- * cannot carry). `Replace…` per family is one control rather than two buttons,
- * so what it does is decided by a toggle that says its consequence out loud
- * instead of by which of two similar buttons was clicked.
- *
- * No `Download` here yet: a web font service does not exist in this build, and a
- * button that cannot do anything is worse than its absence.
- */
 export function MissingFontsDialog({ doc, commitSnapshot, selectedIds }: MissingFontsDialogProps) {
-  const [panel, setPanel] = useState(missingFontsState());
   const [scope, setScope] = useState<"selection" | "document">("document");
   const [pendingReplacements, setPendingReplacements] = useState<Record<string, string>>({});
-  const [, bump] = useState(0);
 
-  const missing = fontStatusSnapshot().filter((entry) => entry.status === "missing");
+  const panel = useSignalValue(missingFontsState);
+  const revision = useSignalValue(fontStatusRevision);
+  const missing = useMemo(
+    () => fontStatusSnapshot().filter((entry) => entry.status === "missing"),
+    [revision]
+  );
 
-  useEffect(() => subscribeMissingFonts(() => {
-    setPanel(missingFontsState());
+  const close = () => {
     setPendingReplacements({});
-  }), []);
+    closeMissingFonts();
+  };
 
-  useEffect(() => subscribeFontStatus(() => bump((n) => n + 1)), []);
-
-  useEffect(() => {
-    if (panel.open && missing.length === 0) {
-      closeMissingFonts();
-    }
-  }, [panel.open, missing.length]);
-
-  useWindowKeydown(
+  const keyHost = useWindowKeydown(
     (e) => {
-      if (e.key === "Escape") closeMissingFonts();
+      if (e.isComposing || (e as any).keyCode === 229) return;
+      if (e.key === "Escape") close();
     },
     [panel.open]
   );
@@ -134,26 +102,24 @@ export function MissingFontsDialog({ doc, commitSnapshot, selectedIds }: Missing
     }
     setPendingReplacements({});
     const remainingMissing = fontStatusSnapshot().filter((entry) => entry.status === "missing");
-    if (remainingMissing.length === 0) {
-      closeMissingFonts();
-    }
+    if (remainingMissing.length === 0) close();
   };
 
   const hasReplacements = Object.values(pendingReplacements).some((v) => Boolean(v));
 
   return (
     <div
+      ref={keyHost}
       role="dialog"
       aria-modal="true"
       aria-label={t("fonts.panelTitle")}
       data-missing-fonts-dialog="true"
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
       onClick={(e) => {
-        if (e.target === e.currentTarget) closeMissingFonts();
+        if (e.target === e.currentTarget) close();
       }}
     >
       <div className="bg-panel border border-rule rounded-panel shadow-modal w-full max-w-lg max-h-[85vh] flex flex-col text-ink animate-pop-in">
-        {/* Header */}
         <div className="flex items-center justify-between px-4 py-3 border-b border-rule">
           <div className="flex items-center gap-2">
             <AlertTriangle size={15} className="text-measure-coral shrink-0" />
@@ -162,7 +128,7 @@ export function MissingFontsDialog({ doc, commitSnapshot, selectedIds }: Missing
           <Button
             size="icon"
             variant="ghost"
-            onClick={closeMissingFonts}
+            onClick={close}
             title={t("common.close")}
             aria-label={t("common.close")}
           >
@@ -170,7 +136,6 @@ export function MissingFontsDialog({ doc, commitSnapshot, selectedIds }: Missing
           </Button>
         </div>
 
-        {/* Content */}
         <div className="flex-1 overflow-y-auto px-4 py-3.5 flex flex-col gap-3 font-sans">
           <p className="text-ui text-ink-dim leading-relaxed">{t("fonts.panelIntro")}</p>
 
@@ -237,10 +202,9 @@ export function MissingFontsDialog({ doc, commitSnapshot, selectedIds }: Missing
           )}
         </div>
 
-        {/* Footer with confirmation button */}
         {missing.length > 0 && (
           <div className="border-t border-rule px-4 py-3 flex items-center justify-end gap-2 bg-panel rounded-b-panel">
-            <Button size="field" variant="ghost" onClick={closeMissingFonts}>
+            <Button size="field" variant="ghost" onClick={close}>
               {t("common.cancel")}
             </Button>
             <Button

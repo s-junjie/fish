@@ -18,11 +18,6 @@ import {
 import { parseColorAlpha } from "../../core/geometry/color-utils";
 import { tokenAlphaPct } from "../../core/interactions/token-ops";
 
-/**
- * The table's write path: "this token, that value, this mode" reduced to the
- * patch map the mode ops take. Five handlers rebuilt that map by hand, so a
- * rename and a value edit could disagree about an untouched mode's spelling.
- */
 function baseModeColorPatches(
   token: ColorToken,
   modes: DocumentMode[],
@@ -33,8 +28,6 @@ function baseModeColorPatches(
   const patches: Record<string, ColorTokenValue | ColorModePatch | undefined> = {};
   for (const mode of modes) {
     if (mode.id === baseModeId) continue;
-    // The edited mode is written by `edit` alone: re-reading it here would put
-    // the old value back over the new one.
     if (edit && mode.id === edit.id) continue;
     const raw = token.modes?.[mode.id];
     if (!raw) continue;
@@ -75,10 +68,8 @@ function baseModeValuePatches(
 export interface ColorTokenPatch {
   name?: string;
   description?: string;
-  /** Base-mode value or alias ref. */
   color?: ColorTokenValue;
   opacity?: number;
-  /** One override; an absent `patch` CLEARS that mode back to the base. */
   mode?: { id: string; patch?: ColorModePatch | TokenAliasRef };
 }
 
@@ -119,9 +110,7 @@ export interface NumberTokenPatch {
   name?: string;
   description?: string;
   category?: NumberTokenCategory;
-  /** Base-mode value or alias ref. */
   value?: NumberTokenValue;
-  /** One override; an absent `value` CLEARS that mode back to the base. */
   mode?: { id: string; value?: NumberTokenValue };
 }
 

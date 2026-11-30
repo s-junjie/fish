@@ -1,5 +1,7 @@
+import { mergeRefs } from "../hooks/lifecycle";
 import { Fragment } from "preact";
-import { useState, useRef, useEffect } from "preact/hooks";
+import { useState, useRef } from "preact/hooks";
+import { useRefEffect } from "../hooks/lifecycle";
 import { useWindowKeydown } from "../hooks/useWindowKeydown";
 import { Pt, EditablePath, normalizePathOrigin, serializePathData } from "../../core/geometry/path-data";
 import { CANVAS_PREVIEW, CANVAS_SELECT, CANVAS_COMPONENT, CANVAS_ON_SELECT } from "./canvas-colors";
@@ -95,7 +97,6 @@ export function PenDrawOverlay({
     });
   };
 
-  // Keyboard actions: Enter/Esc to complete/cancel, Backspace to undo point
   const handleKeyDown = (e: KeyboardEvent) => {
     if (e.isComposing || (e as any).keyCode === 229) return;
     const target = e.target as HTMLElement;
@@ -120,10 +121,9 @@ export function PenDrawOverlay({
       }
     }
   };
-  useWindowKeydown(handleKeyDown, [points]);
+  const keyHost = useWindowKeydown(handleKeyDown, [points]);
 
-  // Global mouse move & mouse up for drawing and dragging handles
-  useEffect(() => {
+  const drawHost = useRefEffect<SVGGElement>(() => {
     const handleWindowMouseMove = (e: MouseEvent) => {
       const world = getWorldCoords(e);
 
@@ -172,7 +172,6 @@ export function PenDrawOverlay({
     e.preventDefault();
     const world = getWorldCoords(e);
 
-    // If clicking close to the first anchor point, close path!
     if (isHoveringFirst && points.length >= 2) {
       commitPath(points, true);
       return;
@@ -187,7 +186,6 @@ export function PenDrawOverlay({
   const controlR = 2.5 / zoom;
   const strokeW = 1 / zoom;
 
-  // Build SVG path for placed segments
   const pathParts: string[] = [];
   if (points.length > 0) {
     pathParts.push(`M ${points[0].x} ${points[0].y}`);
@@ -204,7 +202,6 @@ export function PenDrawOverlay({
     }
   }
 
-  // Rubber-band preview segment to mouse
   let rubberBandD = "";
   if (points.length > 0 && activeMouse && !isDragging.current) {
     const last = points[points.length - 1];
@@ -217,8 +214,7 @@ export function PenDrawOverlay({
   }
 
   return (
-    <g className="cursor-crosshair" strokeWidth={strokeW} onMouseDown={handlePointerDown}>
-      {/* Invisible global capture surface */}
+    <g ref={mergeRefs(drawHost, keyHost)} className="cursor-crosshair" strokeWidth={strokeW} onMouseDown={handlePointerDown}>
       <rect
         x={-50000}
         y={-50000}
@@ -227,7 +223,6 @@ export function PenDrawOverlay({
         fill="transparent"
       />
 
-      {/* Committed draft path */}
       {pathParts.length > 0 && (
         <path
           d={pathParts.join(" ")}
@@ -238,7 +233,6 @@ export function PenDrawOverlay({
         />
       )}
 
-      {/* Rubber-band preview line */}
       {rubberBandD && (
         <path
           d={rubberBandD}
@@ -249,7 +243,6 @@ export function PenDrawOverlay({
         />
       )}
 
-      {/* Handles being dragged for current point */}
       {points.map((pt, idx) => (
         <Fragment key={`pen_pt_${idx}`}>
           {pt.handleOut && (
@@ -291,7 +284,6 @@ export function PenDrawOverlay({
             </>
           )}
 
-          {/* Anchor point circle */}
           <circle
             cx={pt.x}
             cy={pt.y}
@@ -303,7 +295,6 @@ export function PenDrawOverlay({
         </Fragment>
       ))}
 
-      {/* Close path snap ring on point 0 */}
       {isHoveringFirst && points.length >= 2 && (
         <circle
           cx={points[0].x}

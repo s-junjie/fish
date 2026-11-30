@@ -241,10 +241,7 @@
         post({ type: "copy", scope, images: $("with-images").checked });
       });
 
-      // Re-asking is how the counts stay true after an import changes nothing and
-      // after a designer selects something new, without a button to press.
-      const refresh = () => post({ type: "scopes" });
-      document.addEventListener("selectionchange", refresh);
+      // Selection updates arrive from the sandbox via figma.on("selectionchange").
 
       window.onmessage = (event) => {
         const msg = event.data.pluginMessage;

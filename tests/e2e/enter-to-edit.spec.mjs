@@ -31,6 +31,9 @@ const applySetup = () =>
   page.evaluate(() => {
     const bridge = window.__FISH_BRIDGE__;
     const base = bridge.getDoc();
+    const imgUri =
+      "data:image/svg+xml;base64," +
+      btoa('<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="40" height="40" fill="#f00"/></svg>');
     bridge.setElements(
       [
         { id: "label", type: "text", name: "label", x: 300, y: 300, width: 200, height: 60, content: "Hello there" },
@@ -39,9 +42,22 @@ const applySetup = () =>
           children: [{ id: "kid", type: "rect", x: 20, y: 20, width: 60, height: 60 }]
         },
         { id: "rectA", type: "rect", name: "rectA", x: 300, y: 600, width: 120, height: 80 },
+        {
+          id: "imgA",
+          type: "rect",
+          name: "imgA",
+          x: 500,
+          y: 600,
+          width: 120,
+          height: 80,
+          fills: [{ type: "image", assetId: "imgAsset", fit: "cover" }]
+        },
         { id: "textB", type: "text", name: "textB", x: 900, y: 700, width: 200, height: 60, content: "Second" }
       ],
-      { canvas: { ...base.canvas, width: 3000, height: 2000 } }
+      {
+        canvas: { ...base.canvas, width: 3000, height: 2000 },
+        assets: [{ id: "imgAsset", name: "imgAsset", width: 40, height: 40, uri: imgUri }]
+      }
     );
   });
 
@@ -49,6 +65,7 @@ const settle = () => page.evaluate(() => new Promise((r) => requestAnimationFram
 const selected = () => page.evaluate(() => window.__FISH_BRIDGE__.getSelectedIds());
 const textEditors = () => page.locator('[contenteditable="true"]').count();
 const pathEditor = () => page.locator('[data-path-edit="true"]').count();
+const cropOverlay = () => page.locator("[data-image-crop-overlay]").count();
 const editorText = () => page.evaluate(() => document.querySelector('[contenteditable="true"]')?.textContent ?? null);
 const select = async (ids) => {
   await page.evaluate((list) => window.__FISH_BRIDGE__.selectElements(list), ids);
@@ -91,6 +108,16 @@ await select(["rectA"]);
 await press("Enter");
 check("enter on a shape opens the vector editor", await pathEditor(), 1);
 check("and opens no text editor", await textEditors(), 0);
+
+// 4b. Enter on an image enters crop mode, not the vector editor; a second Enter leaves it.
+await applySetup();
+await select(["imgA"]);
+await press("Enter");
+check("enter on an image opens crop mode", await cropOverlay(), 1);
+check("enter on an image does not open the vector editor", await pathEditor(), 0);
+await press("Enter");
+check("enter again exits crop mode", await cropOverlay(), 0);
+check("and still does not open the vector editor", await pathEditor(), 0);
 
 // 5. A group is not one thing to open: Enter declines rather than picking a
 //    member at random.

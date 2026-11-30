@@ -1,4 +1,4 @@
-import type { RefObject } from "preact";
+import type { Ref } from "preact";
 import type { DesignDocument, Effect, LayoutGuide, Paint, Stroke, StyleType, TextStyleDeclaration } from "../../core/dsl/types";
 import { parseColorAlpha, composeColorAlpha } from "../../core/geometry/color-utils";
 import { t } from "../../i18n";
@@ -18,10 +18,8 @@ import { EffectBanner, GuideBanner, PaintBanner, StrokeBanner, TextBanner } from
 export interface StyleDrafts {
   paints: Paint[];
   strokes: Stroke[];
-  /** A text style's declarations — type only, no ink (see `TextStyleDeclaration`). */
   textStyle: TextStyleDeclaration;
   effects: Effect[];
-  /** A layout guide style's ruler, carried through the picker unchanged. */
   guides: LayoutGuide[];
 }
 
@@ -36,7 +34,7 @@ interface StyleEditorViewProps {
   onDragStart?: () => void;
   onDragEnd?: () => void;
   editing: boolean;
-  nameInputRef: RefObject<HTMLInputElement>;
+  nameInputRef: Ref<HTMLInputElement>;
   activePaintPicker: { index: number; anchor: HTMLElement } | null;
   setActivePaintPicker: (next: { index: number; anchor: HTMLElement } | null) => void;
   effectMenuAnchor: HTMLElement | null;
@@ -45,16 +43,10 @@ interface StyleEditorViewProps {
   onDescriptionChange: (next: string) => void;
   onSubmit: (e?: Event) => void;
   onCancel: () => void;
-  /** The design-system tab edits in place; a banner preview is not part of that. */
   showPreview?: boolean;
-  /** The undo stream for a token edit saved from the draft's token picker. */
   onCommitSnapshot?: (newDoc: DesignDocument) => void;
 }
 
-/**
- * The editor half of the style picker: name and description, a banner preview,
- * and editable rows for whichever kind of style is being made.
- */
 export function StyleEditorView({
   styleType,
   doc,
@@ -116,10 +108,6 @@ export function StyleEditorView({
 
       <div className="pt-2 border-t border-rule-strong flex items-center justify-between">
         <span className={SUB_LABEL_CLASS}>{t("styles.properties")}</span>
-        {/* No plus on a text style: its properties are the fixed type set below
-            (family, weight, size, line height, tracking), and the only thing a
-            plus could have added was an effect — which a text style does not
-            own. Effects belong to the layer, or to an effect style. */}
         {(styleType === "paint" || styleType === "stroke" || styleType === "effect" || styleType === "layoutGuide") && (
           <Button
             size="icon"
@@ -131,8 +119,6 @@ export function StyleEditorView({
               } else if (styleType === "stroke") {
                 setDrafts((cur) => ({ ...cur, strokes: [...cur.strokes, { ...DEFAULT_STROKE_ROW }] }));
               } else if (styleType === "layoutGuide") {
-                // A new row in a guide style is a column rule, the same default the
-                // layer's own `+` uses.
                 setDrafts((cur) => ({
                   ...cur,
                   guides: [...cur.guides, { kind: "columns", count: 5, align: "stretch", gutter: 20, margin: 0 }]

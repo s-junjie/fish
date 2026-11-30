@@ -1,36 +1,8 @@
-/**
- * Figma's slide transition → the DSL's `SlideSpec`.
- *
- * Both hang the spec on the slide it LEAVES: Figma's own help says the curve
- * "determines the acceleration of the transition between the current slide and
- * the next slide", and every style is worded as "the next slide moves in" /
- * "the previous slide moves out". So a transition on slide N is the N→N+1
- * animation and lands on slide N's spec unchanged.
- *
- * Only five families, so most styles are exact:
- *
- *   DISSOLVE                 → dissolve   the next fades in over the previous
- *   MOVE_IN_FROM_X           → slide      the next moves in, the previous stays
- *   PUSH_FROM_X              → push       the next pushes the previous out
- *   SLIDE_IN_FROM_X          → slide      …plus a fade of the previous, which FISH
- *                                         has no term for (named below)
- *   SLIDE_OUT_TO_X / MOVE_OUT_TO_X → push the previous moves out and the next is
- *                                         revealed. FISH cannot say "the arriving
- *                                         frame does not move", so the closest is
- *                                         a push with the direction mirrored, and
- *                                         the difference is named.
- *   SMART_ANIMATE            → morph      FISH's own name for the same idea
- *
- * Directions are in the style NAME on Figma's side and a field on ours, and
- * `direction` means where the arriving frame comes FROM — so `FROM_LEFT` is
- * `left` while `OUT_TO_LEFT` (the departing frame leaves leftward) is `right`.
- */
 
 import type { SlideDirection, SlideEasing, SlideSpec } from "../dsl/types";
 
 export interface FigmaSlideTransition {
   style?: string;
-  /** Seconds, 0.01–10. */
   duration?: number;
   curve?: string;
   timing?: { type?: string; delay?: number };
@@ -38,7 +10,6 @@ export interface FigmaSlideTransition {
 
 export interface MappedSlideTransition {
   spec?: SlideSpec;
-  /** What could not be written down: a gap property and the sentence for it. */
   gaps: Array<{ property: string; value: string }>;
 }
 
@@ -61,9 +32,6 @@ const CURVES: Record<string, SlideEasing> = {
   EASE_IN: "ease-in",
   EASE_OUT: "ease-out",
   EASE_IN_AND_OUT: "ease-in-out",
-  // The rest are Figma's feel-based presets and spring overshoots, and our four
-  // are what they land on. Each is named, because "gentle" arriving as a symmetric
-  // ease is a difference someone can see.
   GENTLE: "ease-in-out",
   SLOW: "ease-in-out",
   QUICK: "ease-out",
@@ -75,7 +43,6 @@ const CURVES: Record<string, SlideEasing> = {
 
 const EXACT_CURVES = new Set(["LINEAR", "EASE_IN", "EASE_OUT", "EASE_IN_AND_OUT"]);
 
-/** FISH clamps at ten seconds, which is Figma's own ceiling for a transition. */
 const MAX_DURATION_MS = 10000;
 
 const DIRECTIONAL = /^(SLIDE|PUSH|MOVE)_(FROM|OUT_TO)_(LEFT|RIGHT|TOP|BOTTOM)$/;
@@ -90,8 +57,6 @@ export function mapFigmaSlideTransition(raw: FigmaSlideTransition | undefined): 
     if (directional) {
       const [, family, end, edge] = directional;
       const from = FROM_DIRECTION[edge];
-      // `OUT_TO_X` moves the DEPARTING frame; `direction` names where the arriving
-      // one comes from, which is the far side — hence the mirror.
       const out = end === "OUT_TO";
       spec.transition = family === "PUSH" || out ? "push" : "slide";
       spec.direction = out ? OPPOSITE[from] : from;
@@ -121,10 +86,6 @@ export function mapFigmaSlideTransition(raw: FigmaSlideTransition | undefined): 
     }
   }
 
-  // A duration and a curve are spent BY a transition. With no style there is
-  // nothing to animate — `resolveSlide` reads a spec without one as a cut and
-  // zeroes the duration — so a spec carrying only numbers would be written into
-  // the document, read back as a cut, and outlive every later edit to that slide.
   const curve = typeof raw?.curve === "string" ? raw.curve : "";
   if (spec.transition && curve) {
     const easing = CURVES[curve];
@@ -141,15 +102,11 @@ export function mapFigmaSlideTransition(raw: FigmaSlideTransition | undefined): 
     spec.durationMs = Math.min(MAX_DURATION_MS, Math.round(raw.duration * 1000));
   }
 
-  // Auto-advance is the one thing here with nowhere to go, and it is worth saying
-  // even on a slide with no animation: a `SlideSpec` says how a frame leaves, not
-  // how long it waits before leaving, so a self-advancing deck will sit there
-  // waiting for a click.
   const timing = raw?.timing;
   if (timing && timing.type === "AFTER_DELAY") {
     gaps.push({
       property: "slide:timing:AFTER_DELAY",
-      value: "this slide advances on a timer, and FISH only advances on a click, so the deck will wait"
+      value: "this slide advances on a timer, and FISH advances on the arrow keys or the deck's own controls, so the deck will wait"
     });
   }
 

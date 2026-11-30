@@ -23,17 +23,8 @@ function formatBytes(bytes: number): string {
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
-/**
- * An embed's source, and the one switch over how it is drawn.
- *
- * The remaining note is the framing one, and it is shown rather than left
- * implicit because a site that refuses framing paints blank — a failure the
- * author would otherwise read as a bug in the tool.
- */
 export function HtmlEmbedSection({ primarySelected, doc, onMutate }: HtmlEmbedSectionProps) {
   const id = primarySelected?.id ?? null;
-  // Tagged with the layer, because a section is not remounted when the selection
-  // moves: an un-tagged flag would carry one embed's bad URL onto the next one.
   const [invalidId, setInvalidId] = useState<string | null>(null);
   if (primarySelected.type !== "html") return null;
 
@@ -61,8 +52,6 @@ export function HtmlEmbedSection({ primarySelected, doc, onMutate }: HtmlEmbedSe
       return;
     }
     if (!isFrameableUrl(trimmed)) {
-      // Held in the field rather than reverted, for the reason the link field
-      // holds a bad URL: the text the user typed is the thing to correct.
       setInvalidId(id);
       return;
     }
@@ -89,9 +78,6 @@ export function HtmlEmbedSection({ primarySelected, doc, onMutate }: HtmlEmbedSe
       {isUrl && (
         <div className={ROW_DENSE_CLASS}>
           <input
-            // Re-keyed on the stored value so an undo, or a click on another
-            // layer, replaces the text instead of leaving the previous URL in
-            // the field.
             key={`${el.id}-${src}`}
             data-html-embed-url="true"
             name="html-embed-url"
@@ -107,9 +93,7 @@ export function HtmlEmbedSection({ primarySelected, doc, onMutate }: HtmlEmbedSe
               invalid ? "ring-measure-coral/70" : "ring-transparent focus:ring-brand"
             }`}
           />
-          {/* The editor's own click selects the layer, so the framed page is
-              never the thing you are pointing at — this is the one way to see
-              it at its own size. */}
+          {}
           <Button
             variant="ghost"
             size="icon"

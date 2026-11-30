@@ -1,17 +1,17 @@
 import { ContainerElement, DesignDocument, DesignElement, InstanceElement, Page, PathElement } from "../core/dsl/types";
-import { updatePageCanvas, getActivePage, updateActivePageElements } from "../core/dsl/document-ops";
-import { useState, useEffect, useRef, useCallback } from "preact/hooks";
+import { getActivePage, updateActivePage, updateActivePageElements } from "../core/dsl/document-ops";
+import { useState, useRef, useCallback, useMemo } from "preact/hooks";
 import { collectDescendantIds } from "../core/geometry/tree-query";
 import { mapElements } from "../core/geometry/tree-edit";
 import { findElementAtPoint } from "../core/geometry/tree-hit";
 import { canContainerScroll, clampScrollOffset, findScrollableContainersAtPoint, hasScrollableOverflow } from "../core/geometry/scroll-bounds";
 import { collectComponents } from "../core/interactions/component-inventory";
+import { nextTerminalFreeTrigger } from "../core/dsl/interactions";
 import type { ViewportBox } from "../core/geometry/cull";
 import { TITLE_BAR_HEIGHT } from "./toolbar/titlebar-layout";
 import { t } from "../i18n";
 import { AppNotices } from "./AppNotices";
 import { FileMismatchDialog } from "./toolbar/FileMismatchDialog";
-// The JSON door is `ImportJsonDialog` (it replaced `ReplaceFromJsonDialog`), and
 import { ImportJsonDialog } from "./toolbar/ImportJsonDialog";
 import { ImportProgressDialog } from "./toolbar/ImportProgressDialog";
 import { HistoryPanel } from "./HistoryPanel";
@@ -28,8 +28,8 @@ import { PresentOverlay } from "./present/PresentOverlay";
 import { TitleBar } from "./toolbar/TitleBar";
 import { FloatingPluginPanel } from "./plugins/FloatingPluginPanel";
 import { PluginBoundary } from "./plugins/PluginBoundary";
-import { usePluginList } from "./plugins/usePluginList";
-import { usePluginRuntime } from "./plugins/usePluginRuntime";
+import { pluginList } from "../core/plugins/store";
+import { closePluginPanel, openPluginPanel, pluginRuntime } from "./plugins/plugin-runtime";
 import { Button } from "./Button";
 import { SegmentedControl } from "./SegmentedControl";
 import { ColorField } from "./ColorField";
@@ -37,8 +37,11 @@ import { PAINT_SWATCH_CHECKER } from "./inspector/paint-row-style";
 import { injectPluginStyles } from "../core/plugins/plugin-styles";
 import { getLanguage } from "../i18n";
 import { useUpdateStatus } from "./hooks/useUpdateStatus";
-import { setImageCropTarget, useImageCropTarget } from "./hooks/image-crop-edit";
+import { useHostLifecycle } from "./hooks/lifecycle";
+import { useSignalValue } from "./hooks/useSignalValue";
 import { MutateContext, MutateSelected } from "./inspector/mutate-channel";
+import type { InspectorTab } from "./inspector/inspector-tab";
+import { requestInteractionEdit } from "./inspector/interaction-edit-request";
 import { StylePreviewContext, useStylePreviewController } from "./inspector/style-preview-channel";
 import type { AlignmentType } from "../core/interactions/alignment";
 import type { BooleanOp } from "../core/geometry/boolean-ops";
@@ -66,13 +69,8 @@ export interface EditorUiState {
   isUiVisible: boolean;
   is4Corners: boolean;
   setIs4Corners: (val: boolean) => void;
-  /** The inspector is being used, so the canvas stands its chrome down. */
-  overlayHidden: boolean;
-  /** Whether the morph pairing lines are drawn. */
   morphLines: boolean;
   setMorphLines: (val: boolean) => void;
-  /** Cmd/Ctrl held: a frame offers resize handles even while hugging. */
-  frameResizeKey: boolean;
 }
 
 export interface EditorDocState {
@@ -81,11 +79,9 @@ export interface EditorDocState {
   allElements: DesignElement[];
   components: ReturnType<typeof collectComponents>;
   docRef: { current: DesignDocument };
-  /** Asset id → how many places point at it; the assets panel counts orphans by it. */
-  assetUsage: Map<string, number>;
+assetUsage: Map<string, number>;
   setDoc: (updater: DesignDocument | ((prev: DesignDocument) => DesignDocument)) => void;
-  /** The path being edited, or null when no path is in edit mode. */
-  editingPathElement: PathElement | null;
+editingPathElement: PathElement | null;
   commitSnapshot: (doc: DesignDocument) => void;
   startDragGesture: () => void;
   endDragGesture: () => void;
@@ -101,24 +97,21 @@ export interface EditorSelectionState {
 
 export interface EditorViewportState {
   canvasContainerRef: { current: HTMLDivElement | null };
+  canvasSizeHost: (el: HTMLDivElement | null) => void;
   zoom: number;
   pan: { x: number; y: number };
   isCanvasPanning: boolean;
   isPanMode: boolean;
   handleWheel: (e: any) => void;
   viewportBox: ViewportBox | null;
-  /** Top-left of a box at the centre of the unobstructed canvas — see `PluginHostContext`. */
-  dropTopLeft: (size: { width: number; height: number }) => { x: number; y: number };
+dropTopLeft: (size: { width: number; height: number }) => { x: number; y: number };
 }
 
 export interface EditorCommands {
   handleZoomIn: ReturnType<typeof useZoomCommands>["zoomIn"];
   handleZoomOut: ReturnType<typeof useZoomCommands>["zoomOut"];
-  /** Fit the selection when there is one, else the whole page. */
-  handleZoomFit: () => void;
+handleZoomFit: () => void;
   handleZoomActualSize: () => void;
-  handleToggleSelectionLock: () => void;
-  handleToggleSelectionVisibility: () => void;
   handleAlignment: (type: AlignmentType) => void;
   selectByColor: (ids: string[]) => void;
   handleBooleanAction: (op: BooleanOp) => void;
@@ -135,14 +128,12 @@ export interface EditorCommands {
   handleInsertHtmlFile: ReturnType<typeof useAssetInsertion>["insertHtmlFile"];
   handleInsertHtmlCode: ReturnType<typeof useAssetInsertion>["insertHtmlCode"];
   handleImportHtmlFile: ReturnType<typeof useHtmlImport>["importHtmlFile"];
-  /** Bitmaps a page named by relative path, waiting for the folder that holds them. */
-  pendingAssets: ReturnType<typeof useHtmlImport>["pendingAssets"];
+pendingAssets: ReturnType<typeof useHtmlImport>["pendingAssets"];
   handleAttachAssetFolder: ReturnType<typeof useHtmlImport>["attachAssetFolder"];
   handleDismissAssetFolder: ReturnType<typeof useHtmlImport>["dismissPendingAssets"];
   handleImportFigmaExport: ReturnType<typeof useFigmaImport>["importFigmaExport"];
   handleOnPathTextBounds: (id: string, box: { x: number; y: number; width: number; height: number }) => void;
-  /** New page-level frame at a preset size, selected, with the tool returned to Move. */
-  handleCreateFramePreset: (preset: FramePreset) => void;
+handleCreateFramePreset: (preset: FramePreset) => void;
 }
 
 export interface EditorLayerCommands {
@@ -174,6 +165,7 @@ export interface EditorContextMenuState {
 }
 
 export interface EditorShellProps {
+shellRef?: (el: HTMLElement | null) => void;
   file: ReturnType<typeof useFileWriteback>;
   documentJson: ReturnType<typeof useDocumentJsonActions>;
   hint: ReturnType<typeof useHint>;
@@ -182,8 +174,7 @@ export interface EditorShellProps {
   selection: EditorSelectionState;
   viewport: EditorViewportState;
   gestures: ReturnType<typeof useCanvasGestures>;
-  /** The gap/dot handles, plus the gestures that move them. */
-  smart: ReturnType<typeof useSmartSelectionGesture> & { smartSelection: SmartSelectionInfo | null };
+smart: ReturnType<typeof useSmartSelectionGesture> & { smartSelection: SmartSelectionInfo | null };
   inline: ReturnType<typeof useInlineEditing>;
   tool: ToolState;
   pen: ReturnType<typeof usePenEditing>;
@@ -192,32 +183,23 @@ export interface EditorShellProps {
   layers: EditorLayerCommands;
   pages: EditorPageCommands;
   menu: EditorContextMenuState;
-  /** The inspector's write channel, stable for the lifetime of the app. */
-  mutate: MutateSelected;
+mutate: MutateSelected;
   htmlImportProgress?: HtmlImportProgress | null;
   commentsOverlayProps?: CommentsOverlayProps | null;
   commentsPanelProps?: CommentsPanelProps | null;
-  /** The comment tool is armed: the rail shows the comment list. */
-  commentsOpen?: boolean;
-  /** Applies a recovered snapshot, comments included. */
-  onRecover?: () => void;
+commentsOpen?: boolean;
+onRecover?: () => void;
 }
 
-/**
- * The editor's whole render tree.
- *
- * The window owns no state of its own: every value is handed in, so this file is
- * where a panel can be read against what feeds it and `App` stays a list of
- * wiring. `mutate` is provided here rather than threaded down because a dozen
- * inspector sections write through it and none of them needs to know where it
- * came from.
- */
 export function EditorShell(p: EditorShellProps) {
   const { file, documentJson, hint, pen, tool, inline, present, mutate, gestures, htmlImportProgress } = p;
-  const { isUiVisible, is4Corners, setIs4Corners, overlayHidden, morphLines, setMorphLines, frameResizeKey } = p.ui;
-  // The pair row under the pointer: the list is in the inspector, the line is on
-  // the canvas, and it changes twice per hover rather than per pointer move.
-  const [hoverPairId, setHoverPairId] = useState<string | null>(null);
+  const { isUiVisible, is4Corners, setIs4Corners, morphLines, setMorphLines } = p.ui;
+  const [inspectorTab, setInspectorTab] = useState<InspectorTab>("design");
+  const [hoveredPair, setHoveredPair] = useState<{ forId: string | undefined; pairId: string | null } | null>(null);
+  const [elementState, setElementState] = useState<{ id: string | undefined; state: "default" | "hover" | "pressed" }>({
+    id: undefined,
+    state: "default"
+  });
   const {
     doc,
     activePage,
@@ -231,25 +213,80 @@ export function EditorShell(p: EditorShellProps) {
     endDragGesture,
     editingPathElement
   } = p.docState;
-  // One hook for the whole shell: the title bar's badge, the panel, and the
-  // notice that announces a launch find are three readers of the same check.
-  const updates = useUpdateStatus(doc, file.noteUpdatedFile);
-  // The style editors' live preview writes here: a draft is materialised into
-  // the document transiently and put back when the editor closes unsaved.
-  const stylePreview = useStylePreviewController(docRef, setDoc);
+const updates = useUpdateStatus(doc, file.noteUpdatedFile);
+const stylePreview = useStylePreviewController(docRef, setDoc);
   const { selectedIds, setSelectedIds, selectedElements, primarySelected, multiBounds } = p.selection;
 
-  /*
-    Crop mode is a mode over one layer, so it cannot outlive that layer's
-    selection. Clearing it here rather than in each exit path is what makes every
-    way out — a click on empty canvas, a pick in the layer list, a marquee, a
-    delete, a page switch — the same way out, including the ones that will be
-    added later. The row's own flip side lives in `FillSection`.
-  */
-  const cropTarget = useImageCropTarget();
-  useEffect(() => {
-    if (cropTarget && cropTarget.elId !== primarySelected?.id) setImageCropTarget(null);
-  }, [cropTarget, primarySelected?.id]);
+  const selectedId = primarySelected?.id;
+  const hoverPairId = hoveredPair && hoveredPair.forId === selectedId ? hoveredPair.pairId : null;
+  const setHoverPairId = (pairId: string | null) => setHoveredPair({ forId: selectedId, pairId });
+  const editingElementState = elementState.id === selectedId ? elementState.state : "default";
+  const setEditingElementState = (state: "default" | "hover" | "pressed") =>
+    setElementState({ id: selectedId, state });
+
+  const handleCustomOverlayOffsetChange = useCallback(
+    (interactionIndex: number, x: number, y: number, commit = false) => {
+      mutate((el) => {
+        const list = el.interactions;
+        if (!list || !list[interactionIndex]) return el;
+        const target = list[interactionIndex];
+        if (target.action !== "open-overlay") return el;
+        const nextList = list.map((item, idx) =>
+          idx === interactionIndex
+            ? { ...item, overlay: { ...item.overlay, position: "custom" as const, x, y } }
+            : item
+        );
+        return { ...el, interactions: nextList };
+      }, commit);
+    },
+    [mutate]
+  );
+
+  const handleCustomOverlayResize = useCallback(
+    (interactionIndex: number, x: number, y: number, width: number, height: number, commit = false) => {
+      mutate((el) => {
+        const list = el.interactions;
+        if (!list || !list[interactionIndex]) return el;
+        const target = list[interactionIndex];
+        if (target.action !== "open-overlay") return el;
+        const nextList = list.map((item, idx) =>
+          idx === interactionIndex
+            ? { ...item, overlay: { ...item.overlay, position: "custom" as const, x, y, width, height } }
+            : item
+        );
+        return { ...el, interactions: nextList };
+      }, commit);
+    },
+    [mutate]
+  );
+
+  const handleFlowConnect = useCallback(
+    (targetFrameId: string, action: "navigate" | "open-overlay") => {
+      mutate((el) => {
+        const list = el.interactions ?? [];
+        if (list.some((item) => item.action === action && item.frame === targetFrameId)) return el;
+        const trigger = nextTerminalFreeTrigger(list);
+        if (!trigger) return el;
+        return { ...el, interactions: [...list, { trigger, action, frame: targetFrameId }] };
+      }, true);
+    },
+    [mutate]
+  );
+
+  const handleFlowEdgeSelect = useCallback(
+    (sourceId: string, index: number) => {
+      setSelectedIds(new Set([sourceId]));
+      requestInteractionEdit(sourceId, index);
+    },
+    [setSelectedIds]
+  );
+
+  const handleSetStartFrame = useCallback(
+    (frameId: string) => {
+      setDoc((prev) => updateActivePage(prev, () => ({ startFrameId: frameId })));
+    },
+    [setDoc]
+  );
 
   const {
     canvasContainerRef,
@@ -264,13 +301,9 @@ export function EditorShell(p: EditorShellProps) {
 
   const scrollCommitTimerRef = useRef<number | null>(null);
 
-  useEffect(() => {
-    return () => {
-      if (scrollCommitTimerRef.current !== null) {
-        clearTimeout(scrollCommitTimerRef.current);
-      }
-    };
-  }, []);
+  useHostLifecycle(() => () => {
+    if (scrollCommitTimerRef.current !== null) clearTimeout(scrollCommitTimerRef.current);
+  });
 
   const handleCanvasWheel = useCallback((e: WheelEvent) => {
     if (e.ctrlKey || e.metaKey) {
@@ -290,8 +323,7 @@ export function EditorShell(p: EditorShellProps) {
 
     const page = getActivePage(docRef.current);
 
-    // Prioritize embedded HTML: scroll its content instead of canvas
-    const hit = findElementAtPoint(page.children, worldX, worldY, { includeLocked: true });
+const hit = findElementAtPoint(page.children, worldX, worldY, { includeLocked: true });
     if (hit && hit.type === "html") {
       e.preventDefault();
       e.stopPropagation();
@@ -300,8 +332,7 @@ export function EditorShell(p: EditorShellProps) {
         try {
           iframe.contentWindow.scrollBy({ left: e.deltaX, top: e.deltaY, behavior: "auto" });
         } catch {
-          // sandbox / cross-origin fallback
-        }
+}
       }
       return;
     }
@@ -360,7 +391,7 @@ export function EditorShell(p: EditorShellProps) {
     }
 
     handleWheel(e);
-  }, [handleWheel, canvasContainerRef, pan, zoom, docRef, selectedIds, setDoc, commitSnapshot]);
+  }, [handleWheel, canvasContainerRef, pan, zoom, docRef, setDoc, commitSnapshot]);
   const {
     dragOverFrameId,
     dropSlot,
@@ -399,8 +430,6 @@ export function EditorShell(p: EditorShellProps) {
     handleZoomOut,
     handleZoomFit,
     handleZoomActualSize,
-    handleToggleSelectionLock,
-    handleToggleSelectionVisibility,
     handleAlignment,
     selectByColor,
     handleBooleanAction,
@@ -447,28 +476,54 @@ export function EditorShell(p: EditorShellProps) {
 
   const [activePluginId, setActivePluginId] = useState<string | null>(null);
   const commentsMode = Boolean(p.commentsOpen && p.commentsPanelProps);
-  // Called unconditionally: the panel is either idle or loading, never "no hook".
-  const pluginRuntime = usePluginRuntime(activePluginId);
-  const installedPlugins = usePluginList();
-  // Removing a plugin must take its panel with it: the row is gone from the list,
-  // and a window that is still open over a plugin the user just uninstalled reads
-  // as "it did not work".
-  useEffect(() => {
-    if (!activePluginId || !installedPlugins.ready) return;
-    if (!installedPlugins.items.some((m) => m.id === activePluginId)) setActivePluginId(null);
-  }, [installedPlugins, activePluginId]);
+  const runtime = useSignalValue(pluginRuntime);
+  const installedPlugins = useSignalValue(pluginList);
+  const openPluginId =
+    activePluginId && installedPlugins.items.some((m) => m.id === activePluginId) ? activePluginId : null;
+
+  const handleInsertImageUrlToolbar = useCallback(
+    (url: string, signal?: AbortSignal) => handleInsertImageUrl(url, undefined, undefined, signal),
+    [handleInsertImageUrl]
+  );
+  const handleInsertVideoUrlToolbar = useCallback(
+    (url: string, signal?: AbortSignal) => handleInsertVideoUrl(url, undefined, undefined, signal),
+    [handleInsertVideoUrl]
+  );
+  const handleInsertHtmlUrlToolbar = useCallback(
+    (url: string) => handleInsertHtmlUrl(url, undefined, undefined),
+    [handleInsertHtmlUrl]
+  );
+  const handleInsertHtmlCodeToolbar = useCallback(
+    (code: string) => handleInsertHtmlCode(code, undefined, undefined),
+    [handleInsertHtmlCode]
+  );
+  const handleOpenPluginToolbar = useCallback((pluginId: string) => {
+    setActivePluginId(pluginId);
+    openPluginPanel(pluginId);
+  }, []);
+  const locale = getLanguage();
+  const pluginContext = useMemo(
+    () => ({
+      ui: {
+        Button,
+        SegmentedControl,
+        ColorField,
+        checkerboardStyle: PAINT_SWATCH_CHECKER,
+        injectStyles: injectPluginStyles
+      },
+      docRef,
+      primarySelected: primarySelected || null,
+      commitSnapshot,
+      notify: hint.showHint,
+      locale,
+      dropTopLeft
+    }),
+    [docRef, primarySelected, commitSnapshot, hint.showHint, locale, dropTopLeft]
+  );
 
   return (
     <MutateContext.Provider value={mutate}>
-      {/* No `font-sans` on the shell root. It was here, and one class on one
-          element decided the voice for every component below it — a direct
-          declaration at the top of the tree that no `text-*` token and no theme
-          change could argue with, which is why the two-family split in
-          DESIGN.md §Typography never survived contact with the app. The root
-          now inherits the shell's voice (monospace, set on `html` in
-          `src/style.css`); anything that needs the humanist stack opts in with
-          `font-sans` where it is reviewable. */}
-      <div className="relative h-screen w-screen bg-paper text-ink overflow-hidden select-none">
+      <div ref={p.shellRef} className="relative h-screen w-screen bg-paper text-ink overflow-hidden select-none">
         <TitleBar
           hidden={!isUiVisible}
           docName={file.writebackTarget ?? file.openedDocName ?? null}
@@ -481,7 +536,9 @@ export function EditorShell(p: EditorShellProps) {
           fileDirectory={file.fileDirectory}
           savedAsCopyOf={file.savedAsCopyOf}
           otherTabActive={file.otherTabActive}
+          writebackPaused={file.writebackPaused}
           onActivateAutosave={file.activateAutosave}
+          onToggleWritebackPaused={file.setWritebackPaused}
           onSave={file.triggerSave}
           onSaveAs={file.triggerSaveAs}
           onSaveReadOnly={file.triggerSaveAsReadOnly}
@@ -500,7 +557,6 @@ export function EditorShell(p: EditorShellProps) {
           updates={updates}
         />
 
-        {/* Top-center notices: critical recovery, load corrupt alerts, and toast hints */}
         <AppNotices
           pendingRecovery={file.pendingRecovery}
           onRecover={p.onRecover}
@@ -523,7 +579,6 @@ export function EditorShell(p: EditorShellProps) {
           controllerRef={file.controllerRef}
         />
 
-        {/* Wrong file picked warning dialog */}
         {file.pickMismatch && (
           <FileMismatchDialog
             reason={file.pickMismatch.reason}
@@ -531,11 +586,7 @@ export function EditorShell(p: EditorShellProps) {
             filePath={file.filePath}
             fileDirectory={file.fileDirectory}
             onDismiss={file.dismissPickMismatch}
-            /* Deliberately NOT dismissed before the retry: unmounting the dialog
-               while the native picker is being created leaves macOS without a
-               key window and greys out the whole list. `activateAutosave` closes
-               it on success and replaces the reason on a second failure. */
-            onRetry={() => {
+onRetry={() => {
               void file.activateAutosave();
             }}
           />
@@ -561,10 +612,6 @@ export function EditorShell(p: EditorShellProps) {
           />
         )}
 
-        {/* Outside every dock, like the other dialogs: it is the answer to a
-            gesture, not a place to keep things. Mounted unconditionally and
-            returns null while closed, because the gate that opens it lives in
-            a hook several levels below this tree. */}
         <MissingFontsDialog doc={doc} commitSnapshot={commitSnapshot} selectedIds={selectedIds} />
 
         {file.showHistory && (
@@ -574,10 +621,7 @@ export function EditorShell(p: EditorShellProps) {
             onPreview={file.previewVersion}
             onExitPreview={file.exitPreview}
             onClose={file.closeHistory}
-            // History mode ends with the restore it performed: the panel being
-            // open would keep the document read-only, and a restore whose
-            // images are gone leaves it where it was, so the panel stays put.
-            onRestore={(id) =>
+onRestore={(id) =>
               void file.controllerRef.current?.restoreVersion(id).then((ok) => {
                 if (!ok) return;
                 file.closeHistory();
@@ -630,6 +674,7 @@ export function EditorShell(p: EditorShellProps) {
         <CanvasArea
           presentActive={present.active}
           canvasContainerRef={canvasContainerRef}
+          canvasSizeHost={p.viewport.canvasSizeHost}
           doc={doc}
           allElements={allElements}
           docRef={docRef}
@@ -650,7 +695,6 @@ export function EditorShell(p: EditorShellProps) {
           smartSelection={smartSelection}
           isSmartDragActive={isSmartDragActive}
           isGapDragActive={isGapDragActive}
-          overlaySuppressed={overlayHidden}
           showMorphLines={morphLines}
           morphHighlightId={hoverPairId}
           swapDropBox={swapDropBox}
@@ -665,7 +709,16 @@ export function EditorShell(p: EditorShellProps) {
           onCommitPathEdit={inline.commitPathEdit}
           onPathDragStart={startDragGesture}
           onPathDragChange={inline.commitPathEditTransient}
+          onPathDragEnd={endDragGesture}
           onExitPathEdit={inline.exitPathEdit}
+          onCustomOverlayDragStart={startDragGesture}
+          onCustomOverlayDragEnd={endDragGesture}
+          onCustomOverlayOffsetChange={handleCustomOverlayOffsetChange}
+          onCustomOverlayResize={handleCustomOverlayResize}
+          prototypeMode={inspectorTab === "prototype"}
+          onFlowConnect={handleFlowConnect}
+          onFlowEdgeSelect={handleFlowEdgeSelect}
+          onSetStartFrame={handleSetStartFrame}
           onFinishPenDraft={pen.finishDraft}
           onCancelPenDraft={pen.cancelDraft}
           penMode={pen.penMode}
@@ -708,9 +761,9 @@ export function EditorShell(p: EditorShellProps) {
           onInsertImage={handleInsertImage}
           onAssetDrop={handleAssetDropJson}
           onImportFiles={documentJson.importDroppedFiles}
-          frameResizeKey={frameResizeKey}
           onContextMenu={openCanvasContextMenu}
           commentsOverlayProps={p.commentsOverlayProps}
+          editingElementState={editingElementState}
         />
 
         {contextMenu && (
@@ -722,16 +775,14 @@ export function EditorShell(p: EditorShellProps) {
           />
         )}
 
-        {/* Comment mode owns the right rail: the two are the same 288px plate on
-            the same edge, so the inspector slides out and the comment list
-            slides in. Both stay mounted — the inspector is expensive to rebuild
-            and a comment is not a reason to forget its fold state. */}
         <StylePreviewContext.Provider value={stylePreview}>
           <InspectorPanel
             hidden={!isUiVisible || commentsMode}
             doc={doc}
             setDoc={setDoc}
             docRef={docRef}
+            tab={inspectorTab}
+            onTabChange={setInspectorTab}
             selectedElements={selectedElements}
             primarySelected={primarySelected || null}
             selectedIds={selectedIds}
@@ -742,8 +793,6 @@ export function EditorShell(p: EditorShellProps) {
             showMorphLines={morphLines}
             onToggleMorphLines={setMorphLines}
             onHoverMorphPair={setHoverPairId}
-            onToggleLock={handleToggleSelectionLock}
-            onToggleVisibility={handleToggleSelectionVisibility}
             onAlign={handleAlignment}
             onSelectByColor={selectByColor}
             isScaleToolActive={tool.isScaleTool}
@@ -769,6 +818,8 @@ export function EditorShell(p: EditorShellProps) {
             onCommitPathTransient={inline.commitPathEditTransient}
             onExitPathEdit={inline.exitPathEdit}
             activeTextSelection={inline.activeTextSelection}
+            editingState={editingElementState}
+            onChangeEditingState={setEditingElementState}
           />
         </StylePreviewContext.Provider>
 
@@ -780,10 +831,6 @@ export function EditorShell(p: EditorShellProps) {
           />
         )}
 
-        {/* The toolbar's URL handlers pass `(url, signal)`; the hook takes
-            `(url, worldX, worldY, signal)`. Passing one straight through binds
-            the signal to `worldX`, so the popover's cancel never reaches the
-            loader. */}
         <BottomToolbar
           hidden={!isUiVisible || file.showHistory}
           activeTool={tool.activeTool}
@@ -793,50 +840,33 @@ export function EditorShell(p: EditorShellProps) {
           currentShapeTool={tool.currentShapeTool}
           setCurrentShapeTool={tool.setCurrentShapeTool}
           isCanvasPanning={isCanvasPanning}
-          setHintMessage={hint.setHintMessage}
+          setHintMessage={hint.showHint}
           onImageFileSelect={handleInsertImage}
-          onImageUrlSelect={(url, signal) => handleInsertImageUrl(url, undefined, undefined, signal)}
+          onImageUrlSelect={handleInsertImageUrlToolbar}
           onVideoFileSelect={handleInsertImage}
-          onVideoUrlSelect={(url, signal) => handleInsertVideoUrl(url, undefined, undefined, signal)}
+          onVideoUrlSelect={handleInsertVideoUrlToolbar}
           onHtmlFileSelect={handleInsertHtmlFile}
-          onHtmlUrlSelect={(url) => handleInsertHtmlUrl(url, undefined, undefined)}
-          onHtmlCodeSelect={(code) => handleInsertHtmlCode(code, undefined, undefined)}
+          onHtmlUrlSelect={handleInsertHtmlUrlToolbar}
+          onHtmlCodeSelect={handleInsertHtmlCodeToolbar}
           onHtmlImportSelect={p.commands.handleImportHtmlFile}
           onFigmaImportSelect={p.commands.handleImportFigmaExport}
           onSetScaleTool={tool.scaleTool.toggle}
-          onOpenPlugin={(pluginId) => setActivePluginId(pluginId)}
+          onOpenPlugin={handleOpenPluginToolbar}
           onExitPathEdit={inline.exitPathEdit}
         />
 
         {(() => {
-          // The panel can exist before the plugin can: opening one reads bytes
-          // from storage and evaluates a module, so "loading" and "failed" are
-          // states of the panel rather than reasons to render nothing. The name
-          // arrives with the signed manifest, which is inside the load.
-          if (pluginRuntime.status === "idle") return null;
-          const manifest = pluginRuntime.status === "ready" ? pluginRuntime.manifest : null;
-
-          const pluginContext = {
-            ui: {
-              Button,
-              SegmentedControl,
-              ColorField,
-              checkerboardStyle: PAINT_SWATCH_CHECKER,
-              injectStyles: injectPluginStyles
-            },
-            docRef,
-            primarySelected: primarySelected || null,
-            commitSnapshot,
-            notify: hint.showHint,
-            locale: getLanguage(),
-            dropTopLeft
-          };
+          if (runtime.status === "idle" || !openPluginId) return null;
+          const manifest = runtime.status === "ready" ? runtime.manifest : null;
 
           return (
             <FloatingPluginPanel
-              pluginId={activePluginId ?? undefined}
+              pluginId={openPluginId ?? undefined}
               title={manifest?.name ?? t("plugins.loading")}
-              onClose={() => setActivePluginId(null)}
+              onClose={() => {
+                setActivePluginId(null);
+                closePluginPanel();
+              }}
               width={manifest?.width}
               height={manifest?.height}
               minWidth={manifest?.minWidth}
@@ -844,14 +874,14 @@ export function EditorShell(p: EditorShellProps) {
               resize={manifest?.resize ?? "none"}
               attribution={manifest?.attribution}
             >
-              {pluginRuntime.status === "ready" ? (
+              {runtime.status === "ready" ? (
                 <PluginBoundary message={t("plugins.crashed")}>
-                  <pluginRuntime.mod.Component context={pluginContext} />
+                  <runtime.mod.Component context={pluginContext} />
                 </PluginBoundary>
-              ) : pluginRuntime.status === "error" ? (
+              ) : runtime.status === "error" ? (
                 <div className="p-3 flex flex-col gap-1 font-sans">
                   <div className="text-ui text-ink">{t("plugins.failed")}</div>
-                  <div className="text-micro text-ink-muted break-words">{pluginRuntime.error}</div>
+                  <div className="text-micro text-ink-muted break-words">{runtime.error}</div>
                 </div>
               ) : (
                 <div className="p-3 text-ui text-ink-muted font-sans">{t("plugins.loading")}</div>
@@ -865,22 +895,26 @@ export function EditorShell(p: EditorShellProps) {
             frame={present.frame}
             index={present.index}
             total={present.total}
+            canPrev={present.canPrev}
+            canNext={present.canNext}
             transition={present.transition}
             page={present.page}
             pages={present.pages}
+            overlays={present.overlays}
+            overlayTransition={present.overlayTransition}
+            instanceVariants={present.instanceVariants}
+            variantTransitions={present.variantTransitions}
             docRef={docRef}
-            onExit={present.keys.exit}
+            onExit={present.exit}
             onNext={present.keys.next}
             onPrev={present.keys.prev}
+            onJumpToFrame={present.jumpToFrame}
+            onOpenOverlay={present.openOverlay}
+            onSwapOverlay={present.swapOverlay}
+            onCloseOverlay={present.closeOverlay}
+            onChangeTo={present.changeTo}
+            onBack={present.back}
             onSelectPage={present.selectPage}
-            /* The one thing a deck writes: the backdrop it is standing on is a
-               property of the page, and a switch that forgot itself on exit
-               would be a switch nobody would use a second time. Keyed by the
-               PLAYED page, which the deck may have switched away from the
-               active one. */
-            onSetCanvasBackground={(value) =>
-              setDoc((prev) => updatePageCanvas(prev, present.page.id, { presentBackground: value }))
-            }
           />
         )}
 

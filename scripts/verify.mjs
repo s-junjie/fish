@@ -1,10 +1,3 @@
-// Pre-commit verification gate: type check + build + full unit + all e2e.
-//
-// This is the heavy path that test:fast deliberately skips on every edit.
-// Run it once before a commit / PR, not during iteration.
-//
-//   node scripts/verify.mjs
-//   npm run verify
 
 import { execSync } from "node:child_process";
 import path from "node:path";
@@ -23,10 +16,6 @@ function step(name, cmd) {
   }
 }
 
-// Unit tests run AFTER the build on purpose: the suites that grade the built
-// shell (compression, the splice contract, the dialect check on `dist/`) skip
-// themselves when there is no artifact, so testing first silently ran the gate
-// without ever looking at the file that ships.
 step("Type check (tsc --noEmit)", "npx tsc --noEmit");
 step("Build", "npm run build");
 step("Unit tests (full)", `"${vitest}" run --no-coverage`);

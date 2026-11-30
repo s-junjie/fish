@@ -19,11 +19,7 @@ export function MeasurementOverlay({ measurement, zoom }: MeasurementOverlayProp
 
   return (
     <g data-measure-overlay="true" className="pointer-events-none select-none" strokeWidth={strokeW}>
-      {/* The selection the distances leave from. The selection chrome stands
-          down while measuring, so this is the only thing that says where the
-          numbers start — and for a multi-selection it is the union box, which
-          no member's own outline would show. Blue, because it is still the
-          chosen thing; coral belongs to the target and the gaps. */}
+      {}
       <rect
         x={referenceBox.x}
         y={referenceBox.y}
@@ -32,7 +28,7 @@ export function MeasurementOverlay({ measurement, zoom }: MeasurementOverlayProp
         fill="none"
         stroke={CANVAS_SELECT}
       />
-      {/* Target Element Outline (Red highlight) */}
+      {}
       <rect
         x={targetBox.x}
         y={targetBox.y}
@@ -43,16 +39,15 @@ export function MeasurementOverlay({ measurement, zoom }: MeasurementOverlayProp
         strokeDasharray={`${4 / zoom} ${3 / zoom}`}
       />
 
-      {/* Measurement Distance Lines */}
+      {}
       {lines.map((l, idx) => {
         const text = `${Math.round(l.distance)}`;
-        // Estimate pill width
         const pillW = Math.max(18 / zoom, (text.length * 7 + 8) / zoom);
         const pillH = 16 / zoom;
 
         return (
           <Fragment key={`measure_line_${idx}`}>
-            {/* The distance line */}
+            {}
             <line
               x1={l.x1}
               y1={l.y1}
@@ -61,7 +56,7 @@ export function MeasurementOverlay({ measurement, zoom }: MeasurementOverlayProp
               stroke={strokeColor}
             />
 
-            {/* End caps */}
+            {}
             {l.axis === "y" ? (
               <>
                 <line
@@ -98,7 +93,7 @@ export function MeasurementOverlay({ measurement, zoom }: MeasurementOverlayProp
               </>
             )}
 
-            {/* Numeric Badge Pill */}
+            {}
             <rect
               x={l.labelX - pillW / 2}
               y={l.labelY - pillH / 2}

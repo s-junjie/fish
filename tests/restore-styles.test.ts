@@ -312,6 +312,7 @@ describe("restore carries text colour", () => {
 
     // The stack is what the eye sees, so the colour field must not disagree with
     // it — the fill inspector and the text-style binding both read that field.
-    expect(el.style?.color).toBe("#00FF00");
+    expect(el.fills).toEqual([{ type: "solid", color: "#00FF00" }]);
+    expect(el.style?.color).toBeUndefined();
   });
 });

@@ -1,27 +1,5 @@
 import type { PresentScaleMode } from "./present/presentScale";
 
-/**
- * The five ways content can meet its frame — ONE family, drawn once.
- *
- * The shared subject is the screen (the rounded frame) and the fullscreen
- * button beside it owns the opposite mark: four corner brackets and no frame.
- * That split is the whole point of the module. The earlier set drew `fill` as
- * four corner brackets — the fullscreen glyph over again — and `fit` as four
- * inward arrows, which at 14px are the same brackets pointing the other way, so
- * three controls read as one. A mode is now recognized by what it does to the
- * frame, never by a new subject per icon:
- *
- *   - `actual`     a numeral in the frame — the one mode that is a literal scale
- *   - `responsive` a DASHED screen — the frame is what adapts, the slide is fixed
- *   - `fit-width`  an arrow that spans the frame — one axis is pinned
- *   - `fit`        an outlined slide inside — everything visible, margins around it
- *   - `fill`       a solid slide inside — it covers the screen, nothing shows through
- *
- * The editor's title-bar fit, the reader's zoom pill and the deck all borrow
- * `fill` rather than drawing their own: "the page meets the frame" is one
- * statement, and a second glyph for it would be the drift this module exists to
- * prevent.
- */
 export function ScaleModeIcon({
   mode,
   size = 14

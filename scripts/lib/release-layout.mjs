@@ -1,11 +1,3 @@
-/**
- * The published layout of the update origin, in one place.
- *
- * `assemble-site.mjs` writes these paths and `verify-published.mjs` reads them
- * back, so the two cannot disagree about where a release lives. The origin is a
- * rolling site: the current release plus everything carried forward from the
- * previous deploy, because a static-assets deploy is a whole-site snapshot.
- */
 import { createHash } from "node:crypto";
 
 export const DEFAULT_ORIGIN = "https://dl.fish.themindstudio.cc";
@@ -35,14 +27,6 @@ export function kitPath(version) {
   return `${KIT_DIR}/fish-agent-kit-${version}.zip`;
 }
 
-/**
- * The skill as a readable page, not only as an archive member.
- *
- * A `*`-splat in `_headers` cannot also be a pointer, so the versioned copy is
- * immutable and the unversioned `skill.md` sits at the root where it gets its
- * own `no-store` rule. The page is what a user @-mentions; the zip is what an
- * installer downloads.
- */
 export function skillPath(version) {
   return `${SKILL_DIR}/${version}/SKILL.md`;
 }
@@ -55,15 +39,6 @@ export function pluginPath(id, version) {
   return `plugins/${id}/${version}/plugin.js`;
 }
 
-/**
- * `_headers` rules. One splat per pattern is a Cloudflare limitation, which is
- * why the catalog sits at the root instead of under `/plugins/`: a rule for
- * `/plugins/*` must not also match a pointer that needs `no-store`.
- *
- * Every matching rule contributes its headers, and two values for the same
- * header are joined with a comma — so no path appears twice with a Cache-Control
- * value.
- */
 export const HEADERS = `# FISH update origin. Read by Workers static assets; the file itself is never served.
 /*
   Access-Control-Allow-Origin: *
@@ -108,7 +83,6 @@ export function toPosix(value) {
   return value.split("\\").join("/");
 }
 
-/** Reject a path that could escape the output directory or confuse a URL. */
 export function assertSafeRelative(value) {
   if (typeof value !== "string" || !value) throw new Error(`unsafe path: ${String(value)}`);
   if (value.startsWith("/") || value.includes("\\") || value.includes("..")) {
@@ -118,7 +92,6 @@ export function assertSafeRelative(value) {
   return value;
 }
 
-/** `sha256sums.txt` lines, sorted by path, without the file that holds them. */
 export function parseSums(text) {
   const entries = [];
   for (const line of text.split("\n")) {

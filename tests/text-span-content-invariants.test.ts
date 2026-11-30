@@ -50,26 +50,16 @@ describe("text span content invariants", () => {
     expect(failures).toEqual([]);
   });
 
-  it("treats tag-shaped text as text, and a real inline tag as markup", () => {
-    const kept = ["<fish/>", "<fish/> ", " <fish/>", "a<fish/>b", "2 < 3 > 1", "<div>Hello</div>"];
-    for (const content of kept) {
-      const out = normalizeTextSpans(undefined, content);
-      expect(out.content, content).toBe(content);
-    }
-
-    const marked = normalizeTextSpans(undefined, "a <b>bold</b> and <i>italic</i>");
-    expect(marked.content).toBe("a bold and italic");
-    expect(marked.spans).toEqual([
-      { text: "a " },
-      { text: "bold", style: { fontWeight: "bold" } },
-      { text: " and " },
-      { text: "italic", style: { fontStyle: "italic" } }
-    ]);
-  });
-
-  it("keeps a tag nobody draws inside the surrounding text", () => {
-    const out = normalizeTextSpans(undefined, "a <b>x</b> <fish/> tail");
-    expect(out.content).toBe("a x <fish/> tail");
-    expect(joined(out.spans)).toBe(out.content);
+  it("normalizes every line break to \\n, spans included", () => {
+    expect(normalizeTextSpans(undefined, "a\r\nb\rc").content).toBe("a\nb\nc");
+    const spanned = normalizeTextSpans(
+      [
+        { text: "a\r\n", style: { color: "#FF0000" } },
+        { text: "b\rc" }
+      ],
+      "a\r\nb\rc"
+    );
+    expect(spanned.content).toBe("a\nb\nc");
+    expect(joined(spanned.spans)).toBe("a\nb\nc");
   });
 });

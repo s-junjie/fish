@@ -16,7 +16,7 @@ export function useVersionHistory(
   const openHistory = useCallback(() => {
     setShowHistory(true);
     store.setReadOnly("history-preview");
-    void controllerRef.current?.listVersions().then(setVersions);
+    void controllerRef.current?.listVersions().then(setVersions, () => setVersions([]));
   }, [store, controllerRef]);
 
   const closeHistory = useCallback(() => {

@@ -12,7 +12,6 @@ export interface GeometryFinding {
   kind: "overflow" | "clipped" | "zero-size" | "unused-space" | "guide-degenerate";
   message: string;
   elementId?: string;
-  /** The DSL edit that resolves it — see `CompileDiagnostic.hint`. */
   hint?: string;
 }
 
@@ -32,32 +31,20 @@ const isLayoutContainer = (el: DesignElement): boolean => {
 const inFlow = (child: DesignElement): boolean =>
   fields(child).position !== "absolute" && fields(child).visible !== false;
 
-/** The axes a container lets its content exceed it: `overflow: auto` is the author's "by design". */
 const scrollOf = (el: OverflowFields | null | undefined): { x: boolean; y: boolean } => ({
   x: scrollsAxis(el, "x"),
   y: scrollsAxis(el, "y")
 });
 
-/** Below this the gap is padding by another name, and the ratio is noise. */
 const UNUSED_MIN_PX = 32;
 const UNUSED_RATIO = 0.25;
 
-/**
- * Does this container stack its children downwards? Only then does the space
- * below the last one mean anything: a row's children end at their own widths,
- * and reporting that would fire on every header row in every document.
- */
 const stacksDownwards = (layout: AutoLayout): boolean => {
   if (layout.mode === "flex") return (layout.direction ?? DEFAULT_FLEX_DIRECTION) === "column";
   const columns = layout.columnSizes?.length ?? layout.columns;
   return columns === 1;
 };
 
-/**
- * A box that hugs its content has no unused space by construction, and one that
- * distributes it says so. What is left is a fixed height whose content stopped
- * short — the mobile-section case, where the author wrote 600 and meant hug.
- */
 const leavesRoomAtTheEnd = (el: DesignElement, layout: AutoLayout): boolean => {
   const height = (el as unknown as { sizing?: { height?: string } }).sizing?.height;
   if (height === "fit-content" || height === "max-content") return false;
@@ -85,12 +72,6 @@ const isBleedDecor = (child: DesignElement): boolean => {
   return false;
 };
 
-/**
- * A collapsed box is only a defect when the box was going to be seen. A frame
- * with no paint and no clipping is a structural wrapper — its own box collapsing
- * changes nothing on the canvas, so reporting it would be noise on a legitimate
- * pattern.
- */
 const hasVisibleSurface = (el: DesignElement): boolean => {
   const any = fields(el);
   const fills = Array.isArray(any.fills) ? any.fills : [];
@@ -100,21 +81,6 @@ const hasVisibleSurface = (el: DesignElement): boolean => {
   );
 };
 
-/**
- * Measurements, not verdicts.
- *
- * Overlap is deliberately absent: two children of a plain frame sit where they
- * were authored and may overlap by design, an `absolute` child is an overlay by
- * definition, and in-flow children of a stack or grid never intersect each other
- * — when they do not fit they *overflow* instead. So the question this asks is
- * "did something end up outside the box that was supposed to hold it", which has
- * a number to report, rather than "is anything on top of anything", which does
- * not.
- *
- * `info` is the default level: a bleed past the edge and a cropped photo are both
- * real design techniques. Only the collapsed container is a `warning`, because
- * there the author wrote paint that cannot be painted.
- */
 export function geometryReport(doc: DesignDocument): GeometryFinding[] {
   const laidOut = relayoutDocumentTree(getActivePage(doc).children ?? [], instanceSizeResolver(doc));
   const out: GeometryFinding[] = [];
@@ -135,13 +101,8 @@ export function geometryReport(doc: DesignDocument): GeometryFinding[] {
         const right = w - pr;
         const top = pt;
         const bottom = h - pb;
-        // A container with no box has nothing to overflow. Skipping it here is
-        // what keeps a collapsed parent reported once, as its own zero-size
-        // finding, instead of once per child.
         const hasRoom = right - left > EPS && bottom - top > EPS;
         if (hasRoom && layout && stacksDownwards(layout) && leavesRoomAtTheEnd(el, layout)) {
-          // The mirror of overflow, measured on the same axis: the layout engine
-          // had room and the content stopped short of it.
           const ends = children
             .filter(inFlow)
             .map((child) => num(fields(child).y) + num(fields(child).height));
@@ -173,9 +134,6 @@ export function geometryReport(doc: DesignDocument): GeometryFinding[] {
           const overBottom = cy + ch - bottom;
           const overLeft = left - cx;
           const overTop = top - cy;
-          // A scrolled axis is the container saying content may exceed it, so
-          // spill on that axis is the feature working — only the rest can be a
-          // mis-measurement worth naming.
           const scroll = scrollOf(any as OverflowFields);
           const active = (
             [
@@ -203,11 +161,7 @@ export function geometryReport(doc: DesignDocument): GeometryFinding[] {
         const scroll = scrollOf(any as OverflowFields);
         for (const child of children) {
           if (fields(child).visible === false || isBleedDecor(child)) continue;
-          // The clip acts on PAINT, and a turned child paints its turned
-          // envelope. Reading the stored box reports a vertical label as cut by
-          // the width it no longer occupies — the user sees it inside the frame.
           const box = elementRotatedAABB(child);
-          // A scrolled axis is reachable by scrolling, so its cut says nothing.
           const cut = Math.max(
             scroll.x ? 0 : box.x + box.width - w,
             scroll.y ? 0 : box.y + box.height - h,
@@ -226,11 +180,6 @@ export function geometryReport(doc: DesignDocument): GeometryFinding[] {
       }
 
       if ((w <= EPS || h <= EPS) && hasVisibleSurface(el)) {
-        // The advice cannot be one sentence for every collapsed box: `validate`
-        // already reports that a hug outside Auto-Layout is ignored, so pointing
-        // the author at `fit-content` here would name the thing that does not
-        // work. Without a layout pass there is nothing to derive the size from —
-        // the sizes have to be written down.
         const how = isLayoutContainer(el)
           ? "the hug found nothing to hug — give the children real sizes"
           : "set an explicit width and height, or give it Auto-Layout so \"fit-content\" has a layout pass to be computed by";
@@ -251,14 +200,6 @@ export function geometryReport(doc: DesignDocument): GeometryFinding[] {
 
   walk(laidOut);
 
-  /**
-   * Guides are checked on their own axis, outside the child walk.
-   *
-   * A frame with no children can still carry a ruler, and a guide that draws
-   * nothing is the quietest defect in the feature: the panel lists a guide, the
-   * canvas shows none, and nothing anywhere says the two disagree. `w <= 0` is
-   * skipped because the box already reports itself as zero-size.
-   */
   const checkGuides = (els: DesignElement[]) => {
     for (const el of els) {
       const any = fields(el);

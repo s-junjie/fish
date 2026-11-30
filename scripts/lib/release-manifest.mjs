@@ -1,13 +1,5 @@
 import { createPublicKey, verify as cryptoVerify } from "node:crypto";
 
-/**
- * Read and verify the signed manifest without a browser.
- *
- * The shell verifies the payload STRING with WebCrypto; this is the same check
- * on the other side of the wire, so a release pipeline fails before it publishes
- * something the client would refuse. `ieee-p1363` is WebCrypto's raw r‖s
- * signature, not DER.
- */
 export function parseEnvelope(text) {
   let envelope;
   try {
@@ -43,7 +35,6 @@ export function verifyManifest(text, publicJwk) {
   }
 }
 
-/** Shape checks shared by the assembler and the post-deploy verifier. */
 export function assertPayload(payload, expected) {
   if (payload?.app !== "fish") {
     throw new Error(`manifest is for "${String(payload?.app)}", not fish`);

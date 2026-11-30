@@ -1,14 +1,11 @@
-/**
- * Digital glitch algorithms: RGB split (chromatic aberration), CRT scanlines, and slice displacement.
- */
 
 export interface GlitchOptions {
-  rgbSplit: number; // 0 to 50
-  rgbAngle?: number; // degrees, default 0
-  scanlines: number; // 0 to 100 (%)
-  scanlineSpacing?: number; // 2 to 8
-  sliceShift: number; // 0 to 50
-  sliceCount?: number; // 4 to 16
+  rgbSplit: number;
+  rgbAngle?: number;
+  scanlines: number;
+  scanlineSpacing?: number;
+  sliceShift: number;
+  sliceCount?: number;
 }
 
 export function applyRgbSplit(
@@ -34,8 +31,8 @@ export function applyRgbSplit(
       const by = Math.min(height - 1, Math.max(0, y + dy));
       const bIdx = (by * width + bx) * 4;
 
-      data[destIdx] = copy[rIdx]; // Shifted red
-      data[destIdx + 2] = copy[bIdx + 2]; // Shifted blue
+      data[destIdx] = copy[rIdx];
+      data[destIdx + 2] = copy[bIdx + 2];
     }
   }
   return imgData;

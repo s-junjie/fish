@@ -119,4 +119,37 @@ describe("copy / paste properties", () => {
     expect(styleClipboard.read()!.fills).toEqual(red.fills);
     styleClipboard.write(null);
   });
+
+  it("copies and pastes tilt and skew properties without moving geometry", () => {
+    const source: RectElement = {
+      id: "a",
+      type: "rect",
+      x: 10,
+      y: 20,
+      width: 200,
+      height: 100,
+      rotateX: 35,
+      rotateY: -20,
+      perspective: 600,
+      skewX: 12,
+      skewY: -8
+    };
+    const copied = copyStyleFrom(source);
+    expect(copied).toEqual({
+      rotateX: 35,
+      rotateY: -20,
+      perspective: 600,
+      skewX: 12,
+      skewY: -8
+    });
+
+    const target: RectElement = { id: "b", type: "rect", x: 400, y: 300, width: 80, height: 60, rotation: 15 };
+    const next = applyCopiedStyle(target, copied!) as RectElement;
+    expect(next.rotateX).toBe(35);
+    expect(next.rotateY).toBe(-20);
+    expect(next.perspective).toBe(600);
+    expect(next.skewX).toBe(12);
+    expect(next.skewY).toBe(-8);
+    expect([next.x, next.y, next.width, next.height, next.rotation]).toEqual([400, 300, 80, 60, 15]);
+  });
 });

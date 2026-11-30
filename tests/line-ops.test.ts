@@ -5,10 +5,14 @@ import {
   moveElementTo,
   translateElement,
   setLineEndpoint,
+  setLineEndpoints,
   setLineSize,
   mirrorElement,
   placeChildAt
 } from "../src/core/interactions/line-ops";
+import { elementTransformMatrix } from "../src/core/geometry/transforms";
+import { transformPoint } from "../src/core/geometry/matrix";
+import { calculatePointSnapping } from "../src/core/geometry/snap-guides";
 import { alignElements, nudgeElements } from "../src/core/interactions/alignment";
 import { LineElement, ArrowElement, RectElement } from "../src/core/dsl/types";
 
@@ -138,5 +142,46 @@ describe("Line-aware align and nudge", () => {
     // AABB.x should be 0 (aligned to rect's left); direction (dx sign) preserved
     expect(elementAABB(moved).x).toBe(0);
     expect(moved.dx).toBe(-160); // direction preserved
+  });
+});
+
+describe("Independent endpoint updates and point snapping", () => {
+  it("moves start endpoint of a rotated line while pinning the painted end endpoint", () => {
+    const rotated = line({ x: 200, y: 300, dx: 240, dy: 0, width: 240, height: 0, rotation: 37 });
+    const startMat = elementTransformMatrix(rotated, rotated.x, rotated.y);
+    const paintedEndBefore = transformPoint(startMat, { x: rotated.x + rotated.dx, y: rotated.y + rotated.dy });
+
+    const movedStart = { x: 260, y: 390 };
+    const updated = setLineEndpoints(rotated, movedStart, paintedEndBefore);
+    const updatedMat = elementTransformMatrix(updated, updated.x, updated.y);
+    const paintedStartAfter = transformPoint(updatedMat, { x: updated.x, y: updated.y });
+    const paintedEndAfter = transformPoint(updatedMat, { x: updated.x + updated.dx, y: updated.y + updated.dy });
+
+    expect(paintedStartAfter.x).toBeCloseTo(movedStart.x, 1);
+    expect(paintedStartAfter.y).toBeCloseTo(movedStart.y, 1);
+    expect(paintedEndAfter.x).toBeCloseTo(paintedEndBefore.x, 1);
+    expect(paintedEndAfter.y).toBeCloseTo(paintedEndBefore.y, 1);
+  });
+
+  it("moves end endpoint of a rotated line while pinning the start endpoint", () => {
+    const rotated = line({ x: 200, y: 300, dx: 240, dy: 0, width: 240, height: 0, rotation: 37 });
+    const movedEnd = { x: 350, y: 210 };
+    const updated = setLineEndpoints(rotated, { x: rotated.x, y: rotated.y }, movedEnd);
+    const updatedMat = elementTransformMatrix(updated, updated.x, updated.y);
+    const paintedStartAfter = transformPoint(updatedMat, { x: updated.x, y: updated.y });
+    const paintedEndAfter = transformPoint(updatedMat, { x: updated.x + updated.dx, y: updated.y + updated.dy });
+
+    expect(paintedStartAfter.x).toBeCloseTo(200, 2);
+    expect(paintedStartAfter.y).toBeCloseTo(300, 2);
+    expect(paintedEndAfter.x).toBeCloseTo(movedEnd.x, 1);
+    expect(paintedEndAfter.y).toBeCloseTo(movedEnd.y, 1);
+  });
+
+  it("snaps an endpoint to sibling edges and canvas center", () => {
+    const sibling: RectElement = { id: "r1", type: "rect", x: 300, y: 200, width: 100, height: 80 };
+    const snap = calculatePointSnapping({ x: 302, y: 241 }, 1, 1000, 1000, [sibling]);
+    expect(snap.x).toBe(300);
+    expect(snap.y).toBe(240);
+    expect(snap.guides.length).toBe(2);
   });
 });

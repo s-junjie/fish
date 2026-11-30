@@ -424,7 +424,7 @@ describe("normalizeImageCrop", () => {
   });
 
   it("reads the alias spellings", () => {
-    expect(normalizeImageCrop({ x: 0, y: 0, zoom: 3, angle: 45 })).toEqual({
+    expect(normalizeImageCrop({ x: 0, y: 0, scale: 3, angle: 45 })).toEqual({
       x: 0,
       y: 0,
       scale: 3,

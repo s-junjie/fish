@@ -1,6 +1,6 @@
 {
   "name": "fish-design",
-  "version": "0.1.5",
+  "version": "0.2.0",
   "description": "FISH — Figma In a Single Html. High-performance, self-contained vector canvas in a single HTML file.",
   "license": "Apache-2.0",
   "type": "module",
@@ -10,6 +10,7 @@
     "plugin:build": "node scripts/build-plugin.mjs --all",
     "test": "vitest run",
     "test:fast": "node scripts/test-fast.mjs",
+    "lint:comments": "node scripts/lint-comments.mjs",
     "test:isolated": "vitest run --isolate --no-file-parallelism",
     "verify": "node scripts/verify.mjs",
     "test:e2e": "node scripts/run-e2e.mjs",
@@ -42,6 +43,7 @@
     "sync:public": "bash scripts/sync-to-public.sh"
   },
   "dependencies": {
+    "@preact/signals": "^2.11.4",
     "lucide-react": "^1.16.0",
     "polygon-clipping": "^0.15.7",
     "preact": "^10.26.4"
@@ -51,6 +53,7 @@
     "@preact/preset-vite": "^2.10.1",
     "@types/node": "^22.13.10",
     "autoprefixer": "^10.4.21",
+    "esbuild": "^0.25.12",
     "playwright": "^1.51.0",
     "postcss": "^8.5.3",
     "tailwindcss": "^3.4.17",

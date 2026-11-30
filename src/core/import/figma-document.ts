@@ -1,13 +1,3 @@
-/**
- * Figma file → FISH pages.
- *
- * A Figma file is several `CANVAS` children of one `DOCUMENT`, and each becomes a
- * FISH page, because that is what each of them is: a named board the designer
- * flips between. The one thing this file is responsible for that no other does
- * is moving the content off Figma's origin — a real file's content routinely sits
- * at negative coordinates, and a page whose elements are off-canvas looks exactly
- * like an import that did nothing.
- */
 
 import type { ComponentElement, DesignElement, Overflow, Page } from "../dsl/types";
 import { DEFAULT_CANVAS_BACKGROUND } from "../dsl/defaults";
@@ -20,12 +10,6 @@ import { layoutOf, withLayout } from "../dsl/layout-flat";
 const CANVAS_MIN_WIDTH = 1440;
 const CANVAS_MIN_HEIGHT = 1024;
 
-/**
- * A full file response nests pages under `document`; a `/v1/files/:key?nodes=`
- * response hands back the node directly. Both are accepted, because a caller
- * holding a subtree (a single board, shared as a link) should not have to wrap
- * it in a fake document first.
- */
 export function extractFigmaRoot(json: FigmaFileResponse | FigmaNode): FigmaNode {
   const file = json as FigmaFileResponse;
   if (file.document) return file.document;
@@ -41,19 +25,6 @@ interface CanvasBounds {
   maxY: number;
 }
 
-/**
- * Content bounds in ABSOLUTE canvas coordinates.
- *
- * Parent origins accumulate as the walk descends, because a child's `x` / `y` are
- * local to its parent while the page's canvas size is a question about the whole
- * subtree's position on the canvas. Read from what Figma reported rather than from
- * what survived the walk, so a hidden node is excluded from the size — a page
- * sized around a subtree that is not in the document is dead space.
- *
- * A rotated element contributes the BOUND of its rotation rather than its box:
- * that is what the viewer sees, and a 100×100 square turned 45° would otherwise
- * leave the page 41px short of its own bottom-right corner.
- */
 function absoluteBounds(elements: DesignElement[], into: CanvasBounds, originX = 0, originY = 0): CanvasBounds {
   for (const el of elements) {
     if (el.visible === false) continue;
@@ -68,7 +39,6 @@ function absoluteBounds(elements: DesignElement[], into: CanvasBounds, originX =
   return into;
 }
 
-/** An element's absolute box, expanded to the bound of its rotation when it turns. */
 function rotatedBounds(
   el: DesignElement,
   originX: number,
@@ -88,19 +58,6 @@ function rotatedBounds(
   return { x: centreX - width / 2, y: centreY - height / 2, width, height };
 }
 
-/**
- * Move a page's TOP-LEVEL elements by a constant offset — and nothing else.
- *
- * The DSL stores every child's `x` / `y` relative to its parent, so a child
- * follows its parent for free. Recursing here would add the offset a SECOND time
- * to every descendant: a child authored 39px inside a parent would end up 39px
- * left of it once the parent had moved, which on a real file puts half the design
- * outside the frame that contains it.
- *
- * `line` / `arrow` need no special case for the same reason: their second
- * endpoint is a DELTA (`dx` / `dy`), so a uniform move of `x` / `y` moves both
- * endpoints together and the delta stays correct.
- */
 export function shiftTree(elements: DesignElement[], dx: number, dy: number): DesignElement[] {
   return elements.map((el) => ({ ...el, x: round2(el.x + dx), y: round2(el.y + dy) } as DesignElement));
 }
@@ -109,8 +66,6 @@ const round2 = (n: number): number => Math.round(n * 100) / 100;
 
 function canvasFor(width: number, height: number, background: string): Page["canvas"] {
   return {
-    // Rounded up to the 8px grid the canvas itself snaps on, so an imported page
-    // does not sit one pixel inside a grid line the rest of the document sits on.
     width: Math.max(CANVAS_MIN_WIDTH, Math.ceil((width + FIGMA_PAGE_MARGIN) / 8) * 8),
     height: Math.max(CANVAS_MIN_HEIGHT, Math.ceil((height + FIGMA_PAGE_MARGIN) / 8) * 8),
     background: { type: "solid", color: background },
@@ -124,16 +79,6 @@ export interface BuiltPages {
   state: NodeWalkState;
 }
 
-/**
- * Build one FISH page per Figma canvas.
- *
- * The walk happens at ABSOLUTE coordinates (that is what Figma reports and what
- * `state.measured` must record for `verifyImport`), and the whole tree is shifted
- * once at the end to bring the content's top-left onto the page margin. Shifting
- * rather than re-basing per node is what keeps every child's position relative to
- * its parent intact, and the measured boxes are shifted by the same amount so the
- * two stay comparable.
- */
 export function buildFigmaPages(
   json: FigmaFileResponse | FigmaNode,
   state: NodeWalkState,
@@ -142,8 +87,6 @@ export function buildFigmaPages(
   const root = extractFigmaRoot(json);
   const children = root.children ?? [];
 
-  // A full file response's canvases are all CANVAS; a subtree handed in directly
-  // is its own single page, whatever its type.
   const canvases = children.length > 0 && children.every((c) => c.type === "CANVAS")
     ? children
     : [{ id: root.id, name: root.name, type: "CANVAS", children, backgroundColor: root.backgroundColor } as FigmaNode];
@@ -159,8 +102,6 @@ export function buildFigmaPages(
 
     const bounds = absoluteBounds(elements, { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity });
     if (!Number.isFinite(bounds.minX)) {
-      // An empty canvas still becomes a page: a Figma file with one empty page
-      // imported as no pages reads as a failure rather than as an empty board.
       pages.push({
         id: sanitizeElementId(canvas.id || `figma-page-${i + 1}`),
         name: canvas.name || `Page ${i + 1}`,
@@ -194,18 +135,11 @@ function shiftMeasured(measured: NodeWalkState["measured"], dx: number, dy: numb
 
 function canvasBackground(canvas: FigmaNode): string {
   const color = (canvas as { backgroundColor?: { r: number; g: number; b: number; a?: number } }).backgroundColor;
-  // A transparent Figma canvas is the DSL's default backdrop, not a painted white:
-  // painting it white would put an opaque rectangle behind every page and change
-  // how a `blend-mode` layer on it reads against the canvas grid.
   if (!color || (color.a ?? 1) === 0) return DEFAULT_CANVAS_BACKGROUND;
   return figmaColor(color);
 }
 
-// ---------------------------------------------------------------------------
-// Instance promotion
-// ---------------------------------------------------------------------------
 
-/** Content fingerprint for a subtree, ignoring ids and positions. */
 function childSignature(elements: DesignElement[]): string {
   const node = (el: DesignElement): Record<string, unknown> => {
     const o: Record<string, unknown> = { t: el.type, w: round2(el.width), h: round2(el.height) };
@@ -220,7 +154,6 @@ function childSignature(elements: DesignElement[]): string {
   return JSON.stringify(elements.map(node));
 }
 
-/** Deep-clone a subtree. Every node is already shifted, so the clone needs no work. */
 function cloneTree(elements: DesignElement[]): DesignElement[] {
   return elements.map((el) => {
     const next = { ...el };
@@ -240,21 +173,6 @@ function collectInstanceFrames(elements: DesignElement[], out: DesignElement[] =
   return out;
 }
 
-/**
- * Promote Figma `INSTANCE` nodes into linked FISH instances.
- *
- * FISH instances hold only a `componentId` and clone their master's children at
- * render time, so an imported instance has nothing to point at unless a master
- * exists — and the Figma master usually lives outside the fetched subtree. One is
- * therefore synthesized per unique (componentId, content) pair and every matching
- * instance is pointed at it.
- *
- * Grouping by CONTENT rather than by component id alone is deliberate: two
- * instances that differ only by an override get their own master instead of being
- * flattened into a shared one, so both still render as the designer drew them. The
- * cost is that a component used ten times with five different overrides arrives as
- * five masters, which is reported rather than hidden.
- */
 export function promoteFigmaInstances(pages: Page[]): Page[] {
   const instances: DesignElement[] = [];
   for (const page of pages) instances.push(...collectInstanceFrames(page.children));
@@ -285,8 +203,6 @@ export function promoteFigmaInstances(pages: Page[]): Page[] {
       const list = bySignature.get(signature)!;
       const sample = list[0];
       let masterId = `cmp_${componentId}${bySignature.size > 1 ? `_v${variant}` : ""}`;
-      // Figma node ids can repeat across files and a document's ids must be
-      // unique, so a colliding master id is suffixed rather than reused.
       while (usedIds.has(masterId)) masterId = `${masterId}_${variant}`;
       usedIds.add(masterId);
       variant += 1;
@@ -343,12 +259,6 @@ export function promoteFigmaInstances(pages: Page[]): Page[] {
           width: el.width,
           height: el.height,
           rotation: el.rotation,
-          // The mirrors have to travel with the instance: they are how a quarter
-          // turn stays a quarter turn on a layer Figma reported at 90°, and a
-          // replacement that keeps `rotation` but drops these lands the layer a
-          // half turn from where Figma drew it. The master carries none — its
-          // children are already in the instance's own space, so the flip belongs
-          // to the instance and would otherwise be applied twice.
           flipX: el.flipX,
           flipY: el.flipY,
           opacity: el.opacity,

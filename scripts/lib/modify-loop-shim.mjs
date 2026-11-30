@@ -1,24 +1,3 @@
-/**
- * Translation shim for `scripts/probe-modify-loop.mjs`.
- *
- * The modify-loop metric needs the SAME corpus in two vocabularies: the DSL the
- * engine stores today, and the CSS vocabulary storing CSS layout names would
- * produce. The shim is the only thing that makes the delta measurable before the
- * rename exists — without it, there is nothing to compare against.
- *
- * Two directions:
- *   - `toCssStore(el)` renames stored keys to their CSS spelling, the way the
- *     agent would READ them under P2. `display:flex` instead of
- *     `layout:{mode:"flex"}`, `font-size` instead of `style.fontSize`,
- *     `position` instead of `layoutPosition`.
- *   - `toDslStore(el)` is the inverse, standing in for the P2 readers: the
- *     patch the agent writes in CSS spelling is translated back to DSL before
- *     the (unchanged) engine reads it.
- *
- * The map is the §2 rename table, restricted to the keys a modify loop actually
- * touches. It is deliberately small and explicit — an over-broad shim would
- * manufacture a delta that P2's real readers could not deliver.
- */
 
 const LAYOUT_TO_CSS = {
   mode: "display",
@@ -45,9 +24,6 @@ const TEXT_TO_CSS = {
   textDecoration: "text-decoration"
 };
 
-// `false` = not part of the rename; kept out so a value shape the engine cannot
-// round-trip (a `layoutCell` -> `grid-column` translation needs a parser) never
-// fabricates rework in one column only.
 const ELEMENT_TO_CSS = {
   layoutPosition: "position",
   layoutMargin: "margin",
@@ -68,7 +44,6 @@ function mapChildren(el, fn) {
   el.children = el.children.map(fn);
 }
 
-/** DSL element -> the CSS-named element the agent would read under P2. */
 export function toCssStore(el) {
   if (!isObject(el)) return el;
   const css = { ...el };
@@ -108,7 +83,6 @@ export function toCssStore(el) {
   return css;
 }
 
-/** CSS-named element -> the DSL element the unchanged engine must read. */
 export function toDslStore(el) {
   if (!isObject(el)) return el;
   const dsl = { ...el };

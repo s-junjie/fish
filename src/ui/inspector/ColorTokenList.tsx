@@ -29,10 +29,6 @@ interface ColorTokenListProps {
   commitSnapshot: (newDoc: DesignDocument) => void;
 }
 
-/**
- * The Tokens tab's list: `doc.tokens` filtered to `type === "color"`. The one
- * way a colour is stored, so what Fill binds and what this lists cannot drift.
- */
 export function ColorTokenList({ doc, docRef, commitSnapshot }: ColorTokenListProps) {
   const [editingId, setEditingId] = useState<string | "new" | null>(null);
   const editorAnchorRef = useRef<HTMLElement | null>(null);

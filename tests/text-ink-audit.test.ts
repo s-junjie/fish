@@ -230,6 +230,20 @@ describe("what counts as the neighbour a text lines up with", () => {
     expect(isGroupAnchor(rect(40, 80, 200, 20), rect(600, 90, 150, 20), poster)).toBe(false);
   });
 
+  it("is not a label two hundred pixels away on the same row of a wide poster", () => {
+    // Eight percent of a 1920 poster is 153px, which paired a caption with a
+    // numeral a gutter and a half away and then graded their centres.
+    const poster = rect(0, 0, 1920, 1080);
+    expect(isGroupAnchor(rect(40, 80, 200, 20), rect(360, 80, 60, 20), poster)).toBe(false);
+  });
+
+  it("is not a sibling that only clips its bottom edge", () => {
+    // Sharing a row means sharing most of the band: five pixels of overlap is two
+    // elements placed near each other, not a label and its icon.
+    const poster = rect(0, 0, 800, 600);
+    expect(isGroupAnchor(rect(40, 80, 200, 20), rect(240, 95, 20, 20), poster)).toBe(false);
+  });
+
   it("is not the sibling it is stacked under — a column has no shared centre", () => {
     const poster = rect(0, 0, 800, 600);
     expect(isGroupAnchor(rect(40, 80, 200, 20), rect(40, 120, 200, 20), poster)).toBe(false);

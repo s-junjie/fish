@@ -55,6 +55,8 @@ Registration is not placement. Without `--to`, bind the returned id yourself:
 "fills": [{ "type": "image", "assetId": "asset_123", "fit": "cover" }]
 ```
 
+Or use the CSS shorthand `"background": "url(asset_123)"` (or `<img data-fish-asset-id="asset_123" style="object-fit: cover" />` inside `insert-html`).
+
 ### Bring a URL you already chose
 
 Already seen the right image — Unsplash, a press kit, an archive? Import its **file** URL, not the page:
@@ -102,7 +104,13 @@ This keeps each asset's id, so every fill that already points at it keeps workin
 ./tools/fish assets import ./hero.jpg design.fish.html --name Hero --to hero_rect
 ```
 
-Authoring a new document from JSON instead? An `assets[]` entry may declare `file:`, and `compose` inlines it (`dsl.md` § Fonts, Assets, Links & Slides), so a greenfield document carries its images from the first write.
+**No need to pre-process images yourself** : `assets import` (and `compose` resolving `file:`) automatically downscales raster images to the 4K ceiling, converts to WebP, and reports the final `width × height`. For transparent PNGs or cutouts that need empty margins removed, pass `--trim` to crop by alpha bbox and return the trimmed size:
+
+```bash
+./tools/fish assets import ./cutout.png design.fish.html --trim --json
+```
+
+Authoring a new document from JSON instead? An `assets[]` entry may declare `file:`, and `compose` inlines it (`dsl.md` § Fonts, Assets, Links & Slides), so a greenfield document carries its images from the first write. The same entry accepts `trim: true`, which crops by alpha bbox before embedding and updates `width` / `height` to the cropped size — `compose` alone then reproduces what `--trim` would have produced, with no second pass over the file.
 
 `assets embed` re-fetches `asset.uri` over http(s), so it cannot read a path. A relative path fails as `ERR_INVALID_URL`; `file://` is not implemented.
 

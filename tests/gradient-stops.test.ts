@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import { canonicalGradientStops } from "../src/core/dsl/gradient-stops";
 import { getGradientStops } from "../src/core/geometry/gradient-utils";
 import { normalizePaint } from "../src/core/dsl/normalize/paint";
+import { AUTHORED_NORMALIZE_HOOKS } from "../src/core/dsl/normalize/authored-hooks";
 import type { NormalizationRepair } from "../src/core/dsl/normalize/shared";
 
 describe("canonicalGradientStops", () => {
@@ -86,7 +87,7 @@ describe("fromOffset and toOffset normalization", () => {
 
 describe("CSS gradient string shorthand", () => {
   it("normalizes a css linear-gradient string directly", () => {
-    const paint = normalizePaint("linear-gradient(90deg, #ff0000 0%, #0000ff 100%)");
+    const paint = normalizePaint("linear-gradient(90deg, #ff0000 0%, #0000ff 100%)", undefined, undefined, AUTHORED_NORMALIZE_HOOKS);
     expect(paint?.type).toBe("linear-gradient");
     if (paint?.type === "linear-gradient") {
       expect(paint.angle).toBe(90);
@@ -100,7 +101,7 @@ describe("CSS gradient string shorthand", () => {
   });
 
   it("normalizes a css radial-gradient string directly", () => {
-    const paint = normalizePaint("radial-gradient(circle at center, #ff0000, #0000ff)");
+    const paint = normalizePaint("radial-gradient(circle at center, #ff0000, #0000ff)", undefined, undefined, AUTHORED_NORMALIZE_HOOKS);
     expect(paint?.type).toBe("radial-gradient");
     if (paint?.type === "radial-gradient") {
       expect(paint.from).toBe("#FF0000");
@@ -113,7 +114,7 @@ describe("CSS gradient string shorthand", () => {
   });
 
   it("normalizes a css conic-gradient string directly", () => {
-    const paint = normalizePaint("conic-gradient(from 45deg at 50% 50%, #ff0000, #00ff00, #0000ff)");
+    const paint = normalizePaint("conic-gradient(from 45deg at 50% 50%, #ff0000, #00ff00, #0000ff)", undefined, undefined, AUTHORED_NORMALIZE_HOOKS);
     expect(paint?.type).toBe("angular-gradient");
     if (paint?.type === "angular-gradient") {
       expect(paint.angle).toBe(45);

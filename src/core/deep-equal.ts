@@ -1,9 +1,3 @@
-/**
- * Exact deep equality with a reference short-circuit at every level. The
- * document tree is immutable and structurally shared, so unchanged subtrees are
- * pointer-equal and the walk stays proportional to the changed path rather than
- * to the document size.
- */
 export function deepEqual(a: unknown, b: unknown): boolean {
   if (a === b) return true;
   if (a === null || b === null || typeof a !== "object" || typeof b !== "object") return false;

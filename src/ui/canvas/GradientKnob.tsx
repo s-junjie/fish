@@ -1,35 +1,18 @@
-import { useEffect, useState } from "preact/hooks";
+import { useState } from "preact/hooks";
 import { CANVAS_ON_SELECT, CANVAS_SELECT } from "./canvas-colors";
 import type { GradientHandle } from "../hooks/canvas-gestures/gradient-gesture";
 
-/**
- * One grip on the gradient lever.
- *
- * Constant SCREEN size, unlike the artwork: a knob is a pointer target, not a
- * mark in the drawing, so every dimension here is divided by `zoom` by the
- * caller and passed in already in the overlay's own units.
- *
- * The hover and drag states exist because the lever's geometry is otherwise
- * silent: a 10px disc on a photograph offers no confirmation that it has been
- * grabbed. Hover grows the mark and draws a white halo; a press pins it one step
- * larger until the pointer is released anywhere on the page — the gesture listens
- * on `window`, so a local `pointerup` would never arrive.
- */
 export interface GradientKnobProps {
   handle: GradientHandle;
   cx: number;
   cy: number;
-  /** Half-width of the mark, in the overlay's units. */
   radius: number;
   shape: "circle" | "square";
   fill: string;
-  /** Transparent target around the mark — the only part the pointer must hit. */
   hitRadius: number;
   strokeWidth: number;
   cursor: string;
   onPointerDown: (e: PointerEvent) => void;
-  /** Native tooltip: the lever has no labels, and a grip that explains itself on
-   *  hover is cheaper to discover than one that has to be tried. */
   title?: string;
   label?: string;
 }
@@ -54,17 +37,6 @@ export function GradientKnob({
   const [hovered, setHovered] = useState(false);
   const [active, setActive] = useState(false);
 
-  useEffect(() => {
-    if (!active) return;
-    const release = () => setActive(false);
-    window.addEventListener("pointerup", release);
-    window.addEventListener("pointercancel", release);
-    return () => {
-      window.removeEventListener("pointerup", release);
-      window.removeEventListener("pointercancel", release);
-    };
-  }, [active]);
-
   const scale = active ? ACTIVE_SCALE : hovered ? HOVER_SCALE : 1;
   const r = radius * scale;
   const halo = hovered || active;
@@ -81,6 +53,13 @@ export function GradientKnob({
       onPointerDown={(e: PointerEvent) => {
         if (e.button !== 0) return;
         setActive(true);
+        const release = () => {
+          window.removeEventListener("pointerup", release);
+          window.removeEventListener("pointercancel", release);
+          setActive(false);
+        };
+        window.addEventListener("pointerup", release);
+        window.addEventListener("pointercancel", release);
         onPointerDown(e);
       }}
     >
@@ -93,7 +72,6 @@ export function GradientKnob({
           r={r + strokeWidth * 2}
           fill="none"
           stroke={CANVAS_ON_SELECT}
-          strokeWidth={strokeWidth}
           opacity={0.85}
           pointerEvents="none"
         />
@@ -105,7 +83,6 @@ export function GradientKnob({
           r={r}
           fill={fill}
           stroke={CANVAS_SELECT}
-          strokeWidth={strokeWidth}
           pointerEvents="none"
         />
       ) : (
@@ -117,7 +94,6 @@ export function GradientKnob({
           rx={1}
           fill={fill}
           stroke={CANVAS_SELECT}
-          strokeWidth={strokeWidth}
           pointerEvents="none"
         />
       )}

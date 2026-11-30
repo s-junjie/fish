@@ -1,17 +1,4 @@
 #!/usr/bin/env node
-// Build the directory that `wrangler deploy` publishes to dl.fish.themindstudio.cc.
-//
-// A static-assets deploy replaces the whole site, so this script first carries
-// forward everything the live origin already serves (`sha256sums.txt` is the
-// index), then adds the release it was given. That is what keeps an old shell's
-// URL alive after a new release, without committing binaries to the repository.
-//
-//   node scripts/assemble-site.mjs --origin https://dl.fish.themindstudio.cc
-//   node scripts/assemble-site.mjs --promote 0.1.0 --origin https://dl.fish.themindstudio.cc
-//
-// Versioned paths are write-once: a second run with different bytes refuses
-// instead of silently replacing a published artifact. `stable/` and `skill.md`
-// are the only paths allowed to change between deploys.
 
 import fs from "node:fs";
 import path from "node:path";
@@ -161,11 +148,6 @@ function parseManifestText(text) {
   return JSON.parse(parseEnvelope(text).payload);
 }
 
-/**
- * The page is only useful if it is self-sufficient: a `{{TOKEN}}` would be a
- * dead instruction, and a page that names the wrong archive or digest sends an
- * agent to bytes that are not the ones this release published.
- */
 function assertSkillPage(text, { version, kitBytes }) {
   const unresolved = text.match(/\{\{[A-Z0-9_]+\}\}/);
   if (unresolved) fail(`${skillPath(version)} left ${unresolved[0]} unrendered`);
@@ -266,7 +248,6 @@ async function release() {
   );
   assertSkillPage(skillText, { version, kitBytes });
 
-  // Immutable artifacts first; the catalog next; the pointers last.
   writeVersioned(shellPath(version), bytes);
   writeVersioned(manifestPath(version), Buffer.from(manifestText));
   for (const entry of plugins) {

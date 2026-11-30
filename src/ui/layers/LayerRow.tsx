@@ -1,12 +1,16 @@
+import type { Ref } from "preact";
 import type { DesignElement } from "../../core/dsl/types";
+import { describeInteraction } from "../../core/dsl/interactions";
+import { elementHasStateOverrides } from "../../core/prototype/element-states";
 import { t } from "../../i18n";
-import { ChevronDown, ChevronRight, Eye, EyeOff, Link2, Globe, Loader2, Lock, LockOpen, AlertTriangle, Ungroup } from "lucide-react";
+import { ChevronDown, ChevronRight, Eye, EyeOff, Link2, Globe, Loader2, Lock, LockOpen, AlertTriangle, MousePointerClick, Ungroup } from "lucide-react";
 import { getElementIcon } from "./layer-icons";
 import { DARK_RING_CLASS } from "../ring-style";
 import { INLINE_RENAME_INPUT_CLASS } from "../rename-style";
 import type { LayerDropSlot } from "./layer-reorder";
 import { textFontStatus } from "../../core/fonts/font-status";
-import { useFontStatusUpdates } from "../hooks/useFontStatusUpdates";
+import { fontStatusRevision } from "../../core/fonts/font-status";
+import { useSignalValue } from "../hooks/useSignalValue";
 import { openMissingFonts } from "../missing-fonts";
 
 export const INDENT_PER_LEVEL = 12;
@@ -25,10 +29,9 @@ export interface LayerRowProps {
   showRowActions: boolean;
   dropPosition: LayerDropSlot | null;
   renameDraft: string;
-  renameInputRef: { current: HTMLInputElement | null };
+  renameInputRef: Ref<HTMLInputElement>;
   externalAsset: { assetId: string; title: string; active: boolean } | null;
   isEmbedding: boolean;
-  /** A flow parent does not place this layer, so its row order is paint only. */
   isOutOfFlow?: boolean;
   themeModeLabel?: string;
   numberModeLabel?: string;
@@ -50,11 +53,6 @@ export interface LayerRowProps {
   };
 }
 
-/**
- * One layer row. Split out of `LayerTree` so windowing can drop a row that is
- * off-screen by not calling this at all — a 3120-row page cannot afford to
- * re-render its whole list to move the scroll position.
- */
 export function LayerRow({
   el,
   depth,
@@ -81,59 +79,35 @@ export function LayerRow({
     : insideSelectedSubtree
       ? "text-ink-dim hover:bg-selection-hover"
       : "text-ink-dim hover:bg-raised";
-  /* The action buttons overlay the row's right end, so they must occlude the
-     truncated name — hence a background at all. Each value is the
-     OPAQUE equivalent of whatever is already behind them (see
-     `tailwind.config.js`), never a second tint: painting `bg-selection` on
-     a row that is already `bg-selection` composites to ~22.6% and shows up
-     as a darker box around the lock/eye. */
-  const actionSurface = isSelected
+const actionSurface = isSelected
     ? "bg-selection-solid"
     : insideSelectedSubtree
       ? "bg-selection-subtree-solid group-hover:bg-selection-subtree-hover-solid"
       : "bg-panel group-hover:bg-raised";
-  /* The same fills, attached to the hover instead of painted at rest. The chip
-     sits ON the row (see below), so a fill at rest is a bare rectangle covering
-     the label's tail and whatever mark sits under it — the icons inside are
-     invisible, only the block was not. */
-  const actionHoverSurface = isSelected
+const actionHoverSurface = isSelected
     ? "group-hover:bg-selection-solid"
     : insideSelectedSubtree
       ? "group-hover:bg-selection-subtree-hover-solid"
       : "group-hover:bg-raised";
 
-  useFontStatusUpdates();
-  // Only `missing` is marked. A `remote` family is a font this machine can still
-  // get, and the row would then wear a warning for a state that resolves itself.
-  const missingFont = (() => {
+  useSignalValue(fontStatusRevision);
+const missingFont = (() => {
     const font = textFontStatus(el);
     return font?.status === "missing" ? font.family : null;
   })();
 
-  /* What the chip carries that is true whether or not the row is hovered: a
-     warning, an external source, and the two switches that are currently OFF
-     (locked / hidden). Those keep their slot in the row; everything else is an
-     overlay that only exists on hover. */
-  const actionsPinned =
+const actionsPinned =
     Boolean(missingFont) ||
     Boolean(externalAsset) ||
     Boolean(isOutOfFlow) ||
     Boolean(showRowActions && (el.locked || el.visible === false));
 
-  /* The chip lands on the row's right end, which is where the row's own marks
-     (`Mask`, link, theme mode, number mode) sit. They step aside as it fades in
-     — the slot holds status at rest and controls under the pointer — instead of
-     being covered one frame after they were read. A pinned chip keeps its own
-     slot in the flow, so nothing there needs to move. */
-  const marksYieldOnHover =
+const marksYieldOnHover =
     showRowActions && !actionsPinned
       ? "group-hover:opacity-0 transition-opacity duration-micro ease-snap"
       : "";
 
-  /* An elided name is the one thing the row cannot tell you and the list no
-     longer scrolls sideways to reveal, so the tooltip is attached on the way in
-     and only when the text is actually cut. */
-  const titleIfElided = (node: HTMLElement) => {
+const titleIfElided = (node: HTMLElement) => {
     node.title = node.scrollWidth > node.clientWidth + 1 ? el.name || el.type : "";
   };
 
@@ -172,16 +146,9 @@ export function LayerRow({
         onClick={handlers.onSelect}
         onContextMenu={handlers.onContextMenu}
         style={{ paddingLeft: `${depth * INDENT_PER_LEVEL + BASE_PADDING}px` }}
-        /* `text-row`: the reference layout draws the layer list in mono,
-         which is most of why it reads as an instrument rather than a
-         file browser. `text-row` carries that role's -0.01em tracking. */
-        className={`group relative flex items-center justify-between py-1.5 rounded-ctl text-row transition-colors duration-micro ease-snap cursor-default pr-1.5 ${rowSurface} ${el.visible === false ? "opacity-50" : ""
+className={`group relative flex items-center justify-between py-1.5 rounded-ctl text-row transition-colors duration-micro ease-snap cursor-default pr-1.5 ${rowSurface} ${el.visible === false ? "opacity-50" : ""
           }`}
       >
-        {/* The selection indicator. `left-1` keeps it clear of the row's 4px
-            corner arc; `h-3.5` (14px) centred is the same mark a page row
-            wears, so the two lists read as one system. Absolute, so it costs
-            no layout and the label does not shift as selection moves. */}
         {isSelected && (
           <span
             aria-hidden="true"
@@ -251,12 +218,31 @@ export function LayerRow({
           </span>
         )}
 
-        {/* The only place a link is visible without opening the inspector. */}
-        {el.link && (
-          <span data-layer-link={el.id} title={el.link} className={`shrink-0 text-ink-dim ${marksYieldOnHover}`}>
+        {el.interactions && el.interactions.length > 0 && (
+          <span
+            data-layer-link={el.id}
+            title={describeInteraction(el.interactions[0])}
+            className={`shrink-0 text-ink-dim ${marksYieldOnHover}`}
+          >
             <Link2 size={11} />
           </span>
         )}
+
+        {(() => {
+          const states: string[] = [];
+          if (elementHasStateOverrides(el, "hover")) states.push(t("elementState.hover"));
+          if (elementHasStateOverrides(el, "pressed")) states.push(t("elementState.pressed"));
+          if (states.length === 0) return null;
+          return (
+            <span
+              data-layer-state={el.id}
+              title={states.join(" / ")}
+              className={`shrink-0 text-ink-dim ${marksYieldOnHover}`}
+            >
+              <MousePointerClick size={11} />
+            </span>
+          );
+        })()}
 
         {el.themeMode && (
           <span
@@ -278,11 +264,6 @@ export function LayerRow({
           </span>
         )}
 
-        {/* The inspector's Free layout mode wears this same glyph: a layer the
-            parent's flow does not place sits as if the parent were free. It lives
-            outside the action cluster so it never wears the strip's fill — it is a
-            fact about the layer, not a control — and stays drawn (see
-            `actionsPinned`) so its sentence is reachable. */}
         {isOutOfFlow && (
           <span
             data-layer-out-of-flow={el.id}
@@ -293,13 +274,6 @@ export function LayerRow({
           </span>
         )}
 
-        {/* `h-3.5` pins the row to the 14px control `DESIGN.md` specifies: the
-            p-0.5-wrapped 12px icons are 16px, and without this the row renders
-            28px against the 26px the scroll plan lays out.
-            The chip sits ON the row instead of parking in the flow: a reserved
-            slot took 34px off every label for two buttons the author cannot see
-            while idle. It is opaque only while it is drawn, so a row nobody is
-            pointing at is pure label. */}
         {(showRowActions || externalAsset || missingFont) && (
           <div
             className={`flex h-3.5 items-center pl-1.5 rounded-ctl z-10 ${actionsPinned
@@ -307,14 +281,6 @@ export function LayerRow({
                 : `absolute right-1.5 top-1/2 -translate-y-1/2 opacity-0 group-hover:opacity-100 transition-opacity duration-micro ease-snap ${actionHoverSurface}`
               }`}
           >
-            {/* The one row mark that says the file will not paint as designed. It is
-                always drawn, never hover-gated like the eye and the lock: a warning
-                you have to find is a warning that arrives too late. `measure-coral`
-                is the shell's existing "something is wrong" note (`AppNotices`,
-                `AutosaveBadge`), which keeps amber meaning "armed".
-                It is a BUTTON, because a mark that only explains leaves the author
-                to find the fix: the press opens the panel that offers one, and stops
-                there — selecting the layer was not what the author asked for. */}
             {missingFont && (
               <button
                 type="button"
@@ -331,7 +297,6 @@ export function LayerRow({
                 <AlertTriangle size={11} />
               </button>
             )}
-            {/* External media (image / video) URL indicator & embed action */}
             {externalAsset && (
               <button
                 type="button"

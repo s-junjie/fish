@@ -5,12 +5,6 @@ interface Props {
   children: ComponentChildren;
 }
 
-/**
- * Preact unmounts the whole tree when a render throws, so an in-realm plugin that
- * trips over its own data would take the canvas with it. A boundary is the whole
- * of what "the plugin crashed" should cost: the panel says so, the document and
- * every other surface keep working.
- */
 export class PluginBoundary extends Component<Props, { error: string | null }> {
   state = { error: null as string | null };
 

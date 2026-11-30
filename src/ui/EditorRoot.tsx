@@ -1,4 +1,5 @@
-import { useState, useEffect, useRef, useCallback, useMemo } from "preact/hooks";
+import { useState, useRef, useCallback, useMemo } from "preact/hooks";
+import type { ToolType } from "../core/tools";
 import { loadInitialComments } from "../core/data-bridge";
 import { DesignElement, PathElement } from "../core/dsl/types";
 import { getActivePage, updateActivePageElements } from "../core/dsl/document-ops";
@@ -12,9 +13,9 @@ import {
 } from "../core/comments/types";
 import { worldMatrixOf, worldOriginOf } from "../core/interactions/component-swap";
 import { applyAutoLayout, relayoutDocumentTree } from "../core/compile";
+import { isTextInAutoLayout, resolveTextEditBox } from "../core/layout/text-edit-box";
 import { layoutOf } from "../core/dsl/layout-flat";
 import { useContextMenu } from "./context-menu/useContextMenu";
-import { useFrameResizeModifier } from "./hooks/useFrameResizeModifier";
 import { useBlockBrowserZoom } from "./hooks/useBlockBrowserZoom";
 import { usePageManagement } from "./hooks/usePageManagement";
 import { useFileWriteback } from "./hooks/useFileWriteback";
@@ -28,7 +29,7 @@ import { useElementSize } from "./hooks/useElementSize";
 import { useShortcuts } from "./hooks/useShortcuts";
 import { useCanvasGestures } from "./hooks/useCanvasGestures";
 import { useSmartSelectionGesture } from "./hooks/useSmartSelectionGesture";
-import { useInspectorOverlayHidden } from "./hooks/inspector-activity";
+import { useAlignmentCommands } from "./hooks/useAlignmentCommands";
 import { setCanvasNavigation } from "./hooks/canvas-navigation";
 import { useFishBridge } from "./hooks/useFishBridge";
 import { useAssetInsertion } from "./hooks/useAssetInsertion";
@@ -37,11 +38,13 @@ import { useFigmaImport } from "./hooks/useFigmaImport";
 import { useLayerRowActions } from "./hooks/useLayerRowActions";
 import { useZoomCommands } from "./hooks/useZoomCommands";
 import { useHtmlEmbedSnapshotListener } from "./hooks/useHtmlEmbedSnapshotListener";
-import { useThumbnailSnapshot } from "./hooks/useThumbnailSnapshot";
-import { useGestureActive } from "./hooks/useGestureActive";
 import { useFontStatusSync } from "./hooks/useFontStatusSync";
+import { openLayerSearch } from "./layers/layer-search";
 import { EditorShell } from "./EditorShell";
 import { useEditorStore } from "./hooks/useEditorStore";
+import { editorHostRef, useHostLifecycle } from "./hooks/lifecycle";
+import { installFrameResizeModifier } from "./hooks/useFrameResizeModifier";
+import { getImageCropTarget, setImageCropTarget } from "./hooks/image-crop-edit";
 import { useReadOnlyLock } from "./hooks/useReadOnlyLock";
 import { usePenEditing } from "./hooks/usePenEditing";
 import { useTestBridge } from "./hooks/useTestBridge";
@@ -65,19 +68,10 @@ import type { DesignDocument } from "../core/dsl/types";
 import { resolveCommentCanvasPoint } from "../core/comments/anchor";
 
 export interface EditorRootProps {
-  /** The file's own policy, read once by the entry — see `core/persistence/file-policy`. */
   readOnly: boolean;
 }
 
-/**
- * The editor, assembled.
- *
- * `EditorShell` owns no state; this is the list of wiring that feeds it. The
- * entry picks the shell, so nothing here has to know that a reader or a bare
- * embed exists.
- */
 export function EditorRoot({ readOnly }: EditorRootProps) {
-  // Canvas Viewport Hook
   const {
     canvasContainerRef,
     zoom,
@@ -99,10 +93,8 @@ export function EditorRoot({ readOnly }: EditorRootProps) {
     dropTopLeft
   } = useCanvasViewport();
   useBlockBrowserZoom();
+  useHostLifecycle(() => installFrameResizeModifier());
 
-  // The live camera, for everything that has to read it without re-rendering:
-  // the page switch that files it away, the bridge an agent drives, and the save
-  // that stamps it into the file. Panning would otherwise rebuild every consumer.
   const viewportRef = useRef({ x: pan.x, y: pan.y, zoom });
   viewportRef.current = { x: pan.x, y: pan.y, zoom };
 
@@ -121,20 +113,11 @@ export function EditorRoot({ readOnly }: EditorRootProps) {
     setZoom(v.zoom);
   });
 
-  // The store's own gate, for everything that is not routed through a shell: the
-  // reader renders no editing UI, and this is what makes a stray shortcut, a
-  // restored gesture or a plugin call unable to reach the document anyway. The
-  // reason is the one the store already names for a file handed over read-only.
-  useReadOnlyLock(store, readOnly);
+useReadOnlyLock(store, readOnly);
 
-  /* The comment block, readable by the file writer without depending on the
-     render that created it: auto-save is built once, and a recovery snapshot
-     flushed before the first comment existed must still be able to say "none". */
-  const commentsRef = useRef<FishCommentsDocument>(createEmptyCommentsDocument());
+const commentsRef = useRef<FishCommentsDocument>(createEmptyCommentsDocument());
   const getComments = useCallback(() => commentsRef.current, []);
-  /* `loaded` never changes: it is the block this tab booted with, which is what
-     "did the snapshot hold a different conversation" has to compare against. */
-  const [bootComments] = useState(() => loadInitialComments());
+const [bootComments] = useState(() => loadInitialComments());
   const commentWriteback = useMemo(
     () => ({ get: getComments, loaded: bootComments }),
     [getComments, bootComments]
@@ -143,32 +126,28 @@ export function EditorRoot({ readOnly }: EditorRootProps) {
   const file = useFileWriteback(store, viewportRef, commentWriteback);
   const documentJsonActions = useDocumentJsonActions(store, file.flashSaveStatus);
 
-  // The cover snapshot a save pastes into the file. Kept warm here because the
-  // save path is synchronous and cannot wait for a decode — and held off while a
-  // gesture is redrawing the document, whose every frame it would chase.
-  useThumbnailSnapshot(doc, useGestureActive(store));
-
-  // Which of the document's families this machine actually has. Decided once per
-  // document version, in the one module everyone reads — see `core/fonts/font-status`.
-  useFontStatusSync(doc);
+useFontStatusSync(doc);
 
   const [selectedIds, setSelectedIdsRaw] = useState<Set<string>>(new Set());
+  const selectedIdsRef = useRef(selectedIds);
+  selectedIdsRef.current = selectedIds;
 
   const setSelectedIds = useCallback((next: Set<string> | ((prev: Set<string>) => Set<string>)) => {
-    // If an inspector input or text field is currently focused, blur it first
-    // so its draft commits to the element that was being edited, BEFORE the selection
-    // changes to a new element.
     const active = typeof document !== "undefined" ? document.activeElement : null;
     if (active && (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement)) {
       active.blur();
     }
-    setSelectedIdsRaw(next);
+    const value = typeof next === "function" ? next(selectedIdsRef.current) : next;
+    selectedIdsRef.current = value;
+    const crop = getImageCropTarget();
+    if (crop && !value.has(crop.elId)) setImageCropTarget(null);
+    setSelectedIdsRaw(value);
   }, []);
-
-  // Comments live in their own `#fish-comments` block, so writing one commits
-  // nothing — `touch` is what tells auto-save the file is stale.
-  const requestPersist = useCallback(() => store.touch(), [store]);
-  const comments = useComments(docRef, commitSnapshot, requestPersist);
+  const requestPersist = useCallback(() => {
+file.controllerRef.current?.markDirty();
+    store.touch();
+  }, [store, file.controllerRef]);
+  const comments = useComments(docRef, requestPersist);
   commentsRef.current = comments.comments;
 
   const hint = useHint();
@@ -176,36 +155,21 @@ export function EditorRoot({ readOnly }: EditorRootProps) {
 
   const [is4Corners, setIs4Corners] = useState(false);
 
-  // The morph pairing lines. Session state: never in the document or the undo stack.
-  const [morphLines, setMorphLines] = useState(true);
+const [morphLines, setMorphLines] = useState(true);
 
-  const inspectorOverlayHidden = useInspectorOverlayHidden();
+useFishBridge({ docRef, canvasContainerRef, zoom, pan });
 
-  // `window.__fish`, the channel an agent drives the editor through. It reads the
-  // viewport through a ref, so this call sits after the hook that owns it rather
-  // than up where the accessor used to be defined.
-  useFishBridge({ docRef, canvasContainerRef, zoom, pan });
-
-  // Active page & flattened elements.
-  //
-  // Each of the four derives from the one above it and is memoized on its own
-  // input: they are read by the canvas, the inspector and every command, so an
-  // array rebuilt on each render is an array whose consumers can never memoize.
-  // `activePage.children` rather than `activePage` as the key because the page
-  // object is not stable across commits while its element array is.
-  const activePage = getActivePage(doc);
+const activePage = getActivePage(doc);
   const allElements = useMemo(() => flattenElements(activePage.children), [activePage.children]);
   const realSelected = useMemo(
     () => allElements.filter((el) => selectedIds.has(el.id)),
     [allElements, selectedIds]
   );
-  // A node inside an instance is a resolved clone: it is painted but never
-  // stored, so it is absent from the tree. Resolving the selection here is what
-  // lets the inspector edit it — writes are turned into overrides downstream.
   const virtualSelections = useMemo(() => {
     const out: InstanceSelection[] = [];
+    const realIds = new Set(realSelected.map((el) => el.id));
     for (const id of selectedIds) {
-      if (realSelected.some((el) => el.id === id)) continue;
+      if (realIds.has(id)) continue;
       const sel = resolveInstanceSelection(doc, id);
       if (sel) out.push(sel);
     }
@@ -225,21 +189,17 @@ export function EditorRoot({ readOnly }: EditorRootProps) {
     setSelectedIds,
     selectedIds
   });
-  const tool = useToolState(docRef, selectedIds);
+  const leaveComments = useCallback(
+    (next: ToolType) => {
+      if (next === "comment") return;
+      comments.setActiveThreadId(null);
+      comments.setDraftTarget(null);
+    },
+    [comments.setActiveThreadId, comments.setDraftTarget]
+  );
+  const tool = useToolState(docRef, selectedIds, leaveComments);
   const primarySelected = selectedElements[0] as DesignElement | undefined;
 
-  /* Leaving comment mode closes the cards with it: the rail that lists the
-     threads is gone in the same frame, and a comment window left floating over
-     the canvas would be a conversation with no way back to its siblings. */
-  useEffect(() => {
-    if (tool.activeTool === "comment") return;
-    comments.setActiveThreadId(null);
-    comments.setDraftTarget(null);
-  }, [tool.activeTool, comments.setActiveThreadId, comments.setDraftTarget]);
-
-  // Renderer-measured glyph-run box of an on-path text. Recorded as a derived
-  // layout measurement rather than a user edit so post-paint SVG `<textPath>`
-  // measurement neither marks a saved file dirty nor arms `beforeunload`.
   const handleOnPathTextBounds = useCallback(
     (id: string, box: { x: number; y: number; width: number; height: number }) => {
       store.recordMeasuredTextBounds(id, box);
@@ -259,9 +219,7 @@ export function EditorRoot({ readOnly }: EditorRootProps) {
     showHint: hint.showHint
   });
 
-  // Before `useAssetInsertion`, which takes `importHtmlFile` from it: every door
-  // that accepts a file accepts `.svg`, and an SVG is layers, not a picture.
-  const {
+const {
     importHtmlFile: handleImportHtmlFile,
     importHtmlClip: handleImportHtmlClip,
     importProgress: htmlImportProgress,
@@ -305,19 +263,7 @@ export function EditorRoot({ readOnly }: EditorRootProps) {
     setZoom
   });
 
-  /**
-   * A paste of the plugin's clipboard copy.
-   *
-   * The envelope the plugin puts on the clipboard is the single-file JSON the
-   * picker already reads, so the paste takes the SAME door with the text wrapped
-   * as the file it would have been — one import path, not two. The name and type
-   * are honest about what it is; nothing downstream reads either.
-   *
-   * `paste: true` is what makes it a paste rather than a picked file: the same
-   * payload lands on the page the designer is working on when it is one board,
-   * because that is what pasting means everywhere else.
-   */
-  const importFigmaFromClipboard = useCallback(
+const importFigmaFromClipboard = useCallback(
     (text: string) =>
       handleImportFigmaExport(new File([text], "fish-figma-export.json", { type: "application/json" }), {
         paste: true
@@ -345,21 +291,17 @@ export function EditorRoot({ readOnly }: EditorRootProps) {
     redo: handleRedo
   });
 
-  const toggleUiVisible = useCallback(() => setIsUiVisible((prev) => !prev), []);
+  const uiVisibleRef = useRef(isUiVisible);
+  uiVisibleRef.current = isUiVisible;
+  const toggleUiVisible = useCallback(() => {
+    const next = !uiVisibleRef.current;
+    uiVisibleRef.current = next;
+    setIsUiVisible(next);
+    if (next) hint.setHintMessage("");
+    else hint.showHint(t("view.uiHidden"));
+  }, [hint.setHintMessage, hint.showHint]);
 
-  useEffect(() => {
-    if (isUiVisible) {
-      hint.setHintMessage("");
-      return;
-    }
-    hint.showHint(t("view.uiHidden"));
-  }, [isUiVisible, hint.showHint]);
-
-  // Presentation. A mode of the viewer: the overlay covers the window, so the
-  // editor's gestures never see a pointer and the canvas keeps its own zoom and
-  // pan untouched underneath — which is why entering and leaving restores
-  // nothing.
-  const present = usePresentation(doc, primarySelected?.id ?? null, hint.showHint);
+const present = usePresentation(doc, primarySelected?.id ?? null, hint.showHint);
 
   const {
     zoomToFit: handleZoomToFit,
@@ -368,14 +310,11 @@ export function EditorRoot({ readOnly }: EditorRootProps) {
     zoomOut: handleZoomOut
   } = useZoomCommands({ docRef, selectedElements, fitBounds, zoomByStep });
 
-  // The strip's fit button frames what the user is working on: a selection gets
-  // the Shift+2 treatment, an empty selection the Shift+1 one.
-  const handleZoomFit = useCallback(() => {
+const handleZoomFit = useCallback(() => {
     (selectedElements.length > 0 ? handleZoomToSelection : handleZoomToFit)();
   }, [selectedElements, handleZoomToSelection, handleZoomToFit]);
 
-  // Global Keyboard Shortcuts
-  useShortcuts({
+useShortcuts({
     onCyclePenMode: pen.cycleMode,
     penActive: tool.activeTool === "path",
     selectedIds,
@@ -411,26 +350,17 @@ export function EditorRoot({ readOnly }: EditorRootProps) {
     onZoomOut: handleZoomOut,
     onZoomToSelection: handleZoomToSelection,
     onToggleUiVisible: toggleUiVisible,
+    onOpenLayerSearch: () => {
+      if (!uiVisibleRef.current) setIsUiVisible(true);
+      openLayerSearch();
+    },
     onImportFigmaExport: importFigmaFromClipboard,
     onImportHtmlClip: handleImportHtmlClip,
     presentation: present.active ? present.keys : null,
     onTogglePresent: present.toggle,
   });
 
-  /**
-   * Select every layer carrying a colour, replacing what was selected.
-   *
-   * A REPLACEMENT, not an addition: the point of the button is to go and look at
-   * the layers that share this colour, and carrying the previous selection along
-   * means the thing you just clicked to narrow down is still in the box.
-   *
-   * Resolved against the real tree, so an id that no longer exists anywhere does
-   * not enter the selection — but a resolved id INSIDE an instance is kept: a
-   * colour only an instance's children carry is exactly what this button is for,
-   * and a selection of resolved ids is the one the inspector already edits as
-   * overrides.
-   */
-  const selectByColor = useCallback(
+const selectByColor = useCallback(
     (ids: string[]) => {
       const elements = getActivePage(docRef.current).children;
       const present = ids.filter(
@@ -446,21 +376,12 @@ export function EditorRoot({ readOnly }: EditorRootProps) {
   );
 
   const isPanMode = tool.activeTool === "hand" || isSpacePressed;
+  setCanvasNavigation(isPanMode);
 
-  // A press in pan mode is a camera move, not a click, so it must not dismiss a
-  // floating panel (see `canvas-navigation`). Written here because this is the
-  // only place that knows both halves of pan mode — the hand tool and the key.
-  useEffect(() => {
-    setCanvasNavigation(isPanMode);
-  }, [isPanMode]);
-
-  // Memoized SVG node handlers read this at event time; their own closure goes
-  // stale when only pan state changed (see element-click.ts).
-  const isPanModeRef = useRef(false);
+const isPanModeRef = useRef(false);
   isPanModeRef.current = isPanMode;
 
-  // Canvas Gestures Hook (mouse down, move, element drag, resize, rotate, creation)
-  const gestures = useCanvasGestures({
+const gestures = useCanvasGestures({
     docRef,
     setDoc,
     selectedIds,
@@ -491,12 +412,7 @@ export function EditorRoot({ readOnly }: EditorRootProps) {
 
   const multiBounds = useMemo(() => {
     if (selectedElements.length < 2) return null;
-    // Each member's box is carried into canvas space by its FULL world matrix —
-    // ancestors' rotations included — and the union is taken over the four
-    // corners it lands on. The old form added a translation-only origin and
-    // dropped the element's own turn entirely, so a union of turned layers framed
-    // the wrong rectangle; see `worldMatrixOf` for why the two answers differ.
-    const boxes = selectedElements.map((e) =>
+const boxes = selectedElements.map((e) =>
       transformBoundsToAABB(elementAABB(e), worldMatrixOf(docRef.current, e))!
     );
     const minX = Math.min(...boxes.map((b) => b.x));
@@ -511,25 +427,16 @@ export function EditorRoot({ readOnly }: EditorRootProps) {
     };
   }, [selectedElements, doc]);
 
-  // Smart Selection gap handles calculation. Locked members are dropped first:
-  // every gap/dot gesture rewrites the positions of the elements it spans, which
-  // is exactly what a lock forbids. `originOf` puts the reported handles in canvas
-  // space — a stack's children are positioned inside the frame, and the overlay
-  // draws them next to the frame, not at the frame's own origin.
-  const smartSelection = useMemo(
+const smartSelection = useMemo(
     () =>
       detectSmartSelection(
         selectedElements.filter((el) => !el.locked),
-        // The matrix, not just the origin: these handles are drawn over the
-        // children, and inside a turned frame the children are not at the
-        // position a translation names.
-        { originOf: (el) => worldOriginOf(doc, el), matrixOf: (el) => worldMatrixOf(doc, el) }
+{ originOf: (el) => worldOriginOf(doc, el), matrixOf: (el) => worldMatrixOf(doc, el) }
       ),
     [selectedElements, doc]
   );
 
-  // Smart Selection interactive gestures (Gap scrub, Tidy up & Dot swap)
-  const smartSelectionGesture = useSmartSelectionGesture({
+const smartSelectionGesture = useSmartSelectionGesture({
     docRef,
     setDoc,
     commitSnapshot,
@@ -541,8 +448,9 @@ export function EditorRoot({ readOnly }: EditorRootProps) {
     endDragGesture
   });
 
-  // Viewport Culling bounding box
-  const canvasSize = useElementSize(canvasContainerRef);
+useAlignmentCommands({ docRef, commitSnapshot, selectedIds, smartSelection, align: structural.align });
+
+const [canvasSize, canvasSizeHost] = useElementSize<HTMLDivElement>();
   const viewportBox = useMemo(() => {
     return canvasSize.width > 0 && canvasSize.height > 0
       ? calculateVisibleViewport(pan, zoom, canvasSize.width, canvasSize.height, 250)
@@ -551,32 +459,18 @@ export function EditorRoot({ readOnly }: EditorRootProps) {
 
   const editingPathElement = inline.editingPathId
     ? (() => {
-        const el = findElementById(activePage.children, inline.editingPathId);
-        return el && el.type === "path" ? (el as PathElement) : null;
-      })()
+      const el = findElementById(activePage.children, inline.editingPathId);
+      return el && el.type === "path" ? (el as PathElement) : null;
+    })()
     : null;
 
-  /**
-   * The inspector's write channel, and the only way a section edits a layer.
-   *
-   * Its identity never changes: it is handed to the inspector through context,
-   * and a section that re-rendered because the channel moved would re-render on
-   * every selection and every document change. The selection and the document are
-   * therefore read at call time instead of captured — safe because a section only
-   * ever calls this from an event handler, never while rendering.
-   */
-  const mutateInputsRef = useRef({ selectedIds });
+const mutateInputsRef = useRef({ selectedIds });
   mutateInputsRef.current = { selectedIds };
 
   const mutateSelected = useCallback(
     (updater: (el: DesignElement) => DesignElement, discrete = false) => {
       const { selectedIds } = mutateInputsRef.current;
-      // Both halves resolved at call time against the document as it is. The
-      // memoized selection lists are render snapshots, and an inspector write
-      // landing in the same tick as another write — an inline edit, a ⌘Z, a
-      // previous panel press — would diff its overrides against a node the
-      // model has already left behind.
-      const children = getActivePage(docRef.current).children;
+const children = getActivePage(docRef.current).children;
       const virtualSelections: InstanceSelection[] = [];
       let hasReal = false;
       for (const id of selectedIds) {
@@ -621,6 +515,14 @@ export function EditorRoot({ readOnly }: EditorRootProps) {
             if (updated.width !== item.width || updated.height !== item.height) {
               updated = setLineSize(updated as any, updated.width, updated.height) as any;
             }
+          }
+          if (
+            item.type === "text" &&
+            updated.type === "text" &&
+            updated.x === item.x &&
+            updated.width === item.width
+          ) {
+            updated = resolveTextEditBox(item, updated, isTextInAutoLayout(cur.children, item));
           }
           return updated;
         }
@@ -680,14 +582,7 @@ export function EditorRoot({ readOnly }: EditorRootProps) {
     showHint: hint.showHint
   });
 
-  /**
-   * Going to a main component: switch to the page that owns it — selecting an id
-   * the active page does not contain selects nothing — then centre the canvas on
-   * it. The second half is not optional on the current page either: a master may
-   * sit far outside the viewport, and a jump that only selects leaves the user
-   * looking at the same empty corner.
-   */
-  const handleLocateComponent = useCallback(
+const handleLocateComponent = useCallback(
     (componentId: string) => {
       const cur = docRef.current;
       const pageId = findComponentOwnerPageId(cur, componentId);
@@ -695,9 +590,7 @@ export function EditorRoot({ readOnly }: EditorRootProps) {
         handleSelectPage(pageId);
       }
       setSelectedIds(new Set([componentId]));
-      // Read after the switch: `handleSelectPage` reflows the page it opens, so
-      // the coordinates to aim at exist only in the document it produced.
-      const master = findElementById(getActivePage(docRef.current).children, componentId);
+const master = findElementById(getActivePage(docRef.current).children, componentId);
       if (!master) return;
       const origin = worldOriginOf(docRef.current, master);
       const box = elementAABB(master);
@@ -708,10 +601,7 @@ export function EditorRoot({ readOnly }: EditorRootProps) {
 
   const handleLayerCancelRename = useCallback(() => inline.setRenamingId(null), []);
 
-  // Right-click a definition to place an instance of it, or an instance to trace
-  // it back to its master. Registered here because this is where the page-switch
-  // half of `locateComponent` first exists.
-  useComponentCommands({
+useComponentCommands({
     docRef,
     commitSnapshot,
     setSelectedIds,
@@ -721,14 +611,7 @@ export function EditorRoot({ readOnly }: EditorRootProps) {
     showHint: hint.showHint
   });
 
-  /**
-   * The preset command needs three viewport accessors, and all three are rebuilt
-   * on every pan and zoom. They are read through a ref instead of being captured:
-   * the command is handed to a memoized inspector whose comparison deliberately
-   * does not look at callbacks, so a captured drop point would place the next
-   * frame at the centre of the view the panel last rendered with.
-   */
-  const framePresetViewportRef = useRef<FramePresetViewport>({ dropTopLeft, visibleWorldRect, focusOn });
+const framePresetViewportRef = useRef<FramePresetViewport>({ dropTopLeft, visibleWorldRect, focusOn });
   framePresetViewportRef.current = { dropTopLeft, visibleWorldRect, focusOn };
 
   const handleCreateFramePreset = useFramePresetCreate({
@@ -738,10 +621,6 @@ export function EditorRoot({ readOnly }: EditorRootProps) {
     setActiveTool: tool.setActiveTool,
     viewportRef: framePresetViewportRef
   });
-
-  // Cmd/Ctrl + drag on a frame resizes the frame and leaves its contents be, so
-  // the canvas has to offer the handles of a hugging frame while the key is held.
-  const frameResizeKey = useFrameResizeModifier();
 
   const [renamingPageId, setRenamingPageId] = useState<string | null>(null);
   const handleStartRenamePage = useCallback((pageId: string) => {
@@ -780,12 +659,7 @@ export function EditorRoot({ readOnly }: EditorRootProps) {
     [docRef]
   );
 
-  /**
-   * A row in the comment panel: switch to its page, bring the pin into view and
-   * open its card. Selecting a thread the user cannot see would be the same as
-   * doing nothing, which is the one thing a jump must never be.
-   */
-  const handleFocusCommentThread = useCallback(
+const handleFocusCommentThread = useCallback(
     (threadId: string) => {
       const thread = comments.comments.threads.find((item) => item.id === threadId);
       if (!thread) return;
@@ -799,13 +673,6 @@ export function EditorRoot({ readOnly }: EditorRootProps) {
     [comments, docRef, findElementBounds, focusOn, handleSelectPage]
   );
 
-  /** A suggestion preview is a view redirect, the same one browsing a version
-      uses: read-only, and invisible to auto-save, so nothing unaccepted lands
-      in `#design-doc`. */
-  const handleSetCommentPreview = useCallback((doc: DesignDocument | null) => {
-    store.setViewDoc(doc);
-  }, [store]);
-
   const commentsOverlayProps: CommentsOverlayProps = {
     comments: comments.comments,
     pageId: activePage.id,
@@ -817,20 +684,14 @@ export function EditorRoot({ readOnly }: EditorRootProps) {
     onReopenComment: comments.handleReopenComment,
     onDeleteComment: comments.handleDeleteComment,
     onMoveComment: comments.handleMoveComment,
-    onApplySuggestion: comments.handleApplySuggestion,
-    onDiscardSuggestion: comments.handleDiscardSuggestion,
     draftTarget: comments.draftTarget,
     setDraftTarget: comments.setDraftTarget,
     activeThreadId: comments.activeThreadId,
     setActiveThreadId: comments.setActiveThreadId,
-    docRef,
-    onSetPreview: handleSetCommentPreview,
     hidden: !isUiVisible
   };
 
-  /* Named by id so the rail can label the threads it now lists from every page.
-     Read off `doc` rather than a ref: renaming a page has to rename its rows. */
-  const pageNames = useMemo(
+const pageNames = useMemo(
     () => Object.fromEntries(doc.pages.map((page) => [page.id, page.name ?? page.id])),
     [doc.pages]
   );
@@ -858,17 +719,14 @@ export function EditorRoot({ readOnly }: EditorRootProps) {
     ]
   );
 
-  /* One decision, two stores: the document the snapshot holds is committed as
-     one undoable step, and the conversation it carried is adopted beside it —
-     recovering the design while dropping the comments about it would leave the
-     canvas showing work nobody can explain. */
-  const handleRecover = useCallback(() => {
+const handleRecover = useCallback(() => {
     if (file.pendingRecovery) commitSnapshot(file.pendingRecovery);
     comments.replaceComments(file.recoveredComments);
   }, [file.pendingRecovery, file.recoveredComments, commitSnapshot, comments.replaceComments]);
 
   return (
     <EditorShell
+      shellRef={editorHostRef}
       file={file}
       documentJson={documentJsonActions}
       hint={hint}
@@ -876,10 +734,8 @@ export function EditorRoot({ readOnly }: EditorRootProps) {
         isUiVisible,
         is4Corners,
         setIs4Corners,
-        overlayHidden: inspectorOverlayHidden,
         morphLines,
-        setMorphLines,
-        frameResizeKey
+        setMorphLines
       }}
       docState={{
         doc,
@@ -895,7 +751,7 @@ export function EditorRoot({ readOnly }: EditorRootProps) {
         editingPathElement
       }}
       selection={{ selectedIds, setSelectedIds, selectedElements, primarySelected: primarySelected || null, multiBounds }}
-      viewport={{ canvasContainerRef, zoom, pan, isCanvasPanning, isPanMode, handleWheel, viewportBox, dropTopLeft }}
+      viewport={{ canvasContainerRef, canvasSizeHost, zoom, pan, isCanvasPanning, isPanMode, handleWheel, viewportBox, dropTopLeft }}
       gestures={gestures}
       smart={{ ...smartSelectionGesture, smartSelection }}
       inline={inline}
@@ -907,8 +763,6 @@ export function EditorRoot({ readOnly }: EditorRootProps) {
         handleZoomOut,
         handleZoomFit,
         handleZoomActualSize: zoomToActualSize,
-        handleToggleSelectionLock: structural.toggleLock,
-        handleToggleSelectionVisibility: structural.toggleVisibility,
         handleAlignment: structural.align,
         selectByColor,
         handleBooleanAction: structural.boolean,

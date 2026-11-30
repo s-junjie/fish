@@ -103,9 +103,6 @@ export function commitCreatedShape({
         height: finalGeom.height,
         children: [],
         fills: [{ type: "solid", color: "#FFFFFF" }],
-        // Figma's frame clips by default, so the tool says so explicitly. The
-        // FORMAT's default stays `visible`: a file that says nothing is a file
-        // where nobody decided, which is what keeps an imported page unframed.
         overflow: "hidden"
       } as FrameElement;
     } else if (finalGeom.tool === "section") {
@@ -183,9 +180,6 @@ export function commitCreatedShape({
       ? (created as LineElement).y + (created as LineElement).dy / 2
       : created.y + created.height / 2;
 
-    // A section is always a page-level region — it is not dropped inside a
-    // frame the way a new frame is, because a region inside a screen would move
-    // and clip with that screen.
     const sectionOnPage = created.type === "frame" && Boolean(created.section);
     const parentFrame = sectionOnPage
       ? null
@@ -233,10 +227,6 @@ export function commitCreatedShape({
         const bottom = placed.y + placed.height;
         const enclosedIds = siblings
           .filter((sib) => sib.id !== placed.id && !sib.locked)
-          // A section is not something one section holds: the label of a nested
-          // region is not painted (labels are a top-level layer), so absorbing
-          // one would leave a grey plate with no name and no way to reach it
-          // back out. It stays a sibling.
           .filter((sib) => !isSectionElement(sib))
           .filter((sib) => {
             const b = elementAABB(sib);

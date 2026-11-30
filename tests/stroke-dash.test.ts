@@ -81,6 +81,14 @@ describe("strokeDashAttrs", () => {
     });
   });
 
+  it("paints butt-capped dots as square dashes, since a zero-length dash draws nothing", () => {
+    expect(strokeDashAttrs({ width: 3, style: "dotted", cap: "butt" })).toEqual({
+      strokeDasharray: "3 3",
+      strokeLinecap: "butt"
+    });
+    expect(strokeDashAttrs({ width: 1, style: "dotted", cap: "butt" }).strokeDasharray).toBe("1 1");
+  });
+
   it("lets an all-zero pattern switch dashes off entirely", () => {
     // A dash of length 0 never advances, so the pattern would stall the outline
     // rather than draw it — and style: dashed must not talk it back on.

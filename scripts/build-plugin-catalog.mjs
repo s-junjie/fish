@@ -1,13 +1,4 @@
 #!/usr/bin/env node
-// Describe the signed plugin bundles as a catalog.
-//
-// The catalog is informational: the shipped shell has no catalog reader, so
-// this does not advertise automatic plugin updates. Every entry is read back
-// from the signed trailer, which is what makes the listed sha256 the hash of the
-// bytes that actually ship.
-//
-//   node scripts/build-plugin-catalog.mjs
-//   node scripts/build-plugin-catalog.mjs --plugins dist-plugins --out dist-plugins/catalog.json
 
 import fs from "node:fs";
 import path from "node:path";

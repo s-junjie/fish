@@ -41,12 +41,19 @@ export function createImageFillElement(spec: ImageFillSpec): DesignElement {
   };
 }
 
-/** Every paint layer an element owns. */
 export function paintLayers(el: { fills?: PaintStack }): Paint[] {
   return el.fills ? el.fills.slice() : [];
 }
 
-/** The first image layer of an element, which is what the edit panel edits. */
 export function firstImagePaint(el: { fills?: PaintStack }): ImagePaint | undefined {
   return paintLayers(el).find((p): p is ImagePaint => p.type === "image");
+}
+
+export function topImagePaintIndex(el: { fills?: PaintStack }): number {
+  const fills = el.fills;
+  if (!fills) return -1;
+  for (let i = fills.length - 1; i >= 0; i--) {
+    if (fills[i].type === "image") return i;
+  }
+  return -1;
 }

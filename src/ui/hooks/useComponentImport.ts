@@ -9,14 +9,6 @@ interface ComponentImportOptions {
   setHintMessage: (message: string) => void;
 }
 
-/**
- * Pull main components out of another FISH file and into this document.
- *
- * The failure message is not optional here. `importComponentsFromDocument`
- * returns the names it actually took, and a file that contributed none looks
- * exactly like a file that was never read — so the count is what the two
- * outcomes are told apart by, and both are said out loud.
- */
 export function useComponentImport({ docRef, commitSnapshot, setHintMessage }: ComponentImportOptions) {
   return useCallback(
     async (file: File) => {

@@ -1,4 +1,3 @@
-/** What `plugin-catalog.mjs` reads back from signed trailers, for typed callers (vite config, tests). */
 export interface CatalogManifest {
   id: string;
   version: string;

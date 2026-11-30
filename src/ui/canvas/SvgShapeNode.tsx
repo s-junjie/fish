@@ -7,6 +7,8 @@ import { resolveStrokeWeights, strokeDashAttrs } from "../../core/geometry/strok
 import { hexToRgb, parseBlendFlood, parseColorAlpha, rgbToHex } from "../../core/geometry/color-utils";
 import { renderNonUniformStroke } from "./non-uniform-stroke";
 import { CANVAS_ON_SELECT } from "./canvas-colors";
+import { scopedDefId, scopedDefUrl } from "./defs-prefix";
+import { topmostOpaqueFillIndex } from "./fill-occlusion";
 
 export function isIdentityBlendPaint(f: Paint): boolean {
   if (f.type !== "solid") return false;
@@ -130,33 +132,34 @@ export function renderFills(
   fillLayerIndex: (f: Paint, fallback: number) => number,
   resolveAssetUri: (assetId: string) => string | undefined,
   isMaskStencil: boolean,
-  hasGlass = false
-): JSX.Element[] | JSX.Element | null {
+  hasGlass = false,
+  defsPrefix = ""
+): (JSX.Element | null)[] | JSX.Element | null {
   if (activeFills.length === 0) {
     if (isMaskStencil) return <path d={shapeLocalD} fill={CANVAS_ON_SELECT} />;
     return null;
   }
+  const minFillIdx = isMaskStencil ? 0 : topmostOpaqueFillIndex(activeFills, resolveAssetUri);
   return activeFills.map((f, idx) => {
+    if (idx < minFillIdx) return null;
     let fillVal = "none";
     let layerFilter: string | undefined;
     const resolved = resolveSolidPaintBlend(f, activeFills, hasGlass, isMaskStencil);
     if (f.type === "solid") {
       fillVal = resolved.fillVal ?? f.color;
     } else if (isGradientPaint(f)) {
-      fillVal = `url(#grad_fill_${el.id}_${fillLayerIndex(f, idx)})`;
+      fillVal = scopedDefUrl(defsPrefix, `grad_fill_${el.id}_${fillLayerIndex(f, idx)}`);
     } else if (f.type === "image") {
-      // A missing bitmap leaves the layer unpainted rather than filling it
-      // with the broken-reference black SVG would use.
       const uri = resolveAssetUri(f.assetId);
       if (uri) {
         const layerIdx = fillLayerIndex(f, idx);
-        fillVal = `url(#pat_${el.id}_${layerIdx})`;
+        fillVal = scopedDefUrl(defsPrefix, `pat_${el.id}_${layerIdx}`);
         if (f.adjust && !isNeutralColorFilter(f.adjust)) {
-          layerFilter = `url(#paintfilter_${el.id}_${layerIdx})`;
+          layerFilter = scopedDefUrl(defsPrefix, `paintfilter_${el.id}_${layerIdx}`);
         }
       }
     } else if (f.type === "pattern") {
-      fillVal = `url(#pat_${el.id}_${fillLayerIndex(f, idx)})`;
+      fillVal = scopedDefUrl(defsPrefix, `pat_${el.id}_${fillLayerIndex(f, idx)}`);
     }
     return (
       <path
@@ -176,7 +179,8 @@ export function renderStrokes(
   el: DesignElement,
   activeStrokes: any[],
   shapeLocalD: string,
-  strokeLayerIndex: (s: any, fallback: number) => number
+  strokeLayerIndex: (s: any, fallback: number) => number,
+  defsPrefix = ""
 ): (JSX.Element | null)[] | null {
   if (activeStrokes.length === 0) return null;
   const isRectangular = el.type === "rect" || el.type === "frame" || el.type === "component";
@@ -189,9 +193,9 @@ export function renderStrokes(
       CANVAS_ON_SELECT;
     let strokeColorAttr = rawColor;
     if (s.paint && isGradientPaint(s.paint)) {
-      strokeColorAttr = `url(#grad_stroke_${el.id}_${strokeLayerIndex(s, idx)})`;
+      strokeColorAttr = scopedDefUrl(defsPrefix, `grad_stroke_${el.id}_${strokeLayerIndex(s, idx)}`);
     } else if (s.paint?.type === "pattern") {
-      strokeColorAttr = `url(#pat_stroke_${el.id}_${strokeLayerIndex(s, idx)})`;
+      strokeColorAttr = scopedDefUrl(defsPrefix, `pat_stroke_${el.id}_${strokeLayerIndex(s, idx)}`);
     }
     const strokeWidth = s.width || 1;
     const strokeAlign = s.align || "center";
@@ -204,7 +208,7 @@ export function renderStrokes(
     if (weights && !weights.isUniform) {
       const [radii, radiiY] = cornerRadiiXYOf(
         (el as any).borderRadius,
-        (el.sizing as any)?.borderRadiusY,
+        el.borderRadiusY,
         el.width,
         el.height
       );
@@ -220,8 +224,8 @@ export function renderStrokes(
         strokeAlign as any,
         strokeCapJoin,
         strokeOpacity,
-        `clip_stroke_in_${el.id}`,
-        `mask_stroke_out_${el.id}`,
+        scopedDefId(defsPrefix, `clip_stroke_in_${el.id}`),
+        scopedDefId(defsPrefix, `mask_stroke_out_${el.id}`),
         idx
       );
     }
@@ -235,7 +239,7 @@ export function renderStrokes(
           stroke={strokeColorAttr}
           strokeWidth={strokeWidth * 2}
           strokeOpacity={strokeOpacity}
-          clipPath={`url(#clip_stroke_in_${el.id})`}
+          clipPath={scopedDefUrl(defsPrefix, `clip_stroke_in_${el.id}`)}
           style={strokeBlendStyle}
           {...strokeCapJoin}
         />
@@ -250,7 +254,7 @@ export function renderStrokes(
           stroke={strokeColorAttr}
           strokeWidth={strokeWidth * 2}
           strokeOpacity={strokeOpacity}
-          mask={`url(#mask_stroke_out_${el.id})`}
+          mask={scopedDefUrl(defsPrefix, `mask_stroke_out_${el.id}`)}
           style={strokeBlendStyle}
           {...strokeCapJoin}
         />

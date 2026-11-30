@@ -105,32 +105,22 @@ describe("overflow speaks CSS's shorthand and longhands", () => {
   });
 });
 
-describe("display: none and display: block are reported, not silently read as free placement", () => {
-  it("keeps the element visible and says hiding is `visible: false`", () => {
+describe("display: none hides the element and display: block is reported", () => {
+  it("maps display: none to visible: false", () => {
     const input = page([frame({ display: "none" })]);
-    expect(prop(first(input), "visible")).not.toBe(false);
+    expect(prop(first(input), "visible")).toBe(false);
     expect(repaired(input, "visible: false")).toBe(true);
   });
 
-  it("reports `block` too and suggests flex column instead of silently overlapping at (0, 0)", () => {
+  it("reports `block` and suggests flex column instead of silently overlapping at (0, 0)", () => {
     const doc = page([frame({ display: "block" })]);
     expect(repaired(doc, "visible: false")).toBe(false);
     expect(repaired(doc, "flex-direction")).toBe(true);
   });
 });
 
-describe("text absorbs Figma and CSS spellings for its content", () => {
-  const text = (over: Record<string, unknown>) => ({ id: "t", type: "text", ...over });
-
-  it("reads Figma `characters`", () => {
-    const el = first(page([text({ characters: "Hello" })]));
-    expect(prop(el, "content")).toBe("Hello");
-    expect(repaired(page([text({ characters: "Hello" })]), "characters")).toBe(true);
-  });
-});
-
-describe("layoutGrow and flex resolve onto the parent's main axis", () => {
-  const child = () => ({ id: "c", type: "rect", width: 20, height: 20, layoutGrow: 1 });
+describe("flex-grow and flex resolve onto the parent's main axis", () => {
+  const child = () => ({ id: "c", type: "rect", width: 20, height: 20, "flex-grow": 1 });
 
   it("fills width in a row parent", () => {
     const el = first(page([frame({ ...flattenLayout({ mode: "flex", direction: "row" }), children: [child()] })]));
@@ -142,15 +132,8 @@ describe("layoutGrow and flex resolve onto the parent's main axis", () => {
     expect(asContainer(el).children?.[0].sizing?.height).toBe("fill");
   });
 
-  it("reports the alias as a repair", () => {
-    const input = page([frame({ ...flattenLayout({ mode: "flex", direction: "row" }), children: [child()] })]);
-    expect(repaired(input, "layoutGrow")).toBe(true);
-  });
-
-  // Only the aliases used to be told. The canonical spellings said nothing, so
-  // three spellings of one idea gave two different answers to the same mistake.
   it("reports every spelling when there is no flex parent to fill along", () => {
-    for (const key of ["layoutGrow", "flex-grow", "flexGrow"]) {
+    for (const key of ["flex-grow", "flexGrow"]) {
       const input = page([{ id: "c", type: "rect", width: 20, height: 20, [key]: 1 }]);
       expect(repaired(input, key), key).toBe(true);
     }
@@ -265,39 +248,3 @@ describe("the pre-rename spellings the dialect refuses", () => {
   });
 });
 
-describe("the stroke-row input spellings fold into the strokes[] row", () => {
-  const stroked = (over: Record<string, unknown>) => frame({ borderWidth: 1, ...over });
-  const topStroke = (input: unknown) =>
-    (first(input) as unknown as { strokes?: Array<Record<string, unknown>> }).strokes?.[0];
-
-  it("reads Figma per-side weights into the row's sides, without a repair", () => {
-    // A key the gate reports as an unknown property while the reader applies it
-    // is a false repair — the same cost as a silent drop — so this asserts both
-    // halves: the value lands, and nothing names the key.
-    const input = page([stroked({ strokeTopWeight: 2 })]);
-    expect(topStroke(input)?.sides).toEqual({ top: 2, right: 0, bottom: 0, left: 0 });
-    expect(repaired(input, "strokeTopWeight")).toBe(false);
-  });
-
-  it("reads the kebab spelling of a per-side weight the same way", () => {
-    const input = page([stroked({ "stroke-top-weight": 2 })]);
-    expect(topStroke(input)?.sides).toEqual({ top: 2, right: 0, bottom: 0, left: 0 });
-    expect(repaired(input, "stroke-top-weight")).toBe(false);
-  });
-
-  it("reads a sides map under either name", () => {
-    for (const key of ["strokeSides", "borderSides"]) {
-      const input = page([stroked({ [key]: { top: 2, left: "3px" } })]);
-      expect(topStroke(input)?.sides, key).toEqual({ top: 2, right: 0, bottom: 0, left: 3 });
-      expect(repaired(input, key), key).toBe(false);
-    }
-  });
-
-  it("reads a one-side selector under either name", () => {
-    for (const key of ["borderSide", "strokeSide"]) {
-      const input = page([stroked({ [key]: "top" })]);
-      expect(topStroke(input)?.side, key).toBe("top");
-      expect(repaired(input, key), key).toBe(false);
-    }
-  });
-});

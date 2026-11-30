@@ -38,11 +38,6 @@ interface WikimediaResponse {
 
 class WikimediaError extends Error {}
 
-/**
- * `Artist` and `Credit` arrive as HTML fragments. The panel prints them as
- * text, so tags become spaces and the handful of entities that appear in
- * Commons metadata are decoded.
- */
 function plainText(value?: string): string {
   if (!value) return "";
   return value
@@ -59,7 +54,6 @@ function plainText(value?: string): string {
     .trim();
 }
 
-/** Wikimedia appends campaign parameters to image URLs; they are not identity. */
 function cleanUrl(value?: string): string | undefined {
   const raw = value?.trim();
   if (!raw) return undefined;
@@ -137,10 +131,6 @@ export function createWikimediaProvider(insert: InsertRemoteImage): AssetProvide
           const info = page.imageinfo?.[0];
           if (!info) return [];
           if (info.mime && !info.mime.startsWith("image/")) return [];
-          // Commons originals are routinely tens of megabytes. The API's 2x
-          // thumbnail is the largest link it has already resolved for this file,
-          // and is far cheaper to paint than making the document depend on a
-          // multi-megabyte original that a slow network may never finish.
           const preview = cleanUrl(info.thumburl);
           const medium = cleanUrl(info.responsiveUrls?.["2"]);
           const src = medium ?? preview;

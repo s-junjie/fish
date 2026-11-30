@@ -88,7 +88,7 @@ await settle();
 // ------------------------------------------------------------ the band's colour
 const bandStroke = () =>
   page.evaluate(() => {
-    const r = document.querySelector('[data-selection-overlay] rect[stroke-dasharray="3 3"]');
+    const r = document.querySelector('[data-selection-overlay] rect[stroke-dasharray]:not([data-smart-drop-box])');
     return r ? { stroke: r.getAttribute("stroke"), subtract: r.getAttribute("data-marquee-subtract") } : null;
   });
 

@@ -10,4 +10,9 @@ export declare function skillVariables(input: {
   hosted?: boolean;
 }): Record<string, string>;
 
+export declare function stampSkillVersions(source: string, versionInfo: {
+  version: string;
+  docVersion: string;
+}): string;
+
 export declare function renderSkill(source: string, values: Record<string, string>): string;

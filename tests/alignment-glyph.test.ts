@@ -25,7 +25,10 @@ const KINDS: Record<AlignmentKind, AlignmentValue[]> = {
   "align-self": ["auto", "start", "center", "end", "stretch"]
 };
 
-const geo = (kind: AlignmentKind, value: AlignmentValue) => alignmentGlyphGeometry(kind, value);
+const PAD = 3.2;
+
+const geo = (kind: AlignmentKind, value: AlignmentValue, direction?: "row" | "column") =>
+  alignmentGlyphGeometry(kind, value, direction);
 const xs = (kind: AlignmentKind, value: AlignmentValue) => geo(kind, value).shapes.map((s) => s.x);
 const lead = (kind: AlignmentKind, value: AlignmentValue) => Math.min(...xs(kind, value));
 
@@ -101,7 +104,9 @@ describe("alignment glyphs", () => {
     const shapes = geo("align", "center").shapes;
     const centres = shapes.map((s) => s.y + s.h / 2);
     for (const c of centres) expect(c).toBeCloseTo(centres[0], 5);
-    expect(geo("align", "center").guide?.y).toBeCloseTo(centres[0], 5);
+    const guide = geo("align", "center").guide;
+    expect(guide?.axis).toBe("y");
+    expect(guide?.at).toBeCloseTo(centres[0], 5);
   });
 
   it("says WHICH item align-self moves, not only where it went", () => {
@@ -143,5 +148,74 @@ describe("alignment glyphs", () => {
     const around = Math.min(...geo("align-content", "space-around").shapes.map((s) => s.y));
     expect(evenly).toBeGreaterThan(top);
     expect(around).toBeLessThan(evenly);
+  });
+
+  it("turns every picture with the container's direction", () => {
+    const within = (shapes: { x: number; y: number; w: number; h: number }[]) => {
+      for (const s of shapes) {
+        expect(s.x, "left").toBeGreaterThanOrEqual(PAD);
+        expect(s.y, "top").toBeGreaterThanOrEqual(PAD);
+        expect(s.x + s.w, "right").toBeLessThanOrEqual(GLYPH_W - PAD);
+        expect(s.y + s.h, "bottom").toBeLessThanOrEqual(GLYPH_H - PAD);
+      }
+    };
+
+    // A column's distribute runs DOWNWARDS, on one cross position.
+    const justify = geo("justify", "start", "column").shapes;
+    const ys = justify.map((s) => s.y);
+    expect(ys[1]).toBeGreaterThan(ys[0]);
+    expect(ys[2]).toBeGreaterThan(ys[1]);
+    expect(new Set(justify.map((s) => Math.round(s.x)))).toHaveLength(1);
+    within(justify);
+
+    // The vertical extent is small, so the items must leave enough slack for the
+    // six distributions to separate — `end` leads by at least a quarter of the
+    // inner height, or the menu reads as five copies of `start`.
+    const leadOf = (value: AlignmentValue) =>
+      Math.min(...geo("justify", value, "column").shapes.map((s) => s.y));
+    expect(leadOf("end") - leadOf("start")).toBeGreaterThanOrEqual((GLYPH_H - 2 * PAD) / 4);
+    expect(leadOf("space-evenly")).toBeGreaterThan(leadOf("space-around"));
+
+    // A column's cross axis is horizontal: align moves the items sideways, and
+    // the shared midline is a vertical line.
+    const aligned = geo("align", "center", "column").shapes;
+    const centres = aligned.map((s) => s.x + s.w / 2);
+    expect(new Set(centres.map((c) => Math.round(c * 10) / 10))).toHaveLength(1);
+    expect(new Set(aligned.map((s) => Math.round(s.w * 10) / 10))).toHaveLength(3);
+    const guide = geo("align", "center", "column").guide;
+    expect(guide?.axis).toBe("x");
+    expect(guide?.at).toBeCloseTo(centres[0], 5);
+
+    // A column's align end lines the RIGHT edges up.
+    const end = geo("align", "end", "column").shapes;
+    const rights = end.map((s) => s.x + s.w);
+    expect(new Set(rights.map((r) => Math.round(r * 10) / 10))).toHaveLength(1);
+    expect(Math.max(...rights)).toBeCloseTo(GLYPH_W - PAD, 1);
+
+    // Wrapped lines are COLUMNS, two of them, of three and two items.
+    const content = geo("align-content", "start", "column").shapes;
+    const columns = [...new Set(content.map((s) => Math.round(s.x * 10) / 10))];
+    expect(columns).toHaveLength(2);
+    const perColumn = columns.map((x) => content.filter((s) => Math.round(s.x * 10) / 10 === x).length);
+    expect(perColumn.sort()).toEqual([2, 3]);
+    within(content);
+
+    // And every value of every kind stays inside the box once turned.
+    for (const kind of Object.keys(KINDS) as AlignmentKind[]) {
+      for (const value of KINDS[kind]) {
+        within(geo(kind, value, "column").shapes);
+      }
+    }
+  });
+
+  it("does not offer a baseline picture where a column cannot honour it", () => {
+    // The value is legal in the dialect but the column menu filters it out, so
+    // the drawing is only ever asked for it on a row — where it must differ
+    // from both start and center by more than a nudge.
+    const baseline = geo("align", "baseline", "row").shapes;
+    const start = geo("align", "start", "row").shapes;
+    const top = baseline.map((s) => s.y - start.map((q) => q.y)[baseline.indexOf(s)]);
+    expect(Math.max(...top)).toBeGreaterThan(2);
+    expect(geo("align", "baseline", "row").guide?.axis).toBe("y");
   });
 });

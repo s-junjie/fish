@@ -13,24 +13,6 @@ import { TEXT_FIELD_CLASS } from "../ScrubInput";
 import { ACTION_BAR_CLASS, ACTION_BAR_ON, ACTION_BAR_OFF, ACTION_BUTTON_CLASS } from "./action-bar-style";
 import { ROW_SPREAD_GAP_CLASS } from "../row-style";
 
-/**
- * One variant's own panel in the Inspector.
- *
- * In Figma, when selecting a variant inside a component set:
- * - Shows the property name and the current variant's value, editable as a
- *   combobox over the values the set already declares.
- * - Provides a quick "+" button to add another variant state.
- * - Shows a delete button to remove this variant.
- *
- * Editing a VALUE here writes that one member's coordinates. Renaming a value
- * across the whole set is the matrix's job (`VariantSetMatrix`), because only
- * there does the cell stand for a column rather than for one member — the two
- * readings of the same keystroke, and the panel used to answer with the wrong
- * one: changing a member's `State` renamed every member that shared it.
- *
- * For a lone main component without a set, provides "+ Add variant" to turn it
- * into a component set with its first variant property.
- */
 export function VariantPropertiesSection({
   comp,
   set,
@@ -39,11 +21,9 @@ export function VariantPropertiesSection({
   onSelectSet
 }: {
   comp: ComponentElement;
-  /** The node holding `comp`, or null when it is a lone main component. */
   set: ComponentSetElement | null;
   docRef: { current: DesignDocument };
   onCommitSnapshot: (doc: DesignDocument) => void;
-  /** Used to follow the selection onto a set or newly created variant. */
   onSelectSet?: (setId: string) => void;
 }) {
   const commit = (next: DesignDocument | null) => {
@@ -161,10 +141,6 @@ export function VariantPropertiesSection({
   );
 }
 
-/**
- * Affordance on a lone main component: "+ Add variant".
- * Turning the main component into a component set with its first variant property.
- */
 function AddFirstProperty({
   comp,
   docRef,

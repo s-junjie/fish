@@ -1,26 +1,4 @@
-/**
- * Headless poster snapshot capture and runtime helper injection for HTML embeds.
- *
- * Local documents (srcdoc) are sandboxed with opaque origins, so direct access
- * across the frame boundary is blocked. Snapshot capture communicates via
- * postMessage with an injected listener that grabs a canvas render once the
- * document has settled.
- *
- * There is one moment to capture and it is the frame's own load: an embed is
- * mounted exactly while its layer is selected (see `SvgHtmlEmbedNode`) and it
- * cannot be interacted with outside present mode, so nothing the user does
- * afterwards can change what it draws. The settle capture is therefore the
- * poster, and no "capture on the way out" request is needed.
- */
 
-/**
- * The injected helper, carrying the id of the element it was injected into.
- *
- * The id is what lets the host listener bind a reply to an embed. The headless
- * import path injects without one and its messages carry an empty id, which the
- * listener ignores — that capture is resolved by `captureHeadlessSnapshot`
- * itself, not through the document.
- */
 function snapshotHelperScript(elementId: string): string {
   return `
 <script data-fish-helper="snapshot">
@@ -63,10 +41,6 @@ function snapshotHelperScript(elementId: string): string {
 `.trim();
 }
 
-/**
- * Injects the snapshot helper into a srcdoc document string at runtime.
- * Stored DSL is never modified; this runs only when handing markup to the iframe.
- */
 export function injectSnapshotHelper(srcdoc: string, elementId = ""): string {
   if (!srcdoc || srcdoc.includes('data-fish-helper="snapshot"')) return srcdoc;
   const script = snapshotHelperScript(elementId);
@@ -77,10 +51,6 @@ export function injectSnapshotHelper(srcdoc: string, elementId = ""): string {
   return srcdoc + script;
 }
 
-/**
- * Headless offscreen render to extract an initial raster poster for local html documents.
- * Times out gracefully and returns null in Node/non-browser test runs.
- */
 export function captureHeadlessSnapshot(
   srcdoc: string,
   width: number,

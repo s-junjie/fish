@@ -1,9 +1,6 @@
-/**
- * Block Mosaic (Pixelate) rendering engine.
- */
 
 export interface MosaicOptions {
-  blockSize: number; // 2 to 64
+  blockSize: number;
 }
 
 export function applyMosaic(

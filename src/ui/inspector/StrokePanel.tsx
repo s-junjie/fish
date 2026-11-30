@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "preact/hooks";
+import { useRef } from "preact/hooks";
 import { createPortal } from "preact/compat";
 import { Stroke, StrokeSide, DesignElement } from "../../core/dsl/types";
 import { StrokeLineControls } from "./StrokeLineControls";
@@ -9,7 +9,8 @@ import { Button } from "../Button";
 import { PanelHeader } from "../PanelHeader";
 import { useAnchoredPosition, placementStyle, sidePanelCompute } from "../hooks/useAnchoredPosition";
 import { useDismiss } from "../hooks/useDismiss";
-import { setPickerOpen } from "../hooks/picker-focus";
+import { mergeRefs } from "../hooks/lifecycle";
+import { usePickerFocus } from "../hooks/picker-focus";
 import { t } from "../../i18n";
 import { SUB_LABEL_CLASS } from "../label-tier";
 import { ROW_SPREAD_CLASS } from "../row-style";
@@ -38,8 +39,10 @@ export function StrokePanel({
   elementType
 }: StrokePanelProps) {
   const panelRef = useRef<HTMLDivElement | null>(null);
+  const panelHost = usePickerFocus(panelRef);
   const anchorRef = useRef<HTMLElement | null>(anchor);
   anchorRef.current = anchor;
+  const dismissHost = useDismiss(onClose, panelRef, anchorRef);
 
   const pos = useAnchoredPosition({
     anchorRef,
@@ -48,23 +51,12 @@ export function StrokePanel({
     compute: sidePanelCompute(PANEL_WIDTH, 300)
   });
 
-  useDismiss(true, onClose, panelRef, anchorRef);
-
-  /* The panel owns the keyboard while it is up (see `picker-focus`). Without
-     this, Escape closed it and then went on to the shortcut layer, which read
-     the same key as "clear the selection" — and the selection going away took
-     this panel's host section with it, so the key looked like it closed two
-     things at once. */
-  useEffect(() => {
-    setPickerOpen(true);
-    return () => setPickerOpen(false);
-  }, []);
-
+  
   const strokeAlign = stroke.align || "center";
 
   return createPortal(
     <div
-      ref={panelRef}
+      ref={mergeRefs(panelHost, dismissHost)}
       role="dialog"
       data-stroke-panel="1"
       data-inspector-activity="true"
@@ -73,7 +65,6 @@ export function StrokePanel({
     >
       <PanelHeader title={t("paint.settings")} onClose={onClose} className="pb-1.5 border-b border-rule" />
 
-      {/* Stroke Line Controls (solid/dash, cap, join, miter) */}
       <StrokeLineControls
         stroke={stroke}
         onChange={onChange}
@@ -82,7 +73,6 @@ export function StrokePanel({
         showCapJoin={elementType !== "frame" && elementType !== "component"}
       />
 
-      {/* Stroke Alignment (Inside / Center / Outside) - For closed shapes */}
       {elementType !== "line" && elementType !== "arrow" && (
         <div className="space-y-1">
           <span className={SUB_LABEL_CLASS}>{t("paint.position")}</span>
@@ -99,7 +89,6 @@ export function StrokePanel({
         </div>
       )}
 
-      {/* Stroke Side (All / Top / Bottom / Left / Right / Custom) - For rectangular shapes */}
       {(elementType === "rect" ||
         elementType === "frame" ||
         elementType === "component" ||
@@ -130,7 +119,6 @@ export function StrokePanel({
             </Select>
           </div>
 
-          {/* Custom Per-Side Inputs */}
           {stroke.side === "custom" && (
             <div className="grid grid-cols-2 gap-1.5 pt-1">
               <ScrubInput

@@ -6,13 +6,13 @@ import { translation, type Matrix2D } from "./matrix";
 import { gapsMatch, gridAxesEven } from "./smart-spacing";
 
 export interface SmartGapHandle {
-  id: string; // e.g. "gap_x_0", "gap_y_0"
+  id: string;
   axis: "x" | "y";
-  x: number; // center position on canvas
+  x: number;
   y: number;
   gap: number;
-  box: Rect; // the empty band the gap occupies, in canvas space
-  indexA?: number; // index or row/col index
+  box: Rect;
+  indexA?: number;
   indexB?: number;
 }
 
@@ -46,39 +46,16 @@ export interface SmartSelectionInfo {
   sortedElements: DesignElement[];
   parentFrame?: FrameElement | null;
   grid?: SmartGridInfo | null;
-  /** Every gap on every axis already measures the same — see
-   *  {@link EVEN_SPACING_TOLERANCE} in `./smart-spacing`. False means the pills are
-   *  withheld and a tidy-up button is offered instead. */
   gapsEven: boolean;
-  /** The axes that are NOT even, in x-then-y order — one button each. Empty
-   *  whenever `gapsEven` is true, and whenever the selection is an auto-layout
-   *  frame, whose gap is one number the container owns. */
   unevenAxes: ("x" | "y")[];
-  /** The union of the boxes, in canvas space — where the tidy-up button hangs. */
   bounds: Rect;
 }
 
 export interface SmartSelectionOptions {
-  /**
-   * The canvas origin an element's own `x` / `y` are relative to. Every handle
-   * and dot this module reports is drawn on the canvas, so it has to come back
-   * in canvas space: a stack's children are positioned in the FRAME's space, and
-   * reading their boxes raw put the whole row of controls at the frame's origin
-   * instead of over the children.
-   */
   originOf?: (el: DesignElement) => { x: number; y: number };
-  /**
-   * The same answer as a MATRIX, for callers that have one.
-   *
-   * `originOf` is a translation, and a translation cannot say where a turned
-   * element paints — the renderer draws a child inside its frame's turned group.
-   * Pass this and it wins; pass only `originOf` and everything behaves exactly as
-   * before, which is what keeps a caller that has no document to hand unaffected.
-   */
   matrixOf?: (el: DesignElement) => Matrix2D;
 }
 
-/** The empty band between two adjacent boxes, spanning their full cross extent. */
 function gapBand(a: Rect, b: Rect, axis: "x" | "y", gap: number): Rect {
   if (axis === "x") {
     const top = Math.min(a.y, b.y);
@@ -98,17 +75,6 @@ function unionBoxes(boxes: Rect[]): Rect {
   return { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
 }
 
-/**
- * Children grouped into the LINES a wrapping flex frame lays them out in.
- *
- * A line is a run of children whose cross extents overlap: `align-items: center`
- * leaves a short child's edges inside its line, so the test is overlap with the
- * line's running extent rather than equality of starts.
- *
- * Every reader that pairs two children has to group first. Sorting a wrapped
- * frame's whole child list along the main axis pairs the end of one line with the
- * start of the next, and draws a seam through the middle of the frame.
- */
 export function groupFlexLines<T extends { box?: Rect } | Rect>(items: T[], main: "x" | "y"): T[][] {
   const boxOf = (it: T): Rect => ("box" in it && it.box ? it.box : (it as Rect));
   const start = (b: Rect) => (main === "x" ? b.y : b.x);
@@ -128,30 +94,16 @@ export function groupFlexLines<T extends { box?: Rect } | Rect>(items: T[], main
   return lines;
 }
 
-/**
- * Detects if a set of 2+ elements or an Auto-Layout Frame are arranged in 1D or 2D grid.
- *
- * Every box it measures goes through `worldBox`, so the reported handles, dots
- * and gap bands are in canvas space — the space the overlay draws them in.
- */
 export function detectSmartSelection(
   selectedElements: DesignElement[],
   options: SmartSelectionOptions = {}
 ): SmartSelectionInfo | null {
   const originOf = options.originOf ?? (() => ({ x: 0, y: 0 }));
-  // The box as PAINTED: the stored box carried through the chain the renderer
-  // draws with, so a turned element contributes the region it really covers
-  // rather than the one it would cover if it had not been turned. What this
-  // cannot express is a gap between two turned siblings — the gap is measured
-  // between axis-aligned boxes, and a turned layer's box is not axis-aligned.
-  // Measuring in the FRAME's own space instead is the fix for that, and is a
-  // different answer to the question rather than a corrected one.
   const worldBox = (el: DesignElement): Rect => {
     const box = elementAABB(el);
     return transformBoundsToAABB(box, options.matrixOf?.(el) ?? translation(originOf(el).x, originOf(el).y))!;
   };
 
-  // Case 1: Single Frame with Auto-Layout selected
   if (selectedElements.length === 1 && selectedElements[0].type === "frame") {
     const frame = selectedElements[0] as FrameElement;
     const frameLayout = layoutOf(frame);
@@ -162,8 +114,6 @@ export function detectSmartSelection(
         el: c,
         box: worldBox(c)
       }));
-      // Line-major, then along the main axis: a wrapped frame's pills sit between
-      // neighbours IN a line, never across the seam between two lines.
       const lines = groupFlexLines(childrenWithBoxes, main).map((line) =>
         [...line].sort((a, b) => (isRow ? a.box.x - b.box.x : a.box.y - b.box.y))
       );
@@ -186,8 +136,6 @@ export function detectSmartSelection(
             index
           });
 
-          // The last item of a line has no neighbour along this axis: the space
-          // after it is where the next line begins.
           if (i === line.length - 1) continue;
           const nxt = line[i + 1];
           if (isRow) {
@@ -227,8 +175,6 @@ export function detectSmartSelection(
         dots,
         sortedElements: sorted.map((s) => s.el),
         parentFrame: frame,
-        // A flex gap is ONE number for the whole stack, so the children cannot sit
-        // at different distances from each other — there is no unevenness to tidy.
         gapsEven: true,
         unevenAxes: [],
         bounds: unionBoxes(sorted.map((s) => s.box))
@@ -236,13 +182,11 @@ export function detectSmartSelection(
     }
   }
 
-  // Case 2: Multi-selection of 2+ elements
   if (selectedElements.length < 2) return null;
 
   const elements = selectedElements;
   const boxes = elements.map((el) => ({ el, box: worldBox(el) }));
 
-  // 1. Check 1D horizontal row
   const sortedX = [...boxes].sort((a, b) => a.box.x - b.box.x);
   let isRow = true;
   for (let i = 0; i < sortedX.length - 1; i++) {
@@ -255,7 +199,6 @@ export function detectSmartSelection(
     }
   }
 
-  // 2. Check 1D vertical column
   const sortedY = [...boxes].sort((a, b) => a.box.y - b.box.y);
   let isCol = true;
   for (let i = 0; i < sortedY.length - 1; i++) {
@@ -360,9 +303,7 @@ export function detectSmartSelection(
     };
   }
 
-  // 3. Check 2D Grid (4+ elements arranged in distinct rows & columns)
   if (elements.length >= 4) {
-    // Cluster centers by Y coordinate into distinct rows (threshold = element height / 2)
     const sortedByY = [...boxes].sort((a, b) => a.box.y - b.box.y);
     const rowGroups: (typeof boxes)[] = [];
     for (const b of sortedByY) {
@@ -381,12 +322,10 @@ export function detectSmartSelection(
     }
 
     if (rowGroups.length >= 2) {
-      // Sort each row horizontally
       for (const row of rowGroups) {
         row.sort((a, b) => a.box.x - b.box.x);
       }
 
-      // Check if all rows have the same number of columns
       const firstRowLen = rowGroups[0].length;
       const isRegularGrid = firstRowLen >= 2 && rowGroups.every((r) => r.length === firstRowLen);
 
@@ -399,7 +338,6 @@ export function detectSmartSelection(
         const dots: SmartDotHandle[] = [];
         const sortedAll: DesignElement[] = [];
 
-        // Center dots for each element
         let dotIdx = 0;
         for (let r = 0; r < numRows; r++) {
           for (let c = 0; c < numCols; c++) {
@@ -419,7 +357,6 @@ export function detectSmartSelection(
           }
         }
 
-        // Column gap handles (X axis): placed between columns c and c+1
         let totalColGap = 0;
         let colGapCount = 0;
         for (let c = 0; c < numCols - 1; c++) {
@@ -439,7 +376,6 @@ export function detectSmartSelection(
           totalColGap += avgGap;
           colGapCount++;
 
-          // Place one handle per column gap (vertically centered across row 0 & 1 or whole grid)
           const firstBox = rowGroups[0][c].box;
           const lastBox = rowGroups[numRows - 1][c].box;
           const midY = (firstBox.y + lastBox.y + lastBox.height) / 2;
@@ -461,7 +397,6 @@ export function detectSmartSelection(
           });
         }
 
-        // Row gap handles (Y axis): placed between rows r and r+1
         let totalRowGap = 0;
         let rowGapCount = 0;
         for (let r = 0; r < numRows - 1; r++) {
@@ -505,8 +440,6 @@ export function detectSmartSelection(
         const calculatedRowGap = rowGapCount > 0 ? Math.round(totalRowGap / rowGapCount) : 0;
         const calculatedColGap = colGapCount > 0 ? Math.round(totalColGap / colGapCount) : 0;
 
-        // A grid's two directions are independent — columns can line up while the
-        // rows do not — so they are measured apart and each gets its own button.
         const even = gridAxesEven(rowGroups.map((rg) => rg.map((item) => item.el)), worldBox);
         const unevenAxes: ("x" | "y")[] = [!even.x ? "x" : null, !even.y ? "y" : null].filter(
           (a): a is "x" | "y" => a !== null

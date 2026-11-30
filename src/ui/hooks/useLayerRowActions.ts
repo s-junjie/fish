@@ -15,15 +15,6 @@ interface LayerRowActionsOptions {
   endRename: () => void;
 }
 
-/**
- * What a row in the layer panel can do to the document.
- *
- * Every one of these has to answer the same question first — is the id a real
- * stored element or a node resolved out of a component? — because a derived node
- * is painted but never stored, and writing to it has to become an override on
- * its instance instead. `overrideDerivedNodes` is that question, asked once here
- * rather than four times at four call sites.
- */
 export function useLayerRowActions({
   docRef,
   commitSnapshot,
@@ -34,9 +25,6 @@ export function useLayerRowActions({
     (sourceIds: string[], targetId: string, position: LayerDropPosition) => {
       const result = applyLayerDrop(getActivePage(docRef.current).children, sourceIds, targetId, position);
       if ("refused" in result) {
-        // A locked target already says so with its padlock; the structural
-        // refusals are the ones that need words, because nothing on screen
-        // explains why the drop was not allowed.
         if (result.refused === "instance-in-own-master") showHint(t("component.selfNestingInstance"));
         else if (result.refused === "component-in-component") showHint(t("component.nestedMaster"));
         else if (result.refused === "variant-out-of-set") showHint(t("component.variantOutOfSet"));
@@ -63,8 +51,6 @@ export function useLayerRowActions({
       const nextElements = mapElements(cur.children, (item) =>
         item.id === id ? { ...item, visible: nextVis } : item
       );
-      // Visibility feeds auto-layout, so the tree is re-laid-out rather than
-      // just having a flag flipped on it.
       commitSnapshot(updateActivePageElements(docRef.current, relayoutDocumentTree(nextElements)));
     },
     [docRef, commitSnapshot]

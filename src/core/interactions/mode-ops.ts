@@ -24,37 +24,16 @@ import {
 import { styleTables, StyleTables } from "./style-tables";
 import { DEFAULT_THEME, isTokenAliasRef, numberModeOf, themeOf, TokenLookup } from "../dsl/token-value";
 
-/**
- * The default theme if none is specified on the document. Defined in the DSL
- * beside the value arithmetic, because the normalize-time `$token` resolver
- * needs the same fallback this module uses.
- */
 export { DEFAULT_THEME };
 
-/** The default modes built into every new document. Starts with a single primary mode named "Default". */
 export const DEFAULT_MODES: DocumentMode[] = [
   { id: "default", name: "Default" }
 ];
 
-/**
- * The number axis' default list — the same single primary mode the colour axis
- * starts with. Being a separate array and not `DEFAULT_MODES` keeps the two axes
- * from ever sharing an entry object, which is what a later in-place rename would
- * need to stay out of.
- */
 export const DEFAULT_NUMBER_MODES: DocumentMode[] = [
   { id: "default", name: "Default" }
 ];
 
-/**
- * The two orthogonal axes a token table can be filed under.
- *
- * A colour answers to brightness and brand, a number to density and breakpoint;
- * each axis owns its mode list, its active selection, and the element field that
- * overrides both for a subtree. Everything below is written once and dispatched
- * on this tag, so the pair cannot drift the way two hand-copied implementations
- * would.
- */
 type ModeAxis = "color" | "number";
 
 const AXES: Record<
@@ -70,40 +49,22 @@ function axisModes(doc: DesignDocument, axis: ModeAxis): DocumentMode[] {
   return declared && declared.length > 0 ? declared : AXES[axis].defaults;
 }
 
-/** Returns the active theme identifier of the document. */
 export function getActiveTheme(doc: DesignDocument): string {
   return themeOf(doc);
 }
 
-/**
- * Returns the active number mode of the document.
- *
- * Never the colour mode: brightness and density are independent, and a colour
- * switch that moved every radius is the defect the split exists to remove. A
- * document written before the split is migrated by `normalize` — the number
- * axis adopts the colour mode ids its tokens actually filed values under — so
- * an old file keeps its per-mode numbers without this reader guessing.
- */
 export function getActiveNumberMode(doc: DesignDocument): string {
   return numberModeOf(doc);
 }
 
-/** Returns the available theme modes for the document, falling back to default. */
 export function getDocumentModes(doc: DesignDocument): DocumentMode[] {
   return axisModes(doc, "color");
 }
 
-/** Returns the available number modes for the document, falling back to default. */
 export function getDocumentNumberModes(doc: DesignDocument): DocumentMode[] {
   return axisModes(doc, "number");
 }
 
-/**
- * A readable id for a new mode when the name affords one, so `Compact` lands as
- * `compact` — the id is what a CSS export writes into `[data-…="compact"]`, and
- * a random suffix there is a value nobody can author against. A name that is not
- * ascii-safe, or already taken, gets a unique generated id instead.
- */
 function modeIdFor(name: string, taken: readonly DocumentMode[]): string {
   const slug = name
     .toLowerCase()
@@ -140,7 +101,6 @@ function renameAxisMode(
   return axis === "color" ? { ...doc, modes: nextModes } : { ...doc, numberModes: nextModes };
 }
 
-/** Adds a new mode to the document's COLOUR axis. */
 export function addDocumentMode(
   doc: DesignDocument,
   name: string
@@ -148,7 +108,6 @@ export function addDocumentMode(
   return addAxisMode(doc, "color", name);
 }
 
-/** Adds a new mode to the document's NUMBER axis. */
 export function addDocumentNumberMode(
   doc: DesignDocument,
   name: string
@@ -156,7 +115,6 @@ export function addDocumentNumberMode(
   return addAxisMode(doc, "number", name);
 }
 
-/** Renames an existing mode on the COLOUR axis. */
 export function renameDocumentMode(
   doc: DesignDocument,
   modeId: string,
@@ -165,7 +123,6 @@ export function renameDocumentMode(
   return renameAxisMode(doc, "color", modeId, name);
 }
 
-/** Renames an existing mode on the NUMBER axis. */
 export function renameDocumentNumberMode(
   doc: DesignDocument,
   modeId: string,
@@ -174,14 +131,6 @@ export function renameDocumentNumberMode(
   return renameAxisMode(doc, "number", modeId, name);
 }
 
-/**
- * Deletes a mode from one axis of the document.
- *
- * Requires at least one mode to remain on that axis. If the base mode (first
- * mode) is deleted, the next mode becomes the new base mode, and its overrides
- * promote to the token's base value. If the deleted mode was active, the axis'
- * active id reverts to the new base mode.
- */
 function deleteAxisMode(doc: DesignDocument, axis: ModeAxis, modeId: string): DesignDocument {
   const currentModes = axisModes(doc, axis);
   if (currentModes.length <= 1) return doc;
@@ -194,16 +143,6 @@ function deleteAxisMode(doc: DesignDocument, axis: ModeAxis, modeId: string): De
     nextDoc = switchAxisMode(doc, axis, newBaseMode.id);
   }
 
-  // Only TOKENS carry per-mode values; a style's modes come from the tokens it
-  // references, so there is nothing to clean up on `doc.styles` here. And only
-  // the tokens of THIS axis are keyed by this axis' ids — a colour token's
-  // `modes` map names colour modes, a number token's names number modes.
-  //
-  // The BASE mode's value lives in `token.value`, never in `token.modes`, so
-  // deleting it is not "remove a key" — the next mode's override has to be
-  // PROMOTED into `value` first. Guarding on `modeId in token.modes` alone made
-  // that a no-op for exactly the mode it mattered for, leaving the surviving
-  // mode's value stranded in `modes` and the document showing the old base.
   const ownsToken = (token: DesignToken): boolean =>
     axis === "color" ? token.type === "color" : token.type === "number";
 
@@ -222,22 +161,17 @@ function deleteAxisMode(doc: DesignDocument, axis: ModeAxis, modeId: string): De
   const withList: DesignDocument =
     axis === "color" ? { ...nextDoc, modes: nextModes } : { ...nextDoc, numberModes: nextModes };
 
-  // The promoted value is a token edit like any other: styles that follow the
-  // token, and the layers that follow those styles, must move in the same commit.
   return cascadeDocumentForMode({ ...withList, tokens: cleanedTokens });
 }
 
-/** Deletes a mode from the COLOUR axis. */
 export function deleteDocumentMode(doc: DesignDocument, modeId: string): DesignDocument {
   return deleteAxisMode(doc, "color", modeId);
 }
 
-/** Deletes a mode from the NUMBER axis. */
 export function deleteDocumentNumberMode(doc: DesignDocument, modeId: string): DesignDocument {
   return deleteAxisMode(doc, "number", modeId);
 }
 
-/** The active id of an axis, without the legacy fallback `getActiveNumberMode` carries. */
 function activeOf(doc: DesignDocument, axis: ModeAxis): string {
   const declared = doc[AXES[axis].list];
   if (!declared || declared.length === 0) return AXES[axis].defaults[0].id;
@@ -245,12 +179,6 @@ function activeOf(doc: DesignDocument, axis: ModeAxis): string {
   return active || declared[0].id;
 }
 
-/**
- * Re-materialize the whole document after a token's values changed underneath it.
- *
- * Seedless: every token is cascaded, because two modes being removed can change
- * a token even when no single id was edited (`deleteDocumentMode`).
- */
 function cascadeDocumentForMode(doc: DesignDocument): DesignDocument {
   const activeTheme = getActiveTheme(doc);
   const activeNumberMode = getActiveNumberMode(doc);
@@ -275,7 +203,6 @@ function cascadeDocumentForMode(doc: DesignDocument): DesignDocument {
   };
 }
 
-/** Extracts the solid color of a Color Token in the given theme, falling back to base/default. */
 export function getColorTokenModeColor(
   token: ColorToken,
   theme?: string,
@@ -284,7 +211,6 @@ export function getColorTokenModeColor(
   return resolveColorTokenHex(token, theme, tokens);
 }
 
-/** Extracts the numerical value of a Number Token in the given mode, falling back to base/default. */
 export function getNumberTokenModeValue(
   token: NumberToken,
   mode?: string,
@@ -298,14 +224,6 @@ export interface ColorModePatch {
   opacity?: number;
 }
 
-/**
- * Updates a Color Token's values for base or any theme modes.
- * `modesOrOverrides` can be a string (dark hex) or a dictionary of mode overrides.
- *
- * Alpha is not a field: it is folded into the stored hex (`#RRGGBBAA`), which is
- * the one encoding a colour token has now that there is no paint object to hang
- * an `opacity` on.
- */
 export function updateColorTokenWithModes(
   token: ColorToken,
   name: string,
@@ -317,9 +235,6 @@ export function updateColorTokenWithModes(
   baseOpacity?: number,
   baseModeId?: string
 ): ColorToken {
-  /* A number for `opacity` is a REQUEST about the alpha, not a hint: 1 means
-     "opaque", so an 8-digit colour has to lose its trailing byte. Returning the
-     colour unchanged left a reset to 100% looking like nothing happened. */
   const encode = (color: string, opacity?: number): string => {
     const parsed = parseColorAlpha(color);
     if (typeof opacity !== "number") return color;
@@ -346,8 +261,6 @@ export function updateColorTokenWithModes(
       } else if (isTokenAliasRef(value)) {
         nextModes[modeId] = { ref: value.ref };
       } else if (typeof value === "string") {
-        // A string carries its own alpha: `baseOpacity` describes the BASE mode,
-        // and folding it in here painted one mode with the other mode's alpha.
         if (value.trim()) nextModes[modeId] = value.trim();
         else delete nextModes[modeId];
       } else if (typeof value === "object" && value.color && value.color.trim()) {
@@ -371,10 +284,6 @@ export function updateColorTokenWithModes(
   };
 }
 
-/**
- * Updates a Number Token's values for the base mode or any other number mode.
- * `modesOrBase` can be a number or a dictionary of mode overrides `{ [modeId]: value }`.
- */
 export function updateNumberTokenWithModes(
   token: NumberToken,
   name: string,
@@ -419,13 +328,6 @@ export function updateNumberTokenWithModes(
   };
 }
 
-/**
- * Switches the active id of one axis and rematerializes every token-bound and
- * style-bound property across elements, pages, and composite styles.
- *
- * Both axes travel together: a colour cascade that forgot the number axis would
- * re-materialise every radius in the wrong density on the way past.
- */
 function switchAxisMode(doc: DesignDocument, axis: ModeAxis, target: string): DesignDocument {
   if (activeOf(doc, axis) === target) return doc;
 
@@ -463,28 +365,14 @@ function switchAxisMode(doc: DesignDocument, axis: ModeAxis, target: string): De
   return next;
 }
 
-/** Switches the active COLOUR mode of the document (e.g. "default" <-> "dark"). */
 export function switchDocumentTheme(doc: DesignDocument, targetTheme: string): DesignDocument {
   return switchAxisMode(doc, "color", targetTheme);
 }
 
-/** Switches the active NUMBER mode of the document (e.g. "default" <-> "compact"). */
 export function switchDocumentNumberMode(doc: DesignDocument, targetNumberMode: string): DesignDocument {
   return switchAxisMode(doc, "number", targetNumberMode);
 }
 
-/**
- * Resolves the inherited mode of one axis for an element by traversing up its
- * ancestor tree. If an ancestor container explicitly overrides the axis' field,
- * that mode is inherited. Otherwise, falls back to the document's active mode for
- * that axis.
- *
- * An INSTANCE inherits from its master as well as from its ancestors: the master
- * is authored under a mode of its own, and until the instance declares one that
- * is what it renders as. The inspector's "Inherited" row reads this number, so
- * reporting only the ancestor's left the menu naming a mode the canvas was not
- * painting.
- */
 function getElementInheritedMode(doc: DesignDocument, elementId: string, axis: ModeAxis): string {
   const activePage = (doc.pages || []).find((p) => p.id === doc.activePageId) || doc.pages?.[0];
   const roots = activePage?.children || getActivePage(doc).children || [];
@@ -519,10 +407,6 @@ export function getElementInheritedNumberMode(doc: DesignDocument, elementId: st
   return getElementInheritedMode(doc, elementId, "number");
 }
 
-/**
- * Sets or clears one axis' override on a container element, and synchronizes its
- * own properties and its subtree with both effective modes.
- */
 function setElementMode(
   element: DesignElement,
   axis: ModeAxis,
@@ -543,10 +427,6 @@ function setElementMode(
   return relayoutDocumentTree([synced])[0] ?? synced;
 }
 
-/**
- * Sets or clears the `themeMode` override on a container element, and synchronizes
- * its own properties and its subtree with the effective COLOUR mode.
- */
 export function setElementThemeMode(
   element: DesignElement,
   themeMode: string | undefined,
@@ -557,10 +437,6 @@ export function setElementThemeMode(
   return setElementMode(element, "color", themeMode, tables, inheritedTheme, inheritedNumberMode ?? inheritedTheme);
 }
 
-/**
- * Sets or clears the `numberMode` override on a container element, and synchronizes
- * its own properties and its subtree with the effective NUMBER mode.
- */
 export function setElementNumberMode(
   element: DesignElement,
   numberMode: string | undefined,

@@ -2,7 +2,7 @@ import { DesignDocument, DesignElement, DesignStyle, DesignToken, Effect, Effect
 import { getActivePage, updateActivePageElements } from "../dsl/document-ops";
 import { STYLE_BINDING_FIELDS } from "../dsl/constants";
 import { topPaint } from "../dsl/paint-stack";
-import { toTextStyleDeclaration } from "../dsl/text-style-declarations";
+import { toTextStyleDeclaration, withTextStyleDeclaration } from "../dsl/text-style-declarations";
 import { mapElements } from "../geometry/tree-ops";
 import { relayoutDocumentTree } from "../layout/auto-layout";
 import { createId } from "../id";
@@ -18,14 +18,6 @@ import { withLayoutGuides } from "../layout/layout-guides";
 
 export { syncDualStorage };
 
-/**
- * A stroke style declares its rows, and nothing outside itself.
- *
- * The four style kinds are independent: a `StrokeStyle` never names a paint
- * style, a text style never names an effect, and the only bridge between them is
- * a colour/number TOKEN. So a row carries the paint it paints (or the token that
- * paint follows) and no pointer at another style.
- */
 export function createStrokeStyle(
   name: string,
   strokes: Stroke[],
@@ -54,16 +46,6 @@ export function createPaintStyle(
   };
 }
 
-/**
- * A text style is TYPE: the declarations in `TEXT_STYLE_KEYS`, and no more.
- *
- * Callers hand over a whole `TextStyle` — usually a layer's — so everything the
- * style cannot own is cut here as well as in normalize. One cut, one list: the
- * style editor and the layer inspector both read it, so a parameter is never
- * editable in two places at once. There is no effects argument on purpose: a
- * shadow is the layer's, and a style that also carried one repainted it on
- * every sync.
- */
 export function createTextStyle(
   name: string,
   style: TextStyle | TextStyleDeclaration,
@@ -93,13 +75,6 @@ export function createEffectStyle(
   };
 }
 
-/**
- * A layout guide style: the ruler, saved.
- *
- * Deep-copied for the same reason every other style is — a style that shared its
- * array with the frame it was saved from would edit that frame's guides from the
- * style panel, and the copy is what makes "apply" a one-way operation.
- */
 export function createLayoutGuideStyle(
   name: string,
   guides: LayoutGuide[],
@@ -114,13 +89,6 @@ export function createLayoutGuideStyle(
   };
 }
 
-/**
- * Bind a frame's ruler to a saved guide style.
- *
- * The id is the binding and `layoutGuides` is its materialised value, exactly as
- * `bindFillStyle` writes `fills` beside `fillStyleId`. Unlinking drops the id and
- * KEEPS the guides: a detached ruler must go on measuring what it measured.
- */
 export function bindLayoutGuideStyle(el: DesignElement, style: LayoutGuideStyle): DesignElement {
   return {
     ...el,
@@ -148,14 +116,6 @@ export function addTokenToDoc(doc: DesignDocument, token: DesignToken): DesignDo
   return { ...doc, tokens };
 }
 
-/**
- * Copy the two tables' resolved values onto every layer that names them.
- *
- * A token or style whose value changed has already been re-cascaded into the
- * styles before this runs, so the only job left is the layer half of the
- * materialised-value invariant: what a layer shows must equal what its
- * reference resolves to in the current scope.
- */
 function syncDocument(
   doc: DesignDocument,
   styles: DesignStyle[],
@@ -188,34 +148,16 @@ function syncDocument(
   return {
     ...doc,
     canvas: nextCanvas,
-    // Materialising never invents a table. A document that carries no tokens
-    // and no styles must not come back with an empty `tokens` array beside the
-    // ones it never had, or a round trip through the canonical form stops
-    // being an identity and every reader diffs against a shape it did not write.
     ...(doc.styles || styles.length ? { styles } : {}),
     ...(doc.tokens || tokens.length ? { tokens: tokens as DesignToken[] } : {}),
     pages: updatePages
   };
 }
 
-/**
- * Make every binding in the document true, without being told what changed.
- *
- * `normalize` keeps a style id and a token id as references and copies nothing,
- * so a document that was authored rather than edited — by hand, or by an agent
- * through the CLI — carries bindings the renderer cannot read: it paints
- * `el.style` and `el.fills`, and both are empty. Every read path that turns a
- * stored document into a live one goes through here so the reference and the
- * materialised value agree from the first frame.
- *
- * No relayout: this runs before anything is on screen, and a size that depends
- * on the text is computed by the layout pass, not stored here.
- */
 export function syncDocumentBindings(doc: DesignDocument): DesignDocument {
   return syncDocument(doc, doc.styles ?? [], doc.tokens ?? [], false);
 }
 
-/** Edit a STYLE: re-cascade token values into it, then move the layers that wear it. */
 export function updateStyleInDoc(doc: DesignDocument, updated: DesignStyle): DesignDocument {
   const rawStyles = (doc.styles || []).map((s) => (s.id === updated.id ? updated : s));
   const tokens = doc.tokens ?? [];
@@ -224,7 +166,6 @@ export function updateStyleInDoc(doc: DesignDocument, updated: DesignStyle): Des
   return syncDocument(doc, styles, tokens, needsRelayout);
 }
 
-/** Edit a TOKEN: cascade its value into every style that follows it, then the layers. */
 export function updateTokenInDoc(doc: DesignDocument, token: DesignToken): DesignDocument {
   const rawTokens = doc.tokens ?? [];
   const tokens = rawTokens.some((t) => t.id === token.id)
@@ -242,28 +183,12 @@ export function updateTokenInDoc(doc: DesignDocument, token: DesignToken): Desig
   return syncDocument(doc, styles, tokens, token.type === "number" || textMoved);
 }
 
-/**
- * Write a DRAFT style into the document for a live preview.
- *
- * The canvas paints materialised values, never style ids, so "show the draft"
- * means running what a save runs: an existing style is updated and every layer
- * wearing it follows. A style that does not exist yet has nothing wearing it —
- * the selection the save would bind is bound here instead, because the draft
- * changing that selection is the only preview it can give.
- *
- * Undo is deliberately not this function's business: the caller writes the
- * result transiently and puts the document back when the editor closes without
- * saving.
- */
 export function previewStyleInDoc(
   doc: DesignDocument,
   style: DesignStyle,
   elementIds: readonly string[] = []
 ): DesignDocument {
   const tokens = doc.tokens ?? [];
-  // A draft is authored against tokens, so the preview reads the resolved value
-  // exactly as the saved style will — binding the raw draft would paint the
-  // colour the token had when the editor opened.
   const resolved = cascadeTokensIntoStyles(
     [style],
     tokens,
@@ -280,8 +205,6 @@ export function previewStyleInDoc(
   const elements = mapElements(page.children ?? [], (el) =>
     ids.has(el.id) ? bindDraftStyle(el, resolved) : el
   );
-  // Type changes the box: a previewed text style that skipped layout would show
-  // the new size in the old box until the save relaid it out.
   const laid = resolved.styleType === "text" ? relayoutDocumentTree(elements) : elements;
   return updateActivePageElements(withStyle, laid);
 }
@@ -297,22 +220,10 @@ function bindDraftStyle(el: DesignElement, style: DesignStyle): DesignElement {
     case "text":
       return el.type === "text" ? bindTextStyle(el as TextElement, style as TextStyleDefinition) : el;
     case "layoutGuide":
-      // The draft's ruler, drawn on the selection (or on the frame the picker was
-      // opened from) so an edit is visible before it is saved — the same transient
-      // write `bindFillStyle` makes. The BINDING is not written here: a preview
-      // must not claim the frame follows the style until the save says so.
       return (style.guides?.length ? withLayoutGuides(el, style.guides) : el) as DesignElement;
   }
 }
 
-/**
- * Delete a STYLE, stripping only the references that name a style.
- *
- * Layers keep the paint or effect they are showing: the value is materialised
- * beside the binding, so dropping the id detaches without changing appearance.
- * A token reference on the same layer is a different table's business and is
- * left alone.
- */
 export function removeStyleFromDoc(doc: DesignDocument, styleId: string): DesignDocument {
   const styles = (doc.styles || []).filter((s) => s.id !== styleId);
 
@@ -321,12 +232,20 @@ export function removeStyleFromDoc(doc: DesignDocument, styleId: string): Design
     let next = el;
 
     for (const field of STYLE_BINDING_FIELDS) {
-      if ((el as unknown as Record<string, unknown>)[field] !== styleId) continue;
-      // A guide binding has no instance-`null` form: it is chrome rather than
-      // paint, it is never an override, and `unbindLayoutGuideStyle` — the
-      // writer that produced it — deletes the key.
-      next = field === "layoutGuideStyleId" ? unbindLayoutGuideStyle(next) : unbindStyleId(next, field);
-      changed = true;
+      if ((el as unknown as Record<string, unknown>)[field] === styleId) {
+        next = field === "layoutGuideStyleId" ? unbindLayoutGuideStyle(next) : unbindStyleId(next, field);
+        changed = true;
+      }
+      if (field === "layoutGuideStyleId") continue;
+      for (const stateKey of ["hover", "pressed"] as const) {
+        const stateObj = (next as unknown as Record<string, unknown>)[stateKey] as Record<string, unknown> | undefined;
+        if (!stateObj || stateObj[field] !== styleId) continue;
+        const nextState = { ...stateObj };
+        if ((next as unknown as Record<string, unknown>)[field]) nextState[field] = null;
+        else delete nextState[field];
+        next = { ...next, [stateKey]: nextState } as DesignElement;
+        changed = true;
+      }
     }
 
     return changed ? next : el;
@@ -344,14 +263,6 @@ export function removeStyleFromDoc(doc: DesignDocument, styleId: string): Design
   };
 }
 
-/**
- * Delete a TOKEN, stripping only the references that name a token.
- *
- * Every place a token can be named: a paint's or stroke's `tokenId`, an
- * effect's `tokenId`, and a `tokenBindings` entry on the layer, its text style
- * or its effect. The value stays materialised, so the layer that followed the
- * token keeps the colour or size it was showing.
- */
 export function removeTokenFromDoc(doc: DesignDocument, tokenId: string): DesignDocument {
   const prevTokens = doc.tokens || [];
   const prevTokenMap = toTokenMap(prevTokens);
@@ -360,8 +271,6 @@ export function removeTokenFromDoc(doc: DesignDocument, tokenId: string): Design
   const baseColorMode = colorModes[0]?.id;
   const baseNumberMode = numberModes[0]?.id;
 
-  // Materialise any upstream token slot that aliased the deleted token so
-  // semantic tokens keep their resolved per-mode values instead of turning dangling.
   const tokens = prevTokens
     .filter((t) => t.id !== tokenId)
     .map((t): DesignToken => {
@@ -561,15 +470,6 @@ export function bindFillStyle(el: DesignElement, style: PaintStyle, activeTheme?
 
 type StyleIdKey = "fillStyleId" | "strokeStyleId" | "textStyleId" | "effectStyleId";
 
-/**
- * Drop one style binding.
- *
- * On an instance an ABSENT id does not mean "unbound" — it means "inherit the
- * master's", which is exactly what `resolveInstanceBox` reads — so deleting the
- * key hands the binding straight back and the detach button appears to do
- * nothing. The detach therefore has to be recorded as an explicit `null` there,
- * which is why that field is nullable at all.
- */
 function unbindStyleId(el: DesignElement, key: StyleIdKey): DesignElement {
   const next = { ...el } as unknown as Record<string, unknown>;
   if (el.type === "instance") next[key] = null;
@@ -588,11 +488,6 @@ export function unbindFillStyle(el: DesignElement, style?: PaintStyle, activeThe
   return next;
 }
 
-/**
- * Move one row inside a style-type group. The groups are filtered views of one
- * flat `styles` array, so the move happens within the group's own subsequence —
- * moving whole-array indices would drag the other types' rows along.
- */
 export function reorderStyles(
   styles: readonly DesignStyle[],
   styleType: StyleType,
@@ -612,10 +507,7 @@ export function bindTextStyle(el: TextElement, style: TextStyleDefinition): Text
   return {
     ...el,
     textStyleId: style.id,
-    style: {
-      ...(el.style || {}),
-      ...style.style
-    },
+    style: withTextStyleDeclaration(el.style, style.style),
     ...(style.style.tokenBindings
       ? {
           tokenBindings: {

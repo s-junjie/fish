@@ -15,12 +15,6 @@ export interface ScrollBounds {
   maxScrollY: number;
 }
 
-/**
- * The axes a container paints and scrolls with. An instance stores only what it
- * owns, so anything it does not declare comes from the master it projects —
- * which is also the element whose auto layout decides whether a child is in the
- * flow.
- */
 function axesFor(
   el: OverflowFields & { type?: string; componentId?: string },
   doc?: DesignDocument
@@ -30,15 +24,6 @@ function axesFor(
   return resolveOverflow(el, master as OverflowFields | null);
 }
 
-/**
- * Returns the effective translation offset for a child element inside a scrolling container,
- * respecting the child's constraint pins (e.g. fixed top/bottom headers or position: absolute).
- *
- * `layoutHost` is the element whose auto layout decides whether the child is in
- * the flow, and whose overflow fields are the real ones when the container is an
- * INSTANCE — it stores no layout and, until the user overrides it, no overflow
- * of its own, so both belong to the master it projects.
- */
 export function childScrollOffset(
   child: DesignElement,
   container: ContainerElement | InstanceElement,
@@ -51,11 +36,6 @@ export function childScrollOffset(
   }
 
   const axes = resolveOverflow(container as OverflowFields, layoutHost as OverflowFields | null);
-  // Both renderers offset a container's children only while it clips, and that is
-  // the whole test they make — the axis value decides whether the user MAY scroll,
-  // not whether an offset already stored is painted. A reader that moved the box
-  // for an offset nothing paints is the offset frame the selection shows for a
-  // node that sits still; so this one mirrors the renderer exactly.
   if (axes.x === "visible" && axes.y === "visible") {
     return { offsetX: 0, offsetY: 0 };
   }
@@ -66,9 +46,6 @@ export function childScrollOffset(
   }
 
   if (behavior === "sticky") {
-    // Each axis sticks only if it can scroll: a `hidden` axis has no offset to
-    // hold a child against, and reading its position as "reached the edge" is
-    // what pinned a Y-sticky child inside a horizontally-scrolling frame.
     const offsetX = child.x - scrollX <= 0 && axes.x === "auto" ? -child.x : -scrollX;
     const offsetY = child.y - scrollY <= 0 && axes.y === "auto" ? -child.y : -scrollY;
     return { offsetX, offsetY };
@@ -103,12 +80,6 @@ export function childScrollOffset(
   };
 }
 
-/**
- * Computes the maximum horizontal and vertical scroll extent for a container.
- *
- * Scans visible non-pinned children and adds container padding-right and padding-bottom,
- * comparing against the container's authored box.
- */
 export function computeContainerScrollBounds(
   container: ContainerElement | InstanceElement,
   resolvedChildren?: DesignElement[],
@@ -120,16 +91,10 @@ export function computeContainerScrollBounds(
   if (!children && master) children = resolveInstanceChildren(instance!, master);
   children = children ?? [];
 
-  // The padding belongs to whatever authored the box: the frame's own, or the
-  // master's for an instance, which stores none — and which is read whether or
-  // not the caller brought its own children, because it bounds them either way.
   const padding = resolveContentInsets(
     (container as any).strokes ? container : (master ?? container),
     (container as any).padding ?? master?.padding
   );
-  // A SCALED instance lays its children out at master × factor, so the padding
-  // that bounds them travels with the same factor — right by the x one, bottom
-  // by the y one, exactly as `scaleLayout` scales it for the pass itself.
   const scale = instance ? instanceScaleOf(instance) : { x: 1, y: 1 };
   const pr = round2(padding[1] * scale.x);
   const pb = round2(padding[2] * scale.y);
@@ -156,11 +121,6 @@ export function computeContainerScrollBounds(
   return { maxScrollX, maxScrollY };
 }
 
-/**
- * Clamps a next offset to what the declared axes can actually reveal. An axis
- * set to `auto` still has to have room — the direction a wheel may travel is
- * measured, never stored.
- */
 export function clampScrollOffset(
   el: OverflowFields & {
     type?: string;
@@ -176,8 +136,6 @@ export function clampScrollOffset(
   doc?: DesignDocument
 ): { scrollX: number; scrollY: number } {
   const axes = axesFor(el, doc);
-  // Nothing scrolls and the children do not need measuring: this runs on every
-  // wheel tick, and the scan below is proportional to the subtree.
   if (axes.x !== "auto" && axes.y !== "auto") {
     return { scrollX: 0, scrollY: 0 };
   }
@@ -227,11 +185,6 @@ export function canContainerScroll(
   return false;
 }
 
-/**
- * The scrollable containers a hit sits in, innermost first — the chain a wheel
- * asks in order, because the closest one that can still move is the one that
- * scrolls.
- */
 export function scrollableAncestors(
   elements: DesignElement[],
   hit: DesignElement | null,
@@ -257,7 +210,6 @@ export function findScrollableContainersAtPoint(
   return scrollableAncestors(elements, findElementAtPoint(elements, x, y, { includeLocked: true }), doc);
 }
 
-/** Whether a declared `auto` axis actually has room left. */
 export function hasScrollableOverflow(
   container: ContainerElement | InstanceElement,
   doc?: DesignDocument

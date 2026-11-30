@@ -1,15 +1,4 @@
 #!/usr/bin/env node
-// Print the public halves of the release keys as environment assignments.
-//
-// The shell embeds public keys; the signature and the plugin trailers come from
-// the private halves in the `release` environment. Deriving the public keys from
-// the secrets at build time means the two cannot drift — publishing a plugin
-// whose key the shipped shell does not trust is the failure this removes.
-//
-//   FISH_UPDATE_PRIVATE_JWK=... FISH_PLUGIN_PRIVATE_KEY=... \
-//     node scripts/derive-release-keys.mjs >> "$GITHUB_ENV"
-//
-// Only public material is printed.
 
 import { createPublicKey, createPrivateKey } from "node:crypto";
 import { envKey } from "./lib/plugin-sign.mjs";

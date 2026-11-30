@@ -106,7 +106,6 @@ export function applyConstraintsToChildren(
   return children.map((child) => applyConstraintsToChild(child, old, next));
 }
 
-/** A resize ratio that cannot be `Infinity` when the old extent was already 0. */
 function ratioTo(next: number, prev: number): number {
   return prev > 0 ? next / prev : 1;
 }
@@ -127,9 +126,6 @@ function applyConstraintsToChild(child: DesignElement, old: Bounds, next: Bounds
   let updated: DesignElement = moved
     ? { ...child, ...rounded }
     : child;
-  // A path or a line stores its drawn geometry beside the box, so `stretch` and
-  // `scale` reach it twice: once for the box, once for the shape. Without this
-  // the selection box follows the frame and the drawing stays where it was.
   if (moved) {
     updated = scaleElementGeometry(
       updated,
@@ -137,8 +133,6 @@ function applyConstraintsToChild(child: DesignElement, old: Bounds, next: Bounds
       ratioTo(rounded.height, child.height)
     );
   }
-  // A stretched/scaled child container drags its own subtree along; recurse
-  // so nested constraint sets see both the old and new inner bounds.
   if (moved && isContainer(updated) && updated.children?.length && !layoutOf(updated as FlatAutoLayout)) {
     updated = {
       ...updated,
@@ -148,19 +142,6 @@ function applyConstraintsToChild(child: DesignElement, old: Bounds, next: Bounds
   return updated;
 }
 
-/**
- * Re-apply every child's constraint for a container whose box changed, in the
- * children's own (local) coordinate space. List-level on purpose: a frame resize
- * reaches it through `resizeContainerWithConstraints`, and an instance reaches it
- * from `resolveInstanceChildren` — an instance is not a container in the tree, so
- * it cannot come through the ContainerElement entry point.
- *
- * Sizes, not boxes, and that is the whole point. A child's distance to the frame's
- * left edge IS its own `x`, because `x` is local to the frame. Hand
- * this the frame's canvas box and the maths subtracts the frame's origin from a
- * child that never had it: a top-left-constrained child then drifted away from the
- * corner it is pinned to, by exactly the amount the frame's own origin moved.
- */
 export function resizeContainerWithConstraints(
   container: ContainerElement,
   oldSize: { width: number; height: number },
@@ -175,10 +156,6 @@ export function resizeContainerWithConstraints(
       children: applyConstraintsToChildren(container.children, oldBox, newBox)
     };
   }
-  // A stack places its own children, so a constraint written on an in-flow child
-  // would be silently overwritten by the next layout pass — the authoring
-  // equivalent of a rule that does not apply. Only a child that left the flow can
-  // be constrained, which is exactly Figma's rule for "Ignore auto layout".
   let changed = false;
   const children = container.children.map((child) => {
     if (child.position !== "absolute") return child;
@@ -196,9 +173,6 @@ export function resizeElementWithConstraints(
   const oldBounds: Bounds = { x: el.x, y: el.y, width: el.width, height: el.height };
   const merged = { ...oldBounds, ...next };
   if (!isContainer(el) || !el.children?.length) {
-    // The inspector's W / H fields land here, so a leaf is the one place a box
-    // edit can be typed directly — and a typed width on a path is the same split
-    // brain a constrained resize has, arrived at by hand.
     return scaleElementGeometry(
       { ...el, ...next },
       ratioTo(merged.width, el.width),

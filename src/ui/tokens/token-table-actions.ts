@@ -32,17 +32,9 @@ export interface TokensTableActionContext {
   modes: DocumentMode[];
   baseModeId: string;
   commitSnapshot: (newDoc: DesignDocument) => void;
-  /**
-   * A VALUE edit lands one of two ways: discrete (a typed number, a hex commit,
-   * a click) records a step of its own, a drag frame is written transiently so
-   * the gesture's end is the one step the drag costs. Recording every frame put
-   * a pixel per entry on the stack and evicted the state before the drag, which
-   * read as "this panel cannot be undone".
-   */
   writeDoc: (newDoc: DesignDocument, discrete?: boolean) => void;
 }
 
-/** Document mutation handlers for `TokensTable`: mode edits, aliases, renames, deletes. */
 export function createTokensTableActions({
   variant,
   docRef,
@@ -126,8 +118,7 @@ export function createTokensTableActions({
     const cleanHex = parseColorAlpha(hex).hex6;
     const patch: ColorTokenPatch =
       modeId === baseModeId
-        ? /* The cell always reports an alpha; an absent one means the typed hex
-             replaced the whole value, so the base mode goes opaque. */
+        ?
           { color: cleanHex, opacity: opacity ?? 1 }
         : {
             mode: {

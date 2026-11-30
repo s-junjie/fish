@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { useCallback, useMemo, useRef, useState } from "preact/hooks";
+import { mergeRefs, useRefEffect } from "../hooks/lifecycle";
 import type { DesignDocument, InstanceElement } from "../../core/dsl/types";
 import { isLaidOut, relayoutDocumentTree } from "../../core/compile";
 import { flattenElements } from "../../core/geometry/tree-ops";
@@ -7,10 +8,12 @@ import { findElementAtPoint } from "../../core/geometry/tree-hit";
 import { canContainerScroll, clampScrollOffset, findScrollableContainersAtPoint, hasScrollableOverflow } from "../../core/geometry/scroll-bounds";
 import { contentBounds } from "../../core/geometry/element-bounds";
 import { formatZoomPercent, zoomStep } from "../../core/geometry/viewport";
-import { presentationFrames } from "../../core/presentation/frames";
+import { presentationFrameIdOf, presentationFrames } from "../../core/presentation/frames";
+import { staticExportUrlOf } from "../../core/dsl/interactions";
+import { interactionListAt } from "../../core/prototype/session";
 import { t } from "../../i18n";
 import { useElementSize } from "../hooks/useElementSize";
-import { openLinkFromEvent } from "../link-activation";
+import { openLinkInNewTab } from "../link-activation";
 import { PresentOverlay } from "../present/PresentOverlay";
 import { usePresentation } from "../present/usePresentation";
 import { isBrowserReservedKey, presentKey } from "../present/presentKeys";
@@ -30,28 +33,13 @@ import { editorHref } from "./viewer-mode";
 export interface ViewerShellProps {
   doc: DesignDocument;
   docRef: { current: DesignDocument };
-  /** The file forbids editing, so there is no door back to the editor. */
   readOnly?: boolean;
 }
 
-/** A double tap at or below this zoom means "read it at 1:1" rather than "fit". */
 const DOUBLE_TAP_READ_ZOOM = 1;
 
-/**
- * The phone reader: a board you can pan and pinch, a page counter, and a door
- * back to the editor.
- *
- * It is also the read-only shell: a file that forbids editing opens here on
- * every device, because this is the only shell with no write path at all, and
- * a disabled editor reads as a broken one.
- *
- * It owns no document state. Switching pages here does NOT go through
- * `usePageManagement`, because that commits a viewport into the page's metadata
- * and marks the file dirty — a reader that dirties the file it is reading is
- * how a "just looking" session turns into an autosave prompt. The page index is
- * local, and a page that was never laid out is reflowed into a memo instead of
- * into the document.
- */
+const EMPTY_SCROLLS: Record<string, { x: number; y: number }> = {};
+
 export function ViewerShell({ doc, docRef, readOnly = false }: ViewerShellProps) {
   const pages = doc.pages;
   const [pageIndex, setPageIndex] = useState(() => {
@@ -64,11 +52,14 @@ export function ViewerShell({ doc, docRef, readOnly = false }: ViewerShellProps)
     if (!page) return [];
     return isLaidOut(page.children) ? page.children : relayoutDocumentTree(page.children);
   }, [page]);
-  const [containerScrolls, setContainerScrolls] = useState<Record<string, { x: number; y: number }>>({});
-
-  useEffect(() => {
-    setContainerScrolls({});
-  }, [pageIndex]);
+  const [scrollsAt, setScrollsAt] = useState<{
+    page: number;
+    map: Record<string, { x: number; y: number }>;
+  }>({ page: pageIndex, map: {} });
+  const containerScrolls = scrollsAt.page === pageIndex ? scrollsAt.map : EMPTY_SCROLLS;
+  const setContainerScrolls = (
+    updater: (current: Record<string, { x: number; y: number }>) => Record<string, { x: number; y: number }>
+  ) => setScrollsAt({ page: pageIndex, map: updater(containerScrolls) });
 
   const displayElements = useMemo(() => {
     if (Object.keys(containerScrolls).length === 0) return elements;
@@ -81,10 +72,30 @@ export function ViewerShell({ doc, docRef, readOnly = false }: ViewerShellProps)
   const board = useMemo(() => boardBounds(page?.canvas, contentBounds(elements)), [page, elements]);
 
   const hostRef = useRef<HTMLDivElement>(null);
-  const size = useElementSize(hostRef);
-  const [camera, setCamera] = useState<ViewerCamera>({ zoom: 1, pan: { x: 0, y: 0 } });
-  // The cursor is the reader's only way to say "this board moves" on a device
-  // with a pointer: the chrome is three pills and the gestures are invisible.
+  const [size, sizeHost] = useElementSize<HTMLDivElement>();
+  const stageHost = useRefEffect<HTMLDivElement>((el) => {
+    hostRef.current = el;
+    sizeHost(el);
+    gestureHost(el);
+    return () => {
+      if (hostRef.current === el) hostRef.current = null;
+      sizeHost(null);
+      gestureHost(null);
+    };
+  });
+  const fittedKey =
+    !page || size.width <= 0 || size.height <= 0
+      ? null
+      : `${page.id}:${board.width}x${board.height}:${size.width > size.height ? "landscape" : "portrait"}`;
+  const [cameraAt, setCameraAt] = useState<{ key: string | null; camera: ViewerCamera } | null>(null);
+  const camera = clampCameraPan(
+    cameraAt && cameraAt.key === fittedKey ? cameraAt.camera : fitCamera(board, size),
+    board,
+    size
+  );
+  const setCamera = (
+    next: ViewerCamera | ((current: ViewerCamera) => ViewerCamera)
+  ) => setCameraAt({ key: fittedKey, camera: typeof next === "function" ? next(camera) : next });
   const [panning, setPanning] = useState(false);
 
   const goToPage = useCallback(
@@ -92,21 +103,10 @@ export function ViewerShell({ doc, docRef, readOnly = false }: ViewerShellProps)
     [pages.length]
   );
 
-  /**
-   * The deck plays the page being READ, not the document's active page: the
-   * reader switches pages without committing one, so `activePageId` still names
-   * whatever the editor last had open. The children are the laid-out copy rather
-   * than `page.children`, so a slide sits exactly where the stage draws it.
-   */
   const presentPage = useMemo(
     () => (page ? { ...page, children: elements } : undefined),
     [page, elements]
   );
-  /**
-   * A page switch inside the deck is a page switch in the READER, not a private
-   * mode of the overlay: leaving the deck has to land on the page just presented.
-   * The reader's page index is its own state, so this commits nothing either.
-   */
   const handlePresentPageChange = useCallback(
     (pageId: string) => {
       const index = pages.findIndex((p) => p.id === pageId);
@@ -116,54 +116,21 @@ export function ViewerShell({ doc, docRef, readOnly = false }: ViewerShellProps)
   );
   const present = usePresentation(doc, null, () => {}, presentPage, handlePresentPageChange);
 
-  /**
-   * The deck's backdrop, as answered in THIS session.
-   *
-   * The reader never writes the document (MOBILE.md R7 — after a session the file
-   * is byte-identical), so the row that sets it cannot be the stored field the
-   * desktop's is. It is kept here instead, per page: the same menu, the same
-   * switch, and a reload is the only thing that forgets it. A page the reader has
-   * not touched answers `undefined`, which is "read the document".
-   */
-  const [canvasAnswers, setCanvasAnswers] = useState<Record<string, boolean>>({});
-  const answerCanvasBackground = useCallback(
-    (value: boolean) => {
-      const id = present.page?.id ?? page?.id;
-      if (!id) return;
-      setCanvasAnswers((current) => ({ ...current, [id]: value }));
-    },
-    [present.page?.id, page?.id]
-  );
   const canPresent = useMemo(
     () => (presentPage ? presentationFrames(doc, presentPage).length > 0 : false),
     [doc, presentPage]
   );
 
-  // Play opens the deck in the shell's own box, exactly as it does on the
-  // desktop: going full screen is the deck's fullscreen button, not a
-  // consequence of pressing play. A mode that takes the system chrome away
-  // before the user asked for it is also the one that is hardest to leave.
   const startPresent = useCallback(() => present.start(), [present]);
 
-  /**
-   * The deck's keys.
-   *
-   * In the editor these come from the shortcut layer, which this shell does not
-   * feed — so without this binding a mouse deck here is forward-only (its click
-   * zones deliberately never go back, on the grounds that a mouse has a
-   * keyboard) and Escape cannot leave it. Capture phase and a ref, for the two
-   * reasons `presentKeys` already documents: the layer that owns keys in the
-   * editor listens in the capture phase too, and the deck's own keys must not
-   * change identity as it advances.
-   */
+  const presentRef = useRef(present);
+  presentRef.current = present;
+
   const presentKeysRef = useRef(present.keys);
   presentKeysRef.current = present.keys;
-  useEffect(() => {
+  const deckKeysHost = useRefEffect<HTMLDivElement>(() => {
     if (!present.active) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      // The deck swallows every key it recognises, so an IME composition has to
-      // be let through first: Escape there cancels the candidate list, and
-      // exiting the deck on it would take the text being typed with it.
       if (event.isComposing || (event as any).keyCode === 229) return;
       if (isBrowserReservedKey(event)) return;
       if (presentKey(event, presentKeysRef.current)) return;
@@ -174,34 +141,23 @@ export function ViewerShell({ doc, docRef, readOnly = false }: ViewerShellProps)
     return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [present.active]);
 
-  const fit = useCallback(() => setCamera(fitCamera(board, size)), [board, size]);
+  const fit = useCallback(() => setCameraAt({ key: fittedKey, camera: fitCamera(board, size) }), [board, size, fittedKey]);
 
-  /**
-   * Frame the board on the first measurement, on a page switch and on a
-   * rotation — and nowhere else. Refitting on every resize would throw away a
-   * magnified view the moment the address bar collapsed, which on iOS is a
-   * resize the user never asked for.
-   */
-  const fittedKeyRef = useRef<string | null>(null);
-  useEffect(() => {
-    if (!page || size.width <= 0 || size.height <= 0) return;
-    // The board is part of the key because a document that finishes loading
-    // after this shell mounted is the same page id at the same orientation, and
-    // would otherwise keep the camera framed on the empty document it replaced.
-    const key = `${page.id}:${board.width}x${board.height}:${size.width > size.height ? "landscape" : "portrait"}`;
-    if (fittedKeyRef.current === key) return;
-    fittedKeyRef.current = key;
-    setCamera(fitCamera(board, size));
-  }, [page?.id, board, size.width, size.height]);
-
-  useEffect(() => {
-    setCamera((current) => clampCameraPan(current, board, size));
-  }, [board, size.width, size.height]);
-
-  const handleTap = useCallback((clientX: number, clientY: number) => {
-    const target = document.elementFromPoint(clientX, clientY);
-    return openLinkFromEvent({ target });
-  }, []);
+  const handleTap = useCallback(
+    (clientX: number, clientY: number) => {
+      const target = document.elementFromPoint(clientX, clientY);
+      const list = interactionListAt(target);
+      if (!list) return false;
+      const directUrl = staticExportUrlOf(list);
+      if (directUrl) return openLinkInNewTab(directUrl);
+      const elementId = (target as Element | null)?.closest("[data-element-id]")?.getAttribute("data-element-id") ?? null;
+      const slides = page ? presentationFrames(doc, page) : [];
+      const hostFrameId = presentationFrameIdOf(slides, doc, elementId) ?? slides[0]?.id ?? null;
+      if (!hostFrameId) return false;
+      return presentRef.current.startAt(hostFrameId, list);
+    },
+    [doc, page]
+  );
 
   const handleDoubleTap = useCallback(
     (clientX: number, clientY: number) => {
@@ -236,8 +192,8 @@ export function ViewerShell({ doc, docRef, readOnly = false }: ViewerShellProps)
           try {
             iframe.contentWindow.scrollBy({ left: e.deltaX, top: e.deltaY, behavior: "auto" });
           } catch {}
+          return true;
         }
-        return true;
       }
 
       const candidates = findScrollableContainersAtPoint(displayElements, worldX, worldY, doc);
@@ -273,17 +229,6 @@ export function ViewerShell({ doc, docRef, readOnly = false }: ViewerShellProps)
     [camera, displayElements, containerScrolls, doc]
   );
 
-  useViewerGestures({
-    hostRef,
-    camera,
-    size,
-    bounds: board,
-    onChange: setCamera,
-    onTap: handleTap,
-    onDoubleTap: handleDoubleTap,
-    onPanChange: setPanning,
-    onWheel: handleWheel
-  });
 
   const zoomByStep = useCallback(
     (direction: 1 | -1) => {
@@ -294,14 +239,25 @@ export function ViewerShell({ doc, docRef, readOnly = false }: ViewerShellProps)
     [size.width, size.height]
   );
 
+  const gestureHost = useViewerGestures({
+    hostRef,
+    camera,
+    size,
+    bounds: board,
+    onChange: setCamera,
+    onTap: handleTap,
+    onDoubleTap: handleDoubleTap,
+    onPanChange: setPanning,
+    onWheel: handleWheel
+  });
   const viewportBox = useMemo(() => cameraViewportBox(camera, size), [camera, size.width, size.height]);
 
   if (!page) return null;
 
   return (
-    <div className="fixed inset-0 overflow-hidden bg-paper select-none">
+    <div ref={deckKeysHost} className="fixed inset-0 overflow-hidden bg-paper select-none">
       <ViewerStage
-        hostRef={hostRef}
+        hostRef={stageHost}
         page={page}
         elements={displayElements}
         allElements={allElements}
@@ -309,6 +265,7 @@ export function ViewerShell({ doc, docRef, readOnly = false }: ViewerShellProps)
         camera={camera}
         viewportBox={viewportBox}
         panning={panning}
+        suspended={present.active}
       />
       <ViewerChrome
         docName={doc.name || t("titlebar.untitled")}
@@ -330,16 +287,26 @@ export function ViewerShell({ doc, docRef, readOnly = false }: ViewerShellProps)
           frame={present.frame}
           index={present.index}
           total={present.total}
+          canPrev={present.canPrev}
+          canNext={present.canNext}
           transition={present.transition}
           page={present.page}
           pages={present.pages}
+          overlays={present.overlays}
+          overlayTransition={present.overlayTransition}
+          instanceVariants={present.instanceVariants}
+          variantTransitions={present.variantTransitions}
           docRef={docRef}
-          onExit={present.keys.exit}
+          onExit={present.exit}
           onNext={present.keys.next}
           onPrev={present.keys.prev}
+          onJumpToFrame={present.jumpToFrame}
+          onOpenOverlay={present.openOverlay}
+          onSwapOverlay={present.swapOverlay}
+          onCloseOverlay={present.closeOverlay}
+          onChangeTo={present.changeTo}
+          onBack={present.back}
           onSelectPage={present.selectPage}
-          canvasBackground={present.page ? canvasAnswers[present.page.id] : undefined}
-          onSetCanvasBackground={answerCanvasBackground}
         />
       )}
     </div>

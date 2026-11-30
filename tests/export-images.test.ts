@@ -1,5 +1,9 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, afterEach } from "vitest";
 import { inlineExternalImages, resolveImageAsDataUri } from "../src/core/export-images";
+import { clearSlicedAssets, registerSlicedAssets } from "../src/core/assets/asset-source";
+import { ensureAssetUrl, releaseAssetUrls } from "../src/core/assets/asset-url";
+import { restoreSourceUris } from "../src/core/assets/render-uri";
+import type { DesignDocument } from "../src/core/dsl/types";
 
 class MockSvgElement {
   tagName: string;
@@ -32,8 +36,9 @@ class MockSvgElement {
   }
 
   querySelectorAll(tag: string): MockSvgElement[] {
+    const tags = tag.split(",").map((s) => s.trim().toLowerCase());
     const out: MockSvgElement[] = [];
-    if (this.tagName.toLowerCase() === tag.toLowerCase()) out.push(this);
+    if (tags.includes(this.tagName.toLowerCase())) out.push(this);
     for (const child of this.children) {
       out.push(...child.querySelectorAll(tag));
     }
@@ -173,6 +178,89 @@ describe("inlineExternalImages", () => {
       globalThis.fetch = originalFetch;
       globalThis.FileReader = originalFileReader;
     }
+  });
+
+  afterEach(() => {
+    clearSlicedAssets();
+    releaseAssetUrls();
+    vi.unstubAllGlobals();
+  });
+
+  it("inlines fish-asset markers on both <image> and <feImage> from sliced assets", async () => {
+    const payload = "AAAA";
+    registerSlicedAssets(
+      new Map([
+        [
+          "img_1#abc",
+          {
+            file: { slice: () => ({ text: async () => payload } as unknown as Blob) },
+            prefix: "data:image/png;base64,",
+            start: 0,
+            end: payload.length
+          }
+        ]
+      ])
+    );
+
+    const svg = new MockSvgElement("svg");
+    const img = new MockSvgElement("image");
+    img.setAttribute("href", "fish-asset:img_1#abc");
+    const feImg = new MockSvgElement("feImage");
+    feImg.setAttribute("xlink:href", "fish-asset:img_1#abc");
+    svg.appendChild(img);
+    svg.appendChild(feImg);
+
+    await inlineExternalImages(svg as unknown as SVGSVGElement);
+    expect(img.getAttribute("href")).toBe("data:image/png;base64,AAAA");
+    expect(feImg.getAttribute("href")).toBe("data:image/png;base64,AAAA");
+    expect(feImg.hasAttribute("xlink:href")).toBe(false);
+  });
+
+  it("falls back to doc.assets when a fish-asset slice is unavailable", async () => {
+    const svg = new MockSvgElement("svg");
+    const img = new MockSvgElement("image");
+    img.setAttribute("href", "fish-asset:img_2#def");
+    svg.appendChild(img);
+
+    const doc = {
+      assets: [{ id: "img_2", name: "photo", uri: "data:image/jpeg;base64,BBBB" }]
+    } as unknown as DesignDocument;
+
+    await inlineExternalImages(svg as unknown as SVGSVGElement, doc);
+    expect(img.getAttribute("href")).toBe("data:image/jpeg;base64,BBBB");
+  });
+
+  it("restores and inlines blob URLs minted by asset-url displayUriFor", async () => {
+    const payload = "CCCC";
+    registerSlicedAssets(
+      new Map([
+        [
+          "img_3#ghi",
+          {
+            file: { slice: () => ({ text: async () => payload } as unknown as Blob) },
+            prefix: "data:image/png;base64,",
+            start: 0,
+            end: payload.length
+          }
+        ]
+      ])
+    );
+    vi.stubGlobal("fetch", async () => ({ ok: true, blob: async () => new Blob(["x"]) }));
+    vi.stubGlobal("URL", { createObjectURL: () => "blob:fish/asset-url-1", revokeObjectURL: vi.fn() });
+
+    const url = await ensureAssetUrl("fish-asset:img_3#ghi");
+    expect(url).toBe("blob:fish/asset-url-1");
+
+    const svg = new MockSvgElement("svg");
+    const img = new MockSvgElement("image");
+    img.setAttribute("href", url!);
+    svg.appendChild(img);
+
+    restoreSourceUris(svg as unknown as ParentNode);
+    expect(img.getAttribute("href")).toBe("fish-asset:img_3#ghi");
+
+    await inlineExternalImages(svg as unknown as SVGSVGElement);
+    expect(img.getAttribute("href")).toBe("data:image/png;base64,CCCC");
   });
 
   it("falls back to null when the environment has a document but no Image", async () => {

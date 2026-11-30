@@ -90,7 +90,8 @@ describe("brand assets", () => {
     const master = siteFile("brand/fish-mark.ts");
     if (master === null) return;
     const mine = readFileSync(join(REPO, "src/ui/fish-mark.ts"), "utf8");
-    expect(mine).toBe(master);
+    const code = (s: string) => s.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "").replace(/\s+/g, "");
+    expect(code(mine)).toBe(code(master));
   });
 
   it("keeps the site's favicon a copy of the icon master", () => {

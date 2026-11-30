@@ -303,3 +303,57 @@ describe("EditorStore.rebaselineInitialLayout", () => {
     expect(store.getDoc()).toBe(before);
   });
 });
+
+describe("what the history stack is allowed to pin", () => {
+  const payload = "x".repeat(1_000_000);
+
+  it("keeps the full step count while the steps share one payload", () => {
+    const assets = [{ id: "a0", name: "photo", uri: payload }];
+    const store = new EditorStore({ ...makeTestDoc(), assets } as DesignDocument);
+    let doc = store.getDoc();
+    for (let i = 0; i < 120; i += 1) {
+      doc = { ...doc, name: `Doc ${i}` } as DesignDocument;
+      store.commit(doc);
+    }
+    expect(store.getPastCount()).toBe(100);
+    expect(store.getDoc().assets).toBe(assets);
+  });
+
+  it("does not charge a big live payload to a step that only added a small icon", () => {
+    const big = [{ id: "big", name: "photo", uri: payload.repeat(20) }];
+    const store = new EditorStore({ ...makeTestDoc(), assets: big } as DesignDocument);
+    let doc = store.getDoc();
+    for (let i = 0; i < 30; i += 1) {
+      const icon = { id: `icon${i}`, name: "icon", uri: payload.slice(0, 10_000) };
+      doc = { ...doc, name: `Doc ${i}`, assets: [...(doc.assets ?? []), icon] } as DesignDocument;
+      store.commit(doc);
+    }
+    expect(store.getPastCount()).toBe(30);
+  });
+
+  it("keeps the floor of steps, not the last step, when every step pins new payload", () => {
+    const heavy = payload.repeat(10);
+    const store = new EditorStore(makeTestDoc());
+    let doc = store.getDoc();
+    for (let i = 0; i < 20; i += 1) {
+      doc = {
+        ...doc,
+        name: `Doc ${i}`,
+        assets: [{ id: `a${i}`, name: "photo", uri: `${heavy}${i}` }]
+      } as DesignDocument;
+      store.commit(doc);
+    }
+    expect(store.getPastCount()).toBe(8);
+  });
+
+  it("counts what the document opened with as free", () => {
+    const heavy = [{ id: "a0", name: "photo", uri: payload.repeat(8) }];
+    const store = new EditorStore({ ...makeTestDoc(), assets: heavy } as DesignDocument);
+    let doc = store.getDoc();
+    for (let i = 0; i < 20; i += 1) {
+      doc = { ...doc, name: `Doc ${i}` } as DesignDocument;
+      store.commit(doc);
+    }
+    expect(store.getPastCount()).toBe(20);
+  });
+});

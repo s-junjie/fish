@@ -4,15 +4,13 @@ export interface Pt {
 }
 
 export type EditableSegment =
-  | { kind: "line"; a: number; b: number; /** synthetic closepath: serialize emits Z instead of geometry */ z?: true; /** real segment whose end coincides with the subpath start: serialize emits geometry then Z */ zc?: true }
+  | { kind: "line"; a: number; b: number;  z?: true;  zc?: true }
   | { kind: "quad"; a: number; b: number; c: Pt; zc?: true }
   | { kind: "cubic"; a: number; b: number; ca: Pt; cb: Pt; zc?: true };
 
 export interface EditablePath {
-  /** `m` marks an anchor that begins a new subpath (a moveto, not a lineto). */
   anchors: Array<Pt & { m?: true }>;
   segments: EditableSegment[];
-  /** Whether the LAST subpath is closed (a trailing Z applies). */
   closed: boolean;
 }
 
@@ -40,9 +38,6 @@ function tokenize(d: string): Token[] | null {
     i += m[0].length;
     return parseFloat(m[0]);
   };
-  // Arc large-arc/sweep flags are single digits that may be written without
-  // separators ("a2 2 0 0112.67 19" = laf 0, sf 1, x 12.67, y 19), so they must
-  // be read one character at a time.
   const readFlag = (): number | null => {
     skipSep();
     const ch = d[i];
@@ -91,7 +86,6 @@ export function parsePathData(d: string): EditablePath | null {
   let cur: Pt = { x: 0, y: 0 };
   let startPt: Pt = { x: 0, y: 0 };
   let lastSubpathClosed = false;
-  // Reflection state for smooth S/T commands; cleared by M/Z per the SVG spec.
   let lastCubicCb: Pt | null = null;
   let lastQuadC: Pt | null = null;
   const reflect = (p: Pt, about: Pt): Pt => ({ x: 2 * about.x - p.x, y: 2 * about.y - p.y });
@@ -247,8 +241,6 @@ export function parsePathData(d: string): EditablePath | null {
           const first = anchors[subpathStartIdx];
           const last = anchors[lastIdx];
           if (Math.abs(last.x - first.x) <= EPS && Math.abs(last.y - first.y) <= EPS) {
-            // The final anchor duplicates the subpath start: drop it and mark
-            // the incoming real segment so serialize closes with Z after it.
             anchors.pop();
             segments.forEach((s) => {
               if (s.b === lastIdx) {
@@ -269,18 +261,9 @@ export function parsePathData(d: string): EditablePath | null {
     }
   }
 
-  // `closed` means the last subpath is closed, so a trailing Z in serialize
-  // never wrongly welds an open final subpath (e.g. box's inner lines).
   return { anchors, segments, closed: lastSubpathClosed };
 }
 
-/**
- * Converts one SVG elliptical arc (endpoint parameterization) into cubic
- * Bézier segments (max 90° each), so the editable path model — which only
- * knows line/quad/cubic — can represent arcs. The two candidate centers from
- * F.6.5 are both computed and the one matching laf/sf is selected directly,
- * which avoids angle-sign-convention traps in the y-down frame.
- */
 function arcToCubics(
   from: Pt,
   rxIn: number,
@@ -332,8 +315,6 @@ function arcToCubics(
     if (sf === 1 && d < 0) d += 2 * Math.PI;
     if (sf === 0 && d > 0) d -= 2 * Math.PI;
     dTheta = d;
-    // Both candidates yield complementary sweeps; take the one whose span
-    // matches the large-arc request (co=0 semicircle matches either).
     if (Math.abs(d) > Math.PI === (laf === 1)) break;
   }
 
@@ -363,17 +344,12 @@ function arcToCubics(
     });
     theta = th2;
   }
-  // Snap the final destination exactly so rounding never drifts the endpoint.
   if (out.length > 0) out[out.length - 1].dest = { ...to };
   return out;
 }
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
-/**
- * Serializes an EditablePath back to standard SVG path data string.
- * Anchors flagged `m` begin a new subpath and emit a moveto.
- */
 export function serializePathData(path: EditablePath): string {
   if (!path.anchors || path.anchors.length === 0) return "";
   const parts: string[] = [];
@@ -387,7 +363,6 @@ export function serializePathData(path: EditablePath): string {
       const a = path.anchors[seg.a];
       parts.push(`M ${r2(a.x)} ${r2(a.y)}`);
     }
-    // A synthetic closepath segment is drawn by Z itself
     if (seg.kind === "line" && seg.z) {
       parts.push("Z");
       continue;
@@ -409,12 +384,6 @@ export function serializePathData(path: EditablePath): string {
     }
   }
 
-  // Trailing Z closes the last subpath, but never when its closure was already
-  // emitted inline. Both spellings count: `z` is a synthetic closepath segment that
-  // stands alone, `zc` marks the last real segment because the parser dropped the
-  // duplicate final anchor. Checking only the first missed the second, so every
-  // round trip through parse/serialize appended another Z — invisible in the
-  // rendering and permanent in the document.
   const lastSeg = path.segments[segCount - 1];
   const closedInline = Boolean(lastSeg && (lastSeg.zc || (lastSeg.kind === "line" && lastSeg.z)));
   if (path.closed && !closedInline) {
@@ -424,9 +393,6 @@ export function serializePathData(path: EditablePath): string {
   return parts.join(" ");
 }
 
-/**
- * Moves an anchor and offsets any connected cubic/quad control handles accordingly.
- */
 export function moveAnchor(path: EditablePath, anchorIdx: number, newX: number, newY: number): EditablePath {
   const old = path.anchors[anchorIdx];
   if (!old) return path;
@@ -455,7 +421,6 @@ export function moveAnchor(path: EditablePath, anchorIdx: number, newX: number, 
   return { ...path, anchors: newAnchors, segments: newSegments };
 }
 
-/** Roots of the derivative of one axis of a cubic Bézier: `a·t² + b·t + c`. */
 function cubicExtrema(p0: number, p1: number, p2: number, p3: number, out: number[]): void {
   const a = -p0 + 3 * p1 - 3 * p2 + p3;
   const b = 2 * (p0 - 2 * p1 + p2);
@@ -486,12 +451,6 @@ const cubicAt = (p0: Pt, c1: Pt, c2: Pt, p1: Pt, t: number): Pt => {
   return { x: a * p0.x + b * c1.x + c * c2.x + d * p1.x, y: a * p0.y + b * c1.y + c * c2.y + d * p1.y };
 };
 
-/**
- * The box the drawn geometry occupies — anchors plus the true turning points,
- * not the control handles. A handle can sit far outside the curve it steers
- * (shallow arcs are the worst case), so including them reports a box the ink
- * never reaches.
- */
 export function computePathBounds(path: EditablePath): { minX: number; minY: number; maxX: number; maxY: number } {
   if (path.anchors.length === 0) {
     return { minX: 0, minY: 0, maxX: 0, maxY: 0 };
@@ -533,10 +492,6 @@ export function computePathBounds(path: EditablePath): { minX: number; minY: num
   return { minX, minY, maxX, maxY };
 }
 
-/**
- * Normalizes an EditablePath so its top-left origin is at (0, 0),
- * and returns the offset and dimensions.
- */
 export function normalizePathOrigin(path: EditablePath): {
   normalized: EditablePath;
   offsetX: number;
@@ -565,9 +520,6 @@ export function normalizePathOrigin(path: EditablePath): {
   return { normalized, offsetX, offsetY, width, height };
 }
 
-/**
- * Removes an anchor point and reconnects adjacent segments.
- */
 export function removeAnchor(path: EditablePath, anchorIdx: number): EditablePath {
   if (anchorIdx < 0 || anchorIdx >= path.anchors.length) return path;
   if (path.anchors.length <= 2) {
@@ -733,9 +685,6 @@ export function setAnchorMirrorMode(
   return { ...path, segments: nextSegments };
 }
 
-/**
- * Scales all anchors and control handles in an EditablePath by sx and sy.
- */
 export function scalePathData(path: EditablePath, sx: number, sy: number): EditablePath {
   const scalePt = (p: Pt & { m?: true }) => ({
     x: Math.round(p.x * sx * 100) / 100,
@@ -754,22 +703,6 @@ export function scalePathData(path: EditablePath, sx: number, sy: number): Edita
   };
 }
 
-/**
- * The same geometry traversed the other way round.
- *
- * Text on a path hangs its glyphs to the LEFT of the direction of travel, so
- * reversing a path is what moves a run from one side of it to the other — which
- * is the whole of `TextElement.onPath.side`. Reversing the *string* alongside it
- * is what keeps the run readable: the two cancel, and the glyphs stay upright in
- * the original reading order.
- *
- * Refuses anything it cannot reverse faithfully. The chain test is structural
- * rather than a flag test on purpose: `m` marks the anchor before a segment that
- * starts a subpath, which is not the same thing as "this is a subpath start", so
- * `M 0 0 L 10 0 M 20 20 L 30 20` reports one `m` for two subpaths. Segments that
- * do not hand off to each other are the honest signal, and returning the input
- * untouched beats emitting a path that interleaves two subpaths.
- */
 export function reversePathData(d: string): string | null {
   const path = parsePathData(d);
   if (!path) return null;
@@ -781,9 +714,6 @@ export function reversePathData(d: string): string | null {
     if (segs[i].a !== (i === 0 ? 0 : segs[i - 1].b)) return null;
   }
 
-  // A closed path returns to anchor 0, so its segments are a cycle and the
-  // reversal has to keep that: anchor 0 stays put and the rest walk backwards.
-  // An open one is a chain, so it starts from the other end instead.
   const isCycle = path.closed || segs[segs.length - 1].b === 0;
   if (isCycle && segs.length !== n) return null;
   if (!isCycle && segs.length !== n - 1) return null;
@@ -794,13 +724,8 @@ export function reversePathData(d: string): string | null {
   const reversedSegments: EditableSegment[] = [];
   for (let j = segs.length - 1; j >= 0; j--) {
     const seg = segs[j];
-    // The reversed segment runs from the old end of j to the old start of j.
     const a = newIdx(seg.b);
     const b = newIdx(seg.a);
-    // `z` / `zc` are dropped rather than carried: both mark an edge whose END is
-    // the subpath start, which after reversal is the FIRST edge, and the
-    // serializer would then close the subpath before drawing anything. `closed`
-    // puts the trailing Z back where it belongs.
     if (seg.kind === "line") reversedSegments.push({ kind: "line", a, b });
     else if (seg.kind === "quad") reversedSegments.push({ kind: "quad", a, b, c: seg.c });
     else reversedSegments.push({ kind: "cubic", a, b, ca: seg.cb, cb: seg.ca });

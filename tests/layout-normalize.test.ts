@@ -44,7 +44,7 @@ const repairsFor = (layout: Record<string, unknown>) =>
 
 describe("normalization reports what it dropped from `layout`", () => {
   it("names an out-of-enum value and lists what is allowed", () => {
-    const repairs = repairsFor({ mode: "flex", align: "baseline", justify: "space-round" });
+    const repairs = repairsFor({ mode: "flex", align: "middle", justify: "space-round" });
     const align = repairs.find((r) => r.path.endsWith("/layout/align"));
     const justify = repairs.find((r) => r.path.endsWith("/layout/justify"));
     expect(align?.kind).toBe("layout");
@@ -155,6 +155,14 @@ describe("the flex gap pair, align-content and flex-grow", () => {
     expect(layout.rowGap).toBe(6);
   });
 
+  it("keeps negative gaps signed across every spelling", () => {
+    expect(readLayout({ mode: "flex", gap: -8 }).gap).toBe(-8);
+    expect(readLayout({ mode: "flex", gap: "-8px" }).gap).toBe(-8);
+    expect(readLayout({ mode: "flex", gap: [-8, 16] })).toMatchObject({ rowGap: -8, columnGap: 16 });
+    expect(readLayout({ mode: "flex", gap: "-8 16" })).toMatchObject({ rowGap: -8, columnGap: 16 });
+    expect(readLayout({ mode: "grid", columnGap: -8, rowGap: -4 })).toMatchObject({ columnGap: -8, rowGap: -4 });
+  });
+
   it("keeps alignContent for flex and drops it from grid with a note", () => {
     expect(readLayout({ mode: "flex", alignContent: "space-between" }).alignContent).toBe("space-between");
     const repairs = repairsFor({ mode: "grid", columns: 2, alignContent: "center" });
@@ -173,7 +181,7 @@ describe("the flex gap pair, align-content and flex-grow", () => {
           ...flattenLayout({ mode: "flex", direction: "row" }),
           children: [
             { id: "a", type: "rect", width: 10, height: 10, flexGrow: 2 },
-            { id: "b", type: "rect", width: 10, height: 10, layoutGrow: 2 },
+            { id: "b", type: "rect", width: 10, height: 10, "flex-grow": 2 },
             { id: "c", type: "rect", width: 10, height: 10, flex: "1 1 0" }
           ]
         }

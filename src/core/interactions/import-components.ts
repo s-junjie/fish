@@ -34,18 +34,12 @@ function mapTargetPath(target: string, idMap: Map<string, string>): string {
     .join("/");
 }
 
-/**
- * FISH has no team library — a file is the whole world. Cross-document reuse is
- * a plain file read instead: no account, no sync, no network.
- */
 export function parseFishDocument(text: string): DesignDocument | null {
   return documentFromHtml(text) ?? null;
 }
 
 function collectRootsFromList(list: readonly DesignElement[], out: ImportedComponentRoot[]): void {
   for (const el of list) {
-    // A componentSet carries its variant components as direct children, so it
-    // travels whole instead of being broken into ungrouped components.
     if (el.type === "componentSet" || el.type === "component") {
       out.push(el as ImportedComponentRoot);
       continue;
@@ -128,12 +122,6 @@ export interface ComponentImportResult {
   error?: "not-a-fish-file" | "no-components";
 }
 
-/**
- * Copies every component (and component set) of a source document into the
- * target without importing source images/assets. Ids are reminted collision-free
- * because ids are only unique per document — a colliding id would make an
- * existing instance silently resolve to the imported master.
- */
 export function importComponentsFromDocument(
   target: DesignDocument,
   source: DesignDocument

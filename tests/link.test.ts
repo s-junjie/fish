@@ -1,6 +1,8 @@
 import { describe, it, expect } from "vitest";
 import { getActivePage } from "../src/core/dsl/document-ops";
-import { normalizeLink } from "../src/core/dsl/link";
+import { INTERACTION_ATTRIBUTE, serializeInteractionsAttr } from "../src/core/dsl/interactions";
+import { normalizeLink, sameLink } from "../src/core/dsl/link";
+import { interactionListAt } from "../src/core/prototype/session";
 import { normalizeDesignDocument } from "../src/core/dsl/normalize";
 import versions from "../src/core/dsl/versions.json";
 import type { DesignElement } from "../src/core/dsl/types";
@@ -45,33 +47,39 @@ describe("normalizeLink keeps only what is safe to open", () => {
     expect(normalizeLink(42)).toBeUndefined();
     expect(normalizeLink(null)).toBeUndefined();
   });
+  it("keeps sameLink honest about two equal frame links", () => {
+    expect(sameLink({ frame: "a", transition: "push" as const }, { frame: "a", transition: "push" as const })).toBe(true);
+    expect(sameLink({ frame: "a" }, { frame: "b" })).toBe(false);
+    expect(sameLink("https://example.com/", "https://example.com/")).toBe(true);
+  });
 });
 
-describe("an element's link survives a load", () => {
-  it("keeps the canonical key", () => {
-    const { el } = loadFirst({ link: "https://example.com/x" });
-    expect(el?.link).toBe("https://example.com/x");
+describe("the attributes the renderer writes are the ones the click path reads", () => {
+  const target = (attrs: Record<string, string>) =>
+    ({ closest: () => ({ getAttribute: (name: string) => attrs[name] ?? null }) }) as unknown as EventTarget;
+
+  it("resolves a folded navigate interaction and its transition", () => {
+    const raw = serializeInteractionsAttr([
+      { trigger: "click", action: "navigate", frame: "f2", transition: "push", direction: "left", durationMs: 400 }
+    ]);
+    expect(interactionListAt(target({ [INTERACTION_ATTRIBUTE]: raw! }))).toEqual([
+      { trigger: "click", action: "navigate", frame: "f2", transition: "push", direction: "left", durationMs: 400 }
+    ]);
   });
 
-  it("absorbs the alias spellings rather than dropping them", () => {
-    for (const alias of ["href", "linkUrl"]) {
-      const { el } = loadFirst({ [alias]: "example.com" });
-      expect(el?.link, alias).toBe("https://example.com/");
-      // The alias itself must not ride along: two keys meaning one thing is how
-      // a document ends up disagreeing with itself.
-      expect((el as unknown as Record<string, unknown>)[alias], alias).toBeUndefined();
-    }
+  it("drops an unknown transition word and keeps the jump", () => {
+    const raw = JSON.stringify([{ trigger: "click", action: "navigate", frame: "f2", transition: "warp" }]);
+    expect(interactionListAt(target({ [INTERACTION_ATTRIBUTE]: raw }))).toEqual([
+      { trigger: "click", action: "navigate", frame: "f2" }
+    ]);
   });
 
-  it("reports a refused link instead of dropping it in silence", () => {
-    const { el, repairs } = loadFirst({ link: "javascript:alert(1)" });
-    expect(el?.link).toBeUndefined();
-    expect(repairs.some((r) => r.path === "/elements/0/link")).toBe(true);
-  });
-
-  it("treats an empty link as no link, with nothing to report", () => {
-    const { el, repairs } = loadFirst({ link: "   " });
-    expect(el?.link).toBeUndefined();
-    expect(repairs.filter((r) => r.path === "/elements/0/link")).toEqual([]);
+  it("refuses unsafe url schemes while normalizing bare hosts", () => {
+    expect(
+      interactionListAt(target({ [INTERACTION_ATTRIBUTE]: JSON.stringify([{ action: "url", url: "javascript:alert(1)" }]) }))
+    ).toBeNull();
+    expect(
+      interactionListAt(target({ [INTERACTION_ATTRIBUTE]: JSON.stringify([{ action: "url", url: "example.com" }]) }))
+    ).toEqual([{ trigger: "click", action: "url", url: "https://example.com/" }]);
   });
 });

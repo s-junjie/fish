@@ -1,21 +1,3 @@
-/**
- * Inline `<svg>` → DSL `path` and `text` elements.
- *
- * An icon set is the one part of a page that carries no text and no box the DSL
- * already knows how to draw: without this, every icon in an import lands as an
- * empty rectangle, which is most of what makes a chrome-heavy page look wrong.
- *
- * The conversion is done in the SVG's own VIEWPORT space rather than its user
- * space. `getCTM()` folds in the `viewBox` scale and every ancestor `<g
- * transform>`, so the numbers that come out are already CSS pixels in the same
- * frame as `getBoundingClientRect()` — which means the resulting `path` element's
- * box and its `d` need no further scaling, and the shape sits exactly where the
- * browser drew it.
- *
- * Text is the one conversion that needs a number the DOM will not hand over
- * directly — where the BASELINE sits — so it is derived as `bbox.top + ascent`
- * and the reasoning is at `linesOf`.
- */
 
 import type { DesignElement, LineHeight, Paint, PaintStack, Stroke, TextSpan, TextStyle } from "../dsl/types";
 import {
@@ -32,13 +14,9 @@ import { textElement } from "./html-text";
 import { parseCssColor, px } from "./css-values";
 
 export interface SvgShape {
-  /** The DOM element this came from, for naming and traceability. */
   tag: string;
-  /** Document order, so a caller merging shapes and texts interleaves them correctly. */
   order: number;
-  /** The shape's box in the host coordinate space, before the caller re-bases it. */
   box: { x: number; y: number; width: number; height: number };
-  /** Path data in the element's own box space, `(0,0)` at `box`'s top-left. */
   d: string;
   fillRule?: "nonzero" | "evenodd";
   fills?: PaintStack;
@@ -46,21 +24,11 @@ export interface SvgShape {
   opacity?: number;
 }
 
-/**
- * A `<text>` as the DSL text it becomes.
- *
- * One element per `<text>`, not per line: the DSL's text holds its whole string
- * and wraps it itself, which is also what makes the round trip close — the
- * exporter writes one `<text>` with one `<tspan>` per line, and reading that back
- * has to land on the same single element.
- */
 export interface SvgText {
   tag: string;
-  /** Document order, matching `SvgShape.order`'s scale. */
   order: number;
   box: { x: number; y: number; width: number; height: number };
   content: string;
-  /** Per-run overrides, in `content` order and with the newlines removed. */
   spans?: TextSpan[];
   style: TextStyle;
   fills: PaintStack;
@@ -70,20 +38,6 @@ export interface SvgText {
 
 const SHAPE_SELECTOR = "path, rect, circle, ellipse, line, polyline, polygon";
 
-/**
- * Elements whose children are DEFINITIONS rather than drawing.
- *
- * Nothing inside these is painted — a `<clipPath>`'s rectangle is a shape for
- * other shapes to be cut against — and none of them is `display: none`, so the
- * dismissal further down does not catch them: computed display on their children
- * comes back `inline` and `getCTM()` still answers. An icon that clipped
- * anything therefore imported as an extra black rectangle the size of the clip,
- * drawn over everything the author actually drew.
- *
- * Matched on the lower-cased `tagName` rather than with `closest()`, because a
- * selector is case-folded in an HTML document and would have missed `clipPath`
- * and `linearGradient` — the two that carry the camel case.
- */
 const DEFINITION_HOSTS = new Set([
   "defs",
   "clippath",
@@ -106,13 +60,6 @@ function insideDefinitionHost(shape: Element, svg: Element): boolean {
   return false;
 }
 
-/**
- * What this shape's ancestors dim it by.
- *
- * `opacity` does not inherit, so a shape inside `<g opacity="0.4">` computes its
- * own as 1 and the group's is thrown away — a ghosted icon came across solid.
- * CSS composites each group as a unit, so the factors multiply down the chain.
- */
 function ancestorOpacity(shape: Element, svg: Element): number {
   let factor = 1;
   let current = shape.parentElement;
@@ -127,16 +74,11 @@ function ancestorOpacity(shape: Element, svg: Element): number {
 
 export function svgShapes(
   svg: SVGSVGElement,
-  /** The svg's own box origin, ALREADY un-rotated, in the host's coordinate space. */
   origin: { x: number; y: number },
   report: (property: string, value: string) => void
 ): SvgShape[] {
   const out: SvgShape[] = [];
 
-  // `<use>`, `<image>` and gradients are reported rather than half-drawn: an
-  // icon that renders as some of itself is harder to notice than one that is
-  // missing. A definition host's own shapes are NOT reported here — they are
-  // skipped below, because they were never part of what the page drew.
   for (const skipped of Array.from(svg.querySelectorAll("use, foreignObject, image"))) {
     if (insideDefinitionHost(skipped, svg)) continue;
     report("svg-element", skipped.tagName.toLowerCase());
@@ -165,8 +107,6 @@ export function svgShapes(
       continue;
     }
 
-    // Shifted to the shape's own origin so the DSL `path` element's box and its
-    // `d` agree — a `d` whose coordinates start at 300 draws 300px off its box.
     const { normalized, offsetX, offsetY, width, height } = normalizePathOrigin(transformPath(parsed, matrix));
     const d = serializePathData(normalized);
     if (!d) continue;
@@ -190,7 +130,6 @@ export function svgShapes(
   return out;
 }
 
-/** Each node's index within its svg, so two passes can be merged back into paint order. */
 function documentOrder(svg: Element): Map<Element, number> {
   const map = new Map<Element, number>();
   Array.from(svg.querySelectorAll("*")).forEach((el, i) => map.set(el, i));
@@ -214,12 +153,6 @@ function transformPath(path: EditablePath, m: DOMMatrix): EditablePath {
   };
 }
 
-/**
- * The shape as path data in its own user space.
- *
- * `<path>` has it already; the other six are basic shapes the DSL has no element
- * for, and each one's outline is a fixed sequence of commands.
- */
 function shapePathData(shape: SVGGraphicsElement): string | null {
   const num = (name: string, fallback = 0): number => {
     const raw = shape.getAttribute(name);
@@ -270,9 +203,6 @@ function shapePathData(shape: SVGGraphicsElement): string | null {
       const y1 = num("y1");
       const x2 = num("x2");
       const y2 = num("y2");
-      // A zero-length line paints nothing, and a `path` element with a 0x0 box is
-      // an element the user cannot see or grab — the same reason `rect` and
-      // `circle` refuse their degenerate forms above.
       if (Math.abs(x1 - x2) < 1e-9 && Math.abs(y1 - y2) < 1e-9) return null;
       return `M${x1} ${y1}L${x2} ${y2}`;
     }
@@ -280,9 +210,6 @@ function shapePathData(shape: SVGGraphicsElement): string | null {
     case "polyline":
     case "polygon": {
       const coords = (shape.getAttribute("points") ?? "").trim().split(/[\s,]+/).map(Number);
-      // `points` is a flat PAIR list, so one bad token re-pairs every coordinate
-      // after it and yields a shape that is confidently wrong in a way nothing
-      // reports. Refused instead, like `svg-body.ts` refuses the same input.
       if (
         coords.length < 4 ||
         coords.length % 2 !== 0 ||
@@ -300,44 +227,19 @@ function shapePathData(shape: SVGGraphicsElement): string | null {
   }
 }
 
-/** Two half arcs, which is the shortest faithful spelling of a full ellipse. */
 function ellipseData(cx: number, cy: number, rx: number, ry: number): string {
   return `M${cx - rx} ${cy}A${rx} ${ry} 0 1 0 ${cx + rx} ${cy}A${rx} ${ry} 0 1 0 ${cx - rx} ${cy}Z`;
 }
 
-/**
- * Paint and stroke from computed style.
- *
- * `scale` matters for the stroke: `stroke-width` is in USER units, and the path
- * data has already been scaled into viewport pixels by the `viewBox` transform,
- * so a 2-unit stroke on a 24-unit icon drawn at 12px has to become 1px. Missing
- * this is what makes imported icons look like they were drawn with a marker.
- */
-/**
- * The one colour a `url(#id)` paint server is mostly made of, or null.
- *
- * A gradient cannot be rebuilt here — an imported shape becomes a `path` with a
- * flat paint stack, and there is nowhere to put stops. But dropping the fill
- * outright (what this used to do) left the element with no `fills` at all, which
- * is not "unpainted" in the DSL, it is INVISIBLE: the shape imported as a box
- * with nothing in it and exported again as an empty `<g>`.
- *
- * An icon's gradient is nearly always a two-stop ramp within one hue, so its
- * first stop is wrong the way a photocopy is wrong — recognizable, and reported
- * as such — while nothing at all is wrong the way a blank page is.
- */
 function paintServerColor(svg: Element, raw: string): string | null {
   const ref = /url\(\s*['"]?#([^'")\s]+)['"]?\s*\)/.exec(raw);
   if (!ref) return null;
 
   let id: string | null = ref[1];
-  // A gradient can inherit its stops from another (`<linearGradient href="#base">`),
-  // so the id is followed a bounded number of hops; a cycle means no colour.
   for (let hop = 0; id && hop < 4; hop++) {
     const server = definitionById(svg, id);
     if (!server) return null;
     const tag = server.tagName.toLowerCase();
-    // A pattern is a tile, not a colour: there is no single value to fall back to.
     if (tag !== "lineargradient" && tag !== "radialgradient") return null;
 
     const stop = server.querySelector("stop");
@@ -351,7 +253,6 @@ function paintServerColor(svg: Element, raw: string): string | null {
   return null;
 }
 
-/** By id rather than by selector: an id is not guaranteed to be selector-safe. */
 function definitionById(svg: Element, id: string): Element | null {
   for (const el of Array.from(svg.querySelectorAll("linearGradient, radialGradient, pattern"))) {
     if (el.getAttribute("id") === id) return el;
@@ -359,55 +260,45 @@ function definitionById(svg: Element, id: string): Element | null {
   return null;
 }
 
-// ---------------------------------------------------------------------------
-// text
-// ---------------------------------------------------------------------------
 
-/**
- * The attributes that make a `<tspan>` start a NEW LINE rather than extend the one
- * it follows.
- *
- * This is not a guess about authoring style: `wrapLines` breaks on newlines, so
- * the exporter writes one `<tspan>` per line with an explicit `x` and `dy`, and
- * reading that back has to recover the same line count. A `<tspan>` with none of
- * these continues the current line, which is how a run of differently-styled
- * words is spelled.
- */
 const LINE_ATTRS = ["x", "y", "dx", "dy"];
 
 const NO_BORDER = { top: 0, right: 0, bottom: 0, left: 0, uniform: true, color: null };
 
-/** The document's precision: a baseline difference of two DOM boxes arrives with noise in the 8th decimal. */
 const r2 = (n: number): number => Math.round(n * 100) / 100;
 
 interface TextChunk {
   text: string;
-  /** The node whose computed style this run carries, or `null` for bare text. */
   el: Element | null;
   style?: TextSpan["style"];
 }
 
 interface TextLine {
   chunks: TextChunk[];
-  /** Child indices to keep when this line's box is measured on its own. */
   from: number;
   to: number;
 }
 
-/**
- * Every line of a `<text>`, as the runs on it.
- *
- * A line's box is measured by re-inserting a CLONE with the other children
- * removed, rather than by taking each `<tspan>`'s own `getBBox()`. A bare text
- * run — `<text x y>Hello <tspan x dy>world</tspan></text>` — belongs to the first
- * line but has no element of its own to measure, and a `<tspan>`'s box covers
- * only itself, so neither the element nor its anchor can answer where that line
- * sits. A truncated clone has exactly one line in it, which does.
- */
+export function textRunsOf(
+  rows: readonly { text: string; chunks: readonly TextChunk[] }[],
+  scale: number
+): { content: string; spans?: TextSpan[] } {
+  const content = rows.map((row) => row.text).join("\n");
+  const spans: TextSpan[] = [];
+  rows.forEach((row, i) => {
+    if (i > 0 && spans.length > 0) spans[spans.length - 1].text += "\n";
+    for (const chunk of row.chunks) {
+      if (!chunk.text) continue;
+      spans.push(chunk.style ? { text: chunk.text, style: scaleSpan(chunk.style, scale) } : { text: chunk.text });
+    }
+  });
+  const styled = spans.some((span) => span.style);
+  const spelled = spans.map((span) => span.text).join("");
+  return styled && spelled === content ? { content, spans } : { content };
+}
+
 function textLinesOf(node: Element, base: CSSStyleDeclaration, report: (p: string, v: string) => void): TextLine[] {
   const lines: TextLine[] = [];
-  // Held in an object rather than a `let` so the assignments made inside the two
-  // closures below are visible to the reads that follow them.
   const state: { current: TextLine | null } = { current: null };
   let cursor = 0;
   let pendingStart = 0;
@@ -443,7 +334,6 @@ function textLinesOf(node: Element, base: CSSStyleDeclaration, report: (p: strin
   for (const child of Array.from(node.childNodes)) {
     cursor++;
     if (child.nodeType === 3) {
-      // Inter-element whitespace is not a run: `xml:space` defaults to collapsing it.
       const raw = child.textContent ?? "";
       if (!raw.trim()) continue;
       pendingStart = cursor - 1;
@@ -464,12 +354,10 @@ function textLinesOf(node: Element, base: CSSStyleDeclaration, report: (p: strin
     if (state.current) state.current.to = cursor;
   }
 
-  // A line's slice runs to the next line's start; the last one takes what is left.
   for (let i = 0; i < lines.length; i++) lines[i].to = i + 1 < lines.length ? lines[i + 1].from : cursor;
   return lines;
 }
 
-/** The box of one slice of a `<text>`'s children, in the text's own user space. */
 function bboxOfSlice(node: Element, from: number, to: number): DOMRect | null {
   const clone = node.cloneNode(true) as Element;
   Array.from(clone.childNodes).forEach((child, i) => {
@@ -518,20 +406,8 @@ function decorationLines(cs: CSSStyleDeclaration): NonNullable<TextStyle["textDe
   return out;
 }
 
-/**
- * Every `<text>` under `svg`, as the DSL text elements they become.
- *
- * The baseline is the whole problem here and the DOM answers it indirectly. An
- * element's `getBBox()` for `<text>` is the union of its glyphs' FONT boxes — not
- * their ink — so `bbox.top` is exactly one ascent above the baseline, and Chrome
- * shifts that box along with the glyphs, which is why the same subtraction is
- * right under `dominant-baseline="hanging"` or `"middle"` too. Neither
- * `getStartPositionOfChar().y` nor the `y` attribute will do: both report where
- * the pen went, and neither moves when `dominant-baseline` does.
- */
 export function svgTexts(
   svg: SVGSVGElement,
-  /** The svg's own box origin, in the host's coordinate space. */
   origin: { x: number; y: number },
   report: (property: string, value: string) => void
 ): SvgText[] {
@@ -556,9 +432,6 @@ export function svgTexts(
       report("svg-text", "no transform");
       continue;
     }
-    // A rotated or skewed text is a rotated box in the DSL, and this path has no
-    // way to say so; the axis-aligned bound is where it lands, which is reported
-    // rather than passed off as faithful.
     if (Math.abs(matrix.b) > 1e-6 || Math.abs(matrix.c) > 1e-6 || Math.abs(matrix.a - matrix.d) > 1e-6) {
       report("svg-text-transform", "rotated or skewed");
     }
@@ -598,7 +471,6 @@ export function svgTexts(
         width: Math.abs(bottomRight.x - topLeft.x),
         height: Math.abs(bottomRight.y - topLeft.y),
         size: size * scale,
-        // The one number the DOM will not hand over: `bbox.top` is an ascent above it.
         baseline: Math.min(topLeft.y, bottomRight.y) + ascent
       };
     });
@@ -610,8 +482,6 @@ export function svgTexts(
 
     const fontSize = r2(Math.max(...rows.map((r) => r.size)));
     const letterSpacing = px(cs.letterSpacing);
-    // The DSL stores an absolute line box here: the row-to-row baseline step (or the
-    // engine default for a single line) is a measured px, not a ratio.
     const lineHeight =
       rows.length > 1
         ? r2(rows[1].baseline - rows[0].baseline)
@@ -632,11 +502,6 @@ export function svgTexts(
     const textTransform =
       transformRaw === "uppercase" || transformRaw === "lowercase" || transformRaw === "capitalize" ? transformRaw : undefined;
 
-    // The lines' widths as the DSL will measure them — the same function and the
-    // same spec the layout uses, so a line exactly as wide as its own ink cannot
-    // come back wrapped into two. `textTransform` belongs in the spec for that
-    // reason: the layout measures the CASED string, and a box measured on the
-    // source string would wrap at a different word.
     const widths = rows.map((r) =>
       Math.max(
         r.width,
@@ -670,24 +535,19 @@ export function svgTexts(
       ...(textTransform ? { textTransform } : {})
     };
 
-    const spans = rows
-      .flatMap((r) => r.chunks)
-      .filter((c) => c.style)
-      .map((c) => ({ text: c.text, style: scaleSpan(c.style, scale) }));
+    const { content, spans } = textRunsOf(rows, scale);
 
     out.push({
       tag: "text",
       order: order.get(node) ?? Number.MAX_SAFE_INTEGER,
       box: {
         x: r2(origin.x + placed.x),
-        // The baseline the browser drew at, moved back up to the top of a line box
-        // the DSL can reproduce — the inverse of what the exporter now adds.
         y: r2(origin.y + rows[0].baseline - baselineOffsetOf({ ...metricsSpec, lineHeight })),
         width: r2(placed.width),
         height: r2(rows.length * lineHeight)
       },
-      content: rows.map((r) => r.text).join("\n"),
-      ...(spans.length > 0 ? { spans } : {}),
+      content,
+      ...(spans ? { spans } : {}),
       style,
       fills,
       ...(paint.stroke ? { strokes: [paint.stroke] } : {}),
@@ -697,13 +557,6 @@ export function svgTexts(
   return out;
 }
 
-/**
- * Where the box goes and which alignment says so.
- *
- * The DSL holds ONE rectangle with ONE alignment for every line, so an author who
- * placed each line at its own x cannot be reproduced — those are the cases worth
- * reporting. Everything else is derived from where the lines actually are.
- */
 function placeLines(
   rows: { x: number; width: number }[],
   widths: number[],
@@ -722,7 +575,6 @@ function placeLines(
         ? { width: Math.max(...widths), x: Math.max(...rows.map((_, i) => right(i))) - Math.max(...widths) }
         : { width: Math.max(...rows.map((_, i) => right(i))) - Math.min(...rows.map((_, i) => left(i))), x: Math.min(...rows.map((_, i) => left(i))) };
 
-  // If every line is where the alignment would put it, the model holds.
   const agreement = rows.map((_, i) =>
     Math.abs((box.x + (requested === "center" ? box.width / 2 - widths[i] / 2 : requested === "right" ? box.width - widths[i] : 0)) - left(i))
   );
@@ -733,7 +585,6 @@ function placeLines(
   return { x: start, width: Math.max(...rows.map((_, i) => right(i))) - start, align: "left" };
 }
 
-/** Span sizes are read in the text's own user space and the DSL counts in viewport px. */
 function scaleSpan(style: TextSpan["style"], scale: number): TextSpan["style"] {
   if (!style) return style;
   return {
@@ -743,7 +594,6 @@ function scaleSpan(style: TextSpan["style"], scale: number): TextSpan["style"] {
   };
 }
 
-/** A `<text>` as the DSL element it becomes, through the same factory HTML text uses. */
 export function svgTextToElement(id: string, text: SvgText, local: { x: number; y: number }, name: string): DesignElement {
   return textElement(
     name,
@@ -777,8 +627,6 @@ function shapeStyle(
     } else {
       const fallback = paintServerColor(svg, fillRaw);
       if (fallback) out.fills = [{ type: "solid", color: fallback }];
-      // Still reported either way: a fallback is one stop of a ramp, which is a
-      // different colour from the one the author wrote.
       report("fill", fillRaw);
     }
   }
@@ -792,9 +640,6 @@ function shapeStyle(
   if (strokeRaw && strokeRaw !== "none" && strokeColor && Number.isFinite(width) && width > 0) {
     const nonScaling = cs.vectorEffect === "non-scaling-stroke";
     const strokeAlpha = Number.parseFloat(cs.strokeOpacity);
-    // Computed `stroke-dasharray` carries units — `"2px, 1px"` — so `Number()` on
-    // each token gave NaN for every one of them and the pattern was filtered out:
-    // every dashed icon arrived solid, with nothing in the report.
     const dash = cs.strokeDasharray
       .split(/[\s,]+/)
       .map(parseFloat)
@@ -819,7 +664,6 @@ function shapeStyle(
   return out;
 }
 
-/** A shape's paint, as the DSL element it becomes. */
 export function shapeToElement(
   id: string,
   shape: SvgShape,

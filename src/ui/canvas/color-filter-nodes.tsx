@@ -1,15 +1,6 @@
 import { ColorFilter } from "../../core/dsl/types";
 import { colorFilterPrimitives } from "../../core/dsl/color-filter";
 
-/**
- * Appends the colour-adjustment primitives for `filter` to `primitives` and
- * returns the name of the last pass, or `input` unchanged when there is nothing
- * to apply.
- *
- * Shared by the canvas `<defs>` and the inspector's live preview so both paint
- * an identical chain — a second copy would be free to drift from what the user
- * actually gets.
- */
 export function appendColorFilterNodes(
   primitives: any[],
   filter: ColorFilter | undefined,

@@ -2,11 +2,6 @@ import { chromium } from "playwright";
 import { pathToFileURL } from "node:url";
 import path from "node:path";
 
-// Tilt and shear used to occupy two captioned rows of the Position group at
-// rest. They now live behind one More button, like Typography's secondary type
-// controls. What matters is that folding them did not fold away the VALUES: the
-// five wells must still read the layer, still write to it, and still get out of
-// the way on Escape.
 const html = path.resolve(process.cwd(), process.argv[2] ?? "dist/index.html");
 const results = [];
 const check = (name, ok, detail = "") => {
@@ -67,12 +62,15 @@ const atRest = await page.evaluate(({ tiltX, skewX }) => ({
   tiltField: !!document.querySelector(tiltX),
   skewField: !!document.querySelector(skewX),
   rotation: !!document.querySelector('[title="Rotation"]'),
-  expanded: document.querySelector('[data-transform-more="true"]')?.getAttribute("aria-expanded")
+  expanded: document.querySelector('[data-transform-more="true"]')?.getAttribute("aria-expanded"),
+  modified: document.querySelector('[data-transform-more="true"]')?.getAttribute("data-transform-more-modified"),
+  dot: !!document.querySelector('[data-transform-more-dot="true"]')
 }), { tiltX: TILT_X, skewX: SKEW_X });
 
 check("the Position group keeps a More button at rest", atRest.more && atRest.rotation);
 check("tilt and shear are not in the panel at rest", !atRest.tiltField && !atRest.skewField);
 check("the popover is closed and says so", !atRest.popover && atRest.expanded === "false");
+check("the More button marks non-default settings", atRest.modified === "true" && atRest.dot);
 
 await page.click('[data-transform-more="true"]');
 await page.waitForSelector(POPOVER);
@@ -90,8 +88,8 @@ const open = await page.evaluate(({ popover, tiltX, skewX }) => {
 }, { popover: POPOVER, tiltX: TILT_X, skewX: SKEW_X });
 
 check("the popover names itself", open.title === "Transform settings", open.title);
-check("both groups are in the popover, five wells", open.tilt && open.skew && open.keys.length === 5, open.keys.join(","));
-check("the wells read the layer's values", JSON.stringify(open.values) === JSON.stringify([12, -8, 600, 10, 4]), JSON.stringify(open.values));
+check("both groups are in the popover, with offset and scale", open.tilt && open.skew && open.keys.length === 9, open.keys.join(","));
+check("the wells read the layer's values", JSON.stringify(open.values) === JSON.stringify([12, -8, 600, 10, 4, 0, 0, 1, 1]), JSON.stringify(open.values));
 check("the button reports itself open", open.expanded === "true");
 
 await page.locator(`${POPOVER} ${TILT_X}`).fill("25");
@@ -107,10 +105,43 @@ await page.waitForTimeout(140);
 const afterSkew = await page.evaluate(() => window.__FISH_BRIDGE__.getDoc().pages[0].children[0]);
 check("editing skew in the popover writes skewX", afterSkew.skewX === 18, String(afterSkew.skewX));
 
+const defaults = [0, 0, 800, 0, 0, 0, 0, 1, 1];
+for (let i = 0; i < defaults.length; i++) {
+  const input = page.locator(`${POPOVER} input`).nth(i);
+  await input.fill(String(defaults[i]));
+  await input.press("Enter");
+}
+await page.waitForTimeout(180);
+check(
+  "the hint clears once every advanced field is back to its default",
+  (await page.locator('[data-transform-more-dot="true"]').count()) === 0
+);
+await page.locator(`${POPOVER} ${SKEW_X}`).fill("18");
+await page.locator(`${POPOVER} ${SKEW_X}`).press("Enter");
+await page.waitForTimeout(140);
+check(
+  "the hint returns when an advanced field differs again",
+  (await page.locator('[data-transform-more-dot="true"]').count()) === 1
+);
+
 await page.keyboard.press("Escape");
 await page.waitForTimeout(120);
 check("Escape closes the popover", (await page.locator(POPOVER).count()) === 0);
 check("closing does not clear the selection", await page.evaluate(() => !!document.querySelector('[data-transform-more="true"]')));
+
+await page.click('[data-element-state-toggle="true"]');
+await page.waitForTimeout(140);
+await page.click('[data-transform-more="true"]');
+await page.waitForSelector(POPOVER);
+const inState = await page.evaluate((popover) => {
+  const panel = document.querySelector(popover);
+  return [...panel.querySelectorAll("input")].map((i) => i.getAttribute("data-scrub-field"));
+}, POPOVER);
+check(
+  "offset and scale leave the popover while a state is edited, because the panel shows them",
+  inState.length === 5,
+  inState.join(",")
+);
 
 check("no page errors", errors.length === 0, errors[0] ?? "");
 

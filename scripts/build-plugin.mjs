@@ -1,22 +1,3 @@
-/**
- * Bundle one plugin into the single signed file a `blob:` module can run.
- *
- * Four rules, each one the answer to a measured failure (see `docs/PLUGINS.md`):
- *
- * 1. **One file.** A `blob:` module has no base URL, so a relative chunk import
- *    fails to resolve. Code splitting stays off.
- * 2. **No framework.** `preact/jsx-runtime` is redirected to the host shim; any
- *    other `preact`/`react` import is a build error rather than a silently
- *    inlined second copy.
- * 3. **Identity is data.** Everything a panel shows about itself comes from
- *    `plugin.json`; the bundle ships only `apiVersion` and `Component`.
- * 4. **The file vouches for itself.** The manifest and its SHA-256 are signed
- *    with the project key and appended as a comment, so the shell never needs a
- *    list of plugins it might be asked to install.
- *
- *   node scripts/build-plugin.mjs icons
- *   node scripts/build-plugin.mjs --all
- */
 import * as esbuild from "esbuild";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -131,8 +112,8 @@ if (names.length === 0) fail("name a plugin (icons) or pass --all");
 const key = await ensureKey();
 if (key.created) console.log("• generated .fish-plugin-key.json (gitignored) — the shell must be rebuilt to trust it");
 
-for (const name of names) {
-  const built = await buildOne(name);
+const results = await Promise.all(names.map((name) => buildOne(name)));
+for (const built of results) {
   const kb = (built.size / 1024).toFixed(1);
   console.log(
     `✓ ${built.manifest.id}@${built.manifest.version}  ${kb} KB  ${built.manifest.sha256.slice(0, 16)}…  ${path.relative(root, built.outFile)}`

@@ -140,8 +140,7 @@ describe("applyOps", () => {
     expect(byId(next, "f")).toMatchObject({ overflow: "hidden", rotation: 90, sizing: { minWidth: 200 } });
     expect((byId(next, "t") as unknown as { style: Record<string, unknown> }).style).toMatchObject({
       fontSize: 24,
-      align: "center",
-      color: "#FFFFFF"
+      align: "center"
     });
     expect(byId(next, "t")!.fills).toEqual([{ type: "solid", color: "#FFFFFF" }]);
 
@@ -372,13 +371,27 @@ describe("applyOps", () => {
     expect(getActivePage(next).children[0].type).toBe("path");
   });
 
-  it("refuses a boolean whose shapes are nested inside a frame", () => {
+  it("unions shapes nested in the same frame, keeping the result inside it", () => {
+    const start = doc([frame("f", [rect("kid", 0, 0), rect("kid2", 50, 0)])]);
+    const { doc: next, outcomes } = applyOps(start, [
+      { op: "boolean", intent: "union", targetIds: ["kid", "kid2"] }
+    ]);
+    expect(outcomes[0].ok).toBe(true);
+    const id = outcomes[0].id as string;
+    const f = getActivePage(next).children.find((el) => el.id === "f") as any;
+    expect(f.children).toHaveLength(1);
+    expect(f.children[0].id).toBe(id);
+    expect(f.children[0].type).toBe("path");
+    expect(getActivePage(next).children).toHaveLength(1);
+  });
+
+  it("refuses a boolean whose shapes sit at different levels", () => {
     const start = doc([frame("f", [rect("kid", 0, 0)]), rect("top", 200, 0)]);
     const { outcomes } = applyOps(start, [
       { op: "boolean", intent: "union", targetIds: ["kid", "top"] }
     ]);
     expect(outcomes[0].ok).toBe(false);
-    expect(outcomes[0].detail).toMatch(/nested/);
+    expect(outcomes[0].detail).toMatch(/parent/);
   });
 
   it("refuses a boolean on elements that draw no outline", () => {

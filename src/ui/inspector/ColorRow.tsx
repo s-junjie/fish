@@ -21,51 +21,34 @@ import {
 } from "./paint-row-style";
 
 export interface ColorRowProps {
-  /** Solid hex color or CSS string (e.g. "#FFFFFF", "rgba(0,0,0,0.5)"). */
   color?: string;
-  /** Complete paint object if this row represents a fill/stroke paint layer. */
   paint?: Paint;
-  /** Token ID if bound to a color token. */
   tokenId?: string;
-  /** Document instance to resolve color tokens. */
   doc?: DesignDocument;
   docRef?: { current: DesignDocument };
 
-  /** Custom swatch background override (e.g. for image paint, pattern or gradient). */
   swatchBackground?: string;
-  /** Custom label when paint is non-solid (e.g. "Linear", "Radial", "Image", "Pattern"). */
   label?: string;
 
-  /** Whether the row is currently disabled / hidden (reduced opacity). */
   disabled?: boolean;
-  /** Whether the row's color panel is currently open (highlight border). */
   isOpen?: boolean;
 
-  /** Whether to show the alpha ScrubInput on raw solid rows (defaults to true). */
   showAlpha?: boolean;
-  /** Custom effective alpha percentage (0-100) if different from parsed color alpha. */
   effectiveAlpha?: number;
 
-  /** Called when color/hex/alpha changes. `discrete` is true for a typed or
-   *  clicked value, false for a frame of the alpha scrub. */
   onChange?: (nextColor: string, nextAlpha?: number, discrete?: boolean) => void;
   onCommit?: () => void;
   onGestureStart?: () => void;
   onGestureEnd?: () => void;
 
-  /** Swatch click handler to open external color panel (e.g. ColorPanel). */
   onOpenColorPanel?: (anchor: HTMLElement) => void;
 
-  /** Token binding handlers. If provided, Tag and Detach buttons are rendered. */
   onBindToken?: (token: ColorToken) => void;
   onDetachToken?: () => void;
 
-  /** Optional leading element (e.g. drag handle, drop indicator). */
   leading?: ComponentChildren;
-  /** Optional trailing element(s) (e.g. visibility toggle, remove button, crosshair). */
   trailing?: ComponentChildren;
 
-  /** Custom data attributes for testing or identifying the row. */
   dataRowId?: string | number;
   dataHexId?: string;
   className?: string;
@@ -168,7 +151,7 @@ export function ColorRow({
       >
         {leading}
 
-        {/* Swatch Preview with checkerboard backing */}
+        {}
         <div
           data-paint-swatch={dataRowId}
           onClick={handleSwatchClick}
@@ -185,7 +168,7 @@ export function ColorRow({
           />
         </div>
 
-        {/* Label / Hex / Token Name */}
+        {}
         {isBound ? (
           <div className="flex-1 min-w-0 flex items-center">
             <TokenTag
@@ -243,7 +226,7 @@ export function ColorRow({
           </button>
         )}
 
-        {/* Alpha % Scrub — hide when bound to a token */}
+        {}
         {!isBound && showAlpha && (!isImage) && (
           <div className={PAINT_ALPHA_CONTAINER_CLASS}>
             <ScrubInput
@@ -259,7 +242,7 @@ export function ColorRow({
           </div>
         )}
 
-        {/* Token Bind Slot (only when not bound) */}
+        {}
         {onBindToken && isSolid && !isBound && (
           <Button
             size="icon"

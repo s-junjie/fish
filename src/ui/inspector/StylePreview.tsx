@@ -18,16 +18,8 @@ function GlyphTile({ children, className }: { children: ComponentChildren; class
   );
 }
 
-/**
- * The one renderer for a style's mark. A paint style shows its stack; text and
- * effect have no colour of their own and get a glyph — and which glyph, at which
- * size, in which grey used to be decided separately at each of the six call
- * sites, three of them spelling the tile a different shade.
- */
 export function renderStylePreview(
   style: DesignStyle,
-  // 14px, the paint swatch's own size: the mark a style shows is the same object
-  // as the swatch beside a hex, and three call sites were asking for 16 and 20.
   sizeClass = "w-3.5 h-3.5",
   imageUri?: (paint: Paint) => string | undefined,
   theme?: string
@@ -56,10 +48,6 @@ export function renderStylePreview(
     );
   }
   if (style.styleType === "layoutGuide") {
-    // A GLYPH, like text and effect styles: the card's subtitle already says how
-    // many rulers and of what kind, and a bar-drawing at 14px reads as noise at
-    // this size. Which glyph follows the first guide, so a column style and a
-    // grid style are told apart at a glance.
     const first = (style as LayoutGuideStyle).guides?.[0];
     const Glyph =
       first?.kind === "grid" ? Grid : first?.kind === "rows" ? Rows : Columns;
@@ -97,7 +85,6 @@ export function getStyleSubtitle(style: DesignStyle): string {
   return (style as BaseStyle).description || "";
 }
 
-/** A colour token's mark: the one colour it holds, drawn as a one-paint stack. */
 export function renderColorTokenPreview(
   token: ColorToken,
   theme?: string,
@@ -109,7 +96,6 @@ export function renderColorTokenPreview(
   return <PaintStackSwatch paints={paints} className={sizeClass} />;
 }
 
-/** A number token's mark: its category glyph framed in the inset badge tile. */
 export function renderNumberTokenPreview(category?: NumberTokenCategory) {
   return (
     <div className="w-6 h-6 rounded-swatch bg-inset border border-rule flex items-center justify-center text-ink-dim shrink-0">

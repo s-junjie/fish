@@ -1,7 +1,7 @@
 import { getActivePage } from "../dsl/document-ops";
 import type { DesignElement, DesignDocument } from "../dsl/types";
 import { ELEMENT_TYPES } from "../dsl/schema-enums";
-import { normalizeDesignDocument } from "../dsl/normalize/document";
+import { normalizeRuntimeDocument } from "../dsl/normalize/runtime-document";
 import { normalizeElement } from "../dsl/normalize/element";
 import { isPlainObject } from "../dsl/normalize/shared";
 import { collectReferencedMasters } from "./clipboard-payload";
@@ -36,12 +36,6 @@ function normalizeElementList(rawList: unknown[]): DesignElement[] {
   return elements;
 }
 
-/**
- * Parses foreign text from clipboard to detect whether it is valid FISH DSL JSON:
- * 1. A full or partial DesignDocument ({ elements: [...] } or { pages: [...] } or schema)
- * 2. An array of DesignElements ([ { type: "frame", ... }, { type: "rect", ... } ])
- * 3. A single DesignElement ({ type: "frame", children: [...] } or { type: "path", ... })
- */
 export function parseDslClipboardText(text: string): DslClipParseResult | null {
   if (!text) return null;
   const trimmed = text.trim();
@@ -56,7 +50,6 @@ export function parseDslClipboardText(text: string): DslClipParseResult | null {
     return null;
   }
 
-  // Case 1: An array of element objects
   if (Array.isArray(parsed)) {
     if (parsed.length === 0) return null;
     if (!parsed.some(isLikelyElementObject)) return null;
@@ -74,7 +67,6 @@ export function parseDslClipboardText(text: string): DslClipParseResult | null {
 
   const obj = parsed as Record<string, unknown>;
 
-  // Case 2: Full or partial DesignDocument
   const hasDocSignals =
     typeof obj.$schema === "string" ||
     obj.docId !== undefined ||
@@ -84,7 +76,7 @@ export function parseDslClipboardText(text: string): DslClipParseResult | null {
 
   if (hasDocSignals) {
     try {
-      const normalizedDoc = normalizeDesignDocument(obj).document;
+      const normalizedDoc = normalizeRuntimeDocument(obj).document;
       const docElements = getActivePage(normalizedDoc).children;
 
       if (docElements.length > 0) {
@@ -98,11 +90,9 @@ export function parseDslClipboardText(text: string): DslClipParseResult | null {
         };
       }
     } catch {
-      // not a valid document
     }
   }
 
-  // Case 2b: Plain object that has `elements: [...]` without other doc properties
   if (Array.isArray(obj.elements) && obj.elements.length > 0 && obj.elements.some(isLikelyElementObject)) {
     const elements = normalizeElementList(obj.elements);
     if (elements.length > 0) {
@@ -113,7 +103,6 @@ export function parseDslClipboardText(text: string): DslClipParseResult | null {
     }
   }
 
-  // Case 3: A single DesignElement object
   if (isLikelyElementObject(obj)) {
     const seenIds = new Set<string>();
     const repairs: any[] = [];

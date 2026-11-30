@@ -8,11 +8,6 @@ import { renderMosaic } from "./mosaic";
 import { renderFilm } from "./film";
 import { applyDuotoneToImageData } from "./color-utils";
 
-/**
- * Draws image onto offscreen canvas and applies the selected photo-fx style.
- * If canvasElementWidth is provided, options.gridSize and block sizes are scaled
- * so the dot/line frequency relative to the image features exactly matches canvas display.
- */
 export function processImageToCanvas(
   sourceImg: HTMLImageElement,
   targetCanvas: HTMLCanvasElement,
@@ -39,7 +34,6 @@ export function processImageToCanvas(
   const ctx = targetCanvas.getContext("2d", { willReadFrequently: true });
   if (!ctx) return;
 
-  // Scale gridSize proportionally to target element width on canvas
   const effectiveScale =
     canvasElementWidth && canvasElementWidth > 0 ? w / canvasElementWidth : 1;
   const effectiveGridSize = Math.max(1.5, Math.round(options.gridSize * effectiveScale));
@@ -48,12 +42,10 @@ export function processImageToCanvas(
     gridSize: effectiveGridSize
   };
 
-  // Draw source image to extract raw pixels
   ctx.clearRect(0, 0, w, h);
   ctx.drawImage(sourceImg, 0, 0, w, h);
   const imageData = ctx.getImageData(0, 0, w, h);
 
-  // 1. Analog Film Engine
   if (activeOptions.fxCategory === "film") {
     let filmData = imageData;
     if (activeOptions.colorMode === "duotone") {
@@ -70,7 +62,6 @@ export function processImageToCanvas(
     return;
   }
 
-  // 2. Digital Glitch Engine
   if (activeOptions.fxCategory === "glitch") {
     let glitched = imageData;
     if (activeOptions.colorMode === "duotone") {
@@ -84,7 +75,6 @@ export function processImageToCanvas(
     return;
   }
 
-  // 2. Block Mosaic / Pixelate Engine
   if (activeOptions.fxCategory === "mosaic") {
     let mosaicData = imageData;
     if (activeOptions.colorMode === "duotone") {
@@ -96,11 +86,9 @@ export function processImageToCanvas(
     return;
   }
 
-  // 3. Print & Screen Tone Engine (Halftone, Stripes, Crosshatch, Dither)
   const isReveal = activeOptions.transitionMode !== "none" && activeOptions.transitionBlend === "reveal";
 
   if (isReveal) {
-    // Render pattern to offscreen canvas
     const patternCanvas = document.createElement("canvas");
     patternCanvas.width = w;
     patternCanvas.height = h;
@@ -119,11 +107,9 @@ export function processImageToCanvas(
         renderDither(pCtx, imageData, pOptions);
       }
 
-      // Draw original photo onto target canvas
       ctx.clearRect(0, 0, w, h);
       ctx.drawImage(sourceImg, 0, 0, w, h);
 
-      // Mask pattern and composite over photo
       const maskCanvas = createTransitionMask(w, h, activeOptions);
       const mCtx = maskCanvas.getContext("2d");
       if (mCtx) {
@@ -133,7 +119,6 @@ export function processImageToCanvas(
       }
     }
   } else {
-    // Apply pattern mode with direct canvas rendering (supporting overlay on photo)
     if (activeOptions.mode === "dots") {
       renderHalftoneDots(ctx, imageData, activeOptions, sourceImg);
     } else if (activeOptions.mode === "lines") {
@@ -148,21 +133,13 @@ export function processImageToCanvas(
   }
 }
 
-/**
- * Exports retro-print result as a PNG data URI.
- */
-export async function processToDataUri(
+export function processToCanvas(
   sourceImg: HTMLImageElement,
   options: PhotoFxOptions,
   maxDimension?: number,
   canvasElementWidth?: number
-): Promise<{ uri: string; width: number; height: number }> {
+): HTMLCanvasElement {
   const canvas = document.createElement("canvas");
   processImageToCanvas(sourceImg, canvas, options, maxDimension, canvasElementWidth);
-  const uri = canvas.toDataURL("image/png");
-  return {
-    uri,
-    width: canvas.width,
-    height: canvas.height
-  };
+  return canvas;
 }

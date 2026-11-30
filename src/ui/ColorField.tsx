@@ -13,16 +13,11 @@ interface ColorFieldProps {
   onDetachToken?: () => void;
   onChange: (val: string, discrete?: boolean) => void;
   onCommit?: () => void;
-  /** Optional undo bracket for picker drags; falls back to `onCommit`. */
   onGestureStart?: () => void;
   onGestureEnd?: () => void;
   className?: string;
 }
 
-/**
- * Standard inline color field used across effects, canvas background, and pattern paint.
- * Delegated to the unified `ColorRow` component for shared token binding, hex, and opacity chrome.
- */
 export function ColorField({
   value,
   tokenId,
@@ -48,9 +43,6 @@ export function ColorField({
         tokenId={tokenId}
         doc={doc}
         showAlpha={true}
-        /* The row has no row id of its own — the field is the row — and without
-           one the swatch and the alpha well carry no `data-*` hook at all, so a
-           probe driving the picker this opens cannot name what it is pressing. */
         dataRowId="color-field"
         onChange={(nextColor, _alpha, discrete) => onChange(nextColor, discrete)}
         onCommit={onCommit}
@@ -68,12 +60,6 @@ export function ColorField({
           paint={solidPaint}
           anchor={panelAnchor}
           doc={doc}
-          /* No kind switcher: this field stores ONE colour (a pattern's
-             foreground, a shadow's tint, the canvas). Offering Gradient / Image
-             / Pattern here let the panel switch to a paint this field cannot
-             keep, and the write below drops everything but `solid` — so the
-             panel showed a choice that silently did nothing. Kind is the fill
-             stack's question, asked one level up. */
           tabs={[]}
           onChange={(nextPaint, discrete) => {
             if (nextPaint.type === "solid") {

@@ -2,46 +2,28 @@ import type { FilmPresetId } from "./film";
 
 export type Vec3 = readonly [number, number, number];
 
-/**
- * The parts of a stock that a user never touches: how its three emulsion layers
- * respond, where they bleed into each other, and how the print tone curve bends.
- *
- * Everything here is applied before the user-facing sliders (warmth / fade /
- * grain / vignette / leak), so those stay overrides on top of a real stock rather
- * than the only colour work in the pipeline.
- */
 export interface FilmGrade {
-  /** Linear-light channel gains — the stock's own white balance. */
   wb: Vec3;
-  /** Channel crosstalk in linear light; row sums near 1 so neutrals stay neutral. */
   matrix: readonly [
     number, number, number,
     number, number, number,
     number, number, number
   ];
-  /** Per-channel print gamma. The three differ, which is where a stock's hue drift comes from. */
   gamma: Vec3;
-  /** S-curve strength, 0 = linear response. */
   contrast: number;
-  /** Highlight compression. 0 clips like slide film, 1 goes milky. */
   shoulder: number;
-  /** Shadow crush in the toe of the curve. */
   toe: number;
-  /** Split toning, added in display space and weighted by luminance. */
   shadowTint: Vec3;
   highlightTint: Vec3;
   saturation: number;
   vibrance: number;
-  /** Red-orange scatter around highlights — the signal that reads as "analog". */
   halation: number;
-  /** Panchromatic response: how the three layers are mixed into one density. */
   mono?: { weights: Vec3 };
 }
 
 const IDENTITY = [1, 0, 0, 0, 1, 0, 0, 0, 1] as const;
 
 export const FILM_GRADES: Record<FilmPresetId, FilmGrade> = {
-  // Clean consumer negative: neutral-warm, gentle S, highlights roll off instead of clipping.
   classic35: {
     wb: [1.003, 1.0, 0.999],
     matrix: IDENTITY,
@@ -55,7 +37,6 @@ export const FILM_GRADES: Record<FilmPresetId, FilmGrade> = {
     vibrance: 0.08,
     halation: 0.18
   },
-  // Gold 200: creamy mids, warm highlights, olive shadows, generous red separation.
   kodakGold: {
     wb: [1.008, 1.0, 0.992],
     matrix: [
@@ -73,7 +54,6 @@ export const FILM_GRADES: Record<FilmPresetId, FilmGrade> = {
     vibrance: 0.14,
     halation: 0.28
   },
-  // Velvia: slide film — cyan shadows, dense greens, hard clipping, high chroma.
   fujiVelvia: {
     wb: [0.995, 1.0, 1.004],
     matrix: [
@@ -91,7 +71,6 @@ export const FILM_GRADES: Record<FilmPresetId, FilmGrade> = {
     vibrance: 0.16,
     halation: 0.06
   },
-  // Tri-X 400: panchromatic response, deep shadows, cool neutral print.
   triX400: {
     wb: [1.0, 1.0, 1.0],
     matrix: IDENTITY,
@@ -106,7 +85,6 @@ export const FILM_GRADES: Record<FilmPresetId, FilmGrade> = {
     halation: 0.12,
     mono: { weights: [0.32, 0.55, 0.13] }
   },
-  // Instant 600: washed blacks, cyan-green shadows, warm-magenta highlights, low chroma.
   instantPolaroid: {
     wb: [1.005, 1.0, 0.995],
     matrix: [
@@ -124,7 +102,6 @@ export const FILM_GRADES: Record<FilmPresetId, FilmGrade> = {
     vibrance: 0.03,
     halation: 0.1
   },
-  // Blockbuster grade: teal shadows against orange skin, mid contrast, slight desaturation.
   cinematic: {
     wb: [1.005, 1.0, 1.0],
     matrix: IDENTITY,
@@ -148,7 +125,6 @@ export function linearToSrgb(c: number): number {
   return c <= 0.0031308 ? c * 12.92 : 1.055 * Math.pow(c, 1 / 2.4) - 0.055;
 }
 
-/** 8-bit sRGB byte -> linear light. Exact, because the input is exactly 256 values. */
 export const DECODE_LUT = (() => {
   const lut = new Float32Array(256);
   for (let i = 0; i < 256; i++) lut[i] = srgbToLinear(i / 255);
@@ -157,7 +133,6 @@ export const DECODE_LUT = (() => {
 
 export const ENCODE_STEPS = 1024;
 
-/** Linear 0..1 -> display value, sampled with interpolation (a pow per pixel is too slow). */
 export const ENCODE_LUT = (() => {
   const lut = new Float32Array(ENCODE_STEPS + 1);
   for (let i = 0; i <= ENCODE_STEPS; i++) lut[i] = linearToSrgb(i / ENCODE_STEPS);
@@ -173,11 +148,6 @@ export function sampleLut(lut: Float32Array, t: number): number {
   return lut[i] + (lut[i + 1] - lut[i]) * f;
 }
 
-/**
- * The stock's print curve: per-channel gamma, a smoothstep S in the mids, a toe
- * that adds density in the shadows and a shoulder that flattens the top so
- * highlights compress instead of clipping to paper white.
- */
 export function buildToneCurve(
   gamma: number,
   contrast: number,
@@ -185,9 +155,6 @@ export function buildToneCurve(
   toe: number
 ): Float32Array {
   const lut = new Float32Array(ENCODE_STEPS + 1);
-  // The shoulder only owns the top fifth. Starting it at the midpoint of the
-  // upper range is what turns a grade into a haze: every highlight lifts and the
-  // picture loses the snap the curve was supposed to add.
   const knee = 0.84;
   const shoulderPower = 1 + shoulder * 0.6;
 

@@ -1,22 +1,3 @@
-/**
- * What a number token's binding looks like once it lands on a layer.
- *
- * One writer, because the shape is not obvious: a corner binding moves the whole
- * `borderRadius` tuple, a padding binding follows whether the author wrote one
- * number or four, a stroke-width binding moves every row, and the three type
- * numbers live inside `style` rather than beside it. `$token` shorthand lowers
- * onto this same function — an author who writes `borderRadius: "$radius-card"`
- * must get byte-for-byte what the inspector's bind command produces, or the two
- * roads disagree about a document the user can only see one of.
- *
- * Split in two because a REFERENCE that already exists also has to move its
- * value: `writeNumberValue` materialises, `bindNumberToken` records the binding
- * and then materialises. A load-time refresh must not rewrite the bindings it
- * was handed, which is what the split buys.
- *
- * Keyed by the STORED property name (`borderRadius`, `strokeWidth`, `fontSize`),
- * which is also the `tokenBindings` key, so a binder and its reader cannot drift.
- */
 
 import { parseCornerRadii } from "../geometry/rounded-box";
 import { normalizePaddingShape } from "./normalize/auto-layout";
@@ -39,7 +20,6 @@ export const PADDING_SLOTS: Record<string, number> = {
   paddingLeft: 3
 };
 
-/** Parses stored or shorthand padding into a `[top, right, bottom, left]` px tuple. */
 export function parsePaddingTuple(raw: unknown): [number, number, number, number] {
   if (typeof raw === "number" && Number.isFinite(raw)) return [raw, raw, raw, raw];
   const parsed = normalizePaddingShape(raw);
@@ -48,19 +28,10 @@ export function parsePaddingTuple(raw: unknown): [number, number, number, number
   return [0, 0, 0, 0];
 }
 
-/**
- * A token value spelled the way the DSL stores the bound property.
- *
- * Tokens are px (`NumberToken`'s contract), and every bound property keeps px as
- * a bare number — except `lineHeight`, where the DSL follows CSS and a bare
- * number is a MULTIPLE. Binding a px token there without spelling the unit turns
- * `1` into `1×` leading, which the inspector then shows as `100%`.
- */
 export function numberTokenPropValue(prop: string, value: number): number | `${number}px` {
   return prop === "lineHeight" ? (`${value}px` as const) : value;
 }
 
-/** The value half: what the bound property holds for this number. */
 export function writeNumberValue(
   el: Record<string, unknown>,
   property: string,
@@ -77,7 +48,6 @@ export function writeNumberValue(
     next.borderRadius = nextRadii;
   } else if (paddingSlot !== undefined) {
     if (Array.isArray(el.padding) && el.padding.length === 4 && el.padding.some((item) => typeof item !== "number")) {
-      // Preserve non-numeric sibling sides (`"1rem"`, `"calc(...)"`) so downstream normalization resolves them.
       const nextPad = [...el.padding];
       nextPad[paddingSlot] = value;
       next.padding = nextPad;
@@ -111,17 +81,6 @@ export function writeNumberValue(
   return next;
 }
 
-/**
- * The bindings a write to `property` supersedes.
- *
- * A binding names exactly one slot: the four corners are one tuple, so a
- * whole-radius binding replaces them and a corner binding replaces the
- * whole-radius one (and its sibling spelling of the same corner). Padding sides
- * and whole-box padding follow the same rule. Shared with the PATCH surface,
- * which writes a literal into the same slot and therefore has to drop the same
- * pointer — leaving it there makes the patch a no-op that reports success,
- * because the next read puts the token's number back.
- */
 export function withoutNumberBinding(
   bindings: Record<string, string> | undefined,
   property: string

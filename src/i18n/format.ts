@@ -1,9 +1,3 @@
-/**
- * ICU MessageFormat subset: `{arg}`, `{arg, plural, ...}`, `{arg, select, ...}`,
- * `{arg, selectordinal, ...}`, nested choices, exact `=N` plural cases and `#`.
- * Messages without a plural/select construct never reach this module; `t()`
- * keeps its cheaper single-regex interpolation for them.
- */
 type Literal = { kind: 0; text: string };
 type Argument = { kind: 1; name: string; raw: string };
 type Pound = { kind: 2 };
@@ -71,7 +65,6 @@ function parse(message: string): Message {
       while (cursor < message.length && /\w/.test(message[cursor])) cursor++;
       const type = message.slice(typeStart, cursor);
       if (type !== "plural" && type !== "select" && type !== "selectordinal") {
-        // `{n, number}` and friends keep the value, drop the format hint.
         while (cursor < message.length && message[cursor] !== "}") cursor++;
         flush();
         out.push({ kind: 1, name, raw: message.slice(start, cursor + 1) });

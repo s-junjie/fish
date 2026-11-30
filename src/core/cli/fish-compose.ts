@@ -8,11 +8,11 @@ import { dialectMismatch, DOC_BLOCK_RE, injectDocumentBlock, reportRepairs } fro
 import { resolveTemplatePath } from "./template-path";
 import { laidOutDocument } from "../layout-report";
 
-// ---------------------------------------------------------------------------
-// compose
-// ---------------------------------------------------------------------------
-
-export async function compose(jsonFile: string, templateFile: string, opts: { out?: string; compact?: boolean }): Promise<number> {
+export async function compose(
+  jsonFile: string,
+  templateFile: string,
+  opts: { out?: string; compact?: boolean }
+): Promise<number> {
   let raw: string;
   if (jsonFile === "-") {
     try {
@@ -43,9 +43,6 @@ export async function compose(jsonFile: string, templateFile: string, opts: { ou
     return 1;
   }
 
-  // A design handed to `compose` is a document too, and injected verbatim: it
-  // never passes through `readDocument`, so the dialect gate has to be asked for
-  // here as well.
   const mismatch = dialectMismatch(doc, jsonFile);
   if (mismatch) {
     console.error(mismatch);
@@ -65,10 +62,6 @@ export async function compose(jsonFile: string, templateFile: string, opts: { ou
     return 2;
   }
 
-  // Both branches go through the same generator: the pretty one used to
-  // re-print the file it had just parsed, so a document that needed normalizing
-  // was written back un-normalized — a different dialect on disk than the
-  // clipboard would have produced.
   const normalized = normalizeDesignDocument(doc);
   const canonical = normalized.document;
   const serialized = opts.compact ? compactDocumentJson(canonical) : documentJson(canonical);
@@ -76,9 +69,6 @@ export async function compose(jsonFile: string, templateFile: string, opts: { ou
   const target = opts.out ?? resolvedTemplate;
   const assembled = injectDocumentBlock(templateContent, jsonStr);
 
-  // Printed, not rewritten: a coordinate the flow ignores is the author's to keep
-  // or delete, and this is the moment they can still see it. Nothing here changes
-  // the bytes that are written.
   for (const finding of laidOutDocument(canonical, doc).findings) {
     console.error(`warning: ${finding.elementId ? `${finding.elementId}: ` : ""}${finding.message}`);
   }
@@ -86,9 +76,7 @@ export async function compose(jsonFile: string, templateFile: string, opts: { ou
   fs.writeFileSync(target, assembled);
   const note = embedded.count > 0 ? `, embedded ${embedded.count} local asset(s)` : "";
   console.log(`composed ${jsonFile} into ${target} (${assembled.length} bytes${note})`);
-  // Written anyway: the file is what the author needs in order to see what was
-  // made of their document. The exit code is what stops a pipeline that would
-  // otherwise screenshot it.
+
   const lossy = reportRepairs(
     normalized.repairs,
     jsonFile,

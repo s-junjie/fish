@@ -25,17 +25,6 @@ export function isCreatableTool(tool: ToolType): tool is CreatableToolType {
   );
 }
 
-/**
- * Tools that pick and move what is already there, rather than drawing something
- * new.
- *
- * `scale` is one of them, and that is the whole reason it is a tool rather than a
- * one-shot command: it picks, marquees, drags and shows the same transform box as
- * `select`, and the only thing that differs is what a resize does to the element's
- * properties. Splitting that by hand at every `activeTool === "select"` test would
- * be five places to forget, and a missed one makes the tool select a layer but
- * refuse to drag it.
- */
 export function isSelectingTool(tool: ToolType): boolean {
   return tool === "select" || tool === "scale";
 }

@@ -1,4 +1,5 @@
 import {
+  BaseElement,
   CanvasSpec,
   ColorToken,
   ComponentOverride,
@@ -7,6 +8,7 @@ import {
   DesignStyle,
   DesignToken,
   Effect,
+  ElementStateStyle,
   InstanceElement,
   NumberToken,
   OverridableProperty,
@@ -15,6 +17,7 @@ import {
   PaintStyle,
   Stroke,
   TextElement,
+  TextStyle,
   TextStyleDefinition
 } from "../dsl/types";
 import { colorTokenValue, numberTokenValue, StyleTables, styleMap, tokenMap } from "./style-tables";
@@ -31,12 +34,9 @@ import { materializeStopTokens, withGradientEndpoints } from "../dsl/gradient-st
 import { composeColorAlpha, parseColorAlpha } from "../geometry/color-utils";
 import { parseCornerRadii } from "../geometry/rounded-box";
 import { isContainer } from "../geometry/tree-ops";
+import { withTextStyleDeclaration } from "../dsl/text-style-declarations";
+import { deepEqual } from "../deep-equal";
 
-/**
- * The materialised half of a paint's token bindings: a solid's own `tokenId`,
- * and every gradient stop's. `from` / `to` follow the stops they mirror, or a
- * reader that rebuilds the ramp from them paints the pre-token colours.
- */
 function materializePaintTokens(
   paint: Paint,
   resolve: (tokenId: string) => string | undefined
@@ -54,19 +54,10 @@ function materializePaintTokens(
   return { ...withGradientEndpoints(ramp, materialized), stops: materialized } as Paint;
 }
 
-/**
- * Resolves a PaintStyle's paint stack.
- *
- * A style no longer carries per-mode stacks: the difference between modes lives
- * on the TOKENS its paints reference (`paint.tokenId`), and `cascadeTokensIntoStyles`
- * writes that difference into the style before this is read. There is therefore
- * no theme input to take — a `theme` parameter would say there is.
- */
 export function resolvePaintStylePaints(style: PaintStyle): PaintStack {
   return style.paints;
 }
 
-/** Resolves the hex of a Color Token for the given colour mode. */
 export function resolveColorTokenHex(
   token: ColorToken,
   activeTheme?: string,
@@ -75,7 +66,6 @@ export function resolveColorTokenHex(
   return colorTokenValue(token, activeTheme, tokens);
 }
 
-/** Resolves the numeric value of a Number Token for the given number mode. */
 export function resolveNumberTokenVal(
   token: NumberToken,
   activeNumberMode?: string,
@@ -84,31 +74,58 @@ export function resolveNumberTokenVal(
   return numberTokenValue(token, activeNumberMode, tokens);
 }
 
-/**
- * A shadow stack's token links, materialised.
- *
- * One walker for the two tables that carry effects: an effect STYLE and a
- * layer. A text style deliberately has none (a text style is type only).
- */
-function cascadeEffectTokens(
+function syncStrokeTokens(
+  strokes: readonly Stroke[],
+  resolveColorToken: (tokenId: string) => string | undefined
+): { strokes: Stroke[]; changed: boolean } {
+  let changed = false;
+  const next = strokes.map((s) => {
+    const tokenId = s.tokenId ?? (s.paint?.type === "solid" ? s.paint.tokenId : undefined);
+    if (tokenId) {
+      const color = resolveColorToken(tokenId);
+      if (color === undefined) return s;
+      const paintStale = s.paint?.type === "solid" && s.paint.color !== color;
+      if (s.color === color && !paintStale) return s;
+      changed = true;
+      return {
+        ...s,
+        color,
+        ...(s.paint?.type === "solid" ? { paint: { ...s.paint, color } } : {})
+      };
+    }
+    if (s.paint) {
+      const materialized = materializePaintTokens(s.paint, resolveColorToken);
+      if (materialized === s.paint) return s;
+      changed = true;
+      return { ...s, paint: materialized };
+    }
+    return s;
+  });
+  return { strokes: next, changed };
+}
+
+function syncEffectTokens(
   effects: readonly Effect[],
-  colorMap: Map<string, string>,
-  numberMap: Map<string, number>
+  resolveColorToken: (tokenId: string) => string | undefined,
+  resolveNumberToken: (tokenId: string) => number | undefined
 ): { effects: Effect[]; changed: boolean } {
   let changed = false;
   const nextEffects = effects.map((ef) => {
     let efChanged = false;
     let nextEf: any = ef;
     const tid = (ef as any).tokenId as string | undefined;
-    if (tid && colorMap.has(tid) && "color" in ef && (ef as any).color !== colorMap.get(tid)) {
-      nextEf = { ...nextEf, color: colorMap.get(tid)! };
-      efChanged = true;
+    if (tid && "color" in ef) {
+      const color = resolveColorToken(tid);
+      if (color !== undefined && nextEf.color !== color) {
+        nextEf = { ...nextEf, color };
+        efChanged = true;
+      }
     }
     const b = ef.tokenBindings;
     if (b) {
       for (const [prop, boundId] of Object.entries(b)) {
-        if (!numberMap.has(boundId)) continue;
-        const v = numberMap.get(boundId)!;
+        const v = resolveNumberToken(boundId);
+        if (v === undefined) continue;
         if ((prop === "blur" || prop === "spread") && nextEf[prop] !== v) {
           nextEf = { ...nextEf, [prop]: v };
           efChanged = true;
@@ -122,6 +139,9 @@ function cascadeEffectTokens(
             nextEf = { ...nextEf, offset: { ...(nextEf.offset || {}), y: v } };
             efChanged = true;
           }
+        } else if (nextEf[prop] !== v) {
+          nextEf = { ...nextEf, [prop]: v };
+          efChanged = true;
         }
       }
     }
@@ -131,15 +151,6 @@ function cascadeEffectTokens(
   return { effects: nextEffects, changed };
 }
 
-/**
- * Cascades color and number token values into composite styles (`paint`, `stroke`, `text`, `effect`).
- *
- * The two axes are resolved independently: a colour style answers to `activeTheme`,
- * a text style's type sizes to `activeNumberMode`. When no number mode is handed
- * in, the colour mode is used as the fallback so a caller that only ever knew one
- * axis keeps resolving exactly as before.
- * When `filterTokenId` is provided, only references to that token are updated.
- */
 export function cascadeTokensIntoStyles(
   styles: readonly DesignStyle[],
   tokens: readonly DesignToken[],
@@ -172,27 +183,9 @@ export function cascadeTokensIntoStyles(
       const paints = s.paints ?? [];
       const next = paints.map((p) => materializePaintTokens(p, (id) => colorMap.get(id)));
       if (next.some((p, i) => p !== paints[i])) return { ...s, paints: next };
-    } else if (s.styleType === "stroke") {
-      if (
-        s.strokes?.some((st) => {
-          const tid = st.tokenId ?? st.paint?.tokenId;
-          return tid !== undefined && colorMap.has(tid);
-        })
-      ) {
-        return {
-          ...s,
-          strokes: s.strokes.map((st) => {
-            const tid = st.tokenId ?? st.paint?.tokenId;
-            if (!tid || !colorMap.has(tid)) return st;
-            const c = colorMap.get(tid)!;
-            return {
-              ...st,
-              color: c,
-              ...(st.paint?.type === "solid" ? { paint: { ...st.paint, color: c } } : {})
-            };
-          })
-        };
-      }
+    } else if (s.styleType === "stroke" && s.strokes?.length) {
+      const synced = syncStrokeTokens(s.strokes, (id) => colorMap.get(id));
+      if (synced.changed) return { ...s, strokes: synced.strokes };
     } else if (s.styleType === "text") {
       let next: TextStyleDefinition = s;
       let textChanged = false;
@@ -209,36 +202,22 @@ export function cascadeTokensIntoStyles(
       }
       return next;
     } else if (s.styleType === "effect" && s.effects?.length) {
-      const cascaded = cascadeEffectTokens(s.effects, colorMap, numberMap);
+      const cascaded = syncEffectTokens(s.effects, (id) => colorMap.get(id), (id) => numberMap.get(id));
       if (cascaded.changed) return { ...s, effects: cascaded.effects };
     }
     return s;
   });
 }
 
-/**
- * Refreshes the override VALUES that a node's numeric token bindings stand for.
- *
- * A binding is a pointer (a token id), so switching modes cannot change it — but
- * the stored number beside it (`borderRadius`, a stroke width, a type size) was
- * written for the mode the user bound in, and the resolver applies that number
- * AFTER the binding materialises. Left alone it wins, and a radius token bound on
- * an instance child comes back as whatever the light theme said.
- *
- * Only entries that already exist are touched: inventing one here would mean
- * guessing the values of the axes this binding says nothing about (the other
- * three corners), and an override that guesses is worse than one that waits for
- * the edit that creates it.
- */
 function syncBindingValues(
   overrides: ComponentOverride[],
+  slotIndex: Map<string, number>,
   targetId: string,
   bindings: Record<string, string>,
   numberValue: (tokenId: string) => number | undefined
 ): boolean {
-  const slotOf = (property: ComponentOverride["property"]): number => overrides.findIndex(
-    (o) => o.targetId === targetId && o.property === property
-  );
+  const slotOf = (property: ComponentOverride["property"]): number =>
+    slotIndex.get(`${targetId}\0${property}`) ?? -1;
   let changed = false;
 
   const write = (idx: number, value: unknown) => {
@@ -257,7 +236,7 @@ function syncBindingValues(
       const stored = overrides[idx].value;
       if (corner === undefined) {
         const next = Array.isArray(stored) ? [v, v, v, v] : v;
-        if (!sameValue(next, stored)) write(idx, next);
+        if (!deepEqual(next, stored)) write(idx, next);
         continue;
       }
       const radii = [...parseCornerRadii(stored as CornerRadius | undefined)] as [number, number, number, number];
@@ -280,8 +259,6 @@ function syncBindingValues(
       const idx = slotOf("style");
       if (idx < 0) continue;
       const bag = overrides[idx].value;
-      // Only an axis this override already owns: the rest still follow the
-      // master, and adding one here would pin it.
       if (typeof bag !== "object" || bag === null || !(prop in (bag as object))) continue;
       const value = numberTokenPropValue(prop, v);
       if ((bag as Record<string, unknown>)[prop] === value) continue;
@@ -291,19 +268,6 @@ function syncBindingValues(
   return changed;
 }
 
-/** Structural equality for the small value trees a sync rewrites. */
-function sameValue(a: unknown, b: unknown): boolean {
-  return JSON.stringify(a) === JSON.stringify(b);
-}
-
-/**
- * A copy of a style's declarations that the element can own.
- *
- * The declarations are plain data, and the element must not share their arrays
- * with the style. `JSON.parse(JSON.stringify(…))` achieved that by stringifying
- * every paint and shadow of every element wearing the style — measured as most
- * of what a normalize spent. This copies the same data in one pass.
- */
 function cloneDeclarations<T>(value: T): T {
   if (Array.isArray(value)) return value.map(cloneDeclarations) as unknown as T;
   if (value && typeof value === "object") {
@@ -321,197 +285,152 @@ const STYLE_PROP_MAP: Record<string, { prop: OverridableProperty; read: (s: any,
   effectStyleId: { prop: "effects", read: (s) => s.styleType === "effect" && s.effects }
 };
 
-/**
- * Ensures the Dual-Storage Invariant: elements and instances carrying style or token
- * bindings keep their evaluated local styling properties strictly in sync with their
- * referenced styles and tokens for the active modes.
- *
- * Two axes, two effective modes: `fills` / `strokes` / `effects[].tokenId` resolve
- * against the colour mode, `tokenBindings` and `effects[].tokenBindings` against the
- * number mode. `activeNumberMode` falling back to `activeTheme` keeps a one-axis
- * caller (and every pre-split document) resolving as it always did.
- */
+function materializeFillsList(
+  fills: readonly Paint[],
+  resolveColorToken: (id: string) => string | undefined
+): { fills: Paint[]; changed: boolean } {
+  let changed = false;
+  const next = fills.map((paint) => {
+    const m = materializePaintTokens(paint, resolveColorToken);
+    if (m !== paint) changed = true;
+    return m;
+  });
+  return { fills: next, changed };
+}
+
+function syncStyleAndTokenSlots<T extends ElementStateStyle>(
+  target: T,
+  stylesById: Map<string, DesignStyle>,
+  resolveColorToken: (id: string) => string | undefined,
+  resolveNumberToken: (id: string) => number | undefined,
+  syncText: boolean
+): T {
+  let next = target;
+  let changed = false;
+
+  const fillStyle = next.fillStyleId ? stylesById.get(next.fillStyleId) : undefined;
+  if (fillStyle?.styleType === "paint") {
+    const resolved = materializeFillsList(resolvePaintStylePaints(fillStyle), resolveColorToken).fills;
+    if (!deepEqual(next.fills, resolved)) {
+      next = { ...next, fills: cloneDeclarations(resolved) };
+      changed = true;
+    }
+  } else if (next.fills?.length) {
+    const synced = materializeFillsList(next.fills, resolveColorToken);
+    if (synced.changed) {
+      next = { ...next, fills: synced.fills };
+      changed = true;
+    }
+  }
+
+  const strokeStyle = next.strokeStyleId ? stylesById.get(next.strokeStyleId) : undefined;
+  if (strokeStyle?.styleType === "stroke") {
+    const resolved = syncStrokeTokens(strokeStyle.strokes ?? [], resolveColorToken).strokes;
+    if (!deepEqual(next.strokes, resolved)) {
+      next = { ...next, strokes: cloneDeclarations(resolved) };
+      changed = true;
+    }
+  } else if (next.strokes?.length) {
+    const synced = syncStrokeTokens(next.strokes, resolveColorToken);
+    if (synced.changed) {
+      next = { ...next, strokes: synced.strokes };
+      changed = true;
+    }
+  }
+
+  const effectStyle = next.effectStyleId ? stylesById.get(next.effectStyleId) : undefined;
+  if (effectStyle?.styleType === "effect") {
+    const resolved = syncEffectTokens(effectStyle.effects ?? [], resolveColorToken, resolveNumberToken).effects;
+    if (!deepEqual(next.effects, resolved)) {
+      next = { ...next, effects: cloneDeclarations(resolved) };
+      changed = true;
+    }
+  } else if (next.effects?.length) {
+    const synced = syncEffectTokens(next.effects, resolveColorToken, resolveNumberToken);
+    if (synced.changed) {
+      next = { ...next, effects: synced.effects };
+      changed = true;
+    }
+  }
+
+  if (syncText && next.textStyleId) {
+    const textStyle = stylesById.get(next.textStyleId);
+    if (textStyle?.styleType === "text") {
+      const nextStyle = withTextStyleDeclaration(next.style as TextStyle | undefined, textStyle.style);
+      if (!deepEqual(next.style, nextStyle)) {
+        next = { ...next, style: nextStyle };
+        changed = true;
+      }
+    }
+  }
+
+  return changed ? next : target;
+}
+
+type ModeTokenCache = Map<string, { colors?: Map<string, string>; numbers?: Map<string, number> }>;
+
 export function syncDualStorage(
   element: DesignElement,
   tables: StyleTables,
   activeTheme?: string,
   activeNumberMode?: string
 ): DesignElement {
+  return syncDualStorageWalk(element, tables, activeTheme, activeNumberMode, new Map());
+}
+
+function syncDualStorageWalk(
+  element: DesignElement,
+  tables: StyleTables,
+  activeTheme: string | undefined,
+  activeNumberMode: string | undefined,
+  modeCache: ModeTokenCache
+): DesignElement {
   const stylesById = styleMap(tables.styles);
   const tokensById = tokenMap(tables.tokens);
-  let next = element;
-  let changed = false;
   const effectiveTheme = (element as any).themeMode || activeTheme;
   const effectiveNumberMode = (element as any).numberMode || activeNumberMode || effectiveTheme;
 
-  if (next.fillStyleId && stylesById.has(next.fillStyleId)) {
-    const style = stylesById.get(next.fillStyleId)!;
-    if (style.styleType === "paint") {
-      next = { ...next, fills: cloneDeclarations(resolvePaintStylePaints(style)) };
-      changed = true;
-    }
-  }
+  const resolveColorToken = (tokenId: string): string | undefined => {
+    const token = tokensById.get(tokenId);
+    return token?.type === "color" ? tryColorTokenValue(token, effectiveTheme, tokensById) : undefined;
+  };
+  const resolveNumberToken = (tokenId: string): number | undefined => {
+    const token = tokensById.get(tokenId);
+    return token?.type === "number" ? tryNumberTokenValue(token, effectiveNumberMode, tokensById) : undefined;
+  };
 
-  if (
-    next.type === "text" &&
-    (next as TextElement).textStyleId &&
-    stylesById.has((next as TextElement).textStyleId!)
-  ) {
-    const style = stylesById.get((next as TextElement).textStyleId!)!;
-    if (style.styleType === "text") {
-      const textEl = next as TextElement;
-      next = {
-        ...textEl,
-        style: {
-          ...(textEl.style || {}),
-          ...style.style
-        }
-      };
-      changed = true;
-    }
-  }
+  let next = syncStyleAndTokenSlots(
+    element as unknown as ElementStateStyle,
+    stylesById,
+    resolveColorToken,
+    resolveNumberToken,
+    element.type === "text"
+  ) as unknown as DesignElement;
+  let changed = next !== (element as unknown);
 
-  // A guide style is a ruler, and a bound frame follows it — that is what makes
-  // editing the style in the design system move every frame wearing it. The
-  // comparison is by value so a load does not report a change on every frame.
   const guideStyleId = (next as { layoutGuideStyleId?: string }).layoutGuideStyleId;
   if (guideStyleId && stylesById.has(guideStyleId)) {
     const style = stylesById.get(guideStyleId)!;
     if (style.styleType === "layoutGuide") {
       const wanted = style.guides ?? [];
       const current = (next as { layoutGuides?: unknown[] }).layoutGuides ?? [];
-      if (JSON.stringify(wanted) !== JSON.stringify(current)) {
+      if (!deepEqual(wanted, current)) {
         next = { ...next, layoutGuides: cloneDeclarations(wanted) } as DesignElement;
         changed = true;
       }
     }
   }
 
-  const resolveColorToken = (tokenId: string): string | undefined => {
-    const token = tokensById.get(tokenId);
-    return token?.type === "color" ? tryColorTokenValue(token, effectiveTheme, tokensById) : undefined;
-  };
-
-  if (next.fills?.length) {
-    let fillsChanged = false;
-    const fills = next.fills.map((paint) => {
-      const materialized = materializePaintTokens(paint, resolveColorToken);
-      if (materialized !== paint) fillsChanged = true;
-      return materialized;
-    });
-    if (fillsChanged) {
-      next = { ...next, fills };
-      changed = true;
-    }
-  }
-
-  // A stroke style owns the whole stack. Only a STROKE style can: the four style
-  // kinds are independent, so `strokeStyleId` never resolves against a paint
-  // style (that would make a fill style own a stroke's declaration).
-  if (next.strokeStyleId && stylesById.has(next.strokeStyleId)) {
-    const style = stylesById.get(next.strokeStyleId)!;
-    if (style.styleType === "stroke") {
-      next = { ...next, strokes: cloneDeclarations(style.strokes) };
-      changed = true;
-    }
-  }
-
-  // Rows that follow a colour token are part of the same invariant.
-  if (next.strokes?.length) {
-    let rowsChanged = false;
-    const strokes = next.strokes.map((s) => {
-      // A row's colour source is a VALUE and the TOKEN it follows (`tokenId`, or
-      // the same id on a nested solid `paint`). There is no style pointer here.
-      const tokenId = s.tokenId ?? (s.paint?.type === "solid" ? s.paint.tokenId : undefined);
-      if (tokenId) {
-        const token = tokensById.get(tokenId);
-        if (!token || token.type !== "color") return s;
-        const color = tryColorTokenValue(token, effectiveTheme, tokensById);
-        if (color === undefined || s.color === color) return s;
-        rowsChanged = true;
-        return { ...s, color };
-      }
-      // A stroke may carry a gradient of its own, whose stops follow tokens the
-      // same way a fill's do.
-      if (s.paint) {
-        const materialized = materializePaintTokens(s.paint, resolveColorToken);
-        if (materialized === s.paint) return s;
-        rowsChanged = true;
-        return { ...s, paint: materialized };
-      }
-      return s;
-    });
-    if (rowsChanged) {
-      next = { ...next, strokes };
-      changed = true;
-    }
-  }
-
-  if (next.effectStyleId && stylesById.has(next.effectStyleId)) {
-    const style = stylesById.get(next.effectStyleId)!;
-    if (style.styleType === "effect") {
-      next = { ...next, effects: cloneDeclarations(style.effects) };
-      changed = true;
-    }
-  }
-
-  if (next.effects?.length) {
-    let effectsChanged = false;
-    const effects = next.effects.map((ef) => {
-      let efChanged = false;
-      let nextEf: any = ef;
-      if (nextEf.tokenId) {
-        const token = tokensById.get(nextEf.tokenId);
-        if (token?.type === "color" && "color" in nextEf) {
-          const targetColor = tryColorTokenValue(token, effectiveTheme, tokensById);
-          if (targetColor !== undefined && nextEf.color !== targetColor) {
-            nextEf = { ...nextEf, color: targetColor };
-            efChanged = true;
-          }
-        }
-      }
-      if (nextEf.tokenBindings) {
-        const bindings = nextEf.tokenBindings as Record<string, string>;
-        for (const [prop, boundId] of Object.entries(bindings)) {
-          const tok = tokensById.get(boundId);
-          if (tok && tok.type === "number") {
-            const v = tryNumberTokenValue(tok, effectiveNumberMode, tokensById);
-            if (v === undefined) continue;
-            if ((prop === "blur" || prop === "spread") && nextEf[prop] !== v) {
-              nextEf = { ...nextEf, [prop]: v };
-              efChanged = true;
-            } else if (prop === "offsetX" || prop === "offset.x") {
-              if (nextEf.offset?.x !== v) {
-                nextEf = { ...nextEf, offset: { ...(nextEf.offset || {}), x: v } };
-                efChanged = true;
-              }
-            } else if (prop === "offsetY" || prop === "offset.y") {
-              if (nextEf.offset?.y !== v) {
-                nextEf = { ...nextEf, offset: { ...(nextEf.offset || {}), y: v } };
-                efChanged = true;
-              }
-            } else if (nextEf[prop] !== v) {
-              nextEf = { ...nextEf, [prop]: v };
-              efChanged = true;
-            }
-          }
-        }
-      }
-      if (efChanged) {
-        effectsChanged = true;
-        return nextEf;
-      }
-      return ef;
-    });
-    if (effectsChanged) {
-      next = { ...next, effects };
-      changed = true;
-    }
-  }
-
   if (next.tokenBindings) {
     let numBindingsChanged = false;
-    const updatedEl: any = { ...next };
+    let updatedEl: any = next;
+    const mutateEl = () => {
+      if (!numBindingsChanged) {
+        updatedEl = { ...next };
+        numBindingsChanged = true;
+      }
+      return updatedEl;
+    };
     for (const [prop, boundId] of Object.entries(next.tokenBindings)) {
       const tok = tokensById.get(boundId);
       if (tok && tok.type === "number") {
@@ -521,33 +440,31 @@ export function syncDualStorage(
         const padSlot = PADDING_SLOTS[prop];
         if (cornerSlot !== undefined) {
           const currentRadii = parseCornerRadii(updatedEl.borderRadius);
-          const nextRadii = [...currentRadii] as [number, number, number, number];
-          if (nextRadii[cornerSlot] !== v) {
+          if (currentRadii[cornerSlot] !== v) {
+            const nextRadii = [...currentRadii] as [number, number, number, number];
             nextRadii[cornerSlot] = v;
-            updatedEl.borderRadius = nextRadii;
-            numBindingsChanged = true;
+            mutateEl().borderRadius = nextRadii;
           }
         } else if (padSlot !== undefined) {
           const nextPad = parsePaddingTuple(updatedEl.padding);
           if (nextPad[padSlot] !== v) {
             nextPad[padSlot] = v;
-            updatedEl.padding = nextPad;
-            numBindingsChanged = true;
+            mutateEl().padding = nextPad;
           }
         } else if (prop === "borderRadius" || prop === "padding") {
-          updatedEl[prop] = Array.isArray(updatedEl[prop]) ? [v, v, v, v] : v;
-          numBindingsChanged = true;
+          const val = Array.isArray(updatedEl[prop]) ? [v, v, v, v] : v;
+          if (!deepEqual(updatedEl[prop], val)) mutateEl()[prop] = val;
         } else if (prop === "strokeWidth") {
-          if (Array.isArray(updatedEl.strokes)) {
-            updatedEl.strokes = updatedEl.strokes.map((s: any) => ({ ...s, width: v }));
-            numBindingsChanged = true;
+          if (Array.isArray(updatedEl.strokes) && updatedEl.strokes.some((s: any) => s.width !== v)) {
+            mutateEl().strokes = updatedEl.strokes.map((s: any) => ({ ...s, width: v }));
           }
         } else if (prop === "fontSize" || prop === "lineHeight" || prop === "letterSpacing") {
-          updatedEl.style = { ...(updatedEl.style || {}), [prop]: numberTokenPropValue(prop, v) };
-          numBindingsChanged = true;
-        } else {
-          updatedEl[prop] = v;
-          numBindingsChanged = true;
+          const val = numberTokenPropValue(prop, v);
+          if (updatedEl.style?.[prop] !== val) {
+            mutateEl().style = { ...(updatedEl.style || {}), [prop]: val };
+          }
+        } else if (updatedEl[prop] !== v) {
+          mutateEl()[prop] = v;
         }
       }
     }
@@ -561,90 +478,102 @@ export function syncDualStorage(
     const inst = next as InstanceElement;
     if (Array.isArray(inst.overrides) && inst.overrides.length > 0) {
       let ovChanged = false;
-      const nextOverrides = [...inst.overrides];
-      // Built on demand, once: an instance with no token-bearing override pays
-      // nothing, and one with several pays one walk of the token table.
-      let colorValues: Map<string, string> | null = null;
-      let numberValues: Map<string, number> | null = null;
+      let nextOverrides: ComponentOverride[] | null = null;
+      const mutableOverrides = () => {
+        if (!nextOverrides) nextOverrides = [...inst.overrides!];
+        return nextOverrides;
+      };
+      const slotIndex = new Map<string, number>();
+      for (let i = 0; i < inst.overrides.length; i++) {
+        const o = inst.overrides[i];
+        slotIndex.set(`${o.targetId}\0${o.property}`, i);
+      }
+      const modeKey = `${effectiveTheme ?? ""}\0${effectiveNumberMode ?? ""}`;
+      let entry = modeCache.get(modeKey);
+      if (!entry) {
+        entry = {};
+        modeCache.set(modeKey, entry);
+      }
       const colors = () => {
-        if (!colorValues) {
-          colorValues = new Map();
+        if (!entry!.colors) {
+          const map = new Map<string, string>();
           for (const token of tokensById.values()) {
             if (token.type === "color") {
               const hex = tryColorTokenValue(token, effectiveTheme, tokensById);
-              if (hex !== undefined) colorValues.set(token.id, hex);
+              if (hex !== undefined) map.set(token.id, hex);
             }
           }
+          entry!.colors = map;
         }
-        return colorValues;
+        return entry!.colors;
       };
       const numbers = () => {
-        if (!numberValues) {
-          numberValues = new Map();
+        if (!entry!.numbers) {
+          const map = new Map<string, number>();
           for (const token of tokensById.values()) {
             if (token.type === "number") {
               const num = tryNumberTokenValue(token, effectiveNumberMode, tokensById);
-              if (num !== undefined) numberValues.set(token.id, num);
+              if (num !== undefined) map.set(token.id, num);
             }
           }
+          entry!.numbers = map;
         }
-        return numberValues;
+        return entry!.numbers;
       };
-      for (let i = 0; i < inst.overrides.length; i++) {
-        const ov = inst.overrides[i];
+      for (const ov of inst.overrides) {
         const mapping = typeof ov.value === "string" ? STYLE_PROP_MAP[ov.property] : undefined;
         if (mapping && stylesById.has(ov.value as string)) {
           const val = mapping.read(stylesById.get(ov.value as string), effectiveTheme);
           if (val) {
-            const idx = nextOverrides.findIndex((o) => o.targetId === ov.targetId && o.property === mapping.prop);
-            const cloned = cloneDeclarations(val);
-            if (idx >= 0) nextOverrides[idx] = { ...nextOverrides[idx], value: cloned };
-            else nextOverrides.push({ targetId: ov.targetId, property: mapping.prop, value: cloned });
+            const resolved =
+              mapping.prop === "fills"
+                ? materializeFillsList(val, (id) => colors().get(id)).fills
+                : mapping.prop === "strokes"
+                  ? syncStrokeTokens(val, (id) => colors().get(id)).strokes
+                  : syncEffectTokens(val, (id) => colors().get(id), (id) => numbers().get(id)).effects;
+            const key = `${ov.targetId}\0${mapping.prop}`;
+            const idx = slotIndex.get(key) ?? -1;
+            const currentOv = (nextOverrides ?? inst.overrides)[idx];
+            if (idx >= 0 && deepEqual(currentOv.value, resolved)) continue;
+            const cloned = cloneDeclarations(resolved);
+            const target = mutableOverrides();
+            if (idx >= 0) {
+              target[idx] = { ...target[idx], value: cloned };
+            } else {
+              slotIndex.set(key, target.length);
+              target.push({ targetId: ov.targetId, property: mapping.prop, value: cloned });
+            }
             ovChanged = true;
           }
         }
-        // An override carrying a TOKEN has to answer the mode the same way a
-        // layer does. This used to read `fills` and only the solid's `tokenId`,
-        // so an overridden stroke, shadow or gradient stop kept the colour it
-        // was written with and the instance stayed light on a dark page.
+      }
+      const currentLen = (nextOverrides ?? inst.overrides).length;
+      for (let i = 0; i < currentLen; i++) {
+        const ov = (nextOverrides ?? inst.overrides)[i];
         if (ov.property === "fills" && Array.isArray(ov.value)) {
-          const stored = ov.value as Paint[];
-          const paints = stored.map((paint) => materializePaintTokens(paint, (id) => colors().get(id)));
-          if (paints.some((paint, p) => paint !== stored[p])) {
-            nextOverrides[i] = { ...ov, value: paints };
+          const synced = materializeFillsList(ov.value as Paint[], (id) => colors().get(id));
+          if (synced.changed) {
+            mutableOverrides()[i] = { ...ov, value: synced.fills };
             ovChanged = true;
           }
         } else if (ov.property === "strokes" && Array.isArray(ov.value)) {
-          const stored = ov.value as Stroke[];
-          const strokes = stored.map((stroke) => {
-            const tokenId = stroke.tokenId ?? (stroke.paint?.type === "solid" ? stroke.paint.tokenId : undefined);
-            if (tokenId) {
-              const color = colors().get(tokenId);
-              if (color && color !== stroke.color) return { ...stroke, color };
-              return stroke;
-            }
-            if (!stroke.paint) return stroke;
-            const paint = materializePaintTokens(stroke.paint, (id) => colors().get(id));
-            return paint === stroke.paint ? stroke : { ...stroke, paint };
-          });
-          if (strokes.some((stroke, s) => stroke !== stored[s])) {
-            nextOverrides[i] = { ...ov, value: strokes };
+          const synced = syncStrokeTokens(ov.value as Stroke[], (id) => colors().get(id));
+          if (synced.changed) {
+            mutableOverrides()[i] = { ...ov, value: synced.strokes };
             ovChanged = true;
           }
         } else if (ov.property === "effects" && Array.isArray(ov.value)) {
-          const cascaded = cascadeEffectTokens(ov.value as Effect[], colors(), numbers());
+          const cascaded = syncEffectTokens(ov.value as Effect[], (id) => colors().get(id), (id) => numbers().get(id));
           if (cascaded.changed) {
-            nextOverrides[i] = { ...ov, value: cascaded.effects };
+            mutableOverrides()[i] = { ...ov, value: cascaded.effects };
             ovChanged = true;
           }
         } else if (ov.property === "tokenBindings" && ov.value && typeof ov.value === "object") {
-          // The NUMBERS a binding stands for. The bindings themselves are
-          // mode-independent (a token id), so what has to move is the value the
-          // override beside them stores — otherwise a radius bound on an
-          // instance child keeps the radius of the mode it was bound in.
+          const target = mutableOverrides();
           if (
             syncBindingValues(
-              nextOverrides,
+              target,
+              slotIndex,
               ov.targetId,
               ov.value as Record<string, string>,
               (id) => numbers().get(id)
@@ -654,17 +583,33 @@ export function syncDualStorage(
           }
         }
       }
-      if (ovChanged) {
+      if (ovChanged && nextOverrides) {
         next = { ...next, overrides: nextOverrides } as InstanceElement;
         changed = true;
       }
     }
   }
 
+  for (const stateKey of ["hover", "pressed"] as const) {
+    const statePatch = (next as BaseElement)[stateKey];
+    if (!statePatch) continue;
+    const syncedPatch = syncStyleAndTokenSlots(
+      statePatch,
+      stylesById,
+      resolveColorToken,
+      resolveNumberToken,
+      true
+    );
+    if (syncedPatch !== statePatch) {
+      next = { ...next, [stateKey]: syncedPatch };
+      changed = true;
+    }
+  }
+
   if (isContainer(next) && next.children) {
     let childChanged = false;
     const updatedChildren = next.children.map((c) => {
-      const res = syncDualStorage(c, tables, effectiveTheme, effectiveNumberMode);
+      const res = syncDualStorageWalk(c, tables, effectiveTheme, effectiveNumberMode, modeCache);
       if (res !== c) childChanged = true;
       return res;
     });
@@ -677,7 +622,6 @@ export function syncDualStorage(
   return changed ? next : element;
 }
 
-/** Materialises a canvas background paint's `tokenId` against `tokens` in `activeTheme`. */
 export function syncCanvasBackground(
   canvas: CanvasSpec,
   tokens: TokenLookup,

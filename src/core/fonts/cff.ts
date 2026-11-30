@@ -1,22 +1,9 @@
 import { GlyphCommand } from "./glyph-path";
 import { FontParseError, SfntFont, requireTable } from "./sfnt";
 
-/**
- * `CFF ` outlines: the format macOS ships its CJK fonts in — PingFang SC,
- * Hiragino Sans, Apple SD Gothic Neo are all CFF, so without this the default
- * Chinese text in the app cannot be outlined at all.
- *
- * Two things differ from `glyf` and both cost code: the curves are cubic rather
- * than quadratic, and the outlines are *programs* — a Type2 charstring is a
- * stack machine that can call local and global subroutines, so reading it means
- * interpreting it rather than walking a point array.
- *
- * Coordinates stay on the font's axes (y up), like `glyf`.
- */
 
 interface CffIndex {
   count: number;
-  /** Absolute offset of item `i`, valid for `i` in `[0, count]`. */
   offsetAt(i: number): number;
 }
 
@@ -29,10 +16,10 @@ export function buildCffOutline(font: SfntFont): (glyphId: number) => GlyphComma
   const base = table.offset;
 
   let at = base + view.getUint8(base + 2);
-  at = skipIndex(view, at); // Name INDEX
+  at = skipIndex(view, at);
   const topDict = readIndex(view, at);
   at = topDict.end;
-  at = skipIndex(view, at); // String INDEX
+  at = skipIndex(view, at);
   const globalSubrs = readIndex(view, at);
 
   const topStart = topDict.offsetAt(0);
@@ -42,9 +29,6 @@ export function buildCffOutline(font: SfntFont): (glyphId: number) => GlyphComma
   const fdArray = top.has(1236) ? readIndex(view, base + first(top, 1236)) : null;
   const fdSelect = top.has(1237) ? base + first(top, 1237) : -1;
 
-  // CID-keyed fonts (all of the CJK ones) carry a Private DICT per font
-  // dictionary and an FDSelect that says which one a glyph belongs to. A plain
-  // font has a single Private DICT and no FDSelect.
   const privates: PrivateInfo[] = [];
   if (fdArray) {
     for (let i = 0; i < fdArray.count; i++) {
@@ -120,7 +104,6 @@ function first(dict: Map<number, number[]>, key: number, label?: string): number
   return value;
 }
 
-// ---- INDEX / DICT ----
 
 interface ParsedIndex {
   count: number;
@@ -203,7 +186,6 @@ function readReal(view: DataView, at: number): { value: number; next: number } {
   return { value: Number.parseFloat(text) || 0, next: at };
 }
 
-// ---- Type2 charstrings ----
 
 class CharStringState {
   readonly commands: GlyphCommand[] = [];
@@ -351,7 +333,6 @@ class CharStringState {
     if (this.stack.length < MAX_STACK) this.stack.push(value);
   }
 
-  /** The first stack-clearing operator may carry the glyph's width in front. */
   private takeWidth(stems: boolean): void {
     if (this.widthTaken) return;
     this.widthTaken = true;
@@ -456,11 +437,6 @@ class CharStringState {
     this.stack.length = 0;
   }
 
-  /**
-   * `hvcurveto` / `vhcurveto`: four arguments per curve, alternating which axis
-   * leads. A trailing fifth argument is the other axis of the LAST curve, which
-   * is why the step is conditional rather than fixed.
-   */
   private alternatingCurveto(startHorizontal: boolean): void {
     const stack = this.stack;
     let i = 0;
@@ -509,16 +485,16 @@ class CharStringState {
   private escape(at: number): number {
     const b1 = this.view.getUint8(at++);
     switch (b1) {
-      case 34: // hflex
+      case 34:
         this.flex(true);
         break;
-      case 35: // flex
+      case 35:
         this.flex(false);
         break;
-      case 36: // hflex1
+      case 36:
         this.flex1(true);
         break;
-      case 37: // flex1
+      case 37:
         this.flex1(false);
         break;
       default:

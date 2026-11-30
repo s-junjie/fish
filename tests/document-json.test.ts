@@ -161,7 +161,7 @@ describe("document JSON", () => {
           id: "card_1",
           type: "frame",
           width: 360,
-          sizing: "fixed hug",
+          sizing: { width: "fixed", height: "fit-content" },
           display: "flex",
           "flex-direction": "column",
           gap: 16,
@@ -175,15 +175,15 @@ describe("document JSON", () => {
               id: "badge",
               type: "text",
               content: "FAST TRACK",
-              sizing: "max-content",
-              style: "600 11/1.0 Inter #E8A33D uppercase ls=1.5"
+              sizing: { width: "max-content", height: "fit-content" },
+              style: { fontWeight: 600, fontSize: 11, lineHeight: 1.0, fontFamily: "Inter", color: "#E8A33D", textTransform: "uppercase", letterSpacing: 1.5 }
             },
             {
               id: "body",
               type: "text",
               content: "Zero-repair shorthand authoring for instant layout turnaround.",
-              sizing: "fill hug",
-              style: "400 14/1.5 Inter #A1A1AA"
+              sizing: { width: "fill", height: "fit-content" },
+              style: { fontWeight: 400, fontSize: 14, lineHeight: 1.5, fontFamily: "Inter", color: "#A1A1AA" }
             }
           ]
         },
@@ -191,7 +191,7 @@ describe("document JSON", () => {
           id: "bento_grid",
           type: "frame",
           width: 1120,
-          sizing: "fixed hug",
+          sizing: { width: "fixed", height: "fit-content" },
           display: "grid",
           "grid-template-columns": 3,
           gap: 24,
@@ -222,10 +222,10 @@ describe("document JSON", () => {
       fontSize: 11,
       fontWeight: 600,
       lineHeight: 1,
-      color: "#E8A33D",
       textTransform: "uppercase",
       letterSpacing: 1.5
     });
+    expect(badge.fills).toEqual([{ type: "solid", color: "#E8A33D" }]);
 
     const grid = getActivePage(document).children[1] as any;
     expect(layoutOf(grid)).toEqual({

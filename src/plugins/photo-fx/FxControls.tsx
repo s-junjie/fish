@@ -106,10 +106,6 @@ export interface InstrumentSliderProps {
   onChange: (val: number) => void;
 }
 
-/**
- * Standard FISH drafting-instrument slider conforming to DESIGN.md:
- * 6px inset well, amber fill, 11px square ink chip knob.
- */
 export function InstrumentSlider({
   label,
   value,
@@ -161,15 +157,15 @@ export function InstrumentSlider({
             } catch {}
           }}
         >
-          {/* Well Track */}
+          {}
           <div className="relative w-full h-1.5 rounded-[1px] bg-inset overflow-hidden">
-            {/* Amber Fill */}
+            {}
             <div
               className="absolute inset-y-0 left-0 bg-brand rounded-[1px]"
               style={{ width: `${pct}%` }}
             />
           </div>
-          {/* 11px Square Knob (conforms to DESIGN.md Instrument Amber) */}
+          {}
           <div
             className="absolute top-1/2 w-[11px] h-[11px] -mt-[5.5px] -ml-[5.5px] rounded-[1px] bg-ink border border-rule-strong pointer-events-none"
             style={{ left: `${pct}%` }}

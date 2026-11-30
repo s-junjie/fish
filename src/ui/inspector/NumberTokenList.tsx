@@ -46,7 +46,6 @@ export function NumberTokenList({ doc, docRef, commitSnapshot }: NumberTokenList
     commitSnapshot({ ...docRef.current, tokens: mergeNumberTokenOrder(docRef.current.tokens ?? [], next) });
   };
 
-  // The NUMBER axis owns everything in this list: its columns and the ids its values are filed under.
   const modes = getDocumentNumberModes(doc);
   const tokenMap = useMemo(() => toTokenMap(doc.tokens), [doc.tokens]);
 

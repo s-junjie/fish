@@ -2,15 +2,8 @@ import type { Effect, LiquidGlassEffect } from "../types";
 import { LIQUID_GLASS_DEFAULTS, clampGlassParam } from "../liquid-glass";
 import { asBoolean, asNumber, isPlainObject, pxLength } from "./shared";
 import { readBlendMode } from "./blend-mode";
-import { parseBoxShadows, type ParsedShadow } from "../../import/css-values";
 import { normalizeTear } from "./tear";
 
-/**
- * The token links an effect carries: a colour token for its `color`, and a
- * binding per numeric field. `syncDualStorage` repaints and re-measures an effect
- * from these, so an effect that loses them keeps the values it was authored with
- * and stops following its mode.
- */
 function effectTokens(raw: Record<string, unknown>): { tokenId?: string; tokenBindings?: Record<string, string> } {
   const tokenId = typeof raw.tokenId === "string" && raw.tokenId ? raw.tokenId : undefined;
   const bindings: Record<string, string> = {};
@@ -28,9 +21,6 @@ function effectTokens(raw: Record<string, unknown>): { tokenId?: string; tokenBi
 export function dropShadowFrom(raw: unknown): Effect | undefined {
   if (!isPlainObject(raw)) return undefined;
   const spread = asNumber(raw.spread);
-  // A canonical effect carries `offset: { x, y }`; the model's own spellings use
-  // offsetX/offsetY (or a bare x/y). Both must round-trip, otherwise re-running
-  // normalization on an already-canonical document would zero the offsets.
   const offset = isPlainObject(raw.offset) ? raw.offset : undefined;
   const blendMode = readBlendMode(raw).mode;
   return {
@@ -85,7 +75,6 @@ export function liquidGlassFrom(raw: unknown): LiquidGlassEffect | undefined {
   };
 }
 
-/** Keeps only structurally valid canonical effects. */
 export function normalizeEffects(raw: unknown): Effect[] {
   if (!Array.isArray(raw)) return [];
   const out: Effect[] = [];
@@ -121,69 +110,4 @@ export function normalizeEffects(raw: unknown): Effect[] {
     }
   }
   return out;
-}
-
-/**
- * A CSS `box-shadow` value as a FISH effect. `inset` maps to `inner-shadow`;
- * everything else is a `drop-shadow`. Mirrors `dropShadowFrom` / `innerShadowFrom`
- * so both paths produce identical objects.
- */
-export function shadowToEffect(sh: ParsedShadow): Effect {
-  return {
-    type: sh.inset ? "inner-shadow" : "drop-shadow",
-    color: sh.color,
-    offset: { x: sh.offsetX, y: sh.offsetY },
-    blur: sh.blur,
-    ...(sh.spread ? { spread: sh.spread } : {}),
-    enabled: true
-  };
-}
-
-/**
- * CSS `box-shadow` string → FISH effects[], stored bottom-first.
- *
- * The DSL's effect stack paints index 0 underneath and the last index on top,
- * which is the OPPOSITE of CSS: `box-shadow: A, B` puts A nearest the viewer.
- * So the parsed list (CSS order, first = front) is reversed before returning,
- * keeping the CSS front-most shadow at the end of the array.
- */
-export function normalizeBoxShadow(raw: unknown): Effect[] | undefined {
-  if (typeof raw !== "string") return undefined;
-  const trimmed = raw.trim();
-  if (!trimmed || trimmed === "none") return undefined;
-  const shadows = parseBoxShadows(trimmed);
-  if (shadows.length === 0) return undefined;
-  return shadows.reverse().map(shadowToEffect);
-}
-
-/**
- * CSS `text-shadow` string → the same drop-shadow stack, stored bottom-first.
- *
- * Same syntax as `box-shadow` minus `inset` and spread, which is why it goes
- * through the same parser: a text shadow IS a drop shadow here, and the only
- * difference the model keeps is the element type that paints it.
- */
-export function normalizeTextShadow(raw: unknown): Effect[] | undefined {
-  if (typeof raw !== "string") return undefined;
-  const trimmed = raw.trim();
-  if (!trimmed || trimmed === "none") return undefined;
-  const shadows = parseBoxShadows(trimmed).filter((sh) => !sh.inset);
-  if (shadows.length === 0) return undefined;
-  return shadows.reverse().map(shadowToEffect);
-}
-
-/**
- * Move a `style.textShadow` string into the effect stack it belongs in.
- *
- * A value nothing could parse is KEPT rather than dropped: it still reaches the
- * renderer's CSS fallback, and deleting an author's string because our parser
- * shrugged is the one outcome worse than carrying a second spelling.
- */
-export function takeTextShadow<T extends { textShadow?: string }>(
-  style: T
-): { style: T; effects: Effect[] } {
-  const effects = normalizeTextShadow(style.textShadow);
-  if (!effects) return { style, effects: [] };
-  const { textShadow: _alias, ...rest } = style;
-  return { style: rest as T, effects };
 }

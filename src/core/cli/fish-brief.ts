@@ -9,37 +9,16 @@ import { getActivePage } from "../dsl/document-ops";
 import type { TextElement } from "../dsl/types";
 import type { DesignDocument, DesignElement, ComponentOverride } from "../dsl/types";
 
-// ---------------------------------------------------------------------------
-// brief — what is already here to reuse, and whether the intent was recorded
-// ---------------------------------------------------------------------------
 
-/**
- * Recon, not validation: the questions an intake has to answer are "is there a
- * token palette already", "is there a Button component", and they are answered
- * by reading the document, not by asking the user. Every answer here is one
- * question the agent does not have to ask. Styles answer a third one — "is the
- * design system actually wired up" — so each style reports the layers that bind
- * it (a master's children count; an instance's painted clones do not, but the
- * override that repaints one does), and each kind reports the stored layers
- * still unbound.
- *
- * "Unbound" splits in two, because the two are different answers to different
- * questions. A layer whose colour comes from a token IS wired up — the token is
- * the source, and a paint style would be the wrong table for a single colour —
- * so it counts as `tokenBound`. Only a layer with no source at all — a literal
- * no editor can move — counts as a gap.
- */
 type Recon = {
   components: { id: string; name: string }[];
   sets: { id: string; name: string; variants: number; properties: string[] }[];
   styles: { id: string; name: string; styleType: string; bound: number }[];
-  /** Painted layers with NO source: neither a style id nor a token. Drift. */
   styleGaps: { paint: number; text: number; stroke: number; effect: number };
-  /** Painted layers whose source is a token rather than a style. Wired up. */
   tokenBound: { paint: number; text: number; stroke: number; effect: number };
   tokens: { color: string[]; number: string[] };
   assets: { id: string; name: string }[];
-  fonts: { family: string; src: boolean; fallback: boolean }[];
+  fonts: { family: string; weight?: number | string; src: boolean; fallback: boolean }[];
   pages: number;
   elements: number;
 };
@@ -55,8 +34,6 @@ export function reconDocument(doc: DesignDocument): Recon {
     if (typeof styleId === "string" && styleId) styleUse.set(styleId, (styleUse.get(styleId) ?? 0) + 1);
   };
   const paints = (v: unknown): boolean => Array.isArray(v) && v.length > 0;
-  // A paint names a colour token either on itself or on one gradient stop, and
-  // a stop is a paint of the same shape — one walk answers both.
   const namesColorToken = (p: unknown): boolean => {
     if (!p || typeof p !== "object") return false;
     const paint = p as { tokenId?: unknown; stops?: unknown };
@@ -90,8 +67,6 @@ export function reconDocument(doc: DesignDocument): Recon {
       bound(any.effectStyleId);
       if (any.type === "text") {
         bound(any.textStyleId);
-        // A text style is the only style a text wears; the other source its
-        // type can have is a number token on `tokenBindings` (size, leading).
         if (!any.textStyleId) {
           if (hasBindings(any.tokenBindings)) tokenBound.text += 1;
           else styleGaps.text += 1;
@@ -116,9 +91,6 @@ export function reconDocument(doc: DesignDocument): Recon {
           styleGaps.effect += 1;
         }
       }
-      // An instance clone is painted, never stored, but the override that
-      // repaints it IS stored: a style only an override points at is still a
-      // style the document uses.
       for (const o of (any.overrides as ComponentOverride[] | undefined) ?? []) {
         if (o.property.endsWith("StyleId") && typeof o.value === "string") bound(o.value);
       }
@@ -149,6 +121,7 @@ export function reconDocument(doc: DesignDocument): Recon {
     assets: (doc.assets ?? []).map((a) => ({ id: a.id, name: a.name })),
     fonts: (doc.fonts ?? []).map((f) => ({
       family: f.family,
+      ...(f.weight !== undefined ? { weight: f.weight } : {}),
       src: Boolean(f.src),
       fallback: declaresFallback(f.family) || splitFontStack(f.family).some((n) => fallbackFamilies.has(n.toLowerCase()))
     })),
@@ -157,15 +130,6 @@ export function reconDocument(doc: DesignDocument): Recon {
   };
 }
 
-/**
- * Families a text stack asks to be substituted for.
- *
- * A system face is not a missing asset: `"PingFang SC, sans-serif"` is the author
- * saying what a machine without PingFang should do, and `fontDiagnostics` already
- * treats it as satisfied. Brief said "export will not carry it" about those in the
- * same breath as a webfont nobody embedded — the one state where the sentence is
- * true — so a real gap and a declared choice read identically here.
- */
 function familiesWithFallback(doc: DesignDocument): Set<string> {
   const out = new Set<string>();
   const roots = doc.pages?.length ? doc.pages.flatMap((page) => page.children ?? []) : getActivePage(doc).children ?? [];
@@ -181,26 +145,8 @@ function familiesWithFallback(doc: DesignDocument): Set<string> {
   return out;
 }
 
-/**
- * The intent lives in a file beside the document, not inside it: text that has to
- * be revised, diffed and reviewed cannot live in a block the editor rewrites.
- * Located, not required — tokens and styles inside the document are the design
- * system, and this file is one screen of prose about what it is for.
- *
- * Named `intent.md` rather than `design.md` on purpose: nearly every project
- * already has a `DESIGN.md` meaning "the design system", and a second file with
- * that name beside a document reads as a copy of it.
- */
 const INTENT_FILE = ["intent.md", "INTENT.md"] as const;
 
-/**
- * Material a project may already hold before any document exists.
- *
- * Names and sizes only. Reading a brand manual is the agent's job and asking is
- * the intake's, but "there is a logo.svg and a brand-2026.pdf in this directory"
- * is recon: it turns the one question no document can answer into a question
- * with an answer already on disk.
- */
 const MATERIAL_EXT = new Set([
   ".svg", ".png", ".jpg", ".jpeg", ".webp", ".avif", ".gif",
   ".pdf", ".ai", ".eps", ".fig", ".sketch", ".psd",
@@ -211,12 +157,6 @@ const MATERIAL_LIMIT = 12;
 type Material = { name: string; bytes: number };
 type ProjectContext = { intent: string | null; material: Material[] };
 
-/**
- * Matched against the directory listing, not `existsSync`: on a case-insensitive
- * filesystem `DESIGN.md` "exists" for a file spelled `design.md`, and a path the
- * CLI reports with the wrong case is a path that fails on the machine the
- * document is sent to.
- */
 function findIn(dir: string, names: readonly string[]): string | null {
   let entries: string[];
   try {
@@ -235,17 +175,25 @@ function findContextFile(docFile: string, names: readonly string[]): string | nu
   return findIn(beside, names) ?? (beside === process.cwd() ? null : findIn(process.cwd(), names));
 }
 
-function readMaterial(dir: string): Material[] {
+const SKIP_MATERIAL_DIRS = new Set(["node_modules", "dist", "dist-plugins", "build", "coverage"]);
+
+function readMaterial(dir: string, prefix = "", depth = 0, maxDepth = 2): Material[] {
   let entries: fs.Dirent[];
   try {
     entries = fs.readdirSync(dir, { withFileTypes: true });
   } catch {
     return [];
   }
-  return entries
-    .filter((e) => e.isFile() && MATERIAL_EXT.has(path.extname(e.name).toLowerCase()))
-    .map((e) => ({ name: e.name, bytes: fs.statSync(path.join(dir, e.name)).size }))
-    .sort((a, b) => a.name.localeCompare(b.name));
+  const out: Material[] = [];
+  for (const e of entries) {
+    const rel = prefix ? `${prefix}/${e.name}` : e.name;
+    if (e.isFile() && MATERIAL_EXT.has(path.extname(e.name).toLowerCase())) {
+      out.push({ name: rel, bytes: fs.statSync(path.join(dir, e.name)).size });
+    } else if (e.isDirectory() && depth < maxDepth && !e.name.startsWith(".") && !SKIP_MATERIAL_DIRS.has(e.name)) {
+      out.push(...readMaterial(path.join(dir, e.name), rel, depth + 1, maxDepth));
+    }
+  }
+  return out.sort((a, b) => a.name.localeCompare(b.name));
 }
 
 export function projectContext(dir: string): ProjectContext {
@@ -259,11 +207,6 @@ function sizeLabel(bytes: number): string {
   return bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
 }
 
-/**
- * Rendered, not returned as data: both modes print this block, and the one
- * difference — a document exists or it does not — is the header. A caller that
- * had to reassemble the rows would be a second rendering free to drift.
- */
 export function contextReport(ctx: ProjectContext, mode: "new" | "doc"): string {
   const row = (label: string, body: string) => `    ${label.padEnd(15)}${body}`;
   const material = ctx.material.length
@@ -293,12 +236,6 @@ export function contextReport(ctx: ProjectContext, mode: "new" | "doc"): string 
   return lines.join("\n");
 }
 
-/**
- * No document is the state a new design starts in, and the state the intake
- * runs in. Refusing there was the one answer that taught an agent to skip recon:
- * a usage error on the first command of a project says "this is not how you
- * start", when the directory is exactly what should be reported.
- */
 export function brief(file: string | null, opts: { json: boolean }): number {
   if (!file) {
     const ctx = projectContext(process.cwd());
@@ -347,9 +284,6 @@ export function brief(file: string | null, opts: { json: boolean }): number {
       `${kind} styles`,
       [
         named || "none",
-        // Two different numbers on purpose: one is drift, the other is the
-        // system working. Reporting both as "without a style" made a token-bound
-        // document read as an unwired one.
         gap ? `${gap} with literals` : "",
         token ? `${token} token-bound` : ""
       ].filter(Boolean).join(" — ")
@@ -358,27 +292,31 @@ export function brief(file: string | null, opts: { json: boolean }): number {
   if (r.tokens.color.length) line("color tokens", r.tokens.color.join(", "));
   if (r.tokens.number.length) line("number tokens", r.tokens.number.join(", "));
   line("assets", r.assets.length ? r.assets.map((a) => a.name || a.id).join(", ") : "none");
-  // A font with no `src` is a font the export cannot carry: exportCanvasSvg only
-  // emits @font-face for entries that have both. What that costs depends on
-  // whether a substitute was declared — a system face with a generic fallback is
-  // a decision, a bare family nobody embedded is a gap.
   line(
     "fonts",
     r.fonts.length
-      ? r.fonts
-          .map((f) =>
-            f.src
-              ? f.family
-              : f.fallback
-                ? `${f.family} (no src, generic fallback declared — the substitute is the design)`
-                : `${f.family} (no src, no fallback — a machine without it re-wraps silently)`
-          )
-          .join(", ")
+      ? (() => {
+          const grouped = new Map<string, { family: string; weights: string[]; src: boolean; fallback: boolean }>();
+          for (const f of r.fonts) {
+            const key = `${f.family}\0${f.src}\0${f.fallback}`;
+            const entry = grouped.get(key) ?? { family: f.family, weights: [], src: f.src, fallback: f.fallback };
+            if (f.weight !== undefined) entry.weights.push(String(f.weight));
+            grouped.set(key, entry);
+          }
+          return [...grouped.values()]
+            .map((g) => {
+              const label = g.weights.length > 0 ? `${g.family} ${g.weights.join("/")}` : g.family;
+              return g.src
+                ? label
+                : g.fallback
+                  ? `${label} (no src, generic fallback declared — the substitute is the design)`
+                  : `${label} (no src, no fallback — a machine without it re-wraps silently)`;
+            })
+            .join(", ");
+        })()
       : "none"
   );
 
-  // Located, not interpreted: where a spec is and whether it exists is all the
-  // CLI claims to know — reading it is the agent's job.
   console.log(contextReport(context, "doc"));
   return 0;
 }

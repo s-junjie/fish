@@ -1,3 +1,4 @@
+import { memo } from "preact/compat";
 import { useState, useRef } from "preact/hooks";
 import { Fragment } from "preact";
 import type { ComponentType } from "preact";
@@ -69,56 +70,18 @@ interface BottomToolbarProps {
   onVideoUrlSelect?: (url: string, signal?: AbortSignal) => Promise<void> | void;
   onHtmlFileSelect?: (file: File) => void;
   onHtmlUrlSelect?: (url: string, signal?: AbortSignal) => Promise<void> | void;
-  /**
-   * The same verb as `onHtmlUrlSelect` from a different source: an embed snippet
-   * a site's share dialog copied, which is a URL plus the size it asks to be.
-   */
   onHtmlCodeSelect?: (code: string) => Promise<void> | void;
-  /**
-   * A different verb from `onHtmlFileSelect`: that one FRAMES the page live as an
-   * `html` element, this one rebuilds it as editable layers on a page of its own.
-   */
   onHtmlImportSelect?: (file: File) => void;
-  /**
-   * The FISH Export plugin's file, handed over as it is picked.
-   *
-   * There is no dialog in front of this: the file IS the whole input, so the
-   * picker is the first and only step. A file that is not an export comes back
-   * through the hint toast rather than through a form the user has to fill in
-   * again (`useFigmaImport`).
-   */
   onFigmaImportSelect?: (file: File) => void;
-  /**
-   * Toggles the Scale tool. It is the ONE way in from the dock: picking any other
-   * tool leaves Scale on its own, because the tool's mode is read back out of
-   * `activeTool`, so a second switcher would be a second thing to keep in step.
-   */
   onSetScaleTool?: () => void;
-  /** Opens a floating plugin panel. */
   onOpenPlugin?: (pluginId: string) => void;
-  /** Commits and exits path editing mode when any toolbar tool is activated. */
   onExitPathEdit?: () => void;
 }
 
-/**
- * The dock's tool slot: a FIXED 27px box, not `p-1.5` around whatever glyph is
- * inside it. The size used to be arithmetic — padding plus icon — so a slot
- * holding a 12px glyph was 3px shorter than its neighbour and the dock had a
- * visible dip in it. The carets already use `Button size="dock"`, which is the
- * same number; this is the raw-button twin of it, because these slots carry an
- * armed-state background that `Button` does not model.
- */
 const DOCK_SLOT_CLASS = "flex-none flex items-center justify-center h-[27px] w-[27px] rounded-dock-ctl";
 
 type DockIcon = ComponentType<{ size?: number; strokeWidth?: number }>;
 
-/**
- * One dock menu at a time — the slot the pointer is over owns the dock, and a
- * menu left open behind another is a menu the user cannot see they have to
- * close. Each caret used to close a different subset of its neighbours, so
- * whether two menus could be open at once depended on which one you opened
- * second.
- */
 type DockMenu = "nav" | "frame" | "shape" | "text" | "media" | "resources";
 
 const SHAPE_TOOLS: Array<{ tool: ShapeToolType; Icon: DockIcon; labelKey: string; shortcut?: string }> = [
@@ -136,18 +99,11 @@ const NAV_TOOLS: Array<{ tool: NavToolType; Icon: DockIcon; labelKey: string; sh
   { tool: "hand", Icon: Hand, labelKey: "toolbar.hand", shortcut: "H" }
 ];
 
-/**
- * The two page-structure tools. One slot because they answer one question —
- * "what am I drawing a box around?" — and the difference between them is what
- * the box MEANS: a screen to export, or a region to name. Figma's dock makes
- * the same pair share its frame slot.
- */
 const FRAME_TOOLS: Array<{ tool: ToolType; Icon: DockIcon; labelKey: string; shortcut: string }> = [
   { tool: "frame", Icon: Frame, labelKey: "toolbar.frame", shortcut: "F" },
   { tool: "section", Icon: SectionMark, labelKey: "toolbar.section", shortcut: "S" }
 ];
 
-/** `armed` marks the items whose menu row shows which of them is in use. */
 const TEXT_ITEMS: Array<{
   Icon: DockIcon;
   labelKey: string;
@@ -181,7 +137,7 @@ const MEDIA_GROUPS: Array<
   ]
 ];
 
-export function BottomToolbar({
+export const BottomToolbar = memo(function BottomToolbar({
   hidden = false,
   activeTool,
   setActiveTool,
@@ -227,11 +183,11 @@ export function BottomToolbar({
   const closeMenus = () => setOpenMenu(null);
   const toggleMenu = (name: DockMenu) => setOpenMenu((prev) => (prev === name ? null : name));
 
-  useDismiss(openMenu === "nav", closeMenus, navMenuRef, navAnchorRef);
-  useDismiss(openMenu === "frame", closeMenus, frameMenuRef, frameAnchorRef);
-  useDismiss(openMenu === "shape", closeMenus, shapeMenuRef, shapeAnchorRef);
-  useDismiss(openMenu === "text", closeMenus, textMenuRef, textAnchorRef);
-  useDismiss(openMenu === "media", closeMenus, mediaMenuRef, mediaAnchorRef);
+  const navMenuHost = useDismiss(closeMenus, navMenuRef, navAnchorRef);
+  const frameMenuHost = useDismiss(closeMenus, frameMenuRef, frameAnchorRef);
+  const shapeMenuHost = useDismiss(closeMenus, shapeMenuRef, shapeAnchorRef);
+  const textMenuHost = useDismiss(closeMenus, textMenuRef, textAnchorRef);
+  const mediaMenuHost = useDismiss(closeMenus, mediaMenuRef, mediaAnchorRef);
 
   const fileInputs: Record<MediaFileKey, { current: HTMLInputElement | null }> = {
     image: imageFileInputRef,
@@ -296,10 +252,8 @@ export function BottomToolbar({
       const fileKey = item.key as MediaFileKey;
       if (fileKey === "figma-import") {
         setHintMessage(t("toolbar.figmaPickerHint"));
-        setTimeout(() => setHintMessage(""), 6000);
       } else if (fileKey === "html-import") {
         setHintMessage(t("toolbar.htmlImportPickerHint"));
-        setTimeout(() => setHintMessage(""), 6000);
       }
       const sink = mediaFileSinks[fileKey];
       if (sink) {
@@ -319,7 +273,6 @@ export function BottomToolbar({
     selectTool(item.tool);
     if (item.tool === "text-on-path") {
       setHintMessage("Click any shape on canvas to attach text to its path.");
-      setTimeout(() => setHintMessage(""), 4000);
     }
   };
 
@@ -339,9 +292,6 @@ export function BottomToolbar({
       className={`fixed bottom-5 left-1/2 -translate-x-1/2 flex items-center gap-0.5 bg-surface rounded-dock px-2 py-1 border border-rule-strong z-40 transition-[transform,opacity] duration-slide ease-slide ${hidden ? "translate-y-[200%] opacity-0 pointer-events-none" : "translate-y-0 opacity-100"
         }`}
     >
-      {/* Slot 1: Move / Hand / Scale. One group because one question — "how do I
-          move this" — has three answers, and a separate button for the third made
-          the dock read as four unrelated tools. */}
       <div ref={navAnchorRef} className="relative flex items-center">
         <button
           onClick={() => (activeTool === "scale" ? triggerScaleTool() : selectTool(currentNavTool))}
@@ -353,12 +303,6 @@ export function BottomToolbar({
             }`}
           title={navTitle(activeTool, currentNavTool)}
         >
-          {/* The button shows the tool that is ON, not the slot's default. Scale is
-              the case that needs it: it is entered from the menu and the caret, so a
-              slot still showing the arrow would leave the user with nothing on screen
-              saying which of the three is armed (Figma swaps the icon for the same
-              reason). Leaving Scale puts the arrow back, because the slot's default
-              is the Move tool and that is where Enter returns to. */}
           {activeTool === "scale" ? <Scaling size={15} strokeWidth={isNavActive ? 2.1 : 2} /> : currentNavTool === "select" ? <MousePointer2 size={15} strokeWidth={isNavActive ? 2.1 : 2} /> : <Hand size={15} strokeWidth={isNavActive ? 2.1 : 2} />}
         </button>
         <Button
@@ -372,7 +316,7 @@ export function BottomToolbar({
         </Button>
 
         {openMenu === "nav" && (
-          <div ref={navMenuRef} data-nav-menu="true" className={`absolute bottom-11 left-0 ${MENU_SURFACE_CLASS}`}>
+          <div ref={navMenuHost} data-nav-menu="true" className={`absolute bottom-11 left-0 ${MENU_SURFACE_CLASS}`}>
             {NAV_TOOLS.map(({ tool, Icon, labelKey, shortcut }) => (
               <button
                 key={tool}
@@ -392,8 +336,6 @@ export function BottomToolbar({
               </button>
             ))}
             <div className={MENU_SEPARATOR_CLASS} />
-            {/* A temporary mode, and it says so: Enter leaves it, and so does
-                picking anything else, so it needs no place of its own to sit in. */}
             <button
               onClick={() => {
                 triggerScaleTool();
@@ -415,9 +357,6 @@ export function BottomToolbar({
 
       <div className="w-px h-4 bg-rule-strong mx-1.5" />
 
-      {/* Slot 2: Frame / Section. One slot, two meanings of "draw a box around
-          these things": a screen (F) or a named region (S). The slot shows the
-          armed one, the way the nav slot shows its tool. */}
       <div ref={frameAnchorRef} className="relative flex items-center">
         <button
           data-tool="frame"
@@ -440,7 +379,7 @@ export function BottomToolbar({
         </Button>
 
         {openMenu === "frame" && (
-          <div ref={frameMenuRef} data-frame-menu="true" className={`absolute bottom-11 left-0 ${MENU_SURFACE_CLASS}`}>
+          <div ref={frameMenuHost} data-frame-menu="true" className={`absolute bottom-11 left-0 ${MENU_SURFACE_CLASS}`}>
             {FRAME_TOOLS.map(({ tool, Icon, labelKey, shortcut }) => (
               <button
                 key={tool}
@@ -464,7 +403,6 @@ export function BottomToolbar({
 
       <div className="w-px h-4 bg-rule-strong mx-1.5" />
 
-      {/* Slot 3: Shapes Tool with Dropdown */}
       <div ref={shapeAnchorRef} className="relative flex items-center">
         <button
           data-tool="shape"
@@ -487,7 +425,7 @@ export function BottomToolbar({
         </Button>
 
         {openMenu === "shape" && (
-          <div ref={shapeMenuRef} className={`absolute bottom-11 left-0 ${MENU_SURFACE_CLASS}`}>
+          <div ref={shapeMenuHost} className={`absolute bottom-11 left-0 ${MENU_SURFACE_CLASS}`}>
             {SHAPE_TOOLS.map(({ tool, Icon, labelKey, shortcut }) => (
               <button
                 key={tool}
@@ -512,7 +450,6 @@ export function BottomToolbar({
 
       <div className="w-px h-4 bg-rule-strong mx-1.5" />
 
-      {/* Slot 4: Typography Tool with Dropdown */}
       <div ref={textAnchorRef} className="relative flex items-center">
         <button
           onClick={() => selectTool("text")}
@@ -533,7 +470,7 @@ export function BottomToolbar({
         </Button>
 
         {openMenu === "text" && (
-          <div ref={textMenuRef} className={`absolute bottom-11 left-0 ${MENU_SURFACE_CLASS}`}>
+          <div ref={textMenuHost} className={`absolute bottom-11 left-0 ${MENU_SURFACE_CLASS}`}>
             {TEXT_ITEMS.map((item) => (
               <button
                 key={item.tool}
@@ -553,7 +490,6 @@ export function BottomToolbar({
 
       <div className="w-px h-4 bg-rule-strong mx-1.5" />
 
-      {/* Slot 5: Media Tool (Image / Video) */}
       <div ref={mediaAnchorRef} className="relative flex items-center">
         <button
           onClick={() => toggleMenu("media")}
@@ -574,7 +510,7 @@ export function BottomToolbar({
         </Button>
 
         {openMenu === "media" && (
-          <div ref={mediaMenuRef} className={`absolute bottom-11 left-0 ${MENU_SURFACE_CLASS} min-w-[200px]`}>
+          <div ref={mediaMenuHost} className={`absolute bottom-11 left-0 ${MENU_SURFACE_CLASS} min-w-[200px]`}>
             {MEDIA_GROUPS.map((group, index) => (
               <Fragment key={index}>
                 {index > 0 && <div className={MENU_SEPARATOR_CLASS} />}
@@ -611,7 +547,6 @@ export function BottomToolbar({
 
       <div className="w-px h-4 bg-rule-strong mx-1.5" />
 
-      {/* Slot 6: Comments */}
       <button
         data-tool="comment"
         onClick={() => selectTool("comment")}
@@ -626,7 +561,6 @@ export function BottomToolbar({
 
       <div className="w-px h-4 bg-rule-strong mx-1.5" />
 
-      {/* Slot 7: Resources (Plugins & Assets) */}
       <div ref={resourcesAnchorRef} className="relative flex items-center">
         <button
           data-tool="resources"
@@ -672,4 +606,4 @@ export function BottomToolbar({
 
     </div>
   );
-}
+});

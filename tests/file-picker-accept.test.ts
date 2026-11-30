@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import type { DesignDocument } from "../src/core/dsl/types";
-import { setFileHandle } from "../src/core/data-bridge";
+import { payloadHashFromHtml, setFileHandle } from "../src/core/data-bridge";
 import { pickWritebackFile, saveDocAsNewFile } from "../src/core/persistence/writeback";
 import { pickDocumentJson, saveDocumentJson } from "../src/core/persistence/json-file";
 import { mediaPickerOptions, pickMediaFile } from "../src/ui/toolbar/media-picker";
@@ -85,6 +85,32 @@ describe("file picker accept lists", () => {
     };
     await saveDocumentJson(makeDoc());
     expect(opts?.types?.[0]?.accept).toEqual({ "application/json": [".json"] });
+  });
+
+  it("writes a save-as as Blob parts, and reports the file id and hash that landed", async () => {
+    let written: unknown;
+    let truncated: number | undefined;
+    (globalThis as any).showSaveFilePicker = async () => ({
+      name: "copy.fish.html",
+      createWritable: async () => ({
+        write: async (chunk: unknown) => {
+          written = chunk;
+        },
+        truncate: async (size: number) => {
+          truncated = size;
+        },
+        close: async () => undefined
+      })
+    });
+
+    const res = await saveDocAsNewFile(makeDoc(), "copy.fish.html");
+
+    expect(written).toBeInstanceOf(Blob);
+    const text = await (written as Blob).text();
+    expect(truncated).toBe((written as Blob).size);
+    expect(res.ok).toBe(true);
+    expect(res.fileId).toBe(/<meta\s+name=["']fish:fileId["']\s+content=["']([^"']+)["']/i.exec(text)?.[1]);
+    expect(res.payloadHash).toBe(payloadHashFromHtml(text));
   });
 
   it("opens save-as in the folder of the file it is editing", async () => {

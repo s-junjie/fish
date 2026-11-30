@@ -152,3 +152,23 @@ describe("Single-sided stroke capabilities", () => {
     expect(r2.strokes?.[0]?.sides?.bottom).toBe(4);
   });
 });
+
+describe("explicit empty paint stacks", () => {
+  it("keeps strokes: [] on a line instead of restoring the default black stroke", () => {
+    const doc = {
+      version: "0.1",
+      pages: [
+        {
+          id: "page1",
+          name: "Page 1",
+          children: [
+            { id: "line", type: "line", x: 0, y: 0, width: 100, height: 0, strokes: [], fills: [] }
+          ]
+        }
+      ]
+    };
+
+    const { document: normalized } = normalizeDesignDocument(doc);
+    expect(normalized.pages[0].children[0].strokes).toEqual([]);
+  });
+});

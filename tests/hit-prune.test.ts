@@ -3,6 +3,7 @@ import { findElementAtPoint, findFrameAtPoint } from "../src/core/geometry/tree-
 import { elementAABB } from "../src/core/geometry/element-bounds";
 import { identityMatrix, invert, multiply, transformPoint, translation, type Matrix2D } from "../src/core/geometry/matrix";
 import { elementPivot, elementTransformMatrix } from "../src/core/geometry/transforms";
+import { makeProjector, tiltParamsOf } from "../src/core/geometry/projection";
 import { isContainer } from "../src/core/geometry/tree-ops";
 import type { ContainerElement, DesignElement } from "../src/core/dsl/types";
 
@@ -136,5 +137,35 @@ describe("hit-test pruning", () => {
   it("returns null well outside every painted subtree", () => {
     expect(findElementAtPoint(tree, 5000, 5000)).toBeNull();
     expect(findFrameAtPoint(tree, 5000, 5000)).toBeNull();
+  });
+
+  it("hit-tests tilted elements on their projected quad rather than their flat box", () => {
+    const tilted = rect("tilted", 200, 200, 300, 200, { rotateX: 55, perspective: 350 });
+    const t = tiltParamsOf(tilted)!;
+    const project = makeProjector(200, 200, 300, 200, t);
+    const [blx, bly] = project(200, 400);
+    const protrudeX = blx + 15;
+    const protrudeY = bly - 10;
+    expect(protrudeX).toBeLessThan(200);
+    expect(findElementAtPoint([tilted], protrudeX, protrudeY)?.id).toBe("tilted");
+
+    const recededX = 205;
+    const recededY = 205;
+    expect(findElementAtPoint([tilted], recededX, recededY)).toBeNull();
+  });
+
+  it("hit-tests children inside a tilted container through the parent projection", () => {
+    const child = rect("tilted_child", 10, 150, 80, 40);
+    const tiltedFrame = frame("tilted_frame", 200, 200, [child], {
+      width: 300,
+      height: 200,
+      rotateX: 50,
+      perspective: 350
+    });
+    const t = tiltParamsOf(tiltedFrame)!;
+    const project = makeProjector(200, 200, 300, 200, t);
+    const [cx, cy] = project(200 + 50, 200 + 170);
+    expect(findElementAtPoint([tiltedFrame], cx, cy)?.id).toBe("tilted_child");
+    expect(findFrameAtPoint([tiltedFrame], cx, cy)?.id).toBe("tilted_frame");
   });
 });

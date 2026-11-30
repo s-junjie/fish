@@ -1,8 +1,5 @@
 import { isObj } from "./op-primitives";
 
-// `repeat`: the authoring-time stamping
-// macro. It is a verb the CLI runs, never a field the document keeps, so the only
-// surface here is the substitution and the insert it drives once per entry.
 export const REPEAT_IDENT = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 interface RepeatBinding {
@@ -13,13 +10,6 @@ interface RepeatBinding {
 
 type TemplatePart = { literal: string } | { token: string[] };
 
-/**
- * Splits a template string into literals and tokens.
- *
- * `$$` is a literal `$`, and a `$` that begins neither `$$` nor a valid
- * identifier stays literal — so `"$5"` and `"price$"` survive untouched, which is
- * what keeps ordinary text (a price, a trailing dollar sign) out of the grammar.
- */
 function parseTemplateString(input: string): TemplatePart[] {
   const parts: TemplatePart[] = [];
   let literal = "";
@@ -56,7 +46,6 @@ function parseTemplateString(input: string): TemplatePart[] {
   return parts;
 }
 
-/** Resolves `$head.seg…` against the loop scope; throws a caller-readable reason. */
 function resolveRepeatToken(path: string[], binding: RepeatBinding): unknown {
   const [head, ...rest] = path;
   const token = `$${path.join(".")}`;
@@ -82,12 +71,6 @@ function resolveRepeatToken(path: string[], binding: RepeatBinding): unknown {
   return current;
 }
 
-/**
- * Walks the whole template, descending through nested objects and arrays so a
- * repeated frame's `children`, `fills`, etc. are stamped too. A string that is
- * exactly one token keeps its native type; a token mixed with text is spliced
- * into a string.
- */
 export function substituteTemplate(value: unknown, binding: RepeatBinding): unknown {
   if (typeof value === "string") {
     const parts = parseTemplateString(value);

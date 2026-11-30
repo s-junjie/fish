@@ -169,7 +169,17 @@ check("Home jumps to the first slide", (await counter()) === "1 / 4", `got ${awa
 
 await page.mouse.click(VIEW.width / 2, VIEW.height / 2);
 await idle();
-check("clicking advances", (await counter()) === "2 / 4", `got ${await counter()}`);
+check(
+  "a click on the slide runs interactions only and does not advance",
+  (await counter()) === "1 / 4",
+  `got ${await counter()}`
+);
+
+await page.mouse.move(VIEW.width - 40, VIEW.height - 40);
+await idle();
+await page.click('button[aria-label="Next"]');
+await idle();
+check("the deck's own arrow button still advances", (await counter()) === "2 / 4", `got ${await counter()}`);
 
 await page.keyboard.press("r");
 await idle();
@@ -177,8 +187,8 @@ check("R restarts the deck", (await counter()) === "1 / 4", `got ${await counter
 
 // ------------------------------------------------------------------- the wheel
 // A wheel over a deck scrolls the slide or its containers, never jumping to the
-// next slide (see `src/core/presentation/scroll.ts`): slides move on a click,
-// an arrow key or the deck's own controls.
+// next slide (see `src/core/presentation/scroll.ts`): slides move on an arrow
+// key or the deck's own controls; a click belongs to the prototype's interactions.
 const wheelBurst = async (deltaY) => {
   await page.mouse.move(VIEW.width / 2, VIEW.height / 2);
   await page.evaluate((dy) => {

@@ -41,8 +41,8 @@ const page = await browser.newPage({ viewport: { width: 1600, height: 1000 } });
 page.on("pageerror", (e) => pageErrors.push(String(e)));
 
 await page.goto(pathToFileURL(copyHtml).href);
-await page.waitForSelector('[data-testid="inspector-tab-design-system"]');
-await page.click('[data-testid="inspector-tab-design-system"]');
+await page.waitForSelector('[data-testid="inspector-tab-design"]');
+await page.click('[data-testid="inspector-tab-design"]');
 await page.waitForSelector('[data-design-system-section="1"]');
 
 const WIN = '[data-floating-window="true"]';

@@ -189,6 +189,9 @@ check("another file on disk finds them in the list", listedAfter > 0);
 
 await b.locator('div.cursor-pointer:has-text("Openverse Stock Photos")').first().click();
 await b.waitForSelector(PANEL, { timeout: 15000 });
+await b
+  .waitForSelector(`${PANEL} input[placeholder="Search photos (e.g. architecture, nature)..."]`, { timeout: 15000 })
+  .catch(() => {});
 const reopened = await b
   .locator(`${PANEL} input[placeholder="Search photos (e.g. architecture, nature)..."]`)
   .count();

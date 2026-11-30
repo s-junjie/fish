@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
-import { convertShapeToPathElement } from "../src/core/geometry/path-convert";
+import { convertShapeToPathElement, isConvertibleToPath, isVectorEditable } from "../src/core/geometry/path-convert";
 import { parsePathData, serializePathData, removeAnchor, normalizePathOrigin } from "../src/core/geometry/path-data";
-import { RectElement, EllipseElement, LineElement } from "../src/core/dsl/types";
+import { RectElement, EllipseElement, LineElement, ArrowElement } from "../src/core/dsl/types";
 
 describe("Shape to Path Conversion", () => {
   it("converts rect to editable path", () => {
@@ -110,5 +110,39 @@ describe("Path Data Manipulation", () => {
     expect(width).toBe(100);
     expect(height).toBe(100);
     expect(normalized.anchors[0]).toEqual({ x: 0, y: 0 });
+  });
+});
+
+describe("Vector editability gating", () => {
+  it("excludes line and arrow from Enter-key vector editing while keeping explicit conversion", () => {
+    const line: LineElement = {
+      id: "l1",
+      type: "line",
+      x: 0,
+      y: 0,
+      dx: 100,
+      dy: 20,
+      width: 100,
+      height: 20,
+      strokes: [{ color: "#000000", width: 2 }]
+    };
+    const arrow: ArrowElement = {
+      id: "a1",
+      type: "arrow",
+      x: 0,
+      y: 0,
+      dx: 100,
+      dy: 20,
+      width: 100,
+      height: 20,
+      strokes: [{ color: "#000000", width: 2 }]
+    };
+    const rect: RectElement = { id: "r1", type: "rect", x: 0, y: 0, width: 50, height: 50 };
+
+    expect(isVectorEditable(line)).toBe(false);
+    expect(isVectorEditable(arrow)).toBe(false);
+    expect(isVectorEditable(rect)).toBe(true);
+    expect(isConvertibleToPath(line)).toBe(true);
+    expect(isConvertibleToPath(arrow)).toBe(true);
   });
 });

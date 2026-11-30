@@ -1,12 +1,3 @@
-/**
- * Transport format for HTML snippets copied from the FISH Chrome extension or
- * external tools and pasted into FISH.
- *
- * Symmetrical to `figma-export.ts`: when a designer copies an element or page
- * in the Chrome extension, the clipboard receives a single JSON envelope with a
- * signature tag. A paste in FISH recognizes it ahead of foreign plain text and
- * routes it into the HTML import engine.
- */
 
 export const FISH_HTML_CLIP_FORMAT = "fish-html-clip";
 export const FISH_HTML_CLIP_SIGNATURE = "<!-- FISH_HTML_CLIP_V1 -->";
@@ -48,26 +39,21 @@ export function isHtmlClipText(text: string): boolean {
           parsed.html.trim().length > 0
       );
     } catch {
-      // not JSON
     }
   }
 
-  // Defer iframe embed snippets to the iframe embed loader
   if (/<iframe\b/i.test(trimmed)) {
     return false;
   }
 
   const cleaned = stripClipboardWrappers(trimmed);
 
-  // Full HTML document
   if (/^<!DOCTYPE\s+html/i.test(cleaned) || /^<html[\s>]/i.test(cleaned)) {
     return true;
   }
-  // SVG markup
   if (/^<svg\b[\s\S]*<\/svg>$/i.test(cleaned)) {
     return true;
   }
-  // Standard block HTML container tag or sibling elements
   if (/^<(div|section|article|header|footer|nav|main|aside|table|form|figure|p|ul|ol|button)\b[\s\S]*<\/[a-zA-Z0-9_-]+>$/i.test(cleaned)) {
     return true;
   }
@@ -101,7 +87,6 @@ export function parseHtmlClip(text: string): {
         };
       }
     } catch {
-      // not valid json
     }
   }
 

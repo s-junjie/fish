@@ -535,7 +535,7 @@ check("clicking Add switches the mode", await clickPenMode("Pen — add a point 
 const quadBox = await boxOf('[data-element-id="quad_path"]');
 await page.mouse.move(quadBox.cx - quadBox.w / 4, quadBox.y + 2);
 await page.waitForTimeout(200);
-const markers = await page.evaluate(() => document.querySelectorAll("[data-path-edit] line[stroke='#1B72FF']").length);
+const markers = await page.evaluate(() => document.querySelectorAll("[data-path-edit] g[stroke='#1B72FF'] line, [data-path-edit] line[stroke='#1B72FF']").length);
 check("add mode marks where the point would land", markers > 0, `markers=${markers}`);
 await page.mouse.click(quadBox.cx - quadBox.w / 4, quadBox.y + 2);
 await page.waitForTimeout(400);

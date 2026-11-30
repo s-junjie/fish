@@ -10,25 +10,14 @@ export type { GlyphContour, GlyphPoint } from "./glyf";
 export type { CommandsBounds, GlyphCommand } from "./glyph-path";
 export { commandsBounds, commandsToPathData, transformCommands } from "./glyph-path";
 
-/**
- * What the outline pipeline needs from a font file: which glyph a character
- * maps to, and what shape that glyph has.
- *
- *   Advance widths are deliberately absent. The browser already reports every
- *   character's position, and a second
- * opinion computed here would only be a second thing to disagree with it.
- */
 export interface OutlineFont {
   unitsPerEm: number;
   ascender: number;
   descender: number;
   numGlyphs: number;
-  /** `glyf` carries quadratic curves, `cff` cubic ones. */
   outlineFormat: "glyf" | "cff";
   glyphIdForCodePoint(codePoint: number): number;
-  /** Path commands in font units, y up. Empty for a blank glyph (space). */
   commands(glyphId: number): GlyphCommand[];
-  /** The same commands serialised. Null for a blank glyph (space). */
   outline(glyphId: number): string | null;
 }
 

@@ -8,14 +8,6 @@ export interface FontOption {
 
 const SORTER = new Intl.Collator(undefined, { sensitivity: "base" });
 
-/**
- * `id` is the family the document will STORE — the bare name, not a stack.
- *
- * The fallback used to live in the id (`"Inter, sans-serif"`), so every family
- * picked from this menu went into the file already carrying a generic. That made
- * the one thing the stack was supposed to record unwritable: whether the machine
- * has the face. `resolveStack` appends the fallback at paint time instead.
- */
 export const PRESET_FONTS: FontOption[] = [
   { id: "Inter", label: "Inter", isLocal: false },
   { id: "Roboto", label: "Roboto", isLocal: false },
@@ -38,12 +30,6 @@ export function localFamilyOption(family: string): FontOption {
 }
 
 export function buildFontOptions(current: string, localFamilies: string[] | null): FontOption[] {
-  // A preset whose face is not installed draws as something else, so offering it
-  // promises a font the document cannot have — the list said "Inter" while the
-  // screen showed Helvetica. `null` and `[]` both mean the platform has not
-  // given us a list: `[]` is what a refused or unsupported `queryLocalFonts`
-  // returns, and filtering against it would blank the picker exactly when the
-  // "preset list shown" notice appears.
   const installed =
     localFamilies && localFamilies.length > 0
       ? new Set(localFamilies.map((family) => firstFamily(family).toLowerCase()))
@@ -53,9 +39,6 @@ export function buildFontOptions(current: string, localFamilies: string[] | null
   for (const preset of PRESET_FONTS) {
     const name = firstFamily(preset.id);
     const lower = name.toLowerCase();
-    // A generic preset never appears in the platform's list — `system-ui` is an
-    // alias, not a family — so filtering by name alone would delete the one
-    // preset that cannot lie about being installed.
     if (installed && !isGenericFamily(lower) && !installed.has(lower)) continue;
     byFirst.set(name, preset);
   }
@@ -81,7 +64,3 @@ export function currentLabel(options: FontOption[], current: string): string {
   });
   return match ? match.label : currentFirst || current;
 }
-
-// Reading the platform's font list is one shared, permission-gated call — see
-// `core/fonts/local-font-access.ts`. This module only decides what a family list
-// means once the platform has answered; it never asks.

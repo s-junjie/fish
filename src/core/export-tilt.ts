@@ -1,14 +1,3 @@
-/**
- * Bake the perspective tilt into a bitmap for raster export.
- *
- * The PNG path rasterizes through an SVG-as-`<img>` decode, and Chromium
- * flattens CSS 3D transforms on SVG elements to an affine approximation there
- * (measured: a 30°-tilted card decodes as a skewed parallelogram) — while
- * static SVG cannot carry a projective transform in any form. So the tilt
- * cannot ship as markup: each tilted layer's flat artwork is rasterized once
- * and warped through the exact closed-form inverse homography per output pixel,
- * then embedded as an image at the projected bounds.
- */
 
 import { DesignDocument, DesignElement } from "./dsl/types";
 import { getActivePage } from "./dsl/document-ops";
@@ -74,16 +63,6 @@ export interface WarpGeometry {
   tilt: TiltParams;
 }
 
-/**
- * Continuous per-pixel inverse homography with alpha-weighted bilinear filtering.
- *
- * Why not a subdivided affine `ctx.clip()` + `ctx.drawImage()` grid: Canvas 2D
- * antialiases the un-dilated `drawImage` sub-rectangle edges under a slanted
- * transform (two abutting 50%-coverage edges composite to 75% alpha, leaving a
- * 25% transparent crack along every grid line) and a 3-point affine leaves the
- * 4th quad corner open. Sampling the continuous inverse projection directly
- * eliminates all subdivision seams and avoids thousands of polygon clip masks.
- */
 export function warpProjective(
   srcPixels: Uint8ClampedArray,
   srcW: number,
@@ -132,8 +111,6 @@ export function warpProjective(
     const aRow = cxSrc * wRow + pu * k * u0;
     const bRow = cySrc * wRow + qu * k * u0 + qv * k * v;
 
-    // Solve the 5 linear bounds inequalities in `px` once per scanline so the
-    // inner loop only visits pixels that land inside `[0, srcW - 1) × [0, srcH - 1)`.
     let lo = 0;
     let hi = outW - 1;
     let c0 = wRow - minW;
@@ -285,21 +262,13 @@ function loadImage(xml: string): Promise<HTMLImageElement> {
   }).finally(() => URL.revokeObjectURL(url));
 }
 
-/** Margin around the flat box the bake raster must cover, per side. */
 interface Pad { left: number; top: number; right: number; bottom: number }
 
-/**
- * The exact paint extent, read off the layer's own `<filter>` region rather
- * than re-estimated: `computeFilterRegion` already padded for every shadow,
- * spread and stroke when the def was emitted, and its coordinates are in the
- * same parent space as the flat box. No filter — a minimal bleed for strokes.
- */
 function bakePad(svg: SVGSVGElement, g: SVGGElement, bx: number, by: number, bw: number, bh: number): Pad {
   const min: Pad = { left: 8, top: 8, right: 8, bottom: 8 };
   const filterAttr = g.getAttribute("filter") || (g.querySelector("[filter]") as SVGGElement | null)?.getAttribute("filter");
   const id = filterAttr?.match(/url\(#([^)]+)\)/)?.[1];
   if (!id) return min;
-  // ids are engine-generated (`filter_<elid>`), no need for CSS escaping
   const def = svg.querySelector(`defs #${id}`);
   if (!def) return min;
   const rx = parseFloat(def.getAttribute("x") || "");
@@ -344,9 +313,6 @@ export async function bakeTiltedElements(svg: SVGSVGElement, doc: DesignDocument
     const pad = bakePad(svg, g, bx, by, bw, bh);
     const project = makeProjector(bx, by, bw, bh, t);
 
-    // Snap both the flat source box and the projected destination box outward
-    // to the `1 / k` pixel grid so `srcW = fw * k` and `outW = ow * k` are exact
-    // integers without aspect-ratio stretch or subpixel resampling offsets.
     const pl0 = Math.floor((bx - pad.left) * k);
     const pt0 = Math.floor((by - pad.top) * k);
     const srcW = Math.max(2, Math.ceil((bx + bw + pad.right) * k) - pl0);
@@ -391,8 +357,6 @@ export async function bakeTiltedElements(svg: SVGSVGElement, doc: DesignDocument
     const artwork = g.cloneNode(true) as SVGElement;
     stripTiltAttrs(artwork);
     standalone.appendChild(artwork);
-    // Drop unrelated page `<pattern>` images, filters, and unused `@font-face`
-    // blocks before serializing so each tilted layer only decodes its own defs.
     pruneUnusedDefs(standalone);
     if (!standalone.querySelector("text")) {
       standalone.querySelector("style[data-export-fonts]")?.remove();
@@ -450,8 +414,6 @@ export async function bakeTiltedElements(svg: SVGSVGElement, doc: DesignDocument
     g.replaceWith(img);
   };
 
-  // Process nested tilted elements inner-first; siblings at the same depth run
-  // concurrently so multiple tilted layers decode their SVGs in parallel.
   const byDepth = new Map<number, SVGGElement[]>();
   for (const g of flats) {
     const d = tiltNestingDepth(g);
@@ -464,7 +426,5 @@ export async function bakeTiltedElements(svg: SVGSVGElement, doc: DesignDocument
     await Promise.all((byDepth.get(d) || []).map(bakeOne));
   }
 
-  // Re-prune the outer SVG so `<pattern>` / `<filter>` defs consumed only by
-  // the now-baked tilted layers are not serialized and decoded a second time.
   pruneUnusedDefs(svg);
 }

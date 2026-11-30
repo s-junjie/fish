@@ -1,103 +1,94 @@
-/**
- * JSON the way an author actually types it: `//` and `/* *\/` comments, and a
- * comma left dangling before `}` / `]`.
- *
- * Hand-written `#design-doc` blocks are the authoring format, and strict JSON is
- * hostile to editing one — a missing comma is the single most common reason an
- * agent rewrites the whole block instead of patching a number. Everything the
- * app writes is still strict JSON, so this only widens what can be *read*.
- *
- * Removed characters become spaces rather than disappearing, so `JSON.parse`
- * still reports the line and column the author is looking at.
- */
+function skipStringLiteral(text: string, start: number): number {
+  let i = start + 1;
+  while (i < text.length) {
+    const ch = text[i];
+    if (ch === "\\") {
+      i += 2;
+      continue;
+    }
+    i += 1;
+    if (ch === '"') return i;
+  }
+  return i;
+}
+
+function nextNonIgnorableIndex(text: string, start: number): number {
+  let i = start;
+  while (i < text.length) {
+    const ch = text[i];
+    if (ch === " " || ch === "\t" || ch === "\n" || ch === "\r" || /\s/.test(ch)) {
+      i += 1;
+      continue;
+    }
+    if (ch === "/" && text[i + 1] === "/") {
+      i += 2;
+      while (i < text.length && text[i] !== "\n") i += 1;
+      continue;
+    }
+    if (ch === "/" && text[i + 1] === "*") {
+      i += 2;
+      while (i < text.length && !(text[i] === "*" && text[i + 1] === "/")) i += 1;
+      if (i < text.length) i += 2;
+      continue;
+    }
+    return i;
+  }
+  return i;
+}
 
 export function relaxJson(text: string): string {
-  let out = "";
+  const parts: string[] = [];
+  let last = 0;
   let i = 0;
-
-  const copyString = (): void => {
-    out += text[i];
-    i += 1;
-    while (i < text.length) {
-      const ch = text[i];
-      if (ch === "\\") {
-        out += text.slice(i, i + 2);
-        i += 2;
-        continue;
-      }
-      out += ch;
-      i += 1;
-      if (ch === '"') return;
-    }
-  };
 
   while (i < text.length) {
     const ch = text[i];
     if (ch === '"') {
-      copyString();
+      i = skipStringLiteral(text, i);
       continue;
     }
     if (ch === "/" && text[i + 1] === "/") {
-      while (i < text.length && text[i] !== "\n") {
-        out += " ";
-        i += 1;
-      }
+      parts.push(text.slice(last, i));
+      const start = i;
+      i += 2;
+      while (i < text.length && text[i] !== "\n") i += 1;
+      parts.push(" ".repeat(i - start));
+      last = i;
       continue;
     }
     if (ch === "/" && text[i + 1] === "*") {
-      out += "  ";
+      parts.push(text.slice(last, i));
+      const start = i;
       i += 2;
-      while (i < text.length && !(text[i] === "*" && text[i + 1] === "/")) {
-        out += text[i] === "\n" ? "\n" : " ";
-        i += 1;
-      }
-      if (i < text.length) {
-        out += "  ";
-        i += 2;
-      }
-      continue;
-    }
-    out += ch;
-    i += 1;
-  }
-
-  // Trailing commas, in a second pass so a comma inside a removed comment cannot
-  // reach it.
-  let relaxed = "";
-  let j = 0;
-  while (j < out.length) {
-    const ch = out[j];
-    if (ch === '"') {
-      const start = j;
-      j += 1;
-      while (j < out.length) {
-        const s = out[j];
-        if (s === "\\") {
-          j += 2;
-          continue;
-        }
-        j += 1;
-        if (s === '"') break;
-      }
-      relaxed += out.slice(start, j);
+      while (i < text.length && !(text[i] === "*" && text[i + 1] === "/")) i += 1;
+      if (i < text.length) i += 2;
+      parts.push(text.slice(start, i).replace(/[^\n]/g, " "));
+      last = i;
       continue;
     }
     if (ch === ",") {
-      let k = j + 1;
-      while (k < out.length && /\s/.test(out[k])) k += 1;
-      if (out[k] === "}" || out[k] === "]") {
-        relaxed += " ";
-        j += 1;
+      const next = nextNonIgnorableIndex(text, i + 1);
+      if (text[next] === "}" || text[next] === "]") {
+        parts.push(text.slice(last, i), " ");
+        i += 1;
+        last = i;
         continue;
       }
     }
-    relaxed += ch;
-    j += 1;
+    i += 1;
   }
-  return relaxed;
+
+  if (parts.length === 0) return text;
+  parts.push(text.slice(last));
+  return parts.join("");
 }
 
-/** `JSON.parse` over `relaxJson`. Throws `SyntaxError` with real offsets. */
 export function parseLenientJson<T = unknown>(text: string): T {
-  return JSON.parse(relaxJson(text)) as T;
+  try {
+    return JSON.parse(text) as T;
+  } catch (err) {
+    const relaxed = relaxJson(text);
+    if (relaxed === text) throw err;
+    return JSON.parse(relaxed) as T;
+  }
 }

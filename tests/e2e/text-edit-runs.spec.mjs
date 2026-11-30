@@ -329,6 +329,101 @@ const caretOffset = await page.evaluate(() => {
 check("the caret sits after the character just typed", caretOffset === 6, String(caretOffset));
 await settle();
 
+// ------------------------------------------------- select-all + Chinese IME over run-bearing text
+{
+  const cdp = await page.context().newCDPSession(page);
+
+  await seed();
+  await page.waitForTimeout(300);
+  await openEditor("para");
+  await page.keyboard.press("Meta+a");
+  await page.waitForTimeout(100);
+  await cdp.send("Input.imeSetComposition", { text: "zhongwen", selectionStart: 8, selectionEnd: 8 });
+  await page.waitForTimeout(80);
+  await cdp.send("Input.insertText", { text: "中文" });
+  await page.waitForTimeout(200);
+  const imeColored = await page.evaluate(() => {
+    const ed = document.querySelector('[contenteditable="true"]');
+    const doc = window.__FISH_BRIDGE__.getDoc();
+    const els = doc.pages.find((p) => p.id === doc.activePageId).children;
+    const el = els.find((e) => e.id === "para");
+    return {
+      domText: ed?.textContent,
+      spanCount: ed?.querySelectorAll("span").length ?? 0,
+      content: el.content,
+      spans: el.spans ?? []
+    };
+  });
+  check(
+    "select-all + IME over colored first span keeps style without duplicating DOM text",
+    imeColored.domText === "中文" &&
+      imeColored.spanCount === 1 &&
+      imeColored.content === "中文" &&
+      imeColored.spans.length === 1 &&
+      imeColored.spans[0].style?.color === BLUE,
+    JSON.stringify(imeColored)
+  );
+  await settle();
+
+  // Also when only the trailing span is styled (so spans collapse on full replace)
+  await page.evaluate(() => {
+    const base = window.__FISH_BRIDGE__.getDoc();
+    window.__FISH_BRIDGE__.applyDoc(
+      window.__fish.normalize({
+        ...base,
+        pages: [{
+          id: "p1",
+          name: "Page 1",
+          children: [{
+            id: "para",
+            type: "text",
+            name: "Para",
+            x: 120,
+            y: 120,
+            width: 420,
+            height: 48,
+            content: "Hello World",
+            style: { fontFamily: "Inter, sans-serif", fontSize: 24, color: "#000000" },
+            spans: [
+              { text: "Hello ", style: {} },
+              { text: "World", style: { color: "#EF4444" } }
+            ]
+          }]
+        }],
+        activePageId: "p1"
+      }).document
+    );
+  });
+  await page.waitForTimeout(300);
+  await openEditor("para");
+  await page.keyboard.press("Meta+a");
+  await page.waitForTimeout(100);
+  await cdp.send("Input.imeSetComposition", { text: "nihao", selectionStart: 5, selectionEnd: 5 });
+  await page.waitForTimeout(80);
+  await cdp.send("Input.insertText", { text: "你好" });
+  await page.waitForTimeout(200);
+  await cdp.send("Input.imeSetComposition", { text: "shijie", selectionStart: 6, selectionEnd: 6 });
+  await page.waitForTimeout(80);
+  await cdp.send("Input.insertText", { text: "世界" });
+  await page.waitForTimeout(200);
+  const imePlain = await page.evaluate(() => {
+    const ed = document.querySelector('[contenteditable="true"]');
+    const doc = window.__FISH_BRIDGE__.getDoc();
+    const els = doc.pages.find((p) => p.id === doc.activePageId).children;
+    const el = els.find((e) => e.id === "para");
+    return {
+      domText: ed?.textContent,
+      content: el.content
+    };
+  });
+  check(
+    "select-all + IME over trailing colored span does not double text in DOM",
+    imePlain.domText === "你好世界" && imePlain.content === "你好世界",
+    JSON.stringify(imePlain)
+  );
+  await settle();
+}
+
 await browser.close();
 const failed = results.filter((r) => !r.ok);
 console.log(`\n${results.length - failed.length}/${results.length} passed`);

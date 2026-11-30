@@ -45,7 +45,6 @@ export function parseVideoUrl(rawUrl: string): ParsedVideoEmbed {
     const u = new URL(urlStr);
     const host = u.hostname.toLowerCase();
 
-    // YouTube: watch?v=, youtu.be, embed, shorts, live
     if (host.includes("youtube.com") || host.includes("youtu.be")) {
       let videoId = "";
       if (host.includes("youtu.be")) {
@@ -71,7 +70,6 @@ export function parseVideoUrl(rawUrl: string): ParsedVideoEmbed {
       }
     }
 
-    // Vimeo: vimeo.com/123456789 or player.vimeo.com/video/123456789
     if (host.includes("vimeo.com")) {
       const match = u.pathname.match(/(?:videos?\/)?(\d+)/);
       if (match && match[1]) {
@@ -86,7 +84,6 @@ export function parseVideoUrl(rawUrl: string): ParsedVideoEmbed {
       }
     }
 
-    // Bilibili: /video/BV... or /video/av...
     if (host.includes("bilibili.com")) {
       const bvMatch = u.pathname.match(/\/video\/(BV[\w\d]+)/i) || u.searchParams.get("bvid");
       const avMatch = u.pathname.match(/\/video\/av(\d+)/i) || u.searchParams.get("aid");
@@ -111,7 +108,6 @@ export function parseVideoUrl(rawUrl: string): ParsedVideoEmbed {
       }
     }
 
-    // Dailymotion: dailymotion.com/video/x... or dai.ly/x...
     if (host.includes("dailymotion.com") || host.includes("dai.ly")) {
       let videoId = "";
       if (host.includes("dai.ly")) {
@@ -131,21 +127,11 @@ export function parseVideoUrl(rawUrl: string): ParsedVideoEmbed {
       }
     }
   } catch {
-    // Ignore invalid URL
   }
 
   return { isEmbed: false, platform: "direct", embedUrl: urlStr };
 }
 
-/**
- * The hosts that render as a player frame, each with the path that makes it one.
- *
- * Matching `host + path` as one substring reads like an allowlist and is not
- * one: `https://example.com/?r=youtube.com/embed/` contains the string, and
- * answering true renders an inert `<video>` as a live unsandboxed frame that can
- * script, pop up, and navigate the top window. The two halves have to be
- * checked as what they are.
- */
 const IFRAME_VIDEO_HOSTS: Array<{ host: string; path: string }> = [
   { host: "youtube.com", path: "/embed/" },
   { host: "youtube-nocookie.com", path: "/embed/" },
@@ -154,7 +140,6 @@ const IFRAME_VIDEO_HOSTS: Array<{ host: string; path: string }> = [
   { host: "dailymotion.com", path: "/embed/video/" }
 ];
 
-/** A registrable host and its subdomains, but not a host that merely ends with the same letters. */
 function hostIs(hostname: string, base: string): boolean {
   return hostname === base || hostname.endsWith(`.${base}`);
 }
@@ -195,39 +180,16 @@ export function isVideoFile(file: File | Blob): boolean {
   return /\.(mp4|webm|ogg|mov|m4v)$/i.test(name);
 }
 
-/**
- * A URI that is a video BY ITSELF. Deliberately narrower than `isVideoUrl`,
- * which answers "should pasting this make a video element?" and guesses from
- * substrings (`/video/`, `watch?v=`) that an image URL also contains; an asset
- * already on the document has a shape we know, so the extension is all we need
- * to read it from. The `data:` short-circuit stops a `.png` in a data URI from
- * being read as a filename.
- */
 export function isVideoAssetUri(uri: string): boolean {
   const trimmed = (uri || "").trim();
   if (trimmed.startsWith("data:")) return trimmed.startsWith("data:video/");
   return /\.(mp4|webm|ogg|mov|m4v)(\?.*)?$/i.test(trimmed);
 }
 
-/**
- * Whether an asset on the document is a video. The element scan runs FIRST
- * because it is the only answer that survives an extensionless URL: everything
- * the panel does with the answer (draw a frame or an icon, insert one element
- * kind or the other) has to agree with what a video element on the canvas
- * already points at.
- */
 export function isVideoAsset(doc: DesignDocument, asset: AssetRef): boolean {
   return videoAssetIds(doc).has(asset.id) || isVideoAssetUri(asset.uri);
 }
 
-/**
- * Every asset on the document that is a video, by id.
- *
- * The per-asset form walks every page of the document, and the assets panel asks
- * it once per card: 107 cards × 1,841 elements per frame, on a panel that is
- * only open while the user pans. One walk per document answers all of them, and
- * the document object is replaced on every commit so the set cannot go stale.
- */
 const videoIdsCache = new WeakMap<DesignDocument, Set<string>>();
 
 export function videoAssetIds(doc: DesignDocument): Set<string> {
@@ -258,7 +220,6 @@ export function extractVideoNameFromUrl(url: string): string {
       if (clean) return clean;
     }
   } catch {
-    // Ignore URL parse failure.
   }
   return "Video";
 }
@@ -407,7 +368,6 @@ export async function loadVideoFromUrl(
   let duration = 0;
 
   if (parsed.isEmbed) {
-    // 16:9 standard resolution for web platform video embed
     naturalW = 1920;
     naturalH = 1080;
     duration = 0;

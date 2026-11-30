@@ -5,18 +5,14 @@ import {
   elementAABB,
   placeChildAt
 } from "../geometry/element-bounds";
+import { invert, transformVector } from "../geometry/matrix";
+import { elementTransformMatrix } from "../geometry/transforms";
 
-/**
- * Line/arrow edit operations. Every helper that changes a line's box keeps the
- * two endpoints in sync: `(x, y)` is the start, `(x + dx, y + dy)` the end,
- * and `width` / `height` are `|dx|` / `|dy|`. Moving x without adjusting the
- * derived absolute end, or resizing the box without the delta span, detaches
- * the drawn line from its selection box.
- */
 export { isLineElement, elementAABB, placeChildAt };
 export type { LineElementLike };
 
-/** Absolute move: line/arrow start endpoint travels to (x, y); dx/dy unchanged. Container moves preserve child local coordinates. */
+const round2 = (v: number): number => Math.round(v * 100) / 100;
+
 export function moveElementTo(el: DesignElement, x: number, y: number): DesignElement {
   return { ...el, x, y };
 }
@@ -25,7 +21,6 @@ export function translateElement(el: DesignElement, ddx: number, ddy: number): D
   return { ...el, x: el.x + ddx, y: el.y + ddy };
 }
 
-/** Move exactly one endpoint; the opposite endpoint and the box span follow. */
 export function setLineEndpoint(
   el: LineElementLike,
   which: "start" | "end",
@@ -33,7 +28,6 @@ export function setLineEndpoint(
   py: number
 ): LineElementLike {
   if (which === "start") {
-    // Moving the start: the absolute end stays fixed, so dx/dy must change.
     const absEndX = el.x + el.dx;
     const absEndY = el.y + el.dy;
     const newDx = absEndX - px;
@@ -48,7 +42,6 @@ export function setLineEndpoint(
       height: Math.abs(newDy)
     };
   }
-  // Moving the end: start stays fixed, dx/dy change.
   const newDx = px - el.x;
   const newDy = py - el.y;
   return {
@@ -60,7 +53,46 @@ export function setLineEndpoint(
   };
 }
 
-/** Resize the endpoint span while preserving the segment's direction. */
+export function setLineEndpoints(
+  el: LineElementLike,
+  p0: { x: number; y: number },
+  p1: { x: number; y: number }
+): LineElementLike {
+  const ox = el.offsetX || 0;
+  const oy = el.offsetY || 0;
+  const nextX = ox ? round2(p0.x - ox) : p0.x;
+  const nextY = oy ? round2(p0.y - oy) : p0.y;
+  const hasLinear =
+    Boolean(el.rotation) ||
+    Boolean(el.flipX) ||
+    Boolean(el.flipY) ||
+    Boolean(el.skewX) ||
+    Boolean(el.skewY) ||
+    (el.scaleX ?? 1) !== 1 ||
+    (el.scaleY ?? 1) !== 1;
+  const rawDx = p1.x - p0.x;
+  const rawDy = p1.y - p0.y;
+  let dx = round2(rawDx);
+  let dy = round2(rawDy);
+  if (hasLinear) {
+    const inv = invert(elementTransformMatrix({ ...el, offsetX: 0, offsetY: 0 }, 0, 0));
+    if (inv) {
+      const local = transformVector(inv, { x: rawDx, y: rawDy });
+      dx = round2(local.x);
+      dy = round2(local.y);
+    }
+  }
+  return {
+    ...el,
+    x: nextX,
+    y: nextY,
+    dx,
+    dy,
+    width: Math.abs(dx),
+    height: Math.abs(dy)
+  };
+}
+
 export function setLineSize(el: LineElementLike, width: number, height: number): LineElementLike {
   const w = Math.max(0, Math.round(width));
   const h = Math.max(0, Math.round(height));
@@ -69,7 +101,6 @@ export function setLineSize(el: LineElementLike, width: number, height: number):
   return { ...el, dx: sx * w, dy: sy * h, width: w, height: h };
 }
 
-/** Mirror across a vertical (axis "h") or horizontal (axis "v") center line. */
 export function mirrorElement(el: DesignElement, axis: "h" | "v", center: number): DesignElement {
   if (isLineElement(el)) {
     if (axis === "h") {

@@ -74,13 +74,8 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Install Chromium
-        run: npx playwright install --with-deps chromium
-
-      - name: Tests
-        run: |
-          npm run typecheck
-          npm run test:isolated
+      - name: Typecheck
+        run: npm run typecheck
 
       - name: Derive public keys
         env:
@@ -102,6 +97,9 @@ jobs:
             echo "::error::the kit bundle does not carry ${ORIGIN}/stable/manifest.json — its freshness check would have nothing to ask"
             exit 1
           }
+
+      - name: Isolated artifact tests
+        run: npm run test:isolated
 
       - name: Sign the release manifest
         env:
@@ -171,6 +169,8 @@ jobs:
           cp "release-site/shell/${VERSION}/index.html" release-assets/blank.fish.html
           cp "release-site/manifests/${VERSION}.json" release-assets/manifest.json
           cp "release-site/kit/fish-agent-kit-${VERSION}.zip" release-assets/
+          cp dist-plugins/fish-figma-plugin.zip release-assets/
+          cp dist-plugins/fish-chrome-extension.zip release-assets/
           cp release-site/skill.md release-assets/SKILL.md
           cp release-site/catalog.json release-assets/
           cp release-site/sha256sums.txt release-assets/

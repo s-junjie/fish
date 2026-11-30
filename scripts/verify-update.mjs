@@ -1,32 +1,10 @@
 #!/usr/bin/env node
-// Rehearse the whole update path without a published release address.
-//
-// FISH has no release endpoint yet, so the shipped build cannot check anything —
-// which is the correct state, and also the one state in which the update path is
-// never exercised. This builds a THROWAWAY release around the current source and
-// drives it in a real browser, so the part that unit tests cannot reach (DOMParser
-// on a downloaded shell, the DOM re-serialisation, the badge, the apply row) is
-// measured rather than argued about.
-//
-//   npm run update:verify
-//
-// What it does, in order:
-//   1. mints a P-256 keypair in the OS temp dir (never in the repo)
-//   2. builds with FISH_UPDATE_MANIFEST_URL / FISH_UPDATE_PUBLIC_KEY pointed at a
-//      local server, and a manifest claiming a version ONE STEP NEWER than this
-//      build — signed with the matching private key
-//   3. drives it: the badge appears, the panel names the version, "Update this
-//      file…" produces a file that is a shell AND carries the seeded document
-//   4. rebuilds WITHOUT the defines, so `dist/` is left in its shipped state
-//
-// It never touches your working tree beyond `dist/`, and step 4 runs even when a
-// check fails.
 
 import { chromium } from "playwright";
 import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, sign } from "node:crypto";
 import { createServer } from "node:http";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -35,15 +13,18 @@ const SHELL = path.resolve(process.cwd(), "dist/index.html");
 const results = [];
 const check = (name, ok, detail = "") => {
   results.push({ name, ok: !!ok });
-  // Detail is for failures. Printed on a pass it is noise that reads like output.
   console.log(`${ok ? "PASS" : "FAIL"}  ${name}${!ok && detail ? `\n      ${detail}` : ""}`);
 };
 const same = (name, actual, expected) =>
   check(name, actual === expected, `got ${JSON.stringify(actual)}, expected ${JSON.stringify(expected)}`);
 
 const work = mkdtempSync(path.join(tmpdir(), "fish-update-verify-"));
-const build = (env) =>
-  execFileSync("npm", ["run", "build"], { stdio: "pipe", env: { ...process.env, ...env } });
+const originalShell = existsSync(SHELL) ? readFileSync(SHELL) : null;
+const buildShell = (env) => {
+  const mergedEnv = { ...process.env, ...env };
+  execFileSync("npx", ["vite", "build"], { stdio: "pipe", env: mergedEnv });
+  execFileSync("node", ["scripts/compress-shell.mjs"], { stdio: "pipe", env: mergedEnv });
+};
 
 let server;
 try {
@@ -53,15 +34,12 @@ try {
   const publicKey = JSON.stringify(pair.publicKey.export({ format: "jwk" }));
 
   console.log(`building a throwaway release around v${pkg.version}…`);
-  build({
+  buildShell({
     FISH_UPDATE_MANIFEST_URL: `http://127.0.0.1:${PORT}/manifest.json`,
     FISH_UPDATE_PUBLIC_KEY: publicKey
   });
 
   const shell = readFileSync(SHELL);
-  // One segment above this build, so the check has something real to find. The
-  // app version is hand-set (AGENTS.md §9), which is exactly why a rehearsal
-  // has to manufacture the difference rather than wait for a release.
   const [major, minor, patch] = pkg.version.split(".").map(Number);
   const newer = `${major}.${minor}.${patch + 1}`;
   const payload = JSON.stringify(
@@ -81,7 +59,6 @@ try {
 
   const files = {
     "/index.html": ["text/html; charset=utf-8", shell],
-    // `sig`, because that is the field `verifyEnvelope` reads.
     "/manifest.json": ["application/json", Buffer.from(JSON.stringify({ payload, sig: signature }))]
   };
   server = createServer((req, res) => {
@@ -111,8 +88,6 @@ try {
     .catch(() => false);
   check("the launch check found the release and badged the entry", badged);
   if (!badged) {
-    // Name the reason rather than "it did not work": the panel states which of
-    // the four refusals it was, and that is the whole diagnosis.
     await page.evaluate(() => document.querySelector("[data-update-button]").click());
     await page.waitForTimeout(400);
     const said = await page.evaluate(
@@ -130,8 +105,6 @@ try {
     /Update this file…/.test(await page.textContent("[data-update-apply]"))
   );
 
-  // The picker needs a real user gesture, so the copy path is what a probe can
-  // reach. It runs the same `buildUpdatedFile` the in-place write would.
   await page.evaluate(() => {
     delete window.showSaveFilePicker;
   });
@@ -157,10 +130,12 @@ try {
 } finally {
   server?.close();
   rmSync(work, { recursive: true, force: true });
-  // `dist/` must not be left pointing at a dead local server with a throwaway
-  // key baked into it — that is the one way this script could do real damage.
-  console.log("\nrebuilding dist/ in its shipped (unconfigured) state…");
-  build({ FISH_UPDATE_MANIFEST_URL: "", FISH_UPDATE_PUBLIC_KEY: "" });
+  if (originalShell) {
+    console.log("\nrestoring previous dist/index.html…");
+    writeFileSync(SHELL, originalShell);
+  } else {
+    rmSync(SHELL, { force: true });
+  }
 }
 
 const failed = results.filter((r) => !r.ok);

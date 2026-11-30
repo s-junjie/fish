@@ -2,11 +2,8 @@ import { normalizeFillStack } from "../paint";
 import { applyNormalizedBorderRadius, normalizeStrokes } from "../stroke";
 import { normalizeCornerControls, type ElementBranch } from "./shared";
 
-export const normalizeRect: ElementBranch = ({ el, base, sizing, path, repairs, box }) => {
-  // `fills` is required by the schema. An explicit empty stack (fills: []) or
-  // disabled fill means the author intentionally declared no fill (e.g. pure wireframe).
-  // If omitted entirely, backfill transparent and report it so authors are guided.
-  const fills = normalizeFillStack(el, path, repairs);
+export const normalizeRect: ElementBranch = ({ el, base, sizing, path, repairs, box, authoredHooks }) => {
+  const fills = normalizeFillStack(el, path, repairs, authoredHooks);
   if (fills !== undefined) {
     base.fills = fills;
   } else {
@@ -22,6 +19,6 @@ export const normalizeRect: ElementBranch = ({ el, base, sizing, path, repairs, 
   const strokes = normalizeStrokes(el, path, repairs);
   if (strokes) base.strokes = strokes;
 
-  applyNormalizedBorderRadius(el, base, sizing, path, repairs, box);
+  applyNormalizedBorderRadius(el, base, path, repairs, box);
   normalizeCornerControls(el, base, true);
 };

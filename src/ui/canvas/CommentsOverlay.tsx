@@ -1,5 +1,6 @@
-import { useState, useRef, useEffect, useLayoutEffect } from "preact/hooks";
-import { MessageSquare, Sparkles, AlertCircle, Check } from "lucide-react";
+import { useState, useRef, useLayoutEffect, useCallback } from "preact/hooks";
+import { useRefEffect } from "../hooks/lifecycle";
+import { MessageSquare, AlertCircle, Check } from "lucide-react";
 import { t } from "../../i18n";
 import { DARK_RING_CLASS } from "../ring-style";
 import {
@@ -8,18 +9,14 @@ import {
   computeRelativeOffset,
   type ElementBounds
 } from "../../core/comments/anchor";
-import { suggestionElementIds } from "../../core/comments/diff";
 import type { FishCommentsDocument, CommentTarget } from "../../core/comments/types";
-import type { DesignDocument } from "../../core/dsl/types";
 import { CommentPopover } from "./CommentPopover";
 import { CommentPortal } from "./comment-portal";
 import { CommentComposer } from "../comments/CommentComposer";
 
 const POPOVER_WIDTH = 360;
-/** Pin size in px (w-7 h-7 = 28px). The 2px bottom-left beak corner sits at (0, 28). */
 const PIN_SIZE = 28;
 
-/** Sub-pixel noise must not re-render the whole overlay. */
 function samePx(a: number, b: number): boolean {
   return Math.abs(a - b) < 0.5;
 }
@@ -35,21 +32,13 @@ export interface CommentsOverlayProps {
   onReopenComment: (threadId: string) => void;
   onDeleteComment: (threadId: string) => void;
   onMoveComment?: (threadId: string, target: CommentTarget) => void;
-  onApplySuggestion?: (threadId: string) => void;
-  onDiscardSuggestion?: (threadId: string) => void;
   draftTarget?: CommentTarget | null;
   setDraftTarget?: (target: CommentTarget | null) => void;
   activeThreadId?: string | null;
   setActiveThreadId?: (id: string | null) => void;
-  /** Live document: the popover reads the suggestion's real property diff. */
-  docRef?: { current: DesignDocument };
-  /** Puts an applied copy of the suggestion on the canvas, or takes it off. */
-  onSetPreview?: (doc: DesignDocument | null) => void;
-  /** Hide-UI mode (Tab): pins are chrome, and the canvas becomes the artwork. */
   hidden?: boolean;
 }
 
-/** The world box plus what a pin needs to describe its new host. */
 export interface CommentHitBox extends ElementBounds {
   name?: string;
   type?: string;
@@ -66,15 +55,11 @@ export function CommentsOverlay({
   onReopenComment,
   onDeleteComment,
   onMoveComment,
-  onApplySuggestion,
-  onDiscardSuggestion,
   draftTarget: propsDraftTarget,
   setDraftTarget: propsSetDraftTarget,
   activeThreadId: propsActiveThreadId,
   setActiveThreadId: propsSetActiveThreadId,
-  docRef,
-  hidden = false,
-  onSetPreview
+  hidden = false
 }: CommentsOverlayProps) {
   const [internalActiveThreadId, setInternalActiveThreadId] = useState<string | null>(null);
   const [internalDraftTarget, setInternalDraftTarget] = useState<CommentTarget | null>(null);
@@ -85,7 +70,9 @@ export function CommentsOverlay({
   const draftTarget = propsDraftTarget !== undefined ? propsDraftTarget : internalDraftTarget;
   const setDraftTarget = propsSetDraftTarget ?? setInternalDraftTarget;
 
-  const [draftContent, setDraftContent] = useState("");
+  const [draft, setDraft] = useState<{ at: CommentTarget | null; text: string }>({ at: null, text: "" });
+  const draftContent = draft.at === draftTarget ? draft.text : "";
+  const setDraftContent = (text: string) => setDraft({ at: draftTarget, text });
   const rootRef = useRef<HTMLDivElement>(null);
   const [origin, setOrigin] = useState({ left: 0, top: 0 });
 
@@ -97,11 +84,7 @@ export function CommentsOverlay({
   } | null>(null);
   const dragRef = useRef<{ threadId: string; startX: number; startY: number; moved: boolean } | null>(null);
 
-  /* The cards are drawn in the body, so a canvas point has to become a window
-     point. The overlay covers exactly the canvas box, which makes its own rect
-     that conversion — measured rather than passed, so a rail resize or a title
-     bar that grows moves the pins with it. */
-  useLayoutEffect(() => {
+  const measureOrigin = useCallback(() => {
     const rect = rootRef.current?.getBoundingClientRect();
     if (!rect) return;
     setOrigin((prev) =>
@@ -109,20 +92,20 @@ export function CommentsOverlay({
         ? prev
         : { left: rect.left, top: rect.top }
     );
-  }, [viewport]);
+  }, []);
 
-  // A new pin starts a new comment: text typed against the previous target is
-  // not that target's comment.
-  useEffect(() => {
-    setDraftContent("");
-  }, [draftTarget]);
+  useLayoutEffect(() => {
+    measureOrigin();
+    const node = rootRef.current;
+    if (!node || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measureOrigin);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [measureOrigin]);
 
   const pageThreads = comments.threads.filter((t) => t.pageId === pageId);
   const activeThread = pageThreads.find((t) => t.id === activeThreadId) ?? null;
 
-  /* Resolved threads keep no pin at rest: the canvas is what the design looks
-     like. Opening one from the rail puts its pin back, so the card is not
-     floating over an unmarked spot. */
   const pinThreads = pageThreads.filter(
     (thread) => thread.status !== "resolved" || thread.id === activeThreadId
   );
@@ -201,52 +184,45 @@ export function CommentsOverlay({
     window.addEventListener("pointerup", onUp);
   };
 
-  /* A press anywhere outside the open comment windows closes them, and — when it
-     lands on the canvas — does nothing else. Comment mode is a mode: without
-     this, the press that dismisses a card also opens a new draft under it,
-     which never looks like the dismiss the user intended. */
   const hasOpenCard = Boolean(activeThread || draftTarget);
-  useEffect(() => {
-    if (!hasOpenCard || typeof document === "undefined") return;
-    const closeAll = () => {
-      setActiveThreadId(null);
-      setDraftTarget(null);
-    };
-    const onPointerDown = (e: MouseEvent) => {
-      const target = e.target as HTMLElement | null;
-      if (!target) return;
-      // The pins toggle themselves; the rail is where the next thread is
-      // chosen, so a press there belongs to the row, not to this dismissal.
-      if (
-        target.closest(
-          "[data-ui-panel=comment-popover],[data-ui-panel=comment-composer],[data-comment-pin],[data-ui-panel=right]"
-        )
-      ) {
-        return;
-      }
-      closeAll();
-      if (target.closest("[data-canvas-root]")) {
-        e.preventDefault();
-        e.stopPropagation();
-      }
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.isComposing || (e as any).keyCode === 229) return;
-      if (e.key === "Escape") closeAll();
-    };
-    document.addEventListener("mousedown", onPointerDown, true);
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("mousedown", onPointerDown, true);
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, [hasOpenCard, setActiveThreadId, setDraftTarget]);
+  const overlayHost = useRefEffect<HTMLDivElement>(
+    (el) => {
+      rootRef.current = el;
+      if (!hasOpenCard || typeof document.addEventListener !== "function") return;
+      const closeAll = () => {
+        setActiveThreadId(null);
+        setDraftTarget(null);
+      };
+      const onPointerDown = (e: MouseEvent) => {
+        const target = e.target as HTMLElement | null;
+        if (!target) return;
+        if (
+          target.closest(
+            "[data-ui-panel=comment-popover],[data-ui-panel=comment-composer],[data-comment-pin],[data-ui-panel=right]"
+          )
+        ) {
+          return;
+        }
+        closeAll();
+        if (target.closest("[data-canvas-root]")) {
+          e.preventDefault();
+          e.stopPropagation();
+        }
+      };
+      const onKeyDown = (e: KeyboardEvent) => {
+        if (e.isComposing || (e as any).keyCode === 229) return;
+        if (e.key === "Escape") closeAll();
+      };
+      document.addEventListener("mousedown", onPointerDown, true);
+      document.addEventListener("keydown", onKeyDown);
+      return () => {
+        document.removeEventListener("mousedown", onPointerDown, true);
+        document.removeEventListener("keydown", onKeyDown);
+      };
+    },
+    [hasOpenCard, setActiveThreadId, setDraftTarget]
+  );
 
-  /**
-   * A canvas point as a window point. The overlay covers exactly the canvas
-   * box, so its own rect is the conversion — measured rather than handed in, so
-   * a resized rail or a taller title bar moves the cards with the pins.
-   */
   const toWindowPoint = (target: CommentTarget) => {
     const point = resolveCommentCanvasPoint(target, findElement);
     const screen = canvasToViewportPoint(point, viewport);
@@ -260,60 +236,30 @@ export function CommentsOverlay({
     setDraftTarget(null);
   };
 
-  const suggestedIds =
-    activeThread && activeThread.status === "suggested" && activeThread.suggestion
-      ? suggestionElementIds(activeThread.suggestion.ops)
-      : [];
 
   const draftPoint = draftTarget
     ? canvasToViewportPoint(resolveCommentCanvasPoint(draftTarget, findElement), viewport)
     : null;
 
-  /* Hide-UI is a look at the artwork alone, so pins, ghosts and the portalled
-     cards all go with the rails. State is kept: coming back restores the open
-     card instead of asking the user to find it again. */
   if (hidden) {
-    return <div ref={rootRef} data-ui-layer="comments-overlay" className="absolute inset-0 pointer-events-none" />;
+    return <div ref={overlayHost} data-ui-layer="comments-overlay" className="absolute inset-0 pointer-events-none" />;
   }
 
   return (
     <div
-      ref={rootRef}
+      ref={overlayHost}
       data-ui-layer="comments-overlay"
       className="absolute inset-0 pointer-events-none overflow-hidden z-30"
     >
-      {/* What an AI suggestion will touch, drawn over the artwork it would
-          change — the review card lists properties, this says which layer. */}
-      {suggestedIds.map((id) => {
-        const box = findElement(id);
-        if (!box) return null;
-        const topLeft = canvasToViewportPoint({ x: box.x, y: box.y }, viewport);
-        return (
-          <div
-            key={`ghost_${id}`}
-            data-comment-ghost={id}
-            style={{
-              transform: `translate3d(${topLeft.x}px, ${topLeft.y}px, 0)`,
-              width: `${box.width * viewport.zoom}px`,
-              height: `${box.height * viewport.zoom}px`
-            }}
-            className="absolute left-0 top-0 border border-dashed border-brand rounded-sm pointer-events-none"
-          />
-        );
-      })}
-
       {pinThreads.map((thread, index) => {
         const point = resolveCommentCanvasPoint(thread.target, findElement);
         const screenPt = canvasToViewportPoint(point, viewport);
-        const isSuggested = thread.status === "suggested";
         const isResolved = thread.status === "resolved";
         const isSelected = activeThreadId === thread.id;
         const isDragging = drag?.threadId === thread.id;
         const x = isDragging ? drag.clientX - origin.left : screenPt.x;
         const y = isDragging ? drag.clientY - origin.top : screenPt.y;
-        /* Solid brand marks what is in hand — the pin being edited and a proposal
-           awaiting a decision; a resting conversation is the same chip outlined. */
-        const isSolid = !isResolved && (isSelected || isSuggested);
+        const isSolid = !isResolved && isSelected;
         const face = isSolid
           ? "bg-brand text-brand-ink"
           : isResolved
@@ -335,6 +281,7 @@ export function CommentsOverlay({
             aria-label={t("comments.pinLabel", { n: index + 1 })}
             onPointerDown={(e) => startPinDrag(thread.id, e)}
             onKeyDown={(e) => {
+              if (e.isComposing || (e as any).keyCode === 229) return;
               if (e.key !== "Enter" && e.key !== " ") return;
               e.preventDefault();
               setDraftTarget(null);
@@ -347,9 +294,7 @@ export function CommentsOverlay({
                 isSelected ? "scale-110" : ""
               } ${selectedRing} ${face}`}
             >
-              {isSuggested ? (
-                <Sparkles size={12} className={isSolid ? "text-brand-ink" : "text-brand"} />
-              ) : isResolved ? (
+              {isResolved ? (
                 <Check size={12} className="text-ink-muted" />
               ) : point.isOrphan ? (
                 <AlertCircle size={12} className={isSolid ? "text-brand-ink" : "text-measure-coral"} />
@@ -382,8 +327,6 @@ export function CommentsOverlay({
         <CommentPortal anchor={toWindowPoint(activeThread.target)} width={POPOVER_WIDTH}>
           <CommentPopover
             thread={activeThread}
-            docRef={docRef}
-            onSetPreview={onSetPreview}
             isOrphan={resolveCommentCanvasPoint(activeThread.target, findElement).isOrphan}
             onReply={onReplyComment}
             onResolve={(id) => {
@@ -396,8 +339,6 @@ export function CommentsOverlay({
               setActiveThreadId(null);
             }}
             onClose={() => setActiveThreadId(null)}
-            onApplySuggestion={onApplySuggestion}
-            onDiscardSuggestion={onDiscardSuggestion}
           />
         </CommentPortal>
       )}

@@ -8,19 +8,8 @@ import { t } from "../i18n";
 import { Image as ImageIcon, ImageUp } from "lucide-react";
 import { PAINT_SWATCH_CHECKER } from "./inspector/paint-row-style";
 import { Button } from "./Button";
+import { displayUriFor } from "../core/assets/asset-url";
 
-/**
- * The body of an image layer: preview, bitmap source, framing, the layer's own
- * colour adjustment, and the way into crop mode.
- *
- * The preview is a picture of the BITMAP — whole, letterboxed into the window —
- * and never of the framing. Framing is edited on the canvas, where the crop
- * chrome and the tile it belongs to are one picture at one scale; a thumbnail
- * that re-framed itself would move under the very handles being dragged and
- * under every Fit segment, which is a second, badly-scaled copy of the control
- * it sits directly above. The bitmap is the one thing in this panel that is not
- * being edited, which is what makes it the one thing worth showing still.
- */
 export function ImagePaintBody({
   paint,
   assets,
@@ -39,17 +28,11 @@ export function ImagePaintBody({
   onGestureStart?: () => void;
   onGestureEnd?: () => void;
   onUpload: () => void;
-  /** Switch this layer to crop mode and hand the canvas the chrome. */
   onEnterCrop?: () => void;
-  /** This layer is the one the canvas is currently cropping. */
   cropActive?: boolean;
-  /**
-   * Height for the axis list's window, or undefined to let the list be its own
-   * height. Set by the host while the panel fits the viewport: one scroller,
-   * never two.
-   */
+
   slidersMaxHeight?: number;
-  /** No bitmap has been chosen yet — framing and adjusting have nothing to act on. */
+
   pending?: boolean;
 }) {
   const asset = assets.find((a) => a.id === paint.assetId);
@@ -57,17 +40,11 @@ export function ImagePaintBody({
   const primitives: any[] = [];
   appendColorFilterNodes(primitives, filter, "SourceGraphic", "cf-paint-preview");
 
-  // The bitmap on its own: no fit, no crop framing, and no element box to frame
-  // it into. Everything in this panel that CAN be edited is edited somewhere
-  // else, and a preview that stirs while the hand is elsewhere is a preview that
-  // claims a change the canvas did not make.
-  const src = asset?.uri ? asset.uri : null;
+  const src = asset?.uri ? displayUriFor(asset.uri) : null;
 
   return (
     <>
-      {/* `shrink-0` on every row but the axis list: the panel is a flex column
-          while an image is being painted, so when the viewport clamps it, the
-          list is the one item that gives — the bar stays inside the list. */}
+
       <div className="flex items-center gap-1.5 shrink-0">
         <div data-image-asset="1" className="flex-1 min-w-0">
           <Select
@@ -101,10 +78,7 @@ export function ImagePaintBody({
         style={{ backgroundImage: PAINT_SWATCH_CHECKER.backgroundImage, backgroundSize: "12px 12px" }}
       >
         {src ? (
-          /* No viewBox: the window is the box. `meet` on the bitmap then holds
-             the whole picture inside it, whatever the panel's width — a preview
-             is the one place the ASSET's aspect ratio is the honest one, since
-             the element's is what the framing below is about to change. */
+
           <svg width="100%" height="100%">
             <defs>
               {primitives.length > 0 && (
@@ -145,8 +119,6 @@ export function ImagePaintBody({
               className="w-full"
               value={cropActive ? "crop" : paint.fit ?? "cover"}
               onChange={(mode) => {
-                // Crop is a MODE, not a fit value: it hands the canvas the chrome
-                // and materializes the framing this row already shows.
                 if (mode === "crop") onEnterCrop?.();
                 else onChange({ ...paint, fit: mode as ImagePaint["fit"] }, true);
               }}

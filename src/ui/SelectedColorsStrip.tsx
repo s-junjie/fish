@@ -29,27 +29,13 @@ import { t } from "../i18n";
 import { Crosshair } from "lucide-react";
 import { Section } from "./inspector/SectionHeader";
 
-/**
- * The palette of a whole selection, one row per colour.
- *
- * Each color row is represented identically to Fill and Stroke rows via `ColorRow`.
- * Tokens, raw hexes, gradients, and patterns are rendered in a unified layout without
- * distinction between fill and stroke channels.
- */
 
-/** A pattern row edits a pattern, so its panel offers the pattern tab as well. */
 const PATTERN_EDIT_TABS: PaintTab[] = [...COLOR_TABS, "pattern"];
 
 interface SelectedColorsProps {
-  /** The SELECTION, walked as subtrees for the palette. */
   elements: DesignElement[];
   docRef: { current: DesignDocument };
-  /** Selects every layer carrying the colour, replacing the current selection. */
   onSelectByColor?: (ids: string[]) => void;
-  /**
-   * Writes the document. `discrete === false` is one frame of a gesture, which
-   * must land transiently or every step of an opacity scrub becomes its own undo.
-   */
   onWrite: (newDoc: DesignDocument, discrete?: boolean) => void;
   onDragStart?: () => void;
   onDragEnd?: () => void;
@@ -68,8 +54,6 @@ export function SelectedColorsStrip({
   const styleAnchorRef = useRef<HTMLElement | null>(null);
 
   const doc = docRef.current;
-  // Both walks are over the whole page and both run on every render of the
-  // inspector — a hover in the strip must not re-flatten 1,841 nodes.
   const colors = useMemo(() => collectSelectedColors(doc, elements), [doc, elements]);
   const elementIndex = useMemo(() => elementIndexOf(doc), [doc]);
   if (colors.length === 0) return null;
@@ -126,8 +110,6 @@ export function SelectedColorsStrip({
     onWrite(updateActivePageElements(docRef.current, next), true);
   };
 
-  /* Only a FILL wears a paint style here: a stroke row has no style pointer, so
-     a stroke colour's only design-system link is its TOKEN. */
   const styleOpsFor = (_color: SelectedColor) => ({
     bind: (el: DesignElement, s: PaintStyle) => bindFillStyle(el, s),
     unbind: (el: DesignElement, s?: PaintStyle) => unbindFillStyle(el, s)
@@ -139,6 +121,7 @@ export function SelectedColorsStrip({
         id="selected-colors"
         title={t("selectedColors.title")}
         className="space-y-1.5"
+        defaultCollapsed
         data-selected-colors="true"
       >
         {colors.map((color) => {

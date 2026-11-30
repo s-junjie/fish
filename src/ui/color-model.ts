@@ -8,24 +8,9 @@ import {
 } from "../core/geometry/color-utils";
 import { t } from "../i18n";
 
-/**
- * The NOTATIONS a colour can be described in, and how to read and write each one.
- *
- * Purely a presentation concern. The document stores hex and only hex
- * (`composeColorAlpha` is the single writer, and `src/core/dsl/versions.json` is
- * untouched), so switching notation here writes nothing — the same colour, named
- * four ways. Figma's picker behaves the same way, which is why this is its own
- * module rather than four fields in `ColorPanel`.
- *
- * The one thing that is NOT free is HSL: the panel's working space is HSV (the
- * saturation/value field and the hue rail are drawn from it), so HSB is a
- * re-spelling of what is already in hand and HSL is a real conversion. `hsvToRgb`
- * stays unrounded for exactly this reason — see `color-utils.ts`.
- */
 
 export type ColorNotation = "hex" | "rgb" | "hsl" | "hsb";
 
-/** Order the menu walks them in, and the order the tests assert against. */
 export const COLOR_NOTATIONS: ColorNotation[] = ["hex", "rgb", "hsl", "hsb"];
 
 const NOTATION_LABEL_KEY: Record<ColorNotation, string> = {
@@ -35,14 +20,10 @@ const NOTATION_LABEL_KEY: Record<ColorNotation, string> = {
   hsb: "colorNotation.hsb"
 };
 
-/** A notation's name. `HEX` / `RGB` / `HSL` / `HSB` — acronyms, not words. */
 export const notationLabel = (notation: ColorNotation) => t(NOTATION_LABEL_KEY[notation]);
 
 export interface Channel {
-  /** The field's KEY — `R`, `H`, `L`. An initial, so it is not translatable. */
   key: string;
-  /** The value as shown and as typed. Always a whole number: the stored colour
-   *  is 8-bit, so a fraction here would read as precision the colour lacks. */
   value: number;
   min: number;
   max: number;
@@ -67,14 +48,6 @@ export function notationChannels(notation: ColorNotation, hex6: string): Channel
   return [];
 }
 
-/**
- * `hex6` with channel `index` set to `value`.
- *
- * The two untouched channels are read UNROUNDED and the result is quantised once,
- * so editing H in HSB does not quietly round S and V on the way through. This is
- * the same invariant `rgbToHsv` is written around: a conversion that rounds
- * inside itself loses up to 1/255 per channel, and this runs on every keystroke.
- */
 export function applyChannel(notation: ColorNotation, hex6: string, index: number, value: number): string {
   if (notation === "rgb") {
     const { r, g, b } = hexToRgb(hex6);

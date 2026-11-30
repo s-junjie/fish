@@ -1,4 +1,5 @@
-import { useState, useRef, useEffect } from "preact/hooks";
+import { useState, useRef } from "preact/hooks";
+import { focusAndSelectOnMount } from "../hooks/lifecycle";
 import { Page } from "../../core/dsl/types";
 import { t } from "../../i18n";
 import { Plus, File } from "lucide-react";
@@ -11,17 +12,11 @@ interface PageSectionProps {
   activePageId?: string;
   onSelectPage?: (pageId: string) => void;
   onAddPage?: () => void;
-  /** Arm rename on the page: the same controlled id the layer tree uses. */
   onStartRenamePage?: (pageId: string) => void;
   onRenamePage?: (pageId: string, newName: string) => void;
   onDeletePage?: (pageId: string) => void;
   onDuplicatePage?: (pageId: string) => void;
   onPageContextMenu?: (e: MouseEvent, page: Page) => void;
-  /**
-   * Which page is being renamed, owned by the shell. A page row is a layer row
-   * in another list, so its rename is armed the same way — one id, one owner —
-   * and the draft below is the only state that lives here.
-   */
   renamingPageId?: string | null;
   onCancelRenamePage?: () => void;
 }
@@ -40,28 +35,21 @@ export function PageSection({
   onCancelRenamePage
 }: PageSectionProps) {
   const [isPagesCollapsed, setIsPagesCollapsed] = useState(false);
-  const [pageRenameDraft, setPageRenameDraft] = useState("");
-  const pageRenameInputRef = useRef<HTMLInputElement>(null);
-  /* The field unmounts the moment the rename ends, and unmounting a focused
-     input fires its `blur` — so Enter and Escape both re-enter the commit path
-     with the draft still in hand. This flag marks the exit as already decided,
-     which is what keeps Escape a discard rather than a late commit. */
   const renameSettledRef = useRef(false);
-
-  // Seed the draft from the page `renamingPageId` names, the way the layer tree
-  // does: the id arrives from the shell (double-click, or the menu), and this is
-  // the one place that turns it into a focused field.
-  useEffect(() => {
-    if (!renamingPageId) return;
-    const target = pages.find((p) => p.id === renamingPageId);
-    if (!target) return;
+  const [renameDraft, setRenameDraft] = useState<{ id: string | null; text: string } | null>(null);
+  const renameSeeded = useRef<string | null>(null);
+  const currentRenameId = renamingPageId ?? null;
+  if (currentRenameId && renameSeeded.current !== currentRenameId) {
+    renameSeeded.current = currentRenameId;
     renameSettledRef.current = false;
-    setPageRenameDraft(target.name);
-    requestAnimationFrame(() => {
-      pageRenameInputRef.current?.focus();
-      pageRenameInputRef.current?.select();
-    });
-  }, [renamingPageId]);
+    setRenameDraft(null);
+  } else if (!currentRenameId) {
+    renameSeeded.current = null;
+  }
+  const seededName = pages.find((p) => p.id === renamingPageId)?.name ?? "";
+  const pageRenameDraft =
+    renameDraft && renameDraft.id === (renamingPageId ?? null) ? renameDraft.text : seededName;
+  const setPageRenameDraft = (text: string) => setRenameDraft({ id: renamingPageId ?? null, text });
 
   const handleContextMenu = (e: MouseEvent, page: Page) => {
     e.preventDefault();
@@ -69,8 +57,6 @@ export function PageSection({
     onPageContextMenu?.(e, page);
   };
 
-  /* One exit path for all three ways out (blur, Enter, Escape): `commit` says
-     whether the draft is worth writing, and the flag says so once. */
   const endRename = (pageId: string, commit: boolean) => {
     if (renameSettledRef.current) return;
     renameSettledRef.current = true;
@@ -80,14 +66,7 @@ export function PageSection({
   };
 
   return (
-    /* No `border-b`: the reference layout separates these blocks with the
-       leader rule that closes each section label, not with a hard divider —
-       a full-width rule here competed with the two labels it sat between. */
     <div data-pages-section="true" className="shrink-0">
-      {/* The gutter lives on the LABEL, not the row. The chevron hangs in the
-          12px gutter itself (absolutely positioned to its left), so
-          "PAGES" starts on the same 12px edge as the tabs and the layer
-          rows instead of 17px further in. */}
       <RailSectionHeader
         label={t("pages.title")}
         collapsed={isPagesCollapsed}
@@ -131,20 +110,8 @@ export function PageSection({
                     ? "bg-selection text-ink"
                     : "text-ink-dim hover:text-ink hover:bg-raised"
                 }`}
-                /* A page row is a depth-0 row, so its ICON must land on the same
-                   column a depth-0 layer's icon does. The layer icon sits at
-                   30px: the scroller's 8px inset plus the 8px BASE_PADDING plus
-                   the 14px twisty slot — there is NO gap between the twisty and
-                   the icon (the row's `gap-1.5` only separates icon and label).
-                   This row has no twisty, so `paddingLeft` absorbs the whole
-                   22px and there is deliberately NO spacer span here. The label
-                   then follows icon + 6px gap, landing on the same 49px as a
-                   layer's. */
                 style={{ paddingLeft: "22px", paddingRight: "10px" }}
               >
-                {/* The same selection mark a layer row wears, at the same
-                    height: a page is a row in the same list, not a different
-                    species. Absolute so it costs no layout. */}
                 {isActive && (
                   <span
                     aria-hidden="true"
@@ -156,7 +123,7 @@ export function PageSection({
                   <File size={13} className={isActive ? "text-ink shrink-0" : "text-ink-muted shrink-0"} />
                   {isRenamingThis ? (
                     <input
-                      ref={pageRenameInputRef}
+                      ref={focusAndSelectOnMount}
                       data-page-rename={page.id}
                       type="text"
                       name="page-name"

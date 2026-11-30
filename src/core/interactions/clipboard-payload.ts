@@ -2,6 +2,7 @@ import { AssetRef, ComponentElement, DesignDocument, DesignElement, DesignStyle,
 import { STYLE_BINDING_FIELDS } from "../dsl/constants";
 import { paintLayers } from "../dsl/image-fill";
 import { directTokenRefs } from "../dsl/token-value";
+import { isAssetMarker, sliceDataUri } from "../assets/asset-source";
 import { findMasterComponent } from "./component-inventory";
 import { heldMaster } from "./detached-masters";
 import { isContainer, flattenElements } from "../geometry/tree-ops";
@@ -10,29 +11,20 @@ import { expandHtmlSourceRefs } from "./html-embed-loader";
 
 export const FISH_CLIPBOARD_TAG = "fish-clipboard@2";
 
-/** Row spacing for parked masters; matches the gap `component-hoist` uses. */
 const MASTER_ROW_GAP = 40;
 const MASTER_ITEM_GAP = 12;
 
 export interface FishClipboardPayload {
   tag: string;
-  /**
-   * Fresh per copy. Lets the paste site recognize its own file's copy and prefer
-   * the in-memory clipboard, which keeps the component/instance links the
-   * serialized fragment had to detach to be portable.
-   */
   clipId: string;
-  /** The copied subtrees, verbatim: an `instance` stays an `instance`. */
   elements: DesignElement[];
 
   masters: ComponentElement[];
   assets: AssetRef[];
   styles: DesignStyle[];
-  /** `doc.tokens` entries the fragment's `tokenId` / `tokenBindings` name. */
   tokens?: DesignToken[];
 }
 
-/** A payload whose definitions have been reminted into the destination's id space. */
 export interface ClipboardFragment {
   sources: DesignElement[];
   masters: ComponentElement[];
@@ -45,23 +37,6 @@ function deepClone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value));
 }
 
-/**
- * Every main component the copied subtrees reference, transitively.
- *
- * Transitive because a component may hold instances of other components — the
- * composite case, and the one that stops a one-hop implementation from shipping an
- * instance whose own master stayed behind. `heldMaster` covers a definition cut
- * or deleted earlier in the session: it is out of the document but still the
- * truth, and a copy taken in that window is the one moment the renderer draws
- * from it instead.
- *
- * `travelsInSet` is what keeps a copied component set from being taken apart. A
- * set's members are its own CONTENT, not references it points at: they travel
- * inside it, and `remintFragment` mints the whole subtree in one pass, so
- * listing one here as well would park a second node under that same id at the
- * page root. Its subtree is still walked, because an instance nested in a variant
- * is a real reference and has to come along.
- */
 export function collectReferencedMasters(
   doc: DesignDocument,
   sources: readonly DesignElement[]
@@ -80,9 +55,6 @@ export function collectReferencedMasters(
         visitChildren(el, true);
         return;
       }
-      // A master recurses only the first time it is seen, so `found` doubles as
-      // the visited set: a hand-edited A-in-B-in-A cycle terminates here rather
-      // than at the render-time `__masterChain` guard, which is much too late.
       if (found.has(el.id)) return;
       found.set(el.id, el as ComponentElement);
       visitChildren(el, false);
@@ -103,10 +75,6 @@ export function collectReferencedMasters(
   return [...found.values()];
 }
 
-/**
- * Image assets the fragment's fill stacks point at — the bytes that must travel
- * with a cross-file copy, since the destination cannot read the source file's.
- */
 export function collectReferencedAssets(
   allAssets: readonly AssetRef[],
   elements: readonly DesignElement[]
@@ -128,15 +96,6 @@ export function collectReferencedAssets(
   return [...found.values()];
 }
 
-/**
- * The `doc.styles` entries the fragment is bound to.
- *
- * Only the referenced ones: a document may hold dozens, and a copy of one
- * component has no business dragging all of them across. Carrying a binding
- * preserves *editability* in the destination, not appearance — binding a style
- * also writes the concrete values inline (`bindFillStyle` and friends), so a
- * paste renders correctly whether or not the style arrives.
- */
 export function collectReferencedStyles(
   allStyles: readonly DesignStyle[] | undefined,
   elements: readonly DesignElement[]
@@ -167,15 +126,6 @@ export function collectReferencedStyles(
   return allStyles.filter((s) => wanted.has(s.id));
 }
 
-/**
- * The `doc.tokens` entries the fragment names, in either spelling a layer has:
- * a paint's or effect's `tokenId`, or a `tokenBindings` entry on the layer, its
- * text style or its effect.
- *
- * Without them a pasted token-bound fill would arrive with its materialised
- * colour and no binding — editable nowhere, which is the one thing a copy is
- * supposed to keep.
- */
 export function collectReferencedTokens(
   allTokens: readonly DesignToken[] | undefined,
   elements: readonly DesignElement[]
@@ -216,26 +166,49 @@ export function collectReferencedTokens(
   return allTokens.filter((token) => wanted.has(token.id));
 }
 
+function assembleClipboardPayload(
+  doc: DesignDocument,
+  sources: readonly DesignElement[],
+  clipId: string,
+  assets: AssetRef[]
+): FishClipboardPayload {
+  const masters = collectReferencedMasters(doc, sources);
+  const travelling = [...sources, ...masters];
+  return {
+    tag: FISH_CLIPBOARD_TAG,
+    clipId,
+    elements: sources.map((s) => deepClone(expandHtmlSourceRefs(doc, s))),
+    masters: masters.map((m) => deepClone(expandHtmlSourceRefs(doc, m))),
+    assets: collectReferencedAssets(assets, travelling),
+    styles: collectReferencedStyles(doc.styles, travelling),
+    tokens: collectReferencedTokens(doc.tokens, travelling)
+  };
+}
+
 export function buildClipboardPayload(
   doc: DesignDocument,
   sources: readonly DesignElement[],
   clipId: string
 ): string {
-  const masters = collectReferencedMasters(doc, sources);
-  // Both arrays: a master is a separate top-level entry rather than something
-  // folded into a flattened subtree, so collecting over the sources alone would
-  // drop the image fills the master itself paints.
-  const travelling = [...sources, ...masters];
-  const payload: FishClipboardPayload = {
-    tag: FISH_CLIPBOARD_TAG,
-    clipId,
-    elements: sources.map((s) => deepClone(expandHtmlSourceRefs(doc, s))),
-    masters: masters.map((m) => deepClone(expandHtmlSourceRefs(doc, m))),
-    assets: collectReferencedAssets(doc.assets || [], travelling),
-    styles: collectReferencedStyles(doc.styles, travelling),
-    tokens: collectReferencedTokens(doc.tokens, travelling)
-  };
-  return JSON.stringify(payload);
+  return JSON.stringify(assembleClipboardPayload(doc, sources, clipId, doc.assets || []));
+}
+
+export async function buildClipboardPayloadAsync(
+  doc: DesignDocument,
+  sources: readonly DesignElement[],
+  clipId: string
+): Promise<string> {
+  const base = assembleClipboardPayload(doc, sources, clipId, doc.assets || []);
+  if (base.assets.length > 0) {
+    base.assets = await Promise.all(
+      base.assets.map(async (asset) => {
+        if (!isAssetMarker(asset.uri ?? "")) return asset;
+        const resolved = await sliceDataUri(asset.uri);
+        return resolved ? { ...asset, uri: resolved } : asset;
+      })
+    );
+  }
+  return JSON.stringify(base);
 }
 
 export function parseClipboardPayload(text: string): FishClipboardPayload | null {
@@ -247,7 +220,6 @@ export function parseClipboardPayload(text: string): FishClipboardPayload | null
     if (!data || !Array.isArray(data.elements)) return null;
     if (data.tag === FISH_CLIPBOARD_TAG) return data;
   } catch {
-    // foreign text, not ours
   }
   return null;
 }

@@ -35,4 +35,9 @@ describe("read-only boot", () => {
     const calls = entry.match(/\buse[A-Z]\w*\s*\(/g) ?? [];
     expect(calls, "the entry decides the shell; assembly belongs to the shell").toEqual([]);
   });
+
+  it("only forces stored URIs in bare canvas mode so the interactive viewer keeps proxy tiers", () => {
+    const entry = readFileSync(path.join(SRC, "main.tsx"), "utf-8");
+    expect(entry).toContain('if (mode === "canvas") preferStoredUris()');
+  });
 });

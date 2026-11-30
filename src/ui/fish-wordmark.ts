@@ -1,11 +1,3 @@
-/**
- * The `<fish/>` wordmark as geometry, plus the amber cell the default cover puts
- * where the i's dot was.
- *
- * Generated from `fish-landing/brand/fish-tag.svg` by that repo's
- * `scripts/sync-brand.mjs` — this module is the drawing split for inline use, not a
- * second drawing. Do not edit it here.
- */
 
 export const WORDMARK_UNITS = { width: 257.1, height: 64 } as const;
 
@@ -18,5 +10,4 @@ export const WORDMARK_OPEN =
 export const WORDMARK_CLOSE =
   "m201.55 61.47h-7.88l21.6-58.34h8.05zm24.08-36.87 20.48 9.92v.6l-20.48 9.92v9.01l28.92-15.73v-7l-28.92-15.72z";
 
-/** The mark's amber cell, sized and placed on the hole the i-dot left. */
 export const WORDMARK_CELL = { x: 89.27, y: 2.76, size: 10, rx: 0.556 } as const;

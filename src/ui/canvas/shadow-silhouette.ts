@@ -4,7 +4,6 @@ import { cornerRadiiXYOf, ellipseToPathData, rectToPathData } from "../../core/g
 import { parseFloodColor } from "../../core/geometry/color-utils";
 import type { InstanceBox } from "../../core/interactions/instance-inherit";
 
-
 export interface SilhouetteImage {
   uri: string;
   x: number;
@@ -13,7 +12,6 @@ export interface SilhouetteImage {
   height: number;
 }
 
-/** Half of the element's own stroke that lands OUTSIDE its shape. */
 function outerStrokeHalf(el: DesignElement, box?: InstanceBox | null): number | null {
   const strokes = box ? box.strokes : (el as any).strokes || [];
   let half = 0;
@@ -21,7 +19,7 @@ function outerStrokeHalf(el: DesignElement, box?: InstanceBox | null): number | 
     if (!s || s.enabled === false) continue;
     const width = Number(s.width) || 0;
     if (!(width > 0)) continue;
-    // Per-side widths have no single outline to offset.
+
     if (s.side === "custom") return null;
     const align = s.align ?? "center";
     half = Math.max(half, align === "outside" ? width : align === "center" ? width / 2 : 0);
@@ -29,7 +27,6 @@ function outerStrokeHalf(el: DesignElement, box?: InstanceBox | null): number | 
   return half;
 }
 
-/** Whether the element carries a backdrop surface (`liquid-glass` or `backdrop-blur`). */
 export function hasBackdropSurface(el: DesignElement, box?: InstanceBox | null): boolean {
   const effects = box ? box.effects : el.effects ?? [];
   return effects.some(
@@ -37,7 +34,6 @@ export function hasBackdropSurface(el: DesignElement, box?: InstanceBox | null):
   );
 }
 
-/** Whether the element's active fills are all non-normal blend-mode layers (e.g. iOS glass tint plates). */
 export function hasBlendOnlyFills(el: DesignElement, box?: InstanceBox | null): boolean {
   if (box ? !box.fillsActive : el.fillEnabled === false) return false;
   const fills = box ? box.fills : el.fills ?? [];
@@ -45,7 +41,6 @@ export function hasBlendOnlyFills(el: DesignElement, box?: InstanceBox | null): 
   return active.length > 0 && active.every((f) => Boolean(f.blendMode && f.blendMode !== "normal"));
 }
 
-/** Whether the element paints its interior at all. */
 export function hasOwnInteriorFills(el: DesignElement, box?: InstanceBox | null): boolean {
   if (box) return box.fillsActive && box.fills.some((f) => f && f.enabled !== false);
   if (el.fillEnabled === false) return false;
@@ -58,14 +53,6 @@ function paintsInterior(el: DesignElement, box?: InstanceBox | null): boolean {
   return hasOwnInteriorFills(el, box);
 }
 
-/**
- * Whether the element's own paint is opaque wherever it covers.
- *
- * A drop shadow's strength comes from `SourceAlpha`, so a translucent fill casts
- * a proportionally weaker shadow. Geometry cannot carry that profile, so those
- * elements keep the alpha-based chain — otherwise every glass panel in the
- * document would suddenly cast a solid shadow.
- */
 function paintsOpaque(el: DesignElement, box?: InstanceBox | null): boolean {
   const rawFills = box ? (box.fillsActive ? box.fills : []) : el.fills ?? [];
   const fills = rawFills.filter((f) => f && f.enabled !== false);
@@ -85,12 +72,6 @@ function paintsOpaque(el: DesignElement, box?: InstanceBox | null): boolean {
   return true;
 }
 
-/**
- * A container's own shape is its box — and only a clipped, filled one IS the
- * whole silhouette, because its children are clipped to that box and its fill
- * covers it. An unclipped frame paints the union of its children, which is not
- * an outline this module knows.
- */
 function containerBox(el: DesignElement, box?: InstanceBox | null): RectElement | null {
   if (el.type === "instance") {
     if (!box) return null;
@@ -102,7 +83,7 @@ function containerBox(el: DesignElement, box?: InstanceBox | null): RectElement 
       height: box.height,
       borderRadius: box.borderRadius,
       cornerSmoothing: box.cornerSmoothing,
-      sizing: box.borderRadiusY !== undefined ? { borderRadiusY: box.borderRadiusY } : undefined
+      borderRadiusY: box.borderRadiusY
     } as RectElement;
   }
   const type = el.type;
@@ -113,7 +94,6 @@ function containerBox(el: DesignElement, box?: InstanceBox | null): RectElement 
   return { ...el, type: "rect", borderRadius: (el as any).borderRadius } as RectElement;
 }
 
-/** The element's outline in its own local space, or null when it has none we know. */
 function outlineOf(el: DesignElement, box?: InstanceBox | null): string | null {
   if (el.type === "rect") return rectToPathData(el as RectElement) || null;
   if (el.type === "ellipse") return ellipseToPathData(el as any) || null;
@@ -121,7 +101,6 @@ function outlineOf(el: DesignElement, box?: InstanceBox | null): string | null {
   return container ? rectToPathData(container) || null : null;
 }
 
-/** That outline moved in or out by `shift`, exactly. Rect, full ellipse, box. */
 function inflatedOutline(el: DesignElement, shift: number, box?: InstanceBox | null): string | null {
   const rectBox = el.type === "rect" ? (el as RectElement) : el.type === "ellipse" ? null : containerBox(el, box);
   if (rectBox) {
@@ -130,7 +109,7 @@ function inflatedOutline(el: DesignElement, shift: number, box?: InstanceBox | n
     if (!(width > 0) || !(height > 0)) return "";
     const [[tlX, trX, brX, blX], [tlY, trY, brY, blY]] = cornerRadiiXYOf(
       rectBox.borderRadius,
-      rectBox.sizing?.borderRadiusY,
+      rectBox.borderRadiusY,
       rectBox.width,
       rectBox.height
     );
@@ -144,10 +123,8 @@ function inflatedOutline(el: DesignElement, shift: number, box?: InstanceBox | n
         Math.max(0, brX + shift),
         Math.max(0, blX + shift)
       ],
-      sizing:
-        rectBox.sizing?.borderRadiusY !== undefined
-          ? {
-            ...rectBox.sizing,
+      ...(rectBox.borderRadiusY !== undefined
+        ? {
             borderRadiusY: [
               Math.max(0, tlY + shift),
               Math.max(0, trY + shift),
@@ -155,7 +132,7 @@ function inflatedOutline(el: DesignElement, shift: number, box?: InstanceBox | n
               Math.max(0, blY + shift)
             ]
           }
-          : rectBox.sizing
+        : {})
     });
   }
   if (el.type !== "ellipse") return null;
@@ -175,19 +152,6 @@ function dataUri(box: { x: number; y: number; width: number; height: number }, b
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
 }
 
-/**
- * The silhouette moved in or out by `outlineShift`, in the element's local
- * units — how far the OUTLINE itself moves, before the element's own stroke is
- * added. `requireOpaque` is the drop-shadow case — see `paintsOpaque`.
- *
- * `region` is the filter's rectangle in LOCAL units (origin at the element's
- * box) and `origin` is where that box sits in the filter's own user space: the
- * renderer puts the element's translate on a child `<g>`, so the filter — which
- * is on the parent — works in the space the element's x/y are expressed in. The
- * image is built to BE the placed region, because Chromium scales an `feImage`
- * to fit the filter region whatever x/y/width/height say: a silhouette only
- * lands 1:1 when the two are the same rectangle.
- */
 export function shadowSilhouette(
   el: DesignElement,
   outlineShift: number,
@@ -215,7 +179,7 @@ export function shadowSilhouette(
     if (d === null) return null;
     body = d === "" ? "" : `<path d="${d}" fill="#000000"/>`;
   } else {
-    // A stroke-only element: the band thins but its centre line does not move.
+
     const d = outlineOf(el, box);
     if (!d) return null;
     body =

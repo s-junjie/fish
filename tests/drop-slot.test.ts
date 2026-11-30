@@ -1,10 +1,68 @@
 import { flattenLayout } from "../src/core/dsl/layout-flat";
 import { describe, it, expect } from "vitest";
 import { applyAutoLayout, applyDropSlot, computeDropSlot } from "../src/core/compile";
+import { applyGridDropCell, gridCellAtPoint } from "../src/core/interactions/drop-slot";
+import { gridCellTargets } from "../src/core/layout/grid-cell-targets";
 import { FrameElement, RectElement } from "../src/core/dsl/types";
 
 const rect = (id: string, w: number, h: number, sizing?: any): RectElement =>
   ({ id, type: "rect", x: 0, y: 0, width: w, height: h, sizing } as RectElement);
+
+describe("grid drop slots", () => {
+  const grid = (hug: boolean): FrameElement =>
+    applyAutoLayout({
+      id: "g",
+      type: "frame",
+      x: 0,
+      y: 0,
+      width: 300,
+      height: hug ? 0 : 400,
+      ...(hug ? { sizing: { width: "fit-content" as const, height: "fit-content" as const } } : {}),
+      ...flattenLayout({ mode: "grid", columns: 3, rows: 4, gap: 10 }),
+      children: [rect("a", 80, 40)]
+    } as FrameElement);
+
+  it("targets a specific occupied cell, not just the nearest sibling's half", () => {
+    const frame = grid(false);
+    const target = gridCellTargets(frame).find((c) => c.row === 1 && c.column === 2)!;
+    const pointer = { x: target.x + target.width / 2, y: target.y + target.height / 2 };
+    const slot = computeDropSlot(frame, new Set(), pointer);
+    expect(slot?.cell).toEqual({ row: 1, column: 2 });
+    expect(slot?.columns).toBe(3);
+    expect([slot!.x, slot!.y, slot!.width, slot!.height]).toEqual([
+      target.x,
+      target.y,
+      target.width,
+      target.height
+    ]);
+  });
+
+  it("targets a cell nothing has landed in", () => {
+    const frame = grid(true);
+    const target = gridCellTargets(frame).find((c) => c.row === 3 && c.column === 1)!;
+    const pointer = { x: target.x + target.width / 2, y: target.y + target.height / 2 };
+    expect(gridCellAtPoint(frame, pointer)).toMatchObject({ row: 3, column: 1 });
+    expect(computeDropSlot(frame, new Set(), pointer)?.cell).toEqual({ row: 3, column: 1 });
+  });
+
+  it("pins a dropped element to the cell with 1-based grid-area", () => {
+    const frame = grid(false);
+    const moved = applyGridDropCell(frame.children!, new Set(["a"]), { row: 1, column: 2 }, 3);
+    expect(moved[0]["grid-area"]).toEqual({ row: 2, column: 3 });
+  });
+
+  it("walks consecutive cells when several elements are dropped", () => {
+    const frame = applyAutoLayout({
+      ...grid(false),
+      children: [rect("a", 80, 40), rect("b", 80, 40)]
+    } as FrameElement);
+    const moved = applyGridDropCell(frame.children!, new Set(["a", "b"]), { row: 2, column: 2 }, 3);
+    expect(moved.map((c) => c["grid-area"])).toEqual([
+      { row: 3, column: 3 },
+      { row: 4, column: 1 }
+    ]);
+  });
+});
 
 describe("drop slot", () => {
   const stack: FrameElement = {

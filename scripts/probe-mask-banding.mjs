@@ -1,15 +1,3 @@
-// Gradients dither; gradient MASKS did not. Renders the same shallow ramp twice —
-// once as a fill, once as an alpha mask — and measures the flat runs along it.
-//
-//   node scripts/probe-mask-banding.mjs
-//
-// The export is transparent where the artboard is, and a mask multiplies ALPHA, so
-// the row is measured after compositing over the page background: reading RGB off
-// the raw PNG shows the art's colour whatever the coverage did. A dithered row
-// changes value every pixel or two; an un-dithered one steps once per 8-bit level,
-// which on a shallow ramp is a flat band tens of pixels wide.
-//
-// Run from the repo root; needs `dist/index.html`.
 
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";

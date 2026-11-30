@@ -35,20 +35,11 @@ export function StrokeBanner({ strokes }: { strokes: Stroke[] }) {
 }
 
 export function PaintBanner({ paints, doc }: { paints: Paint[]; doc?: DesignDocument }) {
-  /* `PaintStackSwatch`, not a third copy of the layer loop. The banner and the
-     style card's mark are the same object at two sizes, and the banner was the
-     one place that composited the stack itself — without an `imageUri`, so an
-     image fill previewed as an empty checkerboard (which is why this read as
-     "no preview at all"). The swatch already stacks solid/gradient/image/pattern
-     bottom-first over the checker, with each layer's alpha. */
   return <PaintStackSwatch paints={paints} imageUri={paintImageUri(doc)} className="w-full h-24" />;
 }
 
 export function TextBanner({ style }: { style: TextStyleDeclaration }) {
   return (
-    /* `inset`, not `panel`: the popover this sits in is `panel` (POPOVER_SURFACE_CLASS),
-       so a `panel` banner measured the same rgb as its own container and the
-       preview had no plate under it. One step DOWN reads as a well. */
     <div className="w-full h-20 rounded-ctl border border-rule-strong bg-inset flex items-center justify-center p-3 text-center overflow-hidden">
       <span
         className="text-ink"
@@ -77,11 +68,6 @@ export function EffectBanner({ effects }: { effects: Effect[] }) {
     .join(", ");
   const layerBlur = active.find((e) => e.type === "layer-blur")?.blur ?? 0;
 
-  /* The tile IS the caster — the same move `EffectRows` makes, and for the same
-     reason: a shadow with no object on it is not a preview, it is a smudge. The
-     sparkle that used to sit in the middle added nothing the tile was not
-     already saying, and it was the only thing in this banner that did not scale
-     with the effect. */
   return (
     <div className="w-full h-20 rounded-ctl border border-rule-strong bg-inset flex items-center justify-center">
       <div

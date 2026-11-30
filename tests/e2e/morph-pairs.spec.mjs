@@ -76,6 +76,11 @@ const lines = () =>
 const linesToggle = () =>
   page.evaluate(() => document.querySelector("[data-morph-lines-toggle]")?.getAttribute("data-morph-lines-toggle") ?? null);
 
+// Slide transitions live in the Prototype tab, beside the interactions that
+// start them.
+await page.click('[data-testid="inspector-tab-prototype"]');
+await idle();
+
 // Slide 2 carries no transition, so nothing should be drawn for it, and nothing
 // should be drawn before a slide is selected at all.
 check("nothing is drawn before a slide is selected", (await lines()) === null);

@@ -20,9 +20,9 @@ export function SvgVideoNode({
   onDoubleClick
 }: SvgVideoNodeProps) {
   const uri = resolveAssetUri(el.assetId);
-  const radiusStyle = formatCssCornerRadius(el.borderRadius, el.sizing?.borderRadiusY, el.width, el.height);
+  const radiusStyle = formatCssCornerRadius(el.borderRadius, el.borderRadiusY, el.width, el.height);
   const isIframe = uri ? isIframeVideoUrl(uri) : false;
-  const isPresent = ctx.frameTitles === false;
+  const isPresent = ctx.presentMode ?? ctx.frameTitles === false;
   const pe = isPresent ? "auto" : "none";
   const commonStyle = { overflow: "hidden", borderRadius: radiusStyle, pointerEvents: pe } as const;
 
@@ -40,9 +40,7 @@ export function SvgVideoNode({
           height={el.height}
           style={commonStyle}
         >
-          {/* No `position: relative` here: WebKit drops the wrapping `<g>`'s
-              transform for a foreignObject whose HTML content establishes a
-              containing block, and paints the video at the page origin. */}
+          {}
           <div
             style={{
               width: "100%",

@@ -1,20 +1,3 @@
-// Turns the vite output into the shell that ships: the runtime bundle and the
-// stylesheet ride along as raw-DEFLATE + base86 payload blocks, and a loader
-// rebuilds them synchronously before the parser reaches the end of <body>.
-//
-// What stays plaintext, and has to:
-//   - <script id="design-doc">  the document. Every other surface in the product
-//     treats it as the one hand-editable part of the file: the agent kit, the AI
-//     `fish compose` patch path, `scripts/reshell.mjs`, and every regex in
-//     src/core/data-bridge.ts that finds the document by its id.
-//   - <script id="fish-assets"> likewise.
-//   - any <style> without rel="stylesheet" — the reset block in index.html is 423
-//     bytes and carries the page background. Dropping it leaves a transparent
-//     body behind a document that sets its own colours.
-//
-// Usage: node scripts/compress-shell.mjs [file ...]   (default: dist/index.html).
-// Run after `vite build`, before scripts/build-fish-agent-kit.mjs copies the
-// shell into the agent kit, or the kit ships the uncompressed one.
 
 import { readFileSync, writeFileSync } from "node:fs";
 import { minify } from "terser";
@@ -22,17 +5,10 @@ import { resolve } from "node:path";
 import { deflateAsync as zopfliDeflateRaw } from "@gfx/zopfli";
 import { encode, decode, FORBIDDEN, LOADER_DECODER } from "./lib/b86.mjs";
 import { inflateRaw } from "./lib/inflate-raw.js";
-// Shared with `reshell.mjs`: the walker that knows a `<script` inside the
-// document JSON is text, not an element with a source span.
 import { scanElements, blockById } from "./lib/html-blocks.mjs";
 
 const DEFAULT_TARGETS = ["dist/index.html"];
 
-// A build-time trade, not a runtime one: deflate's format is fixed by RFC 1951, but
-// how the LZ77 matches are found is not, and zlib's level 9 stops at the first good
-// match to finish in milliseconds. Zopfli re-plans the whole stream over several
-// passes for a few seconds and lands ~4% smaller, still plain raw DEFLATE — which is
-// why the inlined `inflateRaw` below and every decoder that ships stay untouched.
 async function pack(text) {
   const source = Buffer.from(text, "utf-8");
   const deflated = Buffer.from(await zopfliDeflateRaw(source, { numiterations: 15 }));
@@ -41,9 +17,6 @@ async function pack(text) {
   if (Buffer.compare(roundTripped, deflated) !== 0) throw new Error("b86 round trip failed");
   const inflated = Buffer.from(inflateRaw(deflated));
   if (Buffer.compare(inflated, source) !== 0) throw new Error("inflate round trip failed");
-  // The loader can only count UTF-16 code units, and the bundle is not ASCII:
-  // UTF-8 bytes outnumber code units wherever it carries an em dash or a Chinese
-  // label, so `data-chars` counts characters and never bytes.
   return { source, chars: text.length, deflated, payload };
 }
 
@@ -107,11 +80,7 @@ ${LOADER_DECODER}
   }catch(err){fail(err&&err.message?err.message:String(err))}
 })();
 `;
-  // Terser cuts the loader from ~10.5 KB to a third of that, on every build, and
-  // `module: false` keeps it from assuming the module scope it will never run in.
   const { code } = await minify(unminified, { module: false, compress: { passes: 3 }, mangle: true });
-  // A loader that cannot even parse is a blank page for every user, so the build
-  // refuses to emit one.
   new Function(code);
   return code;
 }
@@ -133,7 +102,7 @@ async function compressFile(file) {
 
   const block = (id, item) =>
     `<script id="${id}" type="fish/deflate-b86" data-chars="${item.chars}">${item.payload}</script>`;
-  const body = [block("fish-rt-css", css[0]), ...styles.slice(1).map((el, i) => block(`fish-rt-css-${i + 1}`, el))]
+  const body = [block("fish-rt-css", css[0]), ...css.slice(1).map((item, i) => block(`fish-rt-css-${i + 1}`, item))]
     .join("\n") +
     `\n${block("fish-rt", js)}` +
     `\n<script>${loaderSource}</script>`;
@@ -163,10 +132,6 @@ async function compressFile(file) {
 }
 
 function verify(file, shell, original, packed) {
-  // A browser ends an element at the first `</script` in the file, wherever it
-  // appears — inside a JS string or comment included. So the count of that literal
-  // has to equal the count of real elements, and the real count comes from the
-  // walker: the uncompressed bundle alone spells `<script` seven times as text.
   for (const tag of ["script", "style"]) {
     const elements = [...scanElements(shell)].filter((el) => el.tag === tag).length;
     const closes = (shell.match(new RegExp(`</${tag}`, "gi")) ?? []).length;
@@ -179,7 +144,6 @@ function verify(file, shell, original, packed) {
     for (const needle of FORBIDDEN) {
       if (payload.includes(needle)) throw new Error(`${file}: payload spells ${needle}`);
     }
-    // the exact path the loader runs in the browser, with this repo's decoder
     const rebuilt = new TextDecoder().decode(inflateRaw(decode(payload)));
     if (Buffer.compare(Buffer.from(rebuilt, "utf-8"), source) !== 0) {
       throw new Error(`${file}: loader path does not reproduce the original`);
@@ -187,10 +151,6 @@ function verify(file, shell, original, packed) {
     if (!deflated.length) throw new Error(`${file}: empty deflate stream`);
   }
 
-  // Both blocks are load-bearing for the product's write-back, CLI patch and
-  // reshell paths, so the build refuses to emit a shell that moved either one.
-  // The naive `/id="fish-assets"/` regex finds the bundle's own template literal
-  // for the string and reads 597 KB of JavaScript as the block.
   for (const id of ["design-doc", "fish-assets"]) {
     const before = blockById(original, id);
     const after = blockById(shell, id);

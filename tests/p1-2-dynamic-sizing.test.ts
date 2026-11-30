@@ -261,19 +261,19 @@ describe("P1-2 — % sizes, mixed calc(), CSS auto, and elliptical border-radius
 
     const pill = norm.document.pages[0].children[0] as RectElement;
     expect(pill.borderRadius).toBe(100);
-    expect(pill.sizing?.borderRadiusY).toBe(50);
-    expect(pill.sizing?.borderRadiusExpr).toBe("50%");
+    expect(pill.borderRadiusY).toBe(50);
+    expect(pill.borderRadiusExpr).toBe("50%");
     expect(rectToPathData(pill)).toContain("A 100 50 0 0 1");
 
     const elliptical = norm.document.pages[0].children[1] as RectElement;
     expect(elliptical.borderRadius).toEqual([10, 20, 10, 20]);
-    expect(elliptical.sizing?.borderRadiusY).toEqual([5, 15, 5, 15]);
+    expect(elliptical.borderRadiusY).toEqual([5, 15, 5, 15]);
     const pathD = rectToPathData(elliptical);
     expect(pathD).toContain("A 20 15 0 0 1");
     expect(pathD).toContain("A 10 5 0 0 1");
 
     // Non-uniform stroke with elliptical radii emits rx/ry SVG arcs
-    const [radii, radiiY] = cornerRadiiXYOf(elliptical.borderRadius, elliptical.sizing?.borderRadiusY, 120, 80);
+    const [radii, radiiY] = cornerRadiiXYOf(elliptical.borderRadius, elliptical.borderRadiusY, 120, 80);
     const weights = resolveStrokeWeights({ width: 4, side: "custom", sides: { top: 4, right: 0, bottom: 0, left: 4 } });
     const strokeNode: any = renderNonUniformStroke(
       weights,
@@ -302,7 +302,7 @@ describe("P1-2 — % sizes, mixed calc(), CSS auto, and elliptical border-radius
     expect(dynChild.width).toBe(400);
     expect(dynChild.height).toBe(200);
     expect(dynChild.borderRadius).toBe(200);
-    expect(dynChild.sizing?.borderRadiusY).toBe(50);
+    expect(dynChild.borderRadiusY).toBe(50);
 
     // CSS spelling round-trip emits clean CSS strings and re-normalizes with 0 repairs
     const spelled = applyCssSpelling(norm.document as any);

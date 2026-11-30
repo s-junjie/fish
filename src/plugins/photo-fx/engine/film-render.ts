@@ -9,15 +9,8 @@ import {
 
 const CURVE_CACHE = new Map<string, Float32Array>();
 
-/** Halation is a soft, low-frequency glow, so the mask lives at a quarter of the image. */
 const HALATION_SCALE = 4;
 
-/**
- * Split-tone weights: a bell in the shadows and one in the highlights, so a tint
- * lands on the tonal range it belongs to instead of scaling with pure black.
- * `(1 - luma)^2.2` paints the deepest blacks hardest, which is what turns a teal
- * grade into navy shadows.
- */
 const TINT_STEPS = 256;
 const SHADOW_WEIGHT = new Float32Array(TINT_STEPS);
 const HIGHLIGHT_WEIGHT = new Float32Array(TINT_STEPS);
@@ -38,7 +31,6 @@ function toneCurve(gamma: number, contrast: number, shoulder: number, toe: numbe
   return curve;
 }
 
-/** Separable box blur, in place — only ever used on the halation mask. */
 function boxBlur(field: Float32Array, width: number, height: number, radius: number): void {
   if (radius < 1) return;
   const span = radius * 2 + 1;
@@ -64,11 +56,6 @@ function boxBlur(field: Float32Array, width: number, height: number, radius: num
   }
 }
 
-/**
- * Highlight mask for halation, built at 1/4 resolution: threshold, then bloom.
- * Film scatters red light through the base, so the glow hugs hot areas instead of
- * following image structure — which is why it is a blur of a threshold, not an edge.
- */
 function buildHalationMask(
   data: Uint8ClampedArray,
   width: number,
@@ -110,14 +97,6 @@ function sampleBilinear(field: Float32Array, w: number, h: number, fx: number, f
   return top * (1 - ty) + bottom * ty;
 }
 
-/**
- * Analog film simulation.
- *
- * Colour work happens where a real lab does it: white balance and layer
- * crosstalk in linear light, then a per-channel print curve in display space,
- * then split toning, luminance-aware saturation, halation, lens falloff and grain.
- * The user-facing sliders only ride on top of that; they are not the grade.
- */
 export function renderFilm(
   ctx: CanvasRenderingContext2D,
   imageData: ImageData,
@@ -137,10 +116,6 @@ export function renderFilm(
 
   const [wbR, wbG, wbB] = grade.wb;
   const warm = config.warmth;
-  // Warmth is a temperature move, so it belongs in linear light as channel gains —
-  // adding an offset to R and subtracting one from B desaturates as it warms.
-  // Amplitude stays modest: a strong global gain is what makes every stock read
-  // as the same sepia wash, and the tint in the grade carries the rest.
   const gainR = wbR * (1 + warm * 0.0028);
   const gainG = wbG * (1 + warm * 0.0005);
   const gainB = wbB * (1 - warm * 0.0028);
@@ -172,7 +147,6 @@ export function renderFilm(
       const a = data[idx + 3];
       if (a === 0) continue;
 
-      // 1. White balance + layer crosstalk, in linear light.
       let lr = DECODE_LUT[data[idx]] * gainR;
       let lg = DECODE_LUT[data[idx + 1]] * gainG;
       let lb = DECODE_LUT[data[idx + 2]] * gainB;
@@ -185,12 +159,10 @@ export function renderFilm(
         lb = nb;
       }
 
-      // 2. Print curve, one LUT per layer.
       let r = sampleLut(curves[0], sampleLut(ENCODE_LUT, lr));
       let g = sampleLut(curves[1], sampleLut(ENCODE_LUT, lg));
       let b = sampleLut(curves[2], sampleLut(ENCODE_LUT, lb));
 
-      // 3. Split toning: shadows and highlights pull toward different hues.
       const luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
       const tintIndex = luma <= 0 ? 0 : luma >= 1 ? TINT_STEPS - 1 : (luma * (TINT_STEPS - 1)) | 0;
       const wS = SHADOW_WEIGHT[tintIndex];
@@ -199,7 +171,6 @@ export function renderFilm(
       g += sG * wS + hG * wH;
       b += sB * wS + hB * wH;
 
-      // 4. Saturation, then vibrance that leaves already-saturated pixels alone.
       const mid = 0.2126 * r + 0.7152 * g + 0.0722 * b;
       const sat = grade.saturation;
       r = mid + (r - mid) * sat;
@@ -215,7 +186,6 @@ export function renderFilm(
         b = mid + (b - mid) * vib;
       }
 
-      // 5. Monochrome stocks: weighted channel mix, not a flat luma average.
       if (mono) {
         const y0 = mono.weights[0] * r + mono.weights[1] * g + mono.weights[2] * b;
         r = y0;
@@ -223,8 +193,6 @@ export function renderFilm(
         b = y0;
       }
 
-      // 6. Halation: red scatter blooming out of the hot areas. Amplitude stays
-      // low — it is a halo around the light, not a bloom that eats the picture.
       if (mask) {
         const glow = sampleBilinear(mask, mw, mh, x * toMask, maskY) * halation;
         if (glow > 0) {
@@ -234,7 +202,6 @@ export function renderFilm(
         }
       }
 
-      // 7. Lens falloff.
       if (vignetteAmount > 0) {
         const dist = Math.hypot(x - cx, dy) / maxDist;
         if (dist > 0.32) {
@@ -246,7 +213,6 @@ export function renderFilm(
         }
       }
 
-      // 8. Light leak, top-right corner.
       if (leakAmount > 0) {
         const leakDist = Math.hypot(w - x, y) / Math.hypot(w, h);
         if (leakDist < 0.62) {
@@ -257,7 +223,6 @@ export function renderFilm(
         }
       }
 
-      // 9. Matte lift raises the black point; it is a print property, so it comes last.
       if (matteLift > 0) {
         const floor = matteLift / 255;
         r = floor + r * (1 - floor);
@@ -265,7 +230,6 @@ export function renderFilm(
         b = floor + b * (1 - floor);
       }
 
-      // 10. Grain, weighted toward the midtones like silver halide.
       if (grainAmount > 0) {
         const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
         const weight = Math.max(0.2, 1 - 4 * (lum - 0.5) * (lum - 0.5));

@@ -1,30 +1,33 @@
-/**
- * A registry of named editor commands, so a command has one implementation and
- * two ways in.
- *
- * The clipboard commands live inside `useShortcuts` (they own the file clipboard
- * and the undo boundaries), and the context menu needs exactly those commands.
- * Threading them down as props would mean a menu that can drift from the keyboard
- * — the two lists of "what Copy does" are then maintained separately and one of
- * them rots. Registering by id keeps a single owner per command.
- */
 export interface EditorCommandSpec {
-  /**
-   * @param arg What the caller knows and the selection does not.
-   *
-   * Almost every command needs none, and that is why it is optional. The ones
-   * that do name a node the caller was already holding — the collapse twisty on a
-   * component set's title knows which set it was drawn for, and reading the
-   * selection instead would toggle whatever happened to be selected.
-   */
   run: (arg?: any) => void;
-  /** Defaults to true; a command that cannot run now reports false and greys out. */
   enabled?: () => boolean;
 }
 
 const registry = new Map<string, EditorCommandSpec>();
 
-/** Returns an unregister function, for a hook effect to call on cleanup. */
+import { useHostLifecycle, useLiveRef } from "../hooks/lifecycle";
+
+export function useEditorCommandSpecs(build: () => [string, EditorCommandSpec][]): void {
+  const latest = useLiveRef(build);
+  useHostLifecycle(() => {
+    const names = latest.current().map(([name]) => name);
+    const offs = names.map((name) =>
+      registerEditorCommand(name, {
+        run: (arg) => {
+          latest.current().find(([id]) => id === name)?.[1].run(arg);
+        },
+        enabled: () => {
+          const spec = latest.current().find(([id]) => id === name)?.[1];
+          return spec?.enabled ? spec.enabled() : true;
+        }
+      })
+    );
+    return () => {
+      for (const off of offs) off();
+    };
+  });
+}
+
 export function registerEditorCommand(id: string, spec: EditorCommandSpec): () => void {
   registry.set(id, spec);
   return () => {

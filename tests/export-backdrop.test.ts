@@ -1,9 +1,14 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   blendModeIsLive,
+  deviceMatrix,
   extractBackdropTargets,
-  scaledCanvasFilter
+  insertBakedBackdrops,
+  scaledCanvasFilter,
+  type BackdropPlan,
+  type BackdropTarget
 } from "../src/core/export-backdrop";
+import { rasterizeSvg } from "../src/core/export";
 
 describe("backdrop export", () => {
   // The chain the renderer writes resolves lengths in SVG user space; `ctx.filter`
@@ -107,5 +112,219 @@ describe("the export reads a backdrop div's clip", () => {
     const t = read(`path('${D}') margin-box`);
     expect([t.x, t.y, t.width, t.height]).toEqual([60, 60, 300, 220]);
     expect(t.filter).toBe("blur(2px)");
+  });
+});
+
+class ShimDOMMatrix {
+  a = 1;
+  b = 0;
+  c = 0;
+  d = 1;
+  e = 0;
+  f = 0;
+  constructor(init?: number[]) {
+    if (init && init.length === 6) [this.a, this.b, this.c, this.d, this.e, this.f] = init;
+  }
+  get isInvertible(): boolean {
+    return Math.abs(this.a * this.d - this.b * this.c) > 1e-12;
+  }
+  multiply(other: ShimDOMMatrix): ShimDOMMatrix {
+    return new ShimDOMMatrix([
+      this.a * other.a + this.c * other.b,
+      this.b * other.a + this.d * other.b,
+      this.a * other.c + this.c * other.d,
+      this.b * other.c + this.d * other.d,
+      this.a * other.e + this.c * other.f + this.e,
+      this.b * other.e + this.d * other.f + this.f
+    ]);
+  }
+  translate(tx = 0, ty = 0): ShimDOMMatrix {
+    return this.multiply(new ShimDOMMatrix([1, 0, 0, 1, tx, ty]));
+  }
+  scale(sx = 1, sy = sx): ShimDOMMatrix {
+    return this.multiply(new ShimDOMMatrix([sx, 0, 0, sy, 0, 0]));
+  }
+  rotate(deg = 0): ShimDOMMatrix {
+    const rad = (deg * Math.PI) / 180;
+    const cos = Math.cos(rad);
+    const sin = Math.sin(rad);
+    return this.multiply(new ShimDOMMatrix([cos, sin, -sin, cos, 0, 0]));
+  }
+  inverse(): ShimDOMMatrix {
+    const det = this.a * this.d - this.b * this.c;
+    return new ShimDOMMatrix([
+      this.d / det,
+      -this.b / det,
+      -this.c / det,
+      this.a / det,
+      (this.c * this.f - this.d * this.e) / det,
+      (this.b * this.e - this.a * this.f) / det
+    ]);
+  }
+}
+
+interface FakeSvgNode {
+  tagName: string;
+  attrs: Record<string, string>;
+  children: FakeSvgNode[];
+  parentElement: FakeSvgNode | null;
+  readonly firstChild: FakeSvgNode | null;
+  setAttribute(k: string, v: string): void;
+  getAttribute(k: string): string | null;
+  appendChild(child: FakeSvgNode): FakeSvgNode;
+  insertBefore(child: FakeSvgNode, ref: FakeSvgNode | null): FakeSvgNode;
+  querySelector(sel: string): FakeSvgNode | null;
+}
+
+function makeFakeSvgNode(tagName: string, attrs: Record<string, string> = {}): FakeSvgNode {
+  const children: FakeSvgNode[] = [];
+  const node: FakeSvgNode = {
+    tagName,
+    attrs: { ...attrs },
+    children,
+    parentElement: null,
+    get firstChild() {
+      return children[0] ?? null;
+    },
+    setAttribute(k: string, v: string) {
+      this.attrs[k] = v;
+    },
+    getAttribute(k: string) {
+      return this.attrs[k] ?? null;
+    },
+    appendChild(child: FakeSvgNode) {
+      child.parentElement = node;
+      children.push(child);
+      return child;
+    },
+    insertBefore(child: FakeSvgNode, ref: FakeSvgNode | null) {
+      child.parentElement = node;
+      const idx = ref ? children.indexOf(ref) : -1;
+      if (idx >= 0) children.splice(idx, 0, child);
+      else children.push(child);
+      return child;
+    },
+    querySelector(sel: string) {
+      return children.find((c) => c.tagName === sel) ?? null;
+    }
+  };
+  return node;
+}
+
+describe("backdrop export coordinate transforms and cleanup", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("scales relative to the export bounds origin in deviceMatrix", () => {
+    if (typeof globalThis.DOMMatrix === "undefined") {
+      vi.stubGlobal("DOMMatrix", ShimDOMMatrix);
+    }
+    const svg = makeFakeSvgNode("svg");
+    const parent = makeFakeSvgNode("g", { transform: "translate(150, 80)" });
+    const group = makeFakeSvgNode("g", { transform: "translate(20, 10)" });
+    svg.appendChild(parent);
+    parent.appendChild(group);
+
+    const target: BackdropTarget = {
+      group: group as unknown as Element,
+      id: "glass",
+      filter: "blur(8px)",
+      clipPathD: null,
+      radius: null,
+      x: 5,
+      y: 15,
+      width: 100,
+      height: 60
+    };
+
+    const m = deviceMatrix(target, 100, 50, 2);
+    expect(m.a).toBeCloseTo(2);
+    expect(m.d).toBeCloseTo(2);
+    expect(m.e).toBeCloseTo((150 + 20 + 5 - 100) * 2);
+    expect(m.f).toBeCloseTo((80 + 10 + 15 - 50) * 2);
+  });
+
+  it("inserts baked backdrops without double-applying ancestor transforms", () => {
+    if (typeof globalThis.DOMMatrix === "undefined") {
+      vi.stubGlobal("DOMMatrix", ShimDOMMatrix);
+    }
+    const defs = makeFakeSvgNode("defs");
+    const parent = makeFakeSvgNode("g", { transform: "translate(100, 40)" });
+    const group = makeFakeSvgNode("g", { transform: "translate(30, 20) rotate(90)" });
+    const svg = makeFakeSvgNode("svg");
+    (svg as { ownerDocument?: unknown }).ownerDocument = {
+      createElementNS: (_ns: string, tag: string) => makeFakeSvgNode(tag)
+    };
+    svg.appendChild(defs);
+    svg.appendChild(parent);
+    parent.appendChild(group);
+
+    const target: BackdropTarget = {
+      group: group as unknown as Element,
+      id: "card",
+      filter: "blur(8px)",
+      clipPathD: null,
+      radius: null,
+      x: 10,
+      y: 5,
+      width: 80,
+      height: 40
+    };
+    const plan: BackdropPlan = { targets: [target], buckets: new Map([["card", 1]]), layerCount: 2 };
+    const patch = { uri: "data:image/png;base64,AA==", x: 40, y: 10, width: 40, height: 80 };
+
+    insertBakedBackdrops(
+      svg as unknown as SVGSVGElement,
+      plan,
+      new Map([["card", patch]]),
+      50,
+      20
+    );
+
+    const holder = group.children[0];
+    expect(holder.getAttribute("transform")).toBe("translate(10 5)");
+    const image = holder.children[0];
+    expect(image.getAttribute("x")).toBe("40");
+    expect(image.getAttribute("y")).toBe("10");
+
+    const matAttr = /matrix\(([^)]+)\)/.exec(image.getAttribute("transform")!)![1].split(" ").map(Number);
+    const inv = new ShimDOMMatrix(matAttr);
+    const worldChain = new ShimDOMMatrix()
+      .translate(100, 40)
+      .translate(30, 20)
+      .rotate(90)
+      .translate(10, 5)
+      .multiply(inv);
+
+    const outX = worldChain.a * patch.x + worldChain.c * patch.y + worldChain.e;
+    const outY = worldChain.b * patch.x + worldChain.d * patch.y + worldChain.f;
+    expect(outX).toBeCloseTo(50 + patch.x);
+    expect(outY).toBeCloseTo(20 + patch.y);
+    expect(worldChain.a).toBeCloseTo(1);
+    expect(worldChain.b).toBeCloseTo(0);
+    expect(worldChain.c).toBeCloseTo(0);
+    expect(worldChain.d).toBeCloseTo(1);
+  });
+
+  it("revokes blobUrl in rasterizeSvg when Image loading fails", async () => {
+    const revoke = vi.fn();
+    vi.stubGlobal("XMLSerializer", class { serializeToString() { return "<svg/>"; } });
+    vi.stubGlobal("URL", { createObjectURL: () => "blob:fish/svg-err", revokeObjectURL: revoke });
+    vi.stubGlobal(
+      "Image",
+      class {
+        onload: (() => void) | null = null;
+        onerror: ((e: unknown) => void) | null = null;
+        set src(_v: string) {
+          queueMicrotask(() => this.onerror?.(new Error("decode error")));
+        }
+      }
+    );
+
+    await expect(rasterizeSvg({} as SVGSVGElement, { x: 0, y: 0, width: 10, height: 10 }, 1)).rejects.toThrow(
+      "decode error"
+    );
+    expect(revoke).toHaveBeenCalledWith("blob:fish/svg-err");
   });
 });

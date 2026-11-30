@@ -1,18 +1,3 @@
-/**
- * The browser half of `fish assets import|embed`.
- *
- * It exists so the CLI does NOT own an image policy. `MAX_IMAGE_EDGE`,
- * `WEBP_QUALITY`, the SVG/GIF pass-through and the downscale arithmetic all live
- * in `image-loader.ts`, and this file reaches for them rather than restating
- * them — a second set of numbers in the CLI is how the Figma importer once wrote
- * 2.6MB originals while the rest of the app enforced a limit (image-loader.ts).
- *
- * Bundled for the browser by `scripts/build-fish-agent-kit.mjs` into
- * `tools/image-harness.js`; the CLI inlines it into a temp page and reads the
- * result back out of the DOM. Runs on `file://`, so the bytes arrive as base64
- * rather than as a file the page could fetch.
- */
-
 import { loadImageAsset } from "../interactions/image-loader";
 
 function base64ToArrayBuffer(b64: string): ArrayBuffer {
@@ -29,8 +14,54 @@ export interface HarnessResult {
   height: number;
 }
 
-async function optimizeImage(name: string, mime: string, b64: string): Promise<HarnessResult> {
-  const file = new File([base64ToArrayBuffer(b64)], name, { type: mime });
+async function trimAlphaBbox(file: File, name: string): Promise<File> {
+  const bitmap = await createImageBitmap(file);
+  const { width, height } = bitmap;
+  const srcCanvas = document.createElement("canvas");
+  srcCanvas.width = width;
+  srcCanvas.height = height;
+  const srcCtx = srcCanvas.getContext("2d");
+  if (!srcCtx) {
+    bitmap.close();
+    return file;
+  }
+  srcCtx.drawImage(bitmap, 0, 0);
+  bitmap.close();
+
+  const { data } = srcCtx.getImageData(0, 0, width, height);
+  let minX = width;
+  let minY = height;
+  let maxX = -1;
+  let maxY = -1;
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      if (data[(y * width + x) * 4 + 3] > 0) {
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    }
+  }
+  if (maxX < minX || maxY < minY) return file;
+  if (minX === 0 && minY === 0 && maxX === width - 1 && maxY === height - 1) return file;
+
+  const cropW = maxX - minX + 1;
+  const cropH = maxY - minY + 1;
+  const dstCanvas = document.createElement("canvas");
+  dstCanvas.width = cropW;
+  dstCanvas.height = cropH;
+  const dstCtx = dstCanvas.getContext("2d");
+  if (!dstCtx) return file;
+  dstCtx.drawImage(srcCanvas, minX, minY, cropW, cropH, 0, 0, cropW, cropH);
+
+  const blob = await new Promise<Blob | null>((resolve) => dstCanvas.toBlob(resolve, "image/png"));
+  return blob ? new File([blob], name, { type: "image/png" }) : file;
+}
+
+async function optimizeImage(name: string, mime: string, b64: string, trim = false): Promise<HarnessResult> {
+  const raw = new File([base64ToArrayBuffer(b64)], name, { type: mime });
+  const file = trim ? await trimAlphaBbox(raw, name) : raw;
   const asset = await loadImageAsset(file, name);
   return { uri: asset.uri, width: asset.width ?? 0, height: asset.height ?? 0 };
 }

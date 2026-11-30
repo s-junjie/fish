@@ -7,18 +7,8 @@ import { type FramePreset, placeFrameOutsideSiblings } from "../../core/frame-pr
 import { createId } from "../../core/id";
 import { t } from "../../i18n";
 
-/** Figma's default frame fill. A drawn frame starts from the same plate. */
 const PRESET_FRAME_FILL = "#FFFFFF";
 
-/**
- * What the hook needs from the viewport, read at call time.
- *
- * A ref rather than three props because all three are rebuilt whenever the user
- * pans or zooms, and the command it produces is handed to a memoized inspector
- * whose comparison function does not look at callbacks — a captured `dropTopLeft`
- * would place the next frame at the centre of the view the panel last rendered
- * with, which is a coordinate nobody is looking at any more.
- */
 export interface FramePresetViewport {
   dropTopLeft: (size: { width: number; height: number }) => { x: number; y: number };
   visibleWorldRect: () => Rect;
@@ -33,14 +23,6 @@ interface FramePresetCreateOptions {
   viewportRef: { current: FramePresetViewport };
 }
 
-/**
- * New frame from a size preset.
- *
- * Deliberately NOT `commitCreatedShape`: that path asks where the box landed and
- * adopts the frame under it as a parent, which is how a drawn frame nests. A
- * preset is a page-level board — the user picked a device, not a slot inside
- * something — so it always lands at the root.
- */
 export function useFramePresetCreate({
   docRef,
   commitSnapshot,
@@ -66,8 +48,6 @@ export function useFramePresetCreate({
         height: size.height,
         children: [],
         fills: [{ type: "solid", color: PRESET_FRAME_FILL }],
-        // A preset frame is a canvas: what the author drops in is clipped to it,
-        // exactly as Figma's frame tool does.
         overflow: "hidden"
       };
 
@@ -75,10 +55,6 @@ export function useFramePresetCreate({
       select(new Set([frame.id]));
       setActiveTool("select");
 
-      // A phone fits the view at any zoom a person works at; a 1920 slide does
-      // not, and a frame whose edges are off-screen reads as a background rather
-      // than as the thing just made. Only frames that do not fit are revealed,
-      // so the view never jumps for a preset that was already visible.
       const visible = viewport.visibleWorldRect();
       const contained =
         at.x >= visible.x &&

@@ -13,38 +13,18 @@ const KEY_SEPARATOR = "\u0001";
 const IMPORTS_T = /\bimport\s*\{[^}]*\bt\b[^}]*\}\s*from\s*["'][^"']*i18n["']/;
 
 export interface I18nTable {
-  /** key → slot, only for the keys a call site can only spell out at runtime. */
   keys: Map<string, number>;
-  /** English values in slot order. */
   values: string[];
-  /** Every key the shipped table answers to, inlined and runtime alike. */
   slots: Map<string, number>;
 }
 
 export interface I18nScan {
   table: I18nTable;
-  /** Keys with no call site and no runtime prefix — dead weight in `en.ts`. */
   orphans: string[];
-  /**
-   * `t("x")` where `x` has no entry, as `relative/path.ts: key`. The plugin turns
-   * the first one into a build error for the file it is transforming; this is the
-   * whole tree at once, which is what a rig wants to report.
-   */
   unknown: string[];
-  /**
-   * How many key literals the walk saw. A lexer that quietly stopped matching
-   * reports an empty `unknown` too, so a caller needs this to tell "clean" from
-   * "never looked".
-   */
   checked: number;
 }
 
-/**
- * Front-codes the runtime keys as `<slot delta>|<shared prefix length>|<suffix>`
- * joined by U+0001. Consecutive keys share most of their path and the slots walk
- * up in order, so an entry costs little more than its own suffix. `index.ts`
- * reverses it on the first string lookup; numeric call sites never decode.
- */
 export function encodeKeys(keys: Map<string, number>): string {
   let previous = "";
   let lastSlot = 0;
@@ -73,17 +53,6 @@ function sourceFiles(dir: string): string[] {
 
 const scans = new Map<string, Promise<I18nScan>>();
 
-/**
- * Memoised per root, as a PROMISE: the build scans once, the rigs share that
- * scan, and two callers that arrive before it settles wait on the same walk
- * rather than starting a second one.
- *
- * Async because this machine charges ~50 ms per file OPEN — the tree is ~700
- * files, so reading them one after another costs ~36 s while reading them
- * together costs ~2 s. (The lexing itself is 0.13 s for the whole of `src`; the
- * wait is the filesystem, not the reader.) `load` / `transform` may return a
- * Promise, which is why the plugin can afford to be honest about it.
- */
 export function scanI18n(sourceDir: string): Promise<I18nScan> {
   const cached = scans.get(sourceDir);
   if (cached) return cached;
@@ -92,12 +61,6 @@ export function scanI18n(sourceDir: string): Promise<I18nScan> {
   return scan;
 }
 
-/**
- * The shipped table holds only what the UI can reach. A key is reachable when a
- * `t()` argument names it, when it survives as a literal anywhere in `src` (a
- * table that `t(x)` indexes), or when a runtime-built path can land on it.
- * Slot order is sorted, so the table does not depend on file order.
- */
 async function readSourceTree(sourceDir: string): Promise<I18nScan> {
   const { keys: allKeys, values: allValues } = flattenDictionary(en as unknown as Record<string, unknown>);
   const valueAt = new Map(allKeys.map((key, index) => [key, allValues[index]]));
@@ -105,14 +68,8 @@ async function readSourceTree(sourceDir: string): Promise<I18nScan> {
 
   const literals = new Set<string>();
   const prefixes = new Set<string>();
-  /**
-   * A key that survives as a bare string — a `labelKey: "a.b"` fed to
-   * `t(item.labelKey)` — has to stay in `KEYS` even when another file inlined it.
-   */
   const deferred = new Set<string>();
 
-  // Read together, not one at a time — see `scanI18n`. The lexing is cheap; the
-  // opens are not.
   const sources = await Promise.all(
     sourceFiles(sourceDir).map(async (file) => ({ file, code: await readFile(file, "utf-8") }))
   );
@@ -162,20 +119,11 @@ export function i18nIndexPlugin(): Plugin {
   let sourceDir = "";
   let shipped: Promise<I18nTable> | null = null;
 
-  /**
-   * `serve` keeps every key: nothing is rewritten there, so every `t("a.b")`
-   * arrives as a string and the map has to answer for all of them.
-   */
   function fullTable(): I18nTable {
     const slots = new Map(sortedAll.map((key, slot) => [key, slot]));
     return { keys: slots, values: sortedAll.map((key) => valueAt.get(key)!), slots };
   }
 
-  /**
-   * One scan per plugin instance, shared by every file the build rewrites. The
-   * promise is memoised, not the result: the first `transform` starts the walk
-   * and the rest of the files await the same one instead of each paying it.
-   */
   function shippedTable(): Promise<I18nTable> {
     shipped ??= scanI18n(sourceDir).then((scan) => scan.table);
     return shipped;

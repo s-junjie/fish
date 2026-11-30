@@ -1,12 +1,6 @@
-/**
- * Inline external image URLs (http/https) in an export SVG clone to data URIs.
- *
- * Browsers executing an SVG-as-`<img>` decode enforce strict sandbox isolation
- * that blocks all subresource network requests. External `<image href="http...">`
- * references therefore fail to render during rasterization (PNG export).
- * Inlining them into `data:` URIs ensures rasterization sees the image pixels.
- */
 
+import type { DesignDocument } from "./dsl/types";
+import { isAssetMarker, markerId, sliceDataUri } from "./assets/asset-source";
 import { externalFetch, publicProxyUrl } from "./net/external-fetch";
 
 const FETCH_TIMEOUT_MS = 6000;
@@ -31,9 +25,6 @@ async function fetchToDataUri(url: string): Promise<string | null> {
 }
 
 async function canvasToDataUri(url: string): Promise<string | null> {
-  // `document` alone is not the test: a DOM shim can exist without the
-  // constructor, and `new Image()` then throws a ReferenceError out of a
-  // behaviour that promises `null` on every failure.
   if (typeof document === "undefined" || typeof Image === "undefined") return null;
   const image = new Image();
   image.crossOrigin = "anonymous";
@@ -65,10 +56,6 @@ async function canvasToDataUri(url: string): Promise<string | null> {
 }
 
 async function fetchViaProxyToDataUri(url: string): Promise<string | null> {
-  // Same rule as `embedExternalAsset`: a third-party proxy may only ever see an
-  // address the user published. A private host or a signed URL leaves the export
-  // with a blank image instead of handing the credential to `wsrv.nl` — and a
-  // blank image is visible, which is what makes it reportable.
   const proxyUrl = publicProxyUrl(url);
   if (!proxyUrl) return null;
   try {
@@ -90,17 +77,52 @@ export async function resolveImageAsDataUri(url: string): Promise<string | null>
   );
 }
 
-/**
- * Replace all external http/https hrefs on `<image>` elements with data URIs.
- */
-export async function inlineExternalImages(clone: SVGSVGElement): Promise<void> {
-  const images = Array.from(clone.querySelectorAll("image"));
+async function resolveAssetMarkerAsDataUri(marker: string, doc?: DesignDocument): Promise<string | null> {
+  const sliced = await sliceDataUri(marker);
+  if (sliced) return sliced;
+  const id = markerId(marker);
+  const fallback = doc?.assets?.find((a) => a.id === id)?.uri?.trim();
+  if (!fallback || isAssetMarker(fallback)) return null;
+  if (fallback.startsWith("data:")) return fallback;
+  if (fallback.startsWith("http://") || fallback.startsWith("https://")) {
+    return resolveImageAsDataUri(fallback);
+  }
+  return null;
+}
+
+async function resolveBlobAsDataUri(url: string): Promise<string | null> {
+  try {
+    const response = await fetch(url);
+    if (!response.ok) return null;
+    return await blobToDataUri(await response.blob());
+  } catch {
+    return null;
+  }
+}
+
+async function resolveExportImageUri(href: string, doc?: DesignDocument): Promise<string | null> {
+  if (isAssetMarker(href)) return resolveAssetMarkerAsDataUri(href, doc);
+  if (href.startsWith("blob:")) return resolveBlobAsDataUri(href);
+  if (href.startsWith("http://") || href.startsWith("https://")) return resolveImageAsDataUri(href);
+  return null;
+}
+
+export async function inlineExternalImages(clone: SVGSVGElement, doc?: DesignDocument): Promise<void> {
+  const images = Array.from(
+    new Set([...Array.from(clone.querySelectorAll("image")), ...Array.from(clone.querySelectorAll("feImage"))])
+  );
   if (images.length === 0) return;
 
   const urlsToFetch = new Set<string>();
   for (const img of images) {
     const href = img.getAttribute("href") || img.getAttribute("xlink:href");
-    if (href && (href.startsWith("http://") || href.startsWith("https://"))) {
+    if (
+      href &&
+      (href.startsWith("http://") ||
+        href.startsWith("https://") ||
+        isAssetMarker(href) ||
+        href.startsWith("blob:"))
+    ) {
       urlsToFetch.add(href);
     }
   }
@@ -110,7 +132,7 @@ export async function inlineExternalImages(clone: SVGSVGElement): Promise<void> 
   const cache = new Map<string, string>();
   await Promise.all(
     Array.from(urlsToFetch).map(async (url) => {
-      const dataUri = await resolveImageAsDataUri(url);
+      const dataUri = await resolveExportImageUri(url, doc);
       if (dataUri) cache.set(url, dataUri);
     })
   );

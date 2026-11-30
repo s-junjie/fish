@@ -1,34 +1,23 @@
-/**
- * The command table: the one place that says what each `fish` command accepts.
- *
- * `dispatch` parses against it and `USAGE` is rendered from it, so a flag cannot
- * be accepted without being documented, or documented without being accepted.
- * Arity is part of the declaration because a value-taking flag consumes the next
- * token — that is what decides whether a token is an argument or an operand.
- *
- * Before this table, the same flag names were written three times (the `getOpt`
- * calls, the positional-skip list, the usage text) and drifted: `--format` was
- * parsed and rejected in `export`, and listed nowhere.
- */
+
 
 export interface FlagSpec {
-  /** Canonical spelling; `short` is an alias for the same flag. */
+
   name: string;
   short?: string;
   arity: 0 | 1;
-  /** How it reads in the usage line. Defaults to `name`. */
+
   display?: string;
-  /** Rendered without brackets: the command cannot run without it. */
+
   required?: boolean;
 }
 
 export interface FormSpec {
-  /** Everything between `./fish ` and the flags. */
+
   head: string;
-  /** The sub-action words this form answers to; the bare form omits them. */
+
   verbs?: string[];
   flags: FlagSpec[];
-  /** For a shape `[--x]` items cannot express — `(--id A | --all)`. */
+
   syntax?: string;
 }
 
@@ -74,7 +63,7 @@ export const COMMANDS: CommandSpec[] = [
   },
   {
     name: "brief",
-    desc: "report the tokens, styles and assets the document carries — or, with no document yet, the intent record and material in the directory.",
+    desc: "report the tokens, styles and assets the document carries — or, with no document yet, the intent record and material in the current working directory (cwd).",
     forms: [{ head: `brief [${DOC}]`, flags: [on("--json")] }]
   },
   {
@@ -87,6 +76,11 @@ export const COMMANDS: CommandSpec[] = [
     name: "compact",
     desc: "emit the canonical compact JSON of a document, assets preserved.",
     forms: [{ head: `compact ${DOC}`, flags: [OUT] }]
+  },
+  {
+    name: "diff",
+    desc: "compare pages, tokens, styles, assets and elements between two documents.",
+    forms: [{ head: `diff ${DOC} ${DOC}`, flags: [on("--json")] }]
   },
   {
     name: "schema",
@@ -111,6 +105,7 @@ export const COMMANDS: CommandSpec[] = [
           on("--embed"),
           of("--to", "--to <elementId>"),
           on("--replace"),
+          on("--trim"),
           on("--json")
         ]
       },
@@ -133,6 +128,7 @@ export const COMMANDS: CommandSpec[] = [
           of("--credit-url", "--credit-url <url>"),
           of("--to", "--to <elementId>"),
           on("--replace"),
+          on("--trim"),
           on("--json")
         ]
       },
@@ -161,15 +157,10 @@ export const COMMANDS: CommandSpec[] = [
   },
   {
     name: "comments",
-    desc: 'read a thread and its local context, and write a suggestion back into the "#fish-comments" block.',
+    desc: 'read a thread and its local context, and reply or resolve in the "#fish-comments" block.',
     forms: [
       { head: "comments list|pending <doc.fish.html>", verbs: ["list", "pending"], flags: [on("--json")] },
       { head: "comments context <doc.fish.html> <threadId>", verbs: ["context"], flags: [] },
-      {
-        head: "comments suggest <doc.fish.html> <threadId>",
-        verbs: ["suggest"],
-        flags: [of("--summary", "--summary <text>", true), of("--ops", "--ops <ops.json|'[...]'>", true)]
-      },
       { head: "comments reply <doc.fish.html> <threadId>", verbs: ["reply"], flags: [of("--text", "--text <text>", true)] },
       { head: "comments resolve <doc.fish.html> <threadId>", verbs: ["resolve"], flags: [of("--reply", "--reply <text>")] }
     ]
@@ -224,7 +215,7 @@ const BY_NAME = new Map(COMMANDS.map((spec) => [spec.name, spec]));
 export const commandSpec = (name: string): CommandSpec | undefined => BY_NAME.get(name);
 
 export interface ParsedArgs {
-  /** Keyed by the canonical `FlagSpec.name`, whatever spelling was used. */
+
   values: Map<string, string | true>;
   positionals: string[];
 }
@@ -258,7 +249,7 @@ export function parseArgs(rest: string[], spec: CommandSpec): ParseResult {
 
   for (let i = 0; i < rest.length; i += 1) {
     const token = rest[i];
-    // A bare `-` is stdin (`compose`), not a flag.
+
     if (token.length < 2 || !token.startsWith("-")) {
       positionals.push(token);
       continue;
@@ -275,8 +266,6 @@ export function parseArgs(rest: string[], spec: CommandSpec): ParseResult {
     i += 1;
   }
 
-  // Which sub-action was asked for decides which flags are legal, so this check
-  // runs after the verb is known rather than against the command's whole surface.
   const form = resolveForm(spec, positionals);
   for (const name of values.keys()) {
     if (!form.flags.some((flag) => flag.name === name)) {

@@ -1,6 +1,6 @@
-import type { AutoLayout, DesignElement, ElementSizing, LayoutConstraints, LayoutGuide, Paint, Stroke } from "../dsl/types";
+import type { AutoLayout, AssetRef, DesignElement, ElementSizing, LayoutConstraints, LayoutGuide, Paint, Stroke } from "../dsl/types";
 import { mapFigmaGridChild, mapFigmaGridLayout } from "./figma-grid";
-import { EFFECT_BLEND_MODES, figmaBlendMode, mapFigmaCornerRadius, mapFigmaEffects, mapFigmaFills, mapFigmaPaint, mapFigmaStrokeAsFills, mapFigmaStrokes, type PaintPlacement } from "./figma-paint";
+import { EFFECT_BLEND_MODES, figmaBlendMode, mapFigmaCornerRadius, mapFigmaEffects, mapFigmaPaint, mapFigmaStrokeAsFills, mapFigmaStrokes, type PaintPlacement } from "./figma-paint";
 import { figmaFillIsTurned } from "./figma-image-fill";
 import { fillTextElement } from "./figma-text";
 import { figmaGeometry } from "./figma-geometry";
@@ -57,7 +57,6 @@ function bindFigmaTokens(node: FigmaNode, out: Draft, state: NodeWalkState): voi
 
   const bindings: Record<string, string> = {};
   for (const { field, tokenId } of lookup.scalars()) {
-    // First writer wins: Figma binds `cornerRadius` and the four corners at once.
     if (bindings[field]) continue;
     bindings[field] = tokenId;
   }
@@ -81,7 +80,6 @@ function bindFigmaStyles(node: FigmaNode, out: Draft, state: NodeWalkState): voi
     const text = index.link(channels.text);
     if (text) out.textStyleId = text;
   }
-  // Surface unsupported grid styles in the gap report.
   index.link(channels.grid);
 }
 
@@ -172,7 +170,6 @@ function mapFigmaSizing(node: FigmaNode, state: NodeWalkState, parentLayoutMode?
   ];
   for (const [key, value] of bounds) {
     if (typeof value !== "number") continue;
-    // A zero minimum is Figma's "no floor" and would pin the axis shut.
     if (key.startsWith("min") && value === 0) continue;
     (sizing as Record<string, number>)[key as string] = value;
     any = true;
@@ -231,13 +228,6 @@ function gap(state: NodeWalkState, node: FigmaNode, property: string, value?: st
   state.gaps.push({ id: node.id, name: node.name || node.type, property, value });
 }
 
-export function collectImageRef(node: FigmaNode, into: string[]): void {
-  if (node.type !== "IMAGE") return;
-  for (const fill of node.fills ?? []) {
-    if (fill.type === "IMAGE" && typeof fill.imageRef === "string" && fill.imageRef) into.push(fill.imageRef);
-  }
-}
-
 type Draft = Record<string, unknown> & { id: string; x: number; y: number; width: number; height: number };
 
 function base(node: FigmaNode, rect: Rect, parentX: number, parentY: number, xform: NodeTransform): Draft {
@@ -255,7 +245,6 @@ function base(node: FigmaNode, rect: Rect, parentX: number, parentY: number, xfo
     const blend = figmaBlendMode(node.blendMode);
     if (blend && blend !== "normal") out.blendMode = blend;
   }
-  // A line absorbs flips into its angle via `figmaLineRotation`.
   if (node.type !== "LINE") {
     if (xform.flipY) out.flipY = true;
     const fields = xform.fields;
@@ -288,29 +277,48 @@ const UNMAPPED_PAINT_NOTES: Record<string, string> = {
     "a pattern fill names a source node rather than a motif, and the source's own pixels do not travel with the export, so this layer keeps its box and loses its pattern"
 };
 
+const assetLookupCache = new WeakMap<readonly AssetRef[], { byId: Map<string, AssetRef>; length: number }>();
+
+function findAssetById(assets: readonly AssetRef[] | undefined, id: string): AssetRef | undefined {
+  if (!assets || assets.length === 0) return undefined;
+  let cached = assetLookupCache.get(assets);
+  if (!cached || cached.length !== assets.length) {
+    cached = { byId: new Map(assets.map((a) => [a.id, a])), length: assets.length };
+    assetLookupCache.set(assets, cached);
+  }
+  return cached.byId.get(id);
+}
+
 function paintOf(node: FigmaNode, out: Draft, state: NodeWalkState): void {
   const resolve = (ref: string) => state.images?.idFor(ref);
   const placement: PaintPlacement = {
     box: { width: out.width, height: out.height },
     naturalOf: (assetId) => {
-      const asset = state.images?.assets.find((a) => a.id === assetId);
+      const asset = findAssetById(state.images?.assets, assetId);
       return asset?.width && asset?.height ? { width: asset.width, height: asset.height } : null;
     }
   };
-  const fills = mapFigmaFills(node.fills, resolve, placement);
-  if (fills) out.fills = fills;
+  const fills: Paint[] = [];
+  const mappedByFill: Array<Paint | null> = [];
+  for (const fill of node.fills ?? []) {
+    const mapped = mapFigmaPaint(fill, resolve, placement);
+    mappedByFill.push(mapped);
+    if (mapped) fills.push(mapped);
+  }
+  if (fills.length > 0) out.fills = fills;
   const stroke = mapFigmaStrokes(node, placement.box);
   if (stroke) Object.assign(out, stroke);
-  // In Figma, BACKGROUND_BLUR is gated by the layer's own visible fill.
   const activeEffects = hasVisiblePaint(node.fills)
     ? node.effects
     : node.effects?.filter((e) => e.type !== "BACKGROUND_BLUR");
   const effects = mapFigmaEffects(activeEffects);
   if (effects) out.effects = effects;
 
-  for (const fill of node.fills ?? []) {
+  const rawFills = node.fills ?? [];
+  for (let i = 0; i < rawFills.length; i++) {
+    const fill = rawFills[i];
     if (fill.visible === false || !fill.type) continue;
-    const mapped = mapFigmaPaint(fill, resolve, placement);
+    const mapped = mappedByFill[i];
     const carried = mapped !== null;
     if (
       mapped?.type === "image" &&
@@ -377,7 +385,6 @@ function mapLine(node: FigmaNode, rect: Rect, parentX: number, parentY: number, 
 function mapVector(node: FigmaNode, rect: Rect, parentX: number, parentY: number, state: NodeWalkState, xform: NodeTransform): Draft {
   const out = base(node, rect, parentX, parentY, xform);
   out.type = "path";
-  // Outline-only vectors keep degenerate slivers in `fillGeometry`; use expanded `strokeGeometry`.
   const strokeOnly = !hasVisiblePaint(node.fills) && hasVisiblePaint(node.strokes);
   const geometry = figmaGeometry(
     (strokeOnly ? node.strokeGeometry : node.fillGeometry) ?? node.strokeGeometry ?? node.fillGeometry
@@ -417,7 +424,6 @@ const FIGMA_GUIDE_ALIGN: Record<string, LayoutGuide["align"]> = {
   STRETCH: "stretch"
 };
 
-/** Emit `#RRGGBBAA` rather than `rgba()` so guide colors match `fills` validation. */
 function guideColor(c: { r?: number; g?: number; b?: number; a?: number } | undefined): string | undefined {
   if (!c) return undefined;
   const byte = (n: number) => Math.max(0, Math.min(255, Math.round(n * 255))).toString(16).padStart(2, "0");
@@ -538,9 +544,6 @@ export function mapFigmaNode(
   switch (node.type) {
     case "SECTION":
       out = mapContainer(node, rect, originX, originY, state, "frame", xform);
-      // Figma's section is the same idea this dialect now carries: a named
-      // region of the page rather than a screen. Without this it imports as an
-      // ordinary frame and the name moves above the box instead of inside it.
       if (out) out.section = true;
       break;
     case "FRAME":
@@ -566,7 +569,6 @@ export function mapFigmaNode(
     case "TEXT":
       out = fillTextElement(base(node, rect, originX, originY, xform), node, state);
       paintOf(node, out, state);
-      // Keep explicit empty fills so text doesn't inherit `style.color` default black.
       if (out.fills === undefined) out.fills = [];
       break;
     case "RECTANGLE":
@@ -605,7 +607,6 @@ export function mapFigmaNode(
 
   if (!out) return null;
 
-  // Empty ALPHA/LUMINANCE leaf masks paint zero alpha instead of falling back to white stencil.
   if (
     node.isMask &&
     (node.maskType === "ALPHA" || node.maskType === "LUMINANCE") &&
@@ -634,9 +635,15 @@ export function mapFigmaNode(
   const gridAlign = gridChildAlign(node, state);
   if (gridAlign && !alignSelf) out["align-self"] = toCssLine(gridAlign);
 
+  if (state.usedIds.has(out.id)) {
+    const baseId = out.id;
+    let n = 2;
+    while (state.usedIds.has(`${baseId}_${n}`)) n += 1;
+    out.id = `${baseId}_${n}`;
+  }
   state.elementCount += 1;
   state.measured.set(out.id, rect);
-  if (!state.usedIds.has(out.id)) state.usedIds.add(out.id);
+  state.usedIds.add(out.id);
 
   if (node.type !== "BOOLEAN_OPERATION" && node.children && node.children.length > 0) {
     const childParent: ParentContext = { rotated: placed.ownSpace, layoutMode: node.layoutMode };

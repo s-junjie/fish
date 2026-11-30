@@ -1,13 +1,13 @@
-/**
- * The URL a layer carries, and the schemes it is allowed to use.
- *
- * Stored as one absolute URL string on the element. Deliberately not an object:
- * there is one axis to set — where it goes — and the opening side always uses a
- * new tab, so a `target` field would be a constant nothing reads. `link` is the
- * canonical spelling; `href` / `linkUrl` are absorbed by normalize.
- */
+import { SlideSpec } from "./types";
 
-/** The only schemes a stored link may use. */
+export interface FrameLink extends SlideSpec {
+  frame: string;
+}
+
+export type ElementLink = string | FrameLink;
+import { normalizeSlide } from "./slide";
+import { isPlainObject } from "./normalize/shared";
+
 const LINK_SCHEMES: ReadonlySet<string> = new Set(["http:", "https:", "mailto:", "tel:"]);
 
 const HAS_SCHEME = /^[a-z][a-z0-9+.-]*:/i;
@@ -20,14 +20,8 @@ function parseLink(raw: string): URL | null {
     } catch {
       return null;
     }
-    // An unsupported scheme is REFUSED, not sanitized. `javascript:` and `data:`
-    // reach `window.open` on the click path, and a scheme the document author
-    // cannot be trusted with is not a link — the whole point of storing one is
-    // that opening it is safe.
     return LINK_SCHEMES.has(url.protocol) ? url : null;
   }
-  // No scheme: "example.com/pricing" is what a person types into the field, so it
-  // is read as https rather than refused. A bare word is not a host and is dropped.
   if (!raw.includes(".")) return null;
   try {
     const url = new URL(`https://${raw}`);
@@ -37,10 +31,40 @@ function parseLink(raw: string): URL | null {
   }
 }
 
-/** The absolute URL to store, or `undefined` when the value is not a link. */
 export function normalizeLink(raw: unknown): string | undefined {
   if (typeof raw !== "string") return undefined;
   const trimmed = raw.trim();
   if (!trimmed) return undefined;
   return parseLink(trimmed)?.href;
+}
+
+export function isFrameLink(link: ElementLink | null | undefined): link is FrameLink {
+  return typeof link === "object" && link !== null && typeof link.frame === "string";
+}
+
+export function normalizeLinkTarget(raw: unknown): ElementLink | undefined {
+  if (typeof raw !== "object" || raw === null) return normalizeLink(raw);
+  if (!isPlainObject(raw)) return normalizeLink(String(raw));
+
+  const named = [raw.frame, raw.frameId, raw.target].find(
+    (value) => typeof value === "string" && value.trim().length > 0
+  );
+  if (typeof named !== "string") return undefined;
+
+  const slide = normalizeSlide(raw);
+  if (!slide) return { frame: named.trim() };
+  const { skip: _skip, ...motion } = slide;
+  return { frame: named.trim(), ...motion };
+}
+
+export function sameLink(a: ElementLink | undefined, b: ElementLink | undefined): boolean {
+  if (a === b) return true;
+  if (!isFrameLink(a) || !isFrameLink(b)) return false;
+  return (
+    a.frame === b.frame &&
+    a.transition === b.transition &&
+    a.durationMs === b.durationMs &&
+    a.easing === b.easing &&
+    a.direction === b.direction
+  );
 }

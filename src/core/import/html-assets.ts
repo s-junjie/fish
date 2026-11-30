@@ -1,17 +1,3 @@
-/**
- * External bytes, pulled into the document as data URIs.
- *
- * The walk is synchronous and the disk is not, so every URL the page references
- * is resolved BEFORE the walk starts and the walk only ever looks up an answer.
- * Assets are minted here rather than in the walk for the same reason: one owner
- * means one place that decides what an asset is called and whether its bytes
- * arrived at all.
- *
- * Anything that could not be read is kept with the reason it failed, because
- * "the image is missing" and "the image is on another origin and the server
- * does not allow reading it" are different problems with different fixes, and
- * an import that reports neither is an import that looks like it worked.
- */
 
 import type { AssetRef } from "../dsl/types";
 import { createId } from "../id";
@@ -24,24 +10,9 @@ export interface AssetHint {
 }
 
 export interface AssetStore {
-  /**
-   * The asset for a URL the page referenced, or `undefined` when its bytes could
-   * not be brought across. `hint` names and sizes the asset the first time it is
-   * used, since only the element knows the box it was drawn in.
-   */
   idFor(url: string, hint?: AssetHint): string | undefined;
-  /** Why `idFor` said no. Empty when the URL was never attempted. */
   reason(url: string): string;
-  /**
-   * The URL in the page's OWN spelling.
-   *
-   * A computed `background-image` is resolved against whatever document the
-   * import host is — the app's own location — so `assets/hero.jpg` comes back as
-   * `file:///…/dist/assets/hero.jpg`, a URL that exists nowhere. Undoing that
-   * resolution is what lets a folder the user picks later be matched by path.
-   */
   normalize(url: string): string;
-  /** `@font-face` src URLs, none of which are inlined — reported, not dropped. */
   fontSources: string[];
   assets: AssetRef[];
 }
@@ -56,8 +27,6 @@ export async function collectAssets(root: Element, signal?: AbortSignal): Promis
   const idByUrl = new Map<string, string>();
   const reasons = new Map<string, string>();
 
-  // The host's own directory is the one every relative URL in the page has been
-  // resolved against, so it is also the one to strip.
   const base = typeof document !== "undefined" ? document.baseURI : "";
   const baseDir = base.slice(0, base.lastIndexOf("/") + 1);
   const normalize = (url: string): string =>
@@ -104,22 +73,12 @@ export async function collectAssets(root: Element, signal?: AbortSignal): Promis
   };
 }
 
-/**
- * The URL to remember an `<img>` by.
- *
- * The page's OWN spelling wins whenever it is a relative path: `currentSrc` is
- * that path resolved against whatever document the import host happens to be —
- * the app's own location — which is a URL that exists nowhere and that no folder
- * the user picks can match. A `srcset` candidate has no authored relative form,
- * so there the browser's choice is all there is.
- */
 export function imageSource(img: HTMLImageElement): string {
   const authored = img.getAttribute("src") || "";
   if (authored && !/^[a-z][a-z0-9+.-]*:/i.test(authored) && !authored.startsWith("//")) return authored;
   return img.currentSrc || authored;
 }
 
-/** Every URL the tree draws from, whether as an `<img>` or as a background layer. */
 function referencedUrls(root: Element): string[] {
   const urls = new Set<string>();
 
@@ -128,8 +87,6 @@ function referencedUrls(root: Element): string[] {
     if (src) urls.add(src);
   }
 
-  // Materialised pseudo-elements are ordinary elements by now, so their copied
-  // backgrounds are found the same way the page's own are.
   for (const el of Array.from(root.querySelectorAll("*"))) {
     for (const url of backgroundImageUrls(getComputedStyle(el).backgroundImage)) urls.add(url);
   }
@@ -140,7 +97,6 @@ function referencedUrls(root: Element): string[] {
 function isReadable(url: string): boolean {
   const value = url.trim();
   if (!value) return false;
-  // `url(#id)` is a reference to something already in the document, not a resource.
   if (value.startsWith("#")) return false;
   if (value.startsWith("about:")) return false;
   return !/^(javascript|vbscript|data:text\/html)/i.test(value);
@@ -169,9 +125,6 @@ async function inline(url: string, signal?: AbortSignal): Promise<Inline> {
   }
 
   const bytes = (await readViaFetch(value, signal)) ?? (await readViaCanvas(value, signal));
-  // A cross-origin bitmap whose server sends no `Access-Control-Allow-Origin`
-  // cannot be read at all: the bytes are unreachable from script, so a data URI
-  // is not merely missing, it is impossible.
   return bytes ? { uri: bytes } : { reason: "could not be read (network failure, or cross-origin without CORS headers)" };
 }
 
@@ -189,11 +142,6 @@ async function readViaFetch(url: string, signal?: AbortSignal): Promise<string |
   }
 }
 
-/**
- * The fallback for a source `fetch` could not take: an `<img>` loads without
- * CORS, and drawing it to a canvas re-encodes it — but only when the server
- * allowed the read, which `toDataURL` enforces by throwing on a tainted canvas.
- */
 async function readViaCanvas(url: string, signal?: AbortSignal): Promise<string | null> {
   if (signal?.aborted) return null;
   const image = new Image();
@@ -237,7 +185,6 @@ function blobToDataUri(blob: Blob): Promise<string> {
   });
 }
 
-/** The `src` URLs of every `@font-face` the page declares. */
 function fontSources(root: Element): string[] {
   const out = new Set<string>();
   for (const style of Array.from(root.querySelectorAll("style"))) {

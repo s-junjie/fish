@@ -1,4 +1,6 @@
 import { DesignElement, Page } from "../../core/dsl/types";
+import { sameInteractions } from "../../core/dsl/interactions";
+import { elementHasStateOverrides } from "../../core/prototype/element-states";
 
 export interface LayerPanelBaseProps {
   hidden?: boolean;
@@ -47,10 +49,6 @@ export function pagesEqual(a?: Page[], b?: Page[]): boolean {
   return true;
 }
 
-// The layer tree only paints identity, name, visibility, mask flag, lock flag,
-// link presence, the two mode badges and layout icon — never geometry or paint.
-// Comparing just those fields lets a canvas drag (x/y churn) skip the whole
-// recursive tree rebuild, which otherwise costs ~12µs per element per frame.
 export function layerTreeEqual(a: DesignElement[], b: DesignElement[]): boolean {
   if (a === b) return true;
   if (a.length !== b.length) return false;
@@ -65,15 +63,14 @@ export function layerTreeEqual(a: DesignElement[], b: DesignElement[]): boolean 
       (x.visible === false) !== (y.visible === false) ||
       (x.isMask === true) !== (y.isMask === true) ||
       (x.locked === true) !== (y.locked === true) ||
-      (x.link ?? "") !== (y.link ?? "") ||
+      !sameInteractions(x.interactions, y.interactions) ||
+      elementHasStateOverrides(x, "hover") !== elementHasStateOverrides(y, "hover") ||
+      elementHasStateOverrides(x, "pressed") !== elementHasStateOverrides(y, "pressed") ||
       x.themeMode !== y.themeMode ||
       x.numberMode !== y.numberMode
     ) {
       return false;
     }
-    // `componentSet` is in the list because it nests, and the collapse flag has to
-    // reach the panel: collapsing changes what the panel shows without changing any
-    // row's own identity.
     if (
       x.type === "frame" || y.type === "frame" ||
       x.type === "component" || y.type === "component" ||

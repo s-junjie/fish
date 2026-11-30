@@ -135,7 +135,7 @@ const topmost = await page.evaluate(() => {
 });
 yes("the composer's Send is the topmost element under the pointer", topmost.reachesSend, JSON.stringify(topmost));
 
-await composer.locator("input").fill("Make this block brand amber");
+await composer.locator("textarea").fill("Make this block brand amber");
 await composer.locator('button[aria-label="Send"]').click();
 await page.waitForTimeout(500);
 

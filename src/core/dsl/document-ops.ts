@@ -14,12 +14,6 @@ import type {
   StarElement
 } from "./types";
 
-/**
- * The types that STORE `borderRadius` — the four whose interfaces declare it.
- * Named in one place because a corner-radius control gated on the wrong list
- * silently disappears for three of them: polygon and star are the ones that do
- * NOT, storing a single `cornerRadius` instead.
- */
 export function isBorderRadiusHolder(
   el: DesignElement
 ): el is FrameElement | ComponentElement | InstanceElement | RectElement | VideoElement | HtmlEmbedElement {
@@ -33,10 +27,6 @@ export function isBorderRadiusHolder(
   );
 }
 
-/**
- * The types that declare or support `cornerSmoothing`: shapes (rect, polygon, star),
- * containers (frame, component) and projections (instance).
- */
 export function hasCornerSmoothing(
   el: DesignElement
 ): el is FrameElement | RectElement | PolygonElement | StarElement | ComponentElement | InstanceElement {
@@ -50,14 +40,6 @@ export function hasCornerSmoothing(
   );
 }
 
-/**
- * The page the user is looking at.
- *
- * `pages[i].children` is the ONLY storage for a page's tree. A single-page
- * document may write that tree at the top level instead; `adoptTopLevelElements`
- * is the single place that shape is understood, and the reader runs it, so
- * nothing downstream has a second array to keep in step.
- */
 export function getActivePage(doc: DesignDocument): Page {
   if (!doc.pages || doc.pages.length === 0) {
     return {
@@ -105,18 +87,6 @@ export function updateActivePageElements(
   return updateActivePage(doc, () => ({ children: elements }));
 }
 
-/**
- * Writes one page's canvas BY ID.
- *
- * The page a deck is playing is not necessarily the document's active page: the
- * presentation switches pages without committing `activePageId`, so a write keyed
- * on "the active page" lands on the wrong canvas — the one behind the deck rather
- * than the one being presented.
- *
- * The document's canvas is the base of the merge rather than the page's alone, so
- * a page whose canvas predates a field — an imported file, a fixture — gains that
- * field's document value instead of writing a canvas with no `background`.
- */
 export function updatePageCanvas(
   doc: DesignDocument,
   pageId: string,
@@ -131,29 +101,24 @@ export function updatePageCanvas(
   };
 }
 
-/**
- * A tree written at the top level — a fixture, a plugin payload, a single-page
- * document — is given to the first page. An explicit page always wins, so
- * running this on a paged document is a no-op.
- *
- * This is the adoption gate, not a second store: the key is read once, on the
- * way in, and never written back out.
- */
 export function adoptTopLevelElements(doc: DesignDocument): DesignDocument {
   const raw = doc as DesignDocument & { elements?: unknown };
   if (!("elements" in raw)) return doc;
   const { elements: topLevel, ...rest } = raw;
   const clean = rest as DesignDocument;
   if (!Array.isArray(topLevel) || topLevel.length === 0) return clean;
-  if (!clean.pages || clean.pages.length === 0) {
+  if (!Array.isArray(clean.pages) || clean.pages.length === 0) {
     return {
       ...clean,
       pages: [{ id: "page_1", name: "Page 1", canvas: clean.canvas, children: topLevel as DesignElement[] }],
       activePageId: "page_1"
     };
   }
-  if (clean.pages.some((p) => p.children && p.children.length > 0)) return clean;
+  if (clean.pages.some((p) => p && Array.isArray(p.children) && p.children.length > 0)) return clean;
   const pages = clean.pages.slice();
-  pages[0] = { ...pages[0], children: topLevel as DesignElement[] };
+  const first = pages[0] && typeof pages[0] === "object"
+    ? pages[0]
+    : { id: "page_1", name: "Page 1", canvas: clean.canvas };
+  pages[0] = { ...first, children: topLevel as DesignElement[] };
   return { ...clean, pages };
 }

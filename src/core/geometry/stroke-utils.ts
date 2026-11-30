@@ -38,7 +38,6 @@ export function resolveStrokeWeights(stroke: Stroke): ResolvedStrokeWeights {
   return { top: w, right: w, bottom: w, left: w, isUniform: true };
 }
 
-/** SVG attributes every stroked path needs, derived from one stroke layer. */
 export interface StrokeDashAttrs {
   strokeDasharray?: string;
   strokeDashoffset?: string;
@@ -47,16 +46,9 @@ export interface StrokeDashAttrs {
   strokeLinejoin?: Stroke["join"];
 }
 
-/**
- * Dash, cap and join for one stroke layer.
- *
- * `dashArray` is the real setting and `style: "dashed"` is only its shorthand, so
- * the array wins whenever it is present — including when it says "no dashes", in
- * which case a co-equal `style: "dashed"` must not reinstate them. A pattern of
- * all zeros is meaningless (the dash would never advance), so it counts as none.
- */
-export function dottedDashPattern(width: number): [number, number] {
-  return [0, Math.round(Math.max(0.5, width) * 2 * 100) / 100];
+export function dottedDashPattern(width: number, cap?: Stroke["cap"]): [number, number] {
+  const w = Math.round(Math.max(0.5, width) * 100) / 100;
+  return cap === "butt" ? [w, w] : [0, Math.round(w * 2 * 100) / 100];
 }
 
 export function strokeDashAttrs(s: Stroke): StrokeDashAttrs {
@@ -69,14 +61,15 @@ export function strokeDashAttrs(s: Stroke): StrokeDashAttrs {
           const rw = resolveStrokeWeights(s);
           return Math.max(rw.top, rw.right, rw.bottom, rw.left);
         })();
+  const implicitDotted = !hasAnyDashArray && s.style === "dotted";
+  const linecap = s.cap ?? (implicitDotted ? "round" : undefined);
   const pattern = hasPositiveDash
     ? s.dashArray!
     : !hasAnyDashArray && s.style === "dashed"
       ? [...DEFAULT_DASH]
-      : !hasAnyDashArray && s.style === "dotted"
-        ? dottedDashPattern(effectiveWidth)
+      : implicitDotted
+        ? dottedDashPattern(effectiveWidth, linecap)
         : null;
-  const linecap = s.cap ?? (!hasAnyDashArray && s.style === "dotted" ? "round" : undefined);
   return {
     ...(pattern ? { strokeDasharray: pattern.join(" ") } : {}),
     ...(pattern && s.dashOffset ? { strokeDashoffset: String(s.dashOffset) } : {}),

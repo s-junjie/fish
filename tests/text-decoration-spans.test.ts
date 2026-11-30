@@ -14,10 +14,19 @@ class MockElement {
   tagName: string;
   attrs: Record<string, string> = {};
   children: MockElement[] = [];
+  nodeType = 1;
+  /** Every appended node, elements and text alike — `spansFromPainted` walks these. */
+  nodes: unknown[] = [];
   parent: MockElement | null = null;
   textContent = "";
   constructor(tagName: string) {
     this.tagName = tagName;
+  }
+  get childNodes(): unknown[] {
+    return this.nodes;
+  }
+  get firstElementChild(): MockElement | null {
+    return this.children[0] ?? null;
   }
   setAttribute(k: string, v: string) {
     this.attrs[k] = v;
@@ -25,9 +34,10 @@ class MockElement {
   getAttribute(k: string) {
     return this.attrs[k];
   }
-  appendChild(child: MockElement) {
+  appendChild(child: any) {
     child.parent = this;
     this.children.push(child);
+    this.nodes.push(child);
     return child;
   }
   querySelector(tag: string): MockElement | null {
@@ -219,70 +229,139 @@ describe("text decoration and rich text spans", () => {
     expect(toggledDecoration(["underline"], "underline", false)).toEqual([]);
   });
 
-  it("automatically extracts spans from inline HTML tags in content for external AI", () => {
-    const raw = {
-      version: "0.1",
-      canvas: { width: 800, height: 600, unit: "px" },
-      elements: [
-        {
-          id: "t2",
-          type: "text",
-          x: 0,
-          y: 0,
-          width: 300,
-          height: 50,
-          content: 'Hello <b>Bold</b> and <span style="color: #ff0000; text-decoration: underline;">Red Underline</span>!',
-          style: { fontSize: 16, color: "#FFFFFF" }
-        }
-      ]
-    };
+  /**
+   * The line box holds the tallest glyph on the line. The canvas derives it from
+   * the largest run; the exporter used the element's own size, so a 32px run in a
+   * 16px paragraph exported at half the leading and the lines overlapped.
+   */
+  it("exports a line height measured from the largest run", () => {
+    const restoreDom = installMockDom();
+    try {
+      const doc = {
+        version: "0.1",
+        canvas: { width: 500, height: 500, unit: "px" },
+        pages: [
+          {
+            id: "page_1",
+            name: "Page 1",
+            children: [
+              {
+                id: "t_line_height",
+                type: "text",
+                x: 0,
+                y: 0,
+                width: 200,
+                height: 90,
+                content: "ab\ncd",
+                style: { fontFamily: "Inter", fontSize: 16, color: "#FFFFFF" },
+                spans: [
+                  { text: "ab" },
+                  { text: "\ncd", style: { fontSize: 32 } }
+                ]
+              }
+            ]
+          }
+        ],
+        activePageId: "page_1"
+      };
 
-    const { document } = normalizeDesignDocument(raw as any, { preserveUnknown: true });
-    const el = getActivePage(document).children[0] as TextElement;
+      const svg = (globalThis as any).document.createElementNS("", "svg");
+      const g = (globalThis as any).document.createElementNS("", "g");
+      g.setAttribute("data-element-id", "t_line_height");
+      const fo = (globalThis as any).document.createElementNS("", "foreignObject");
+      let replacedWith: any = null;
+      fo.replaceWith = (node: any) => {
+        replacedWith = node;
+      };
+      g.appendChild(fo);
+      svg.appendChild(g);
 
-    expect(el.content).toBe("Hello Bold and Red Underline!");
-    expect(el.spans).toBeDefined();
-    expect(el.spans!.length).toBe(5);
-    expect(el.spans![0]).toEqual({ text: "Hello " });
-    expect(el.spans![1]).toEqual({ text: "Bold", style: { fontWeight: "bold" } });
-    expect(el.spans![2]).toEqual({ text: " and " });
-    expect(el.spans![3]).toEqual({
-      text: "Red Underline",
-      style: { color: "#ff0000", textDecoration: ["underline"] }
-    });
-    expect(el.spans![4]).toEqual({ text: "!" });
+      convertForeignObjectsToSvg(svg as any, doc as any);
+
+      // 32px at the engine's body tier: 1.38 × 32.
+      expect(replacedWith.children[1].getAttribute("dy")).toBe("44.16px");
+    } finally {
+      restoreDom();
+    }
   });
 
   /**
-   * Nested markup ADDS lines. The stack used to be merged with `Object.assign`, so
-   * `<u><s>x</s></u>` kept whichever tag was merged last and silently lost the
-   * other — a two-line run written the only way the string form can write it.
+   * An instance's children are painted under derived ids the page tree never
+   * mints, so their text can only be read back from the DOM — and the DOM is
+   * where the runs are. Reading `textContent` alone flattened every rich text
+   * inside a component to the paragraph's one style.
    */
-  it("unions the decoration lines of nested tags instead of keeping the last", () => {
-    const raw = {
-      version: "0.1",
-      canvas: { width: 100, height: 100, unit: "px" },
-      elements: [
-        {
-          id: "t3",
-          type: "text",
-          x: 0,
-          y: 0,
-          width: 200,
-          height: 20,
-          content: "a <u><s>both</s></u> b",
-          style: { fontSize: 16, color: "#FFFFFF" }
-        }
-      ]
-    };
+  it("exports a painted node's runs, not just its text", () => {
+    const restoreDom = installMockDom();
+    try {
+      const doc = {
+        version: "0.1",
+        canvas: { width: 500, height: 500, unit: "px" },
+        pages: [{ id: "page_1", name: "Page 1", children: [] }],
+        activePageId: "page_1"
+      };
+      const svg = (globalThis as any).document.createElementNS("", "svg");
+      const g = (globalThis as any).document.createElementNS("", "g");
+      // Derived id: nothing in the page tree answers to it.
+      g.setAttribute("data-element-id", "cardInst_label");
+      const fo = (globalThis as any).document.createElementNS("", "foreignObject");
+      fo.setAttribute("x", "0");
+      fo.setAttribute("y", "0");
+      fo.setAttribute("width", "200");
+      fo.setAttribute("height", "60");
+      let replacedWith: any = null;
+      fo.replaceWith = (node: any) => {
+        replacedWith = node;
+      };
+      const wrapper = (globalThis as any).document.createElementNS("", "div");
+      const inner = (globalThis as any).document.createElementNS("", "div");
+      inner.setAttribute("style", "white-space: pre-line; color: rgb(255, 255, 255)");
+      const run = (globalThis as any).document.createElementNS("", "span");
+      run.setAttribute("style", "font-size: 32px; font-weight: 700; color: rgb(255, 0, 0)");
+      run.textContent = "Hi";
+      inner.appendChild(run);
+      wrapper.appendChild(inner);
+      fo.appendChild(wrapper);
+      g.appendChild(fo);
+      svg.appendChild(g);
 
-    const { document } = normalizeDesignDocument(raw as any, { preserveUnknown: true });
-    const el = getActivePage(document).children[0] as TextElement;
-    expect(el.content).toBe("a both b");
-    expect(el.spans!.find((s) => s.text === "both")!.style!.textDecoration).toEqual([
-      "underline",
-      "line-through"
-    ]);
+      convertForeignObjectsToSvg(svg as any, doc as any);
+
+      expect(replacedWith.tagName).toBe("text");
+      const chunk = replacedWith.children[0].children[0];
+      expect(chunk.textContent).toBe("Hi");
+      expect(chunk.getAttribute("font-size")).toBe("32px");
+      expect(chunk.getAttribute("font-weight")).toBe("700");
+      expect(chunk.getAttribute("fill")).toBe("rgb(255, 0, 0)");
+    } finally {
+      restoreDom();
+    }
+  });
+
+  /**
+   * The inspector showed the value at the range's first character, so a
+   * selection across two sizes read as the smaller one everywhere — a field
+   * claiming an agreement the text does not have.
+   */
+  it("reports a range that covers runs of different sizes as mixed", async () => {
+    const { spanRangeMixed } = await import("../src/core/interactions/text-spans");
+    const el: TextElement = {
+      id: "t_mixed",
+      type: "text",
+      name: "Text",
+      x: 0,
+      y: 0,
+      width: 200,
+      height: 40,
+      content: "abcd",
+      style: { fontFamily: "Inter", fontSize: 16, color: "#FFFFFF" },
+      spans: [{ text: "ab" }, { text: "cd", style: { fontSize: 32 } }]
+    };
+    const sizeOf = (style: { fontSize?: number } | undefined) => style?.fontSize ?? 16;
+    expect(spanRangeMixed(el, { start: 0, end: 2 }, sizeOf)).toBe(false);
+    expect(spanRangeMixed(el, { start: 0, end: 4 }, sizeOf)).toBe(true);
+    // A run that says nothing falls through to the paragraph, so it is not a mix.
+    expect(spanRangeMixed(el, { start: 0, end: 3 }, (style) => style?.color ?? "#FFFFFF")).toBe(false);
   });
 
   it("exports the decoration lines and rich text spans to SVG tspans", () => {
@@ -516,6 +595,34 @@ describe("text decoration and rich text spans", () => {
       { fontStyle: "normal" }
     );
     expect(upright.spans![1].style?.fontStyle).toBe("normal");
+  });
+
+  /**
+   * A run edit re-measures the ENGINE's axes only. Measured at `Infinity` and
+   * written back through `Math.max`, the first bold word widened a fixed-width
+   * paragraph to the whole unwrapped line, and a hug could never shrink when a
+   * size was turned down.
+   */
+  it("does not widen a fixed box, and lets a hug shrink, after a run edit", async () => {
+    const { applySpanStyleToRange } = await import("../src/core/interactions/text-spans");
+    const fixed: TextElement = {
+      id: "t_fixed",
+      type: "text",
+      name: "Text",
+      x: 0,
+      y: 0,
+      width: 200,
+      height: 60,
+      content: "word ".repeat(12).trim(),
+      sizing: { width: "fixed", height: "fit-content" },
+      style: { fontFamily: "Inter", fontSize: 16, color: "#FFFFFF" }
+    };
+    const bolded = applySpanStyleToRange(fixed, { start: 0, end: 4 }, { fontWeight: 700 });
+    expect(bolded.width).toBe(200);
+
+    const hug: TextElement = { ...fixed, width: 400, content: "Hi", sizing: { width: "fit-content", height: "fit-content" } };
+    const styled = applySpanStyleToRange(hug, { start: 0, end: 1 }, { color: "#FF0000" });
+    expect(styled.width).toBeLessThan(400);
   });
 
   /**
@@ -799,32 +906,6 @@ describe("text decoration and rich text spans", () => {
 
     expect(loose.width).toBeGreaterThan(plain.width);
     expect(loose.height).toBe(plain.height);
-  });
-
-  it("extracts letter-spacing from the inline HTML shorthand too", () => {
-    const { document } = normalizeDesignDocument(
-      {
-        version: "0.1",
-        canvas: { width: 400, height: 200, unit: "px" },
-        elements: [
-          {
-            id: "t1",
-            type: "text",
-            x: 0,
-            y: 0,
-            width: 200,
-            height: 40,
-            content: 'Wide <span style="letter-spacing: 3px">tracking</span> here',
-            style: { fontFamily: "Inter", fontSize: 16, color: "#FFFFFF" }
-          }
-        ]
-      } as any,
-      { preserveUnknown: true }
-    );
-    const el = getActivePage(document).children[0] as TextElement;
-    expect(el.content).toBe("Wide tracking here");
-    expect(el.spans!.map((s) => s.text)).toEqual(["Wide ", "tracking", " here"]);
-    expect(el.spans![1].style?.letterSpacing).toBe(3);
   });
 
   it("normalizes letter-spacing units: px collapses to the bare number, em and % tag as em", async () => {

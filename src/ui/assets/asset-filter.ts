@@ -27,14 +27,6 @@ export function filterAssets(assets: AssetRef[], query: string): AssetRef[] {
   return assets.filter((a) => matchesTokens(a.name, tokens));
 }
 
-/**
- * Filter grouped component sets and standalone components.
- *
- * A set matches either on its own name (keeping all variants so the author can
- * expand and pick any of them) or on individual member names / variant values.
- * Filtering members BEFORE checking `set.name` previously emptied `members` and
- * dropped the set via `defaultMember` whenever members only carried `Prop=Val`.
- */
 export function filterComponentItems(
   sets: ComponentSet[],
   singles: ComponentEntry[],

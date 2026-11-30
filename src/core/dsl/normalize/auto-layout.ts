@@ -1,13 +1,4 @@
-/**
- * The `layout` object — its vocabulary (every spelling a `layout` field is
- * written in), its readers, and the shapes its values take.
- *
- * It lives apart from the rest of the element sizing normalizer because the
- * vocabulary is a closed set that the schema and `dsl.md` also read: keeping
- * the spellings, the readers and the published key list in ONE table is what
- * stops a key from being "recognised" by the unknown-key pass while no reader
- * ever looks at it (`row-gap` did exactly that).
- */
+
 
 import type { AutoLayout, LayoutCell, TrackSize } from "../types";
 import { DEFAULT_FLEX_DIRECTION } from "../layout-flat";
@@ -21,19 +12,12 @@ import {
   type NormalizationRepair
 } from "./shared";
 
-/**
- * Every spelling an author may write for each canonical `layout` field.
- *
- * `LAYOUT_KEYS` (what the unknown-key pass accepts) is derived from this, and so
- * is every reader — so a spelling cannot be accepted-but-unread, and adding a
- * key in one place cannot leave the other behind.
- */
 export const LAYOUT_FIELDS = {
   mode: ["mode", "display"],
   direction: ["direction", "flex-direction", "flexDirection"],
-  gap: ["gap", "grid-gap"],
-  rowGap: ["rowGap", "row-gap", "grid-row-gap"],
-  columnGap: ["columnGap", "column-gap", "grid-column-gap"],
+  gap: ["gap"],
+  rowGap: ["rowGap", "row-gap"],
+  columnGap: ["columnGap", "column-gap"],
   padding: ["padding"],
   justify: ["justify", "justify-content", "justifyContent"],
   align: ["align", "align-items", "alignItems"],
@@ -52,30 +36,10 @@ export const LAYOUT_FIELDS = {
 
 type LayoutField = keyof typeof LAYOUT_FIELDS;
 
-/** Known `layout` keys, so an unknown one can be reported instead of vanishing. */
 export const LAYOUT_KEYS = new Set<string>(
   Object.values(LAYOUT_FIELDS).flatMap((spellings) => [...spellings])
 );
 
-/** The spelling table, so a reader reads the first spelling that is present. */
-const readLayout = (raw: Record<string, unknown>, field: LayoutField): unknown => {
-  for (const spelling of LAYOUT_FIELDS[field]) {
-    if (raw[spelling] !== undefined) return raw[spelling];
-  }
-  return undefined;
-};
-
-/** Fields each mode ignores, expanded to every spelling they accept.
- *
- * Carrying them across a mode switch is what made a control look dead: edit it
- * in grid, switch to stack, and the stale value "comes back" — or vice versa, so
- * the edit you just made seems to do nothing.
- *
- * Derived from `LAYOUT_FIELDS` rather than written out, because the check reads
- * raw keys: a hand-written list of camel names let every kebab spelling skip the
- * gate its camel twin passed, so `layout: { mode: "grid", "justify-content": … }`
- * was dropped with no repair at all. Deriving them makes a spelling unable to
- * be recognised without also being gated. */
 const spellingsOf = (...fields: LayoutField[]): string[] =>
   fields.flatMap((field) => [...LAYOUT_FIELDS[field]]);
 
@@ -86,20 +50,8 @@ export const GRID_ONLY_LAYOUT_KEYS = spellingsOf(
 );
 export const FLEX_ONLY_LAYOUT_KEYS = spellingsOf("direction", "justify", "align", "alignContent", "wrap");
 
-/**
- * Ceiling on `layout.columns` / `layout.rows`. Both size a real array in the
- * layout pass, and both are read straight out of an untrusted file or a model
- * response, so the cap is the only thing between a bad number and a dead tab.
- * Far above any real design; see the `count` helper for the failure it prevents.
- */
 export const MAX_GRID_TRACKS = 256;
 
-/**
- * CSS spells the start/end of a flex line `flex-start` / `flex-end`; the DSL
- * stores `start` / `end`. One table because the alias is the same one for
- * `justify-content`, `align-items`, `align-content` and `align-self` — four
- * readers that drifted apart the moment each carried its own copy.
- */
 export const CSS_LINE_ALIASES: Record<string, string> = {
   "flex-start": "start",
   "flex-end": "end",
@@ -109,10 +61,8 @@ export const CSS_LINE_ALIASES: Record<string, string> = {
   right: "end"
 };
 
-/** Resolve a CSS alignment keyword to its DSL spelling. */
 export const cssLineValue = (value: string): string => CSS_LINE_ALIASES[value] ?? value;
 
-/** 1 value = all sides, 2 = vertical/horizontal, 3 = top/horizontal/bottom, 4 = t/r/b/l. */
 export function expandFourSides<T>(values: readonly T[]): [T, T, T, T] {
   if (values.length === 1) return [values[0], values[0], values[0], values[0]];
   if (values.length === 2) return [values[0], values[1], values[0], values[1]];
@@ -120,29 +70,11 @@ export function expandFourSides<T>(values: readonly T[]): [T, T, T, T] {
   return [values[0], values[1], values[2], values[3]];
 }
 
-/** 1 value = all sides, 2 = vertical/horizontal, 3 = top/horizontal/bottom, 4 = t/r/b/l. */
 export function expandPadding(values: number[]): number | [number, number, number, number] {
   if (values.length === 1) return values[0];
   return expandFourSides(values);
 }
 
-/**
- * Every CSS spelling of a four-sided length onto the canonical
- * `number | [t,r,b,l]`. A two-value array is the shape a model reaches for when
- * it wants vertical/horizontal spacing, and it used to be dropped in silence —
- * so the frame rendered with no padding at all and nothing said why.
- *
- * `clamp` is the one difference between the two callers: padding is floored at
- * zero because a box smaller than its own content is not a thing, while a
- * negative margin is exactly how CSS pulls a child back over its neighbour. It
- * is a parameter rather than two functions because the two readers differ in
- * that one bound and nothing else — sharing the shapes is what keeps a `%` or an
- * `em` from being swallowed as 0 on one side and reported on the other.
- *
- * `pxLength`, not `asNumber`: `asNumber("5%")` is 5, so percentage and em
- * spacing used to be read as that many PIXELS. They name no box here, so the
- * shape is rejected and the caller reports it rather than guessing a number.
- */
 function normalizeSideShape(raw: unknown, clamp: boolean): number | [number, number, number, number] | undefined {
   const side = (v: unknown): number | undefined => {
     const n = pxLength(v);
@@ -170,10 +102,7 @@ function normalizeSideShape(raw: unknown, clamp: boolean): number | [number, num
   if (isPlainObject(raw)) {
     const named = ["top", "right", "bottom", "left", "t", "r", "b", "l"];
     if (!named.some((k) => raw[k] !== undefined)) return undefined;
-    // Absent sides default to 0, but a side the author DID write and the reader
-    // cannot read (a `%`, an `em`) fails the whole shape, so the caller's
-    // "is not a supported shape" repair fires instead of the side being
-    // swallowed as 0 — which is what silently zeroed `{ top: "2rem" }`.
+
     const read = (long: string, short: string): number | undefined => {
       const v = raw[long] !== undefined ? raw[long] : raw[short];
       return v === undefined ? 0 : side(v);
@@ -194,15 +123,179 @@ export function normalizeMarginShape(raw: unknown): number | [number, number, nu
   return normalizeSideShape(raw, false);
 }
 
-/**
- * A grid child's track placement — CSS `grid-column` / `grid-row`.
- *
- * Both indices are 1-based, matching the grid line numbers CSS itself uses, so a
- * value read off `grid-column: 2 / 4` is written the same way. A 0 would name no
- * track at all and is dropped rather than silently read as the first one; the
- * cap is the same one the track list carries, because the placement indexes an
- * array built from it.
- */
+const BOX_SIDE_SUFFIXES = [
+  "top", "right", "bottom", "left", "inline", "block",
+  "Top", "Right", "Bottom", "Left", "Inline", "Block"
+] as const;
+
+export const BOX_SIDE_LONGHAND_KEYS = (kind: "padding" | "margin"): string[] =>
+  BOX_SIDE_SUFFIXES.map((s) => `${kind}${s.startsWith(s[0].toLowerCase()) ? `-${s}` : s}`);
+
+export function hasBoxSideLonghands(el: Record<string, unknown>, kind: "padding" | "margin"): boolean {
+  return BOX_SIDE_LONGHAND_KEYS(kind).some((k) => el[k] !== undefined);
+}
+
+export function toSideTuple(raw: unknown, clamp: boolean): [number, number, number, number] | undefined {
+  const normalized = normalizeSideShape(raw, clamp);
+  if (typeof normalized === "number") return [normalized, normalized, normalized, normalized];
+  return normalized;
+}
+
+export interface ParsedBoxSidesResult {
+  value?: number | [number, number, number, number];
+  autoSides?: [boolean, boolean, boolean, boolean];
+  invalidKey?: string;
+  invalidValue?: unknown;
+}
+
+function parseAutoTuple(
+  raw: unknown,
+  clamp: boolean
+): { nums: [number, number, number, number]; autos: [boolean, boolean, boolean, boolean] } | undefined {
+  const tokenOf = (v: unknown): { num: number; auto: boolean } | undefined => {
+    if (typeof v === "string" && canonicalKey(v) === "auto") return { num: 0, auto: true };
+    const n = pxLength(v);
+    if (n === undefined) return undefined;
+    return { num: clamp ? Math.max(0, n) : n, auto: false };
+  };
+  let items: unknown[];
+  if (typeof raw === "string") {
+    items = raw.trim().split(/[\s,]+/).filter(Boolean);
+  } else if (Array.isArray(raw)) {
+    items = raw;
+  } else {
+    return undefined;
+  }
+  if (items.length === 0 || items.length > 4) return undefined;
+  const parsed = items.map(tokenOf);
+  if (parsed.some((p) => p === undefined)) return undefined;
+  const [a, b, c, d] = expandFourSides(parsed as Array<{ num: number; auto: boolean }>);
+  return {
+    nums: [a.num, b.num, c.num, d.num],
+    autos: [a.auto, b.auto, c.auto, d.auto]
+  };
+}
+
+function parsePairInput(
+  raw: unknown,
+  clamp: boolean,
+  allowAuto: boolean
+): { values: [number, number]; autos: [boolean, boolean] } | undefined {
+  const single = (v: unknown): { num: number; auto: boolean } | undefined => {
+    if (allowAuto && typeof v === "string" && canonicalKey(v) === "auto") return { num: 0, auto: true };
+    const n = pxLength(v);
+    if (n === undefined) return undefined;
+    return { num: clamp ? Math.max(0, n) : n, auto: false };
+  };
+  const items = typeof raw === "string"
+    ? raw.trim().split(/[\s,]+/).filter(Boolean)
+    : Array.isArray(raw)
+      ? raw
+      : [raw];
+  if (items.length === 0 || items.length > 2) return undefined;
+  const first = single(items[0]);
+  const second = items.length === 2 ? single(items[1]) : first;
+  if (!first || !second) return undefined;
+  return { values: [first.num, second.num], autos: [first.auto, second.auto] };
+}
+
+export function resolveBoxSidesInput(
+  el: Record<string, unknown>,
+  kind: "padding" | "margin",
+  clamp: boolean
+): ParsedBoxSidesResult {
+  const allowAuto = kind === "margin";
+  const baseRaw = el[kind];
+  const hasLonghands = hasBoxSideLonghands(el, kind);
+  if (baseRaw === undefined && !hasLonghands) return {};
+
+  if (!hasLonghands && baseRaw !== undefined) {
+    const direct = normalizeSideShape(baseRaw, clamp);
+    if (direct !== undefined) return { value: direct };
+    if (allowAuto) {
+      const withAuto = parseAutoTuple(baseRaw, clamp);
+      if (withAuto) {
+        const allZero = withAuto.nums.every((n) => n === 0);
+        return {
+          value: allZero ? 0 : withAuto.nums,
+          autoSides: withAuto.autos
+        };
+      }
+    }
+    return { invalidKey: kind, invalidValue: baseRaw };
+  }
+
+  let tuple: [number, number, number, number] = [0, 0, 0, 0];
+  let autos: [boolean, boolean, boolean, boolean] = [false, false, false, false];
+
+  if (baseRaw !== undefined) {
+    const parsedBase = toSideTuple(baseRaw, clamp);
+    if (parsedBase) {
+      tuple = parsedBase;
+    } else if (allowAuto) {
+      const withAuto = parseAutoTuple(baseRaw, clamp);
+      if (!withAuto) return { invalidKey: kind, invalidValue: baseRaw };
+      tuple = withAuto.nums;
+      autos = withAuto.autos;
+    } else {
+      return { invalidKey: kind, invalidValue: baseRaw };
+    }
+  }
+
+  const readLogical = (suffix: string, indices: readonly [number, number]): boolean => {
+    const kebab = `${kind}-${suffix.toLowerCase()}`;
+    const camel = `${kind}${suffix}`;
+    const rawVal = el[kebab] ?? el[camel];
+    if (rawVal === undefined) return true;
+    const key = el[kebab] !== undefined ? kebab : camel;
+    const pair = parsePairInput(rawVal, clamp, allowAuto);
+    if (!pair) {
+      return false;
+    }
+    tuple[indices[0]] = pair.values[0];
+    tuple[indices[1]] = pair.values[1];
+    autos[indices[0]] = pair.autos[0];
+    autos[indices[1]] = pair.autos[1];
+    void key;
+    return true;
+  };
+
+  if (!readLogical("Block", [0, 2])) {
+    const key = el[`${kind}-block`] !== undefined ? `${kind}-block` : `${kind}Block`;
+    return { invalidKey: key, invalidValue: el[key] };
+  }
+  if (!readLogical("Inline", [3, 1])) {
+    const key = el[`${kind}-inline`] !== undefined ? `${kind}-inline` : `${kind}Inline`;
+    return { invalidKey: key, invalidValue: el[key] };
+  }
+
+  const sides: ReadonlyArray<readonly [string, string, number]> = [
+    [`${kind}-top`, `${kind}Top`, 0],
+    [`${kind}-right`, `${kind}Right`, 1],
+    [`${kind}-bottom`, `${kind}Bottom`, 2],
+    [`${kind}-left`, `${kind}Left`, 3]
+  ];
+  for (const [kebab, camel, idx] of sides) {
+    const rawVal = el[kebab] ?? el[camel];
+    if (rawVal === undefined) continue;
+    const key = el[kebab] !== undefined ? kebab : camel;
+    if (allowAuto && typeof rawVal === "string" && canonicalKey(rawVal) === "auto") {
+      tuple[idx] = 0;
+      autos[idx] = true;
+      continue;
+    }
+    const n = pxLength(rawVal);
+    if (n === undefined) return { invalidKey: key, invalidValue: rawVal };
+    tuple[idx] = clamp ? Math.max(0, n) : n;
+    autos[idx] = false;
+  }
+
+  return {
+    value: tuple,
+    ...(autos.some(Boolean) ? { autoSides: autos } : {})
+  };
+}
+
 export function normalizeLayoutCell(raw: unknown): LayoutCell | undefined {
   if (!isPlainObject(raw)) return undefined;
   const index = (v: unknown): number | undefined => {
@@ -222,7 +315,6 @@ export function normalizeLayoutCell(raw: unknown): LayoutCell | undefined {
   return Object.keys(cell).length > 0 ? cell : undefined;
 }
 
-/** One half of a CSS line range: a 1-based line number, or `span N` for a count. */
 function gridLine(raw: string): { line?: number; span?: number } | undefined {
   const text = raw.trim().toLowerCase();
   if (!text || text === "auto") return undefined;
@@ -238,15 +330,6 @@ function gridLine(raw: string): { line?: number; span?: number } | undefined {
   return undefined;
 }
 
-/**
- * A CSS line range — `"2"`, `"2 / 4"`, `"2 / span 2"`, `"span 2"` — as the
- * start line and the number of tracks it covers.
- *
- * The DSL stores a placement as `{ column, columnSpan }` (a start and a COUNT),
- * because the layout pass indexes an array with it; CSS states a start and an
- * END LINE. The two agree only after `end - start`, which is why this cannot be
- * a rename.
- */
 function gridTrackRange(raw: string): { start?: number; span?: number } | undefined {
   const parts = raw.split("/").map((part) => part.trim());
   if (parts.length === 0 || parts.length > 2) return undefined;
@@ -265,18 +348,6 @@ function gridTrackRange(raw: string): { start?: number; span?: number } | undefi
   return out;
 }
 
-/**
- * The grid placement under every spelling CSS has for it, merged into one cell.
- *
- * `grid-column` / `grid-row` were refused outright — the unknown-key gate had
- * never heard of them — so an author writing the standard property got a child
- * stacked in the first free track and no word about it. `grid-area` is read both
- * as the DSL's object and as CSS's `row-start / column-start / row-end /
- * column-end` shorthand.
- *
- * Later, more specific statements win: the per-axis properties outrank the
- * four-value shorthand, which outranks the object.
- */
 export function readGridPlacement(
   el: Record<string, unknown>,
   onRefused?: (key: string, value: unknown) => void
@@ -290,7 +361,7 @@ export function readGridPlacement(
     else onRefused?.("grid-area", area);
   } else if (typeof area === "string" && area.trim()) {
     const parts = area.split("/").map((part) => part.trim());
-    // CSS order is row-start / column-start / row-end / column-end.
+
     const [rowStart, columnStart, rowEnd, columnEnd] = parts;
     const row = rowStart ? gridTrackRange(rowEnd ? `${rowStart} / ${rowEnd}` : rowStart) : undefined;
     const column = columnStart ? gridTrackRange(columnEnd ? `${columnStart} / ${columnEnd}` : columnStart) : undefined;
@@ -328,10 +399,6 @@ export function readGridPlacement(
   return Object.keys(cell).length > 0 ? cell : undefined;
 }
 
-/**
- * The weight in an `fr` track, in either of the two spellings an author uses:
- * the CSS string `"1fr"` and the object `{ fr: 1 }`.
- */
 export function frWeightOf(raw: unknown): number | undefined {
   if (typeof raw === "string") {
     const trimmed = raw.trim();
@@ -348,13 +415,6 @@ export function frWeightOf(raw: unknown): number | undefined {
   return undefined;
 }
 
-/**
- * One track: a px length, or a share of what the fixed tracks leave behind.
- *
- * A value that is neither is dropped rather than read as 0 — a flexible track
- * read as no pixels at all would collapse the one column the layout was built
- * around, which is a quieter failure than dropping it and saying so.
- */
 function trackSizeOf(
   key: string,
   raw: unknown,
@@ -376,11 +436,6 @@ function trackSizeOf(
   return Math.max(0, Math.round(px * 100) / 100);
 }
 
-/**
- * CSS's two-value `gap` shorthand, `gap: <row> <column>`, as the pair it means.
- * A single value is uniform and the caller keeps it in `gap`; a pair has to
- * become `rowGap` / `columnGap`, because no one number says two.
- */
 function gapPairOf(raw: unknown): { row: number; column: number } | undefined {
   let parts: unknown[];
   if (Array.isArray(raw)) parts = raw;
@@ -390,35 +445,43 @@ function gapPairOf(raw: unknown): { row: number; column: number } | undefined {
   const row = pxLength(parts[0]);
   const column = pxLength(parts[1]);
   if (row === undefined || column === undefined) return undefined;
-  return { row: Math.max(0, row), column: Math.max(0, column) };
+  return { row, column };
 }
 
-export function normalizeAutoLayout(
-  raw: unknown,
+export interface AutoLayoutInput {
+  displayRaw: unknown;
+  direction?: unknown;
+  gap?: unknown;
+  rowGap?: unknown;
+  columnGap?: unknown;
+  padding?: unknown;
+  justify?: unknown;
+  align?: unknown;
+  alignContent?: unknown;
+  wrap?: unknown;
+  columns?: unknown;
+  rows?: unknown;
+  columnSizes?: unknown;
+  rowSizes?: unknown;
+  cellAlign?: unknown;
+  placement?: unknown;
+  masonry?: unknown;
+  columnsMode?: unknown;
+  columnWidthMin?: unknown;
+  onWrongMode?: (mode: "flex" | "grid", drop: (key: string, message: string) => void) => void;
+}
+
+export function buildNormalizedAutoLayout(
+  input: AutoLayoutInput,
   path: string,
   repairs: NormalizationRepair[]
 ): AutoLayout | undefined {
-  if (!isPlainObject(raw)) {
-    if (raw !== undefined && raw !== null) {
-      repairs.push({
-        kind: "layout",
-        path: `${path}`,
-        message: `layout ${JSON.stringify(raw)} is not an object and was dropped`
-      });
-    }
-    return undefined;
-  }
   const drop = (key: string, message: string) => {
     repairs.push({ kind: "layout", path: `${path}/${key}`, message });
   };
   const note = (key: string, message: string) => {
     repairs.push({ kind: "layout", path: `${path}/${key}`, severity: "info", message });
   };
-  // A length read for the `layout` fields that take one. `%` and `em` name no
-  // box in the stored model — the resolver folds `rem`/`calc` but leaves `%` and
-  // `em` — so a value it could not turn into px is dropped and reported rather
-  // than read as that many pixels (`asNumber("5%")` is 5). Reading a percentage
-  // gap as 5px was invisible: the layout ran, just not the one that was written.
   const length = (key: string, value: unknown): number | undefined => {
     if (value === undefined) return undefined;
     const n = pxLength(value);
@@ -434,11 +497,7 @@ export function normalizeAutoLayout(
     }
     return n;
   };
-  // `display` is the CSS spelling of `mode`. `inline-*` is the same layout with
-  // an inline outer box, which the DSL has no notion of; `block` means "no
-  // auto-layout".
-  const displayRaw = readLayout(raw, "mode");
-  const display = typeof displayRaw === "string" ? canonicalKey(displayRaw).replace(/^inline-/, "") : undefined;
+  const display = typeof input.displayRaw === "string" ? canonicalKey(input.displayRaw).replace(/^inline-/, "") : undefined;
   const modeRaw = display === undefined ? "flex" : display;
   if (modeRaw === "block") {
     drop("mode", 'layout.mode "block" is free canvas placement, not CSS block flow (use flex with direction "column" to stack children)');
@@ -447,10 +506,6 @@ export function normalizeAutoLayout(
   if (modeRaw === "none" || modeRaw === "off" || modeRaw === "disabled" || modeRaw === "false") {
     return undefined;
   }
-  // A grid row/column count sizes an array with it (`new Array(rows)` in the
-  // layout pass), so an uncapped value in a hand-edited or model-authored file
-  // is not a wrong layout — it is an 8 GB allocation that kills the tab with an
-  // uncatchable heap OOM, past which no error handler and no try/catch helps.
   const count = (key: string, value: unknown): number | undefined => {
     const n = asNumber(value);
     if (n === undefined) return undefined;
@@ -461,43 +516,34 @@ export function normalizeAutoLayout(
     }
     return rounded;
   };
-  const direction = canonicalKey(String(readLayout(raw, "direction") ?? DEFAULT_FLEX_DIRECTION));
+  const direction = canonicalKey(String(input.direction ?? DEFAULT_FLEX_DIRECTION));
   const mode = modeRaw === "grid" ? "grid" : "flex";
   if (mode !== modeRaw) {
-    drop("mode", `layout.mode "${String(displayRaw)}" is not supported (flex | grid); treated as ${mode}`);
+    drop("mode", `layout.mode "${String(input.displayRaw)}" is not supported (flex | grid); treated as ${mode}`);
   }
-  // Only the fields this mode actually reads survive; the other family is
-  // dropped with a note so "my direction did nothing" is answerable.
   const layout: Record<string, unknown> = { mode };
-  // CSS's `gap` is a shorthand: one value is uniform, two are `[row, column]`
-  // and can only be kept as the per-axis fields. `gap` is read in both modes.
-  const gapPair = gapPairOf(readLayout(raw, "gap"));
+  const gapPair = gapPairOf(input.gap);
   if (gapPair) {
     layout.rowGap = gapPair.row;
     layout.columnGap = gapPair.column;
   } else {
-    const gap = length("gap", readLayout(raw, "gap"));
-    if (gap !== undefined) layout.gap = Math.max(0, gap);
+    const gap = length("gap", input.gap);
+    if (gap !== undefined) layout.gap = gap;
   }
-  // Per-axis gaps apply in BOTH modes (CSS `column-gap` / `row-gap`), so they are
-  // read before the mode split rather than dropped for a flex parent.
-  const columnGap = length("columnGap", readLayout(raw, "columnGap"));
-  if (columnGap !== undefined) layout.columnGap = Math.max(0, columnGap);
-  const rowGap = length("rowGap", readLayout(raw, "rowGap"));
-  if (rowGap !== undefined) layout.rowGap = Math.max(0, rowGap);
+  const columnGap = length("columnGap", input.columnGap);
+  if (columnGap !== undefined) layout.columnGap = columnGap;
+  const rowGap = length("rowGap", input.rowGap);
+  if (rowGap !== undefined) layout.rowGap = rowGap;
 
-  const padding = normalizePaddingShape(readLayout(raw, "padding"));
+  const padding = normalizePaddingShape(input.padding);
   if (padding !== undefined) layout.padding = padding;
-  else if (readLayout(raw, "padding") !== undefined) {
+  else if (input.padding !== undefined) {
     drop(
       "padding",
-      `${JSON.stringify(readLayout(raw, "padding"))} is not a padding shape (px | "t r b l" | {t,r,b,l})`
+      `${JSON.stringify(input.padding)} is not a padding shape (px | "t r b l" | {t,r,b,l})`
     );
   }
 
-  // Every value below is an enum the engine reads, so an out-of-enum value is
-  // silently ignored geometry. Reporting it is the only way the author can tell
-  // "my align did nothing" from "align is broken".
   const pick = (
     key: string,
     value: unknown,
@@ -514,11 +560,7 @@ export function normalizeAutoLayout(
     typeof value === "string" ? pick(key, value, allowed, (v) => cssLineValue(canonicalKey(v))) : undefined;
 
   if (mode === "flex") {
-    // The old ternary mapped everything that was not row/horizontal to column, so
-    // `row-reverse` silently flipped the axis AND dropped the reversal. Report
-    // both halves by name; the axis keyword is still honoured so the layout is at
-    // least the right way round.
-    const directionRaw = readLayout(raw, "direction") ?? DEFAULT_FLEX_DIRECTION;
+    const directionRaw = input.direction ?? DEFAULT_FLEX_DIRECTION;
     const dirBase = direction.replace(/-?reverse$/, "");
     const reversed = dirBase !== direction;
     const axis = dirBase === "row" || dirBase === "horizontal" ? "row" : dirBase === "column" || dirBase === "vertical" ? "column" : undefined;
@@ -528,37 +570,26 @@ export function normalizeAutoLayout(
       drop("direction", `direction "${String(directionRaw)}" reversal is not supported; treated as "${axis}"`);
     }
     layout.direction = axis ?? DEFAULT_FLEX_DIRECTION;
-    const justify = pickCss("justify", readLayout(raw, "justify"), ["start", "center", "end", "space-between", "space-around", "space-evenly"]);
+    const justify = pickCss("justify", input.justify, ["start", "center", "end", "space-between", "space-around", "space-evenly"]);
     if (justify) layout.justify = justify;
-    // CSS's `align-items` default is `stretch`; stored when written, defaulted at
-    // read time by the layout pass — nothing here invents a value the author
-    // did not write, so a document that says nothing stays silent in the file.
-    const align = pickCss("align", readLayout(raw, "align"), ["start", "center", "end", "stretch"]);
+    const align = pickCss("align", input.align, ["start", "center", "end", "stretch", "baseline"]);
     if (align) layout.align = align;
     const alignContent = pickCss(
       "alignContent",
-      readLayout(raw, "alignContent"),
+      input.alignContent,
       ["start", "center", "end", "stretch", "space-between", "space-around", "space-evenly"]
     );
     if (alignContent) layout.alignContent = alignContent;
-    const wrapRaw = readLayout(raw, "wrap");
-    const wrap = pick("wrap", wrapRaw, ["wrap", "nowrap"]);
+    const wrap = pick("wrap", input.wrap, ["wrap", "nowrap"]);
     if (wrap) layout.wrap = wrap;
-    // `wrap: true` is the CSS/Framer spelling; it means "wrap" here.
-    if (wrap === undefined && asBoolean(wrapRaw) === true) {
+    if (wrap === undefined && asBoolean(input.wrap) === true) {
       layout.wrap = "wrap";
       note("wrap", 'layout.wrap true migrated to layout.wrap "wrap"');
     }
-    for (const key of GRID_ONLY_LAYOUT_KEYS) {
-      if (raw[key] !== undefined) {
-        drop(key, `${key} only applies to grid layouts (mode is "flex")`);
-      }
-    }
+    input.onWrongMode?.("flex", drop);
   } else {
-    const columns = count("columns", readLayout(raw, "columns"));
+    const columns = count("columns", input.columns);
     if (columns !== undefined) layout.columns = columns;
-    // Explicit tracks are a LIST, and a list has to be bounded the same way a
-    // count is: the layout pass sizes an array with it.
     const tracks = (key: string, value: unknown): TrackSize[] | undefined => {
       if (value === undefined) return undefined;
       if (!Array.isArray(value)) {
@@ -575,17 +606,14 @@ export function normalizeAutoLayout(
       }
       return out.length > 0 ? out : undefined;
     };
-    const columnSizes = tracks("columnSizes", readLayout(raw, "columnSizes"));
+    const columnSizes = tracks("columnSizes", input.columnSizes);
     if (columnSizes) layout.columnSizes = columnSizes;
-    const rowSizes = tracks("rowSizes", readLayout(raw, "rowSizes"));
+    const rowSizes = tracks("rowSizes", input.rowSizes);
     if (rowSizes) layout.rowSizes = rowSizes;
-    const rowsRaw = asNumber(readLayout(raw, "rows"));
-    const masonry = asBoolean(readLayout(raw, "masonry")) === true;
+    const rowsRaw = asNumber(input.rows);
+    const masonry = asBoolean(input.masonry) === true;
     if (masonry) {
       layout.masonry = true;
-      // A masonry column has no row count: its height is whatever its items
-      // stack up to, so honouring `rows` here would be silently impossible. It
-      // has no tracks either — the column count comes from `columns`.
       if (rowsRaw !== undefined) {
         drop("rows", "rows has no effect when masonry is on (columns grow to fit)");
       }
@@ -598,26 +626,68 @@ export function normalizeAutoLayout(
     } else if (rowsRaw !== undefined) {
       layout.rows = count("rows", rowsRaw);
     }
-    const cellAlign = pickCss("cellAlign", readLayout(raw, "cellAlign"), ["stretch", "start", "center", "end"]);
+    const cellAlign = pickCss("cellAlign", input.cellAlign, ["stretch", "start", "center", "end"]);
     if (cellAlign) layout.cellAlign = cellAlign;
-    const placement = pick("placement", readLayout(raw, "placement"), ["row", "column"]);
+    const placement = pick("placement", input.placement, ["row", "column"]);
     if (placement) layout.placement = placement;
-    const columnsMode = pick("columnsMode", readLayout(raw, "columnsMode"), ["auto", "fixed"]);
+    const columnsMode = pick("columnsMode", input.columnsMode, ["auto", "fixed"]);
     if (columnsMode) layout.columnsMode = columnsMode;
-    const columnWidthMin = length("columnWidthMin", readLayout(raw, "columnWidthMin"));
+    const columnWidthMin = length("columnWidthMin", input.columnWidthMin);
     if (columnWidthMin !== undefined) layout.columnWidthMin = Math.max(1, columnWidthMin);
-    for (const key of FLEX_ONLY_LAYOUT_KEYS) {
-      if (raw[key] !== undefined) {
-        drop(key, `${key} only applies to Stack layouts (mode is "grid")`);
-      }
-    }
-  }
-
-  for (const key of Object.keys(raw)) {
-    if (!LAYOUT_KEYS.has(key)) {
-      drop(key, `unknown layout property "${key}" is unsupported`);
-    }
+    input.onWrongMode?.("grid", drop);
   }
 
   return layout as unknown as AutoLayout;
+}
+
+export function resolveElementMargin(
+  el: Record<string, unknown>,
+  base: Record<string, unknown>,
+  opts: {
+    parentLayout?: AutoLayout | null;
+    isAbsolute: boolean;
+    alignSelfValue?: AutoLayout["align"];
+    path: string;
+    repairs: NormalizationRepair[];
+  }
+): AutoLayout["align"] | undefined {
+  let alignSelfValue = opts.alignSelfValue;
+  if (el.margin === undefined && !hasBoxSideLonghands(el, "margin")) return alignSelfValue;
+  const parsedMargin = resolveBoxSidesInput(el, "margin", false);
+  if (parsedMargin.invalidKey) {
+    opts.repairs.push({
+      kind: "layout",
+      path: `${opts.path}/${parsedMargin.invalidKey}`,
+      message: `${parsedMargin.invalidKey} ${JSON.stringify(parsedMargin.invalidValue)} is not a supported shape (px | "t r b l" | {t,r,b,l})`
+    });
+    return alignSelfValue;
+  }
+  if (parsedMargin.autoSides) {
+    const [autoTop, autoRight, autoBottom, autoLeft] = parsedMargin.autoSides;
+    const inFlex = opts.parentLayout?.mode === "flex" && !opts.isAbsolute;
+    const isRow = opts.parentLayout?.direction === "row";
+    const crossCentered = inFlex && (isRow ? autoTop && autoBottom : autoLeft && autoRight);
+    const strayAuto =
+      !inFlex ||
+      (isRow ? autoLeft || autoRight || autoTop !== autoBottom : autoTop || autoBottom || autoLeft !== autoRight);
+    if (crossCentered && alignSelfValue === undefined) {
+      alignSelfValue = "center";
+      base["align-self"] = "center";
+    }
+    if (strayAuto) {
+      opts.repairs.push({
+        kind: "layout",
+        path: `${opts.path}/margin`,
+        message: inFlex
+          ? 'margin: "auto" on the main axis or a single side has no layout field; use justify-content on the flex container'
+          : 'margin: "auto" needs a flex parent; treated as 0'
+      });
+    }
+  }
+  if (parsedMargin.value !== undefined && parsedMargin.value !== 0) {
+    base.margin = parsedMargin.value;
+  } else if (parsedMargin.value === 0 && !parsedMargin.autoSides) {
+    base.margin = 0;
+  }
+  return alignSelfValue;
 }

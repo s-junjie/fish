@@ -1,19 +1,3 @@
-/**
- * P0 acceptance probe for the HTML importer.
- *
- * Runs the importer inside a real browser, against a page deliberately built out
- * of the things the DSL can and cannot express, and checks the five criteria the
- * plan set for P0. The host page is styled HOSTILELY on purpose — a cursive font
- * stack at 40px with 6px letter spacing, all of it inherited — because that is
- * the failure the shadow-root isolation exists to prevent, and a probe that
- * cannot fail proves nothing.
- *
- * The ground truth is the same sample rendered in a clean iframe, so "did the
- * import reproduce the page" is answered against a browser rather than against
- * the importer's own opinion of itself.
- *
- *   node scripts/probe-html-import.mjs
- */
 
 import { chromium } from "playwright";
 import * as esbuild from "esbuild";
@@ -261,15 +245,6 @@ const SAMPLE = `<!doctype html>
   <div class="altframe"><img src="./missing-alt.png" alt="a long alt label that has to wrap inside the frame"></div>
 </body></html>`;
 
-/**
- * Criterion 12's fixture: the same page with the grid's own box widened.
- *
- * The browser's answer at this width is what a RESIZED import has to match —
- * `120px 1fr 80px` inside 600px puts 392px in the middle track, while an import
- * frozen at the width it was measured at keeps 192px and is 200px wrong. Every
- * other criterion here is measured at one width; this is the one that closes
- * that blind spot.
- */
 const WIDE_WIDTH = 600;
 const SAMPLE_WIDE = SAMPLE.replace("width: 400px; height: 120px;", `width: ${WIDE_WIDTH}px; height: 120px;`);
 if (SAMPLE_WIDE === SAMPLE) throw new Error("the grid box in SAMPLE moved; criterion 12 has nothing to widen");
@@ -302,10 +277,6 @@ page.on("console", (m) => {
   if (m.type() === "error") errors.push(m.text());
 });
 
-// One bitmap the probe can actually serve, so "an external image was inlined" is
-// a fact rather than an inference from the ones that failed. Deliberately NOT the
-// same bytes as the inline thumbnail: two identical images collapse to one asset,
-// which would make a count assertion prove nothing.
 const SERVED_GIF = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
 const SERVED_BYTES = Buffer.from(SERVED_GIF.split(",")[1], "base64");
 await page.route("**/probe-asset.png", (route) =>
@@ -316,17 +287,10 @@ await page.setContent("<!doctype html><html><body></body></html>");
 await page.addScriptTag({ content: code });
 
 const payload = await page.evaluate(async ({ sample, sampleWide, viewport, wideWidth }) => {
-  // Hostile inherited styles: everything here crosses a shadow boundary unless
-  // the host blocks it, and each one would move every text box in the import.
   document.documentElement.style.fontFamily = '"Comic Sans MS", "Chalkboard SE", cursive';
   document.body.style.cssText =
     'font-family: "Comic Sans MS", "Chalkboard SE", cursive; font-size: 40px; line-height: 4; letter-spacing: 6px; color: rgb(255, 0, 0); word-spacing: 8px;';
 
-  // Ground truth: the same sample, laid out by the browser with no app styles in
-  // scope, measured by DOM path so the two trees can be lined up. A FUNCTION
-  // because criterion 12 needs the truth at a SECOND width: what the browser does
-  // to these tracks when the box is wider is the only answer "the import scales"
-  // can be checked against.
   const groundTruth = async (html) => {
   const frame = document.createElement("iframe");
   frame.style.cssText = "position:absolute;left:-20000px;top:0;width:1280px;height:2000px;border:0";
@@ -358,9 +322,6 @@ const payload = await page.evaluate(async ({ sample, sampleWide, viewport, wideW
           content: cs.content,
           position: cs.position
         };
-        // A positioned pseudo's box comes out of the containing block, which for
-        // `absolute` is the padding box of the nearest positioned ancestor — and
-        // the pseudo's own ancestors start at its HOST, not at the host's parent.
         if (cs.position !== "absolute" && cs.position !== "fixed") continue;
         let box = child;
         while (box && frame.contentWindow.getComputedStyle(box).position === "static") box = box.parentElement;
@@ -416,10 +377,6 @@ const payload = await page.evaluate(async ({ sample, sampleWide, viewport, wideW
         cell: el.layoutCell ?? null,
         content: typeof el.content === "string" ? el.content : null,
         paintTypes: (el.fills || []).map((p) => p.type).join(","),
-        // 16-22 read these: the colour a paint actually carries, the dash pattern,
-        // the standalone rotation and the gradient angle. All four live on the
-        // element rather than on its box, so a criterion that only looked at
-        // coordinates could never see them go missing.
         fillSummary: (el.fills || []).map((p) => `${p.type}${p.color ? ":" + p.color : ""}`).join(" | "),
         strokeColor: el.stroke?.color ?? null,
         dashArray: Array.isArray(el.stroke?.dashArray) ? el.stroke.dashArray.join(",") : null,
@@ -433,11 +390,6 @@ const payload = await page.evaluate(async ({ sample, sampleWide, viewport, wideW
   };
   walkEls(result.elements, 0, 0, null);
 
-  /* Criterion 12's other half: the SAME import, widened AFTERWARDS.
-     `applyAutoLayout` is what runs when a frame's width is dragged, so this is
-     the path a user takes — not a second import at another viewport, which would
-     only prove the importer is exact at each width and say nothing about whether
-     one result survives being resized. */
   const shellEntry = result.report.sources.find((s) => s.path === "body/24");
   const widen = (els, id, width) =>
     els.map((el) =>
@@ -483,9 +435,6 @@ const payload = await page.evaluate(async ({ sample, sampleWide, viewport, wideW
 
 await browser.close();
 
-// ---------------------------------------------------------------------------
-// criteria
-// ---------------------------------------------------------------------------
 
 const { report, boxes, truth } = payload;
 const byId = new Map(boxes.map((b) => [b.id, b]));
@@ -498,14 +447,12 @@ const check = (name, ok, detail) => results.push({ name, ok, detail });
 const delta = (a, b) =>
   Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y), Math.abs(a.width - b.width), Math.abs(a.height - b.height));
 
-// 1 — text boxes reproduce the page
 check(
   "1. text boxes within 1px of the browser",
   report.maxTextDelta <= TOLERANCE,
   `maxTextDelta = ${report.maxTextDelta}px`
 );
 
-// 2 — the flex row rebuilds
 const rowId = idByPath.get("body/0");
 const row = rowId ? byId.get(rowId) : null;
 const rowChildren = boxes.filter((b) => b.parentId === rowId);
@@ -527,16 +474,11 @@ check(
     Boolean(row.hasLayout) &&
     !rowDowngraded &&
     rowChildren.length === 3 &&
-    // Without this the criterion compares fewer than three children, `rowWorst`
-    // never leaves 0, and a row whose children all went missing reports PASS.
     rowMissing === 0 &&
     rowWorst <= TOLERANCE,
   `layout=${row ? row.hasLayout : "missing"} downgraded=${rowDowngraded} children=${rowChildren.length} missing=${rowMissing} worstDelta=${rowWorst.toFixed(2)}px`
 );
 
-// 3 — the align-self container REBUILDS: `layoutAlignSelf` is a DSL field now,
-//     so the misaligned child is placed by the engine rather than the container
-//     giving up its layout to express one child's offset.
 const offsetId = idByPath.get("body/3");
 const offset = offsetId ? byId.get(offsetId) : null;
 const offsetChildren = boxes.filter((b) => b.parentId === offsetId);
@@ -552,9 +494,6 @@ check(
   `layout=${offset ? offset.hasLayout : "missing"} downgraded=${offsetDowngraded} childDelta=${offsetWorst.toFixed(2)}px`
 );
 
-// 6 — the self-check is still live: a container the engine genuinely cannot
-//     reproduce (flex-grow in a ratio, which has no field) downgrades itself,
-//     and the downgrade is visually lossless.
 const downgradedId = idByPath.get("body/28");
 const downgraded = downgradedId ? byId.get(downgradedId) : null;
 const downgradeEntry = report.downgraded.find((d) => d.id === downgradedId);
@@ -572,11 +511,6 @@ check(
     : `NOT downgraded; layout=${downgraded ? downgraded.hasLayout : "missing"} childDelta=${downgradeWorst.toFixed(2)}px`
 );
 
-// 13 — and the bound the engine DOES resolve. This container used to be the one
-//      criterion 6 was about: `max-width: 120px` on a `flex: 1` item is now
-//      clamped by the layout pass, so it rebuilds instead of giving up its
-//      layout. "Exact-but-unrebuildable" is the failure mode to watch for on every bound
-//      the engine grows, and this is the assertion that it has not happened.
 const clampedId = idByPath.get("body/4");
 const clamped = clampedId ? byId.get(clampedId) : null;
 const clampedDowngrade = report.downgraded.find((d) => d.id === clampedId);
@@ -588,7 +522,6 @@ check(
     `wide=${Math.round(clampedWide?.width ?? 0)}px (browser clamps it to 120)`
 );
 
-// 4 — normalize is clean
 check(
   "4. normalizeDesignDocument reports zero repairs",
   payload.repairs.length === 0,
@@ -597,8 +530,6 @@ check(
     : `${payload.repairs.length}: ` + payload.repairs.slice(0, 4).map((r) => `${r.path} — ${r.message}`).join(" | ")
 );
 
-// 5 — the unmappable properties are reported by name, and the inline `<svg>`
-//     that USED to be one of them is now converted rather than reported.
 const wanted = ["transform", "position", "clip-path", "filter", "z-index", "img", "background-repeat"];
 const reported = new Set(report.unmapped.map((u) => u.property));
 const missing = wanted.filter((p) => !reported.has(p));
@@ -611,8 +542,6 @@ check(
     : `${report.unmapped.length} entries: ${[...reported].sort().join(", ")}; ${vectorPaths.length} path element(s)`
 );
 
-// 7 — `::before` / `::after` are rebuilt as real elements, positioned from the
-//     page's own containing block, and the ones that cannot be are reported.
 const { pseudoTruth, pseudoSize } = payload;
 const pseudoBox = (path) => {
   const id = idByPath.get(path);
@@ -652,9 +581,6 @@ check(
     (hlDelta > TOLERANCE ? `\n      got ${JSON.stringify(hlBox)} want ${JSON.stringify(hlTruth)}` : "")
 );
 
-// 23 — a host that draws BOTH pseudo-elements keeps both. One attribute names
-//      which pseudos are suppressed, so materialising `::before` used to hide
-//      `::after` before its computed content could be read.
 const bothHost = boxes.find((b) => b.name === "div.both");
 const bothPath = bothHost ? pathById.get(bothHost.id) : undefined;
 const bothBefore = bothPath ? pseudoBox(`${bothPath}~before`) : null;
@@ -672,24 +598,15 @@ check(
     `::after=${bothAfter ? "present" : "missing"}Δ=${bothAfterDelta === Infinity ? "—" : bothAfterDelta.toFixed(2)}px`
 );
 
-// 8 — external bytes are brought across: a served bitmap and a served background
-//     both land as asset-backed image paints, a relative path is reported with
-//     the reason, and nothing is silently missing.
 const localImg = pseudoBox("body/21");
 const relativeImg = pseudoBox("body/22");
 const bgImg = pseudoBox("body/23");
 const bgImaged = bgImg ? bgImg.paintTypes.includes("image") : false;
 const assetsAreData = payload.assetUris.length >= 2 && payload.assetUris.every((u) => u.startsWith("data:"));
 const relativeReported = report.unmapped.some((u) => u.property === "img" && /relative path/.test(u.value));
-// The relative bitmap never loads, so its ALT text is what the browser draws —
-// that fallback is a text box and can be taller than the CSS box when the
-// element's height is a percentage. This one sits in a 40×40 frame and must
-// stay that size; the plain 20×20 neighbour is the fixed-height control.
 const relativeDelta = relativeImg && truth["body/22"] ? delta(relativeImg, truth["body/22"]) : Infinity;
 const altFrame = boxes.find((b) => b.name === "div.altframe");
 const altImg = boxes.find((b) => b.parentId === altFrame?.id && b.type === "rect");
-// The iframe draws the same alt fallback, so its own box is not the truth here;
-// the authored CSS says the image fills its 40×40 frame.
 const altDelta = altImg && altFrame ? delta(altImg, altFrame) : Infinity;
 
 check(
@@ -707,9 +624,6 @@ check(
     `missing bitmap box=${relativeImg ? Math.round(relativeImg.width) + "×" + Math.round(relativeImg.height) : "missing"} Δ=${relativeDelta === Infinity ? "missing" : relativeDelta.toFixed(2)}px, ` +
     `alt fallback box=${altImg ? Math.round(altImg.width) + "×" + Math.round(altImg.height) : "missing"} Δ=${altDelta === Infinity ? "missing" : altDelta.toFixed(2)}px`);
 
-// 9 — a gradient that fades to `transparent` survives. It is the spelling every
-//     hairline and every fade in a dark UI uses, and reading a transparent stop
-//     as "no colour" dropped the whole ramp.
 const fade = pseudoBox("body/20");
 const fadeReported = report.unmapped.some((u) => u.path === "body/20" && u.property === "background-image");
 check(
@@ -718,9 +632,6 @@ check(
   `paints=${fade ? fade.paintTypes : "missing"}, reported as unmappable=${fadeReported}`
 );
 
-// 10 — a grid whose tracks are all different and whose children are placed by
-//      line number. A column COUNT cannot describe either, so this is the shape
-//      that used to come out as an absolute-positioned pile.
 const shellId = idByPath.get("body/24");
 const shell = shellId ? byId.get(shellId) : null;
 const shellChildren = boxes.filter((b) => b.parentId === shellId);
@@ -750,9 +661,6 @@ check(
     `span cell=${JSON.stringify(spanKid?.cell ?? null)} Δ=${spanDelta === Infinity ? "missing" : spanDelta.toFixed(2)}px`
 );
 
-// 11 — a list marker is REPORTED, not approximated: its box cannot be derived
-//      (Chrome places glyph and numeric markers by different rules), and a
-//      bullet a few px off is a wrong element rather than an uneditable one.
 const bulletMarkers = report.unmapped.filter((u) => u.property === "list-style");
 const plainListReported = report.unmapped.some((u) => u.path.startsWith("body/27") && u.property === "list-style");
 check(
@@ -761,11 +669,6 @@ check(
   `markers=${JSON.stringify(bulletMarkers.map((u) => u.value))} plain-list reported=${plainListReported}`
 );
 
-// 12 — ONE import, widened afterwards, still matches the browser. The shell's
-//      middle track is `1fr`, so the change has to land there: the two fixed
-//      tracks stay 120 and 80 and the flexible one grows. A track list that was
-//      merely MEASURED in px cannot do this, which is why this criterion is red
-//      until the tracks carry their ratio.
 const wideKids = payload.wideBoxes.filter((b) => b.parentId === shellId);
 let wideWorst = 0;
 let wideMissing = 0;
@@ -785,7 +688,6 @@ check(
     `middle track=${midKid ? Math.round(midKid.width) : "missing"}px (browser would put ${Math.round((payload.wideTruth["body/24/2"] ?? {}).width ?? 0)}px)`
 );
 
-// 14 — mixed content around a block child is PRESERVED as text elements, not dropped.
 const mixedBox = boxes.find((b) => b.type === "frame" && pathById.get(b.id) === "body/29");
 const mixedTexts = boxes.filter((b) => b.parentId === mixedBox?.id && b.type === "text");
 const mixedNamedBoth = ["loose text before", "loose text after"].every((needle) =>
@@ -799,15 +701,6 @@ check(
     : mixedTexts.map((b) => `${b.id}: ${JSON.stringify(b.content)}`).join("; ")
 );
 
-// 15 — `z-index` becomes paint order. The renderer paints in array order and the
-//      DSL has no z-index, so an overlay written BEFORE the shell it covers used
-//      to be buried under it — `a.back` on brand-gold.html, visible on the page
-//      and invisible in the canvas. The walk moves it after the siblings it
-//      covers, and stops reporting the property once it has.
-//
-//      `.stacked` is the other half: it is `position: relative`, so moving it
-//      would also move it, and the walk declines rather than shuffling an
-//      in-flow sibling. That one must still be named.
 const stackpair = boxes.find((b) => b.name === "div.stackpair");
 const stackKids = boxes.filter((b) => b.parentId === stackpair?.id).map((b) => b.name);
 const zPaths = report.unmapped.filter((u) => u.property === "z-index").map((u) => u.path);
@@ -823,12 +716,6 @@ check(
       `relative sibling ${declined ? "reported" : "silently dropped"}`
 );
 
-// 16 — `<defs>` / `<clipPath>` hold DEFINITIONS, not artwork. Their children's
-//      computed `display` is `inline` and `getCTM()` answers for them, so nothing
-//      in the importer's "is it invisible" test caught them: an icon that clipped
-//      anything imported an extra black rectangle the size of the clip, painted
-//      over the shape the author actually drew. The tell is the magenta the
-//      `<defs>` rect is filled with — a colour used nowhere else on the page.
 const defsIcon = boxes.find((b) => b.name === "svg.defsicon");
 const defsKids = boxes.filter((b) => b.parentId === defsIcon?.id);
 const defsMagenta = boxes.some((b) => /#FF00FF/i.test(b.fillSummary));
@@ -841,10 +728,6 @@ check(
     `6×6 clip rect drawn=${clipRectDrawn}`
 );
 
-// 17 — CSS points a corner gradient's line at the far CORNER, so its angle is the
-//      box's own diagonal, not 45°. Chrome also rewrites the authored word order
-//      (`to bottom right` → `to right bottom`), and the old table only knew the
-//      authored one — every corner gradient silently became `to bottom` (180°).
 const cornerBox = boxes.find((b) => b.name === "div.corner");
 const cornerAngle = cornerBox?.gradientAngle ?? null;
 const cornerWant = Math.round(((Math.atan2(100, -60) * 180) / Math.PI) * 100) / 100;
@@ -854,15 +737,6 @@ check(
   `angle=${cornerAngle} want ${cornerWant} (a 100×60 box's diagonal; 180 is the bug)`
 );
 
-// 18 — `rotate:` is a standalone property, not part of `transform`: computed
-//      `transform` is `none` and the value is on `rotate`. Reading only `transform`
-//      meant the element was sized from its rotated AABB and then drawn upright.
-//
-//      And the box has to be the one BEFORE the turn. The DSL draws `rotation`
-//      about the box's own centre, so storing the bound of the turn turns the
-//      element twice: an 80×40 chevron turned 90° measures 40×80, and a 40×80 box
-//      turned 90° is an 80×40 drawing. The centre is the only thing a turn leaves
-//      alone, so that is what the box is checked against.
 const rotatedBox = boxes.find((b) => b.name === "div.rotated");
 const rotatedTruth = truth[pathById.get(rotatedBox?.id)];
 const rotatedCentreGap =
@@ -883,9 +757,6 @@ check(
     `(want 80×40 — its own box, not the 40×80 bound of the turn), centreΔ=${rotatedCentreGap === Infinity ? "missing" : rotatedCentreGap.toFixed(2) + "px"}`
 );
 
-// 19 — a computed `stroke-dasharray` is unit-suffixed (`"4px, 4px"`), so the old
-//      `split(/[\s,]+/).map(Number)` produced `[NaN, NaN]` and the dashes were
-//      filtered away: every dashed icon imported solid, with nothing reported.
 const dashedIcon = boxes.find((b) => b.name === "svg.dashed");
 const dashedKid = boxes.find((b) => b.parentId === dashedIcon?.id && b.type === "path");
 const dash = (dashedKid?.dashArray ?? "").split(",").filter(Boolean).map(Number);
@@ -895,10 +766,6 @@ check(
   `dashArray=${dashedKid ? JSON.stringify(dashedKid.dashArray) : "missing"} (computed is "4px, 4px")`
 );
 
-// 20 — the UA gives `<hr>` an `inset` border whose COLOUR Chrome keeps answering
-//      as `rgb(128, 128, 128)` even after `border: 0`. Preferring that
-//      unconditionally repainted every styled divider grey over the background
-//      the author wrote; the two are told apart by WIDTH.
 const ruleBox = boxes.find((b) => b.name === "hr.hrline");
 check(
   "20. a borderless <hr> takes its background, not the UA's grey border colour",
@@ -906,10 +773,6 @@ check(
   `stroke=${ruleBox ? ruleBox.strokeColor : "missing"} (border-top-color still computes to rgb(128,128,128))`
 );
 
-// 21 — an elliptical radius is the one shape here the dialect genuinely cannot
-//      spell: `borderRadius` is a single number, so a 200×60 box's `50%` can only
-//      be a circle. It must be NAMED, not approximated — a wrong radius is a
-//      wrong element.
 const ellipseBox = boxes.find((b) => b.name === "div.ellipse");
 const ellipsePath = pathById.get(ellipseBox?.id);
 const radiusNamed = report.unmapped.some((u) => u.path === ellipsePath && u.property === "border-radius");
@@ -921,9 +784,6 @@ check(
     : `${ellipsePath ?? "?"} has ${report.unmapped.filter((u) => u.path === ellipsePath).map((u) => u.property).join(",") || "no entry"}`
 );
 
-// 22 — `oklch()` is what Tailwind v4 writes by default. `parseCssColor` only knew
-//      hex and `rgb()`, so these elements imported with NO fill at all and
-//      nothing in `unmapped` — invisible in the canvas and invisible in the report.
 const wideGamut = boxes.find((b) => b.name === "div.wideg");
 check(
   "22. an oklch() background becomes a colour instead of vanishing",
@@ -931,13 +791,7 @@ check(
   `paints=${wideGamut ? wideGamut.paintTypes || "(none — the colour was dropped)" : "missing"}`
 );
 
-// ---------------------------------------------------------------------------
-// report
-// ---------------------------------------------------------------------------
 const maxDelta = boxes.reduce((worst, box) => {
-  // A turned element is deliberately NOT compared: the browser's rect is the
-  // bound of its turn while the element's box is its own, so the two differ by
-  // design and counting it here would report the fix as a 40px error.
   if (box.rotation !== null) return worst;
   const t = truth[pathById.get(box.id)];
   return t ? Math.max(worst, delta(box, t)) : worst;

@@ -27,12 +27,10 @@ interface ColorModeCellProps {
   onColorChange: (token: ColorToken, modeId: string, hex: string, opacity?: number, discrete?: boolean) => void;
   onOpenAliasPicker: (token: ColorToken, modeId: string, el: HTMLElement) => void;
   onDetachAlias: (token: ColorToken, modeId: string) => void;
-  /** A drag's frames are transient; the pair makes the whole drag one undo step. */
   onDragStart?: () => void;
   onDragEnd?: () => void;
 }
 
-/** The value editor inside a colour-token mode cell: literal swatch+hex+% or compact alias pill. */
 export function ColorModeCell({
   token,
   modeId,
@@ -217,12 +215,10 @@ interface NumberModeCellProps {
   onValueChange: (token: NumberToken, modeId: string, val: number, discrete?: boolean) => void;
   onOpenAliasPicker: (token: NumberToken, modeId: string, el: HTMLElement) => void;
   onDetachAlias: (token: NumberToken, modeId: string) => void;
-  /** A drag's frames are transient; the pair makes the whole drag one undo step. */
   onDragStart?: () => void;
   onDragEnd?: () => void;
 }
 
-/** The value editor inside a number-token mode cell: a single scrubber or compact alias pill. */
 export function NumberModeCell({
   token,
   modeId,

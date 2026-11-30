@@ -5,7 +5,10 @@ import {
   ELEMENT_TYPES,
   EFFECT_TYPES,
   PAINT_TYPES,
-  BLEND_MODES
+  BLEND_MODES,
+  INTERACTION_TRIGGERS,
+  INTERACTION_ACTIONS,
+  OVERLAY_POSITIONS
 } from "../src/core/dsl/schema-enums";
 
 /**
@@ -82,6 +85,24 @@ const SURFACES: { union: string; members: readonly string[]; file: string; why: 
     members: BLEND_MODES,
     file: "src/core/import/figma-paint.ts",
     why: "a blend mode with no mapping imports as normal, which is a silent fidelity loss"
+  },
+  {
+    union: "INTERACTION_TRIGGERS",
+    members: INTERACTION_TRIGGERS,
+    file: "src/core/dsl/interactions.ts",
+    why: "an interaction trigger left out of normalization is dropped on load"
+  },
+  {
+    union: "INTERACTION_ACTIONS",
+    members: INTERACTION_ACTIONS,
+    file: "src/core/dsl/interactions.ts",
+    why: "an interaction action with no case cannot be normalized or described"
+  },
+  {
+    union: "OVERLAY_POSITIONS",
+    members: OVERLAY_POSITIONS,
+    file: "src/core/dsl/schema-enums.ts",
+    why: "every overlay position belongs in the closed schema enum"
   }
 ];
 

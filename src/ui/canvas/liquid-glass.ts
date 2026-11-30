@@ -15,13 +15,13 @@ import { BAKE_CACHE_BYTES, createBakeCache, dataUriCost } from "./glass-bake-cac
 import { AnalyticShape, evalAnalyticSdf, getWorkCanvas, samplePathField } from "./glass-field";
 
 export interface GlassField {
-  /** PNG data URI. R/G = inward normal × deflection profile, encoded around 128. */
+
   uri: string;
-  /** Transparent margin baked into `uri`; the element box sits inside it. */
+
   pad: number;
   width: number;
   height: number;
-  /** `feDisplacementMap` scale for the red, green and blue passes. */
+
   scaleR: number;
   scaleG: number;
   scaleB: number;
@@ -36,31 +36,22 @@ export interface GlassOverlay {
 export interface GlassBake {
   params: LiquidGlassParams;
   derived: GlassDerived;
-  /** Null when Refraction is 0 — the backdrop is then frosted but unbent. */
+
   field: GlassField | null;
-  /** Projected specular rim light. Null when Light intensity is 0. */
+
   light: GlassOverlay | null;
-  /** Kept for structural compatibility; Figma's native Glass filter uses no dark ring. */
+
   dark: GlassOverlay | null;
-  /** Shape outline in element-local coordinates, for the fill plate and stroke. */
+
   shapeD: string;
 }
 
-/** Supersampling floor of the rim overlay at 100 % zoom. */
 const OVERLAY_SCALE = 2;
 
-/**
- * Ceiling scale for the displacement normal map consumed by `<feDisplacementMap>`.
- * Because the filter bilinearly interpolates `in2="lg-map"` across a smooth bevel
- * profile, baking above 4x produces indistinguishable refraction while quadrupling
- * pixel count and PNG encoding time at high zoom.
- */
 const FIELD_MAX_SCALE = 4;
 
-/** Longest side a baked grid may have, in texels. */
 const GLASS_MAX_BAKE_SIDE = 1152;
 
-/** `scale`, reduced so a `side`-document-pixel grid stays inside the budget. */
 function fitScale(scale: number, side: number): number {
   return Math.max(1, Math.min(scale, GLASS_MAX_BAKE_SIDE / Math.max(1, side)));
 }
@@ -83,12 +74,10 @@ export function refractFilterId(elId: string): string {
   return `lg_refract_${elId}`;
 }
 
-/** Whether the backdrop has to be bent at all. A zero Refraction is a plain frost. */
 export function shouldRefract(params: LiquidGlassParams): boolean {
   return params.refraction > 0.01;
 }
 
-/** The element's own glass effect, if it has one that is switched on. */
 export function glassEffectOf(effects: Effect[] | undefined): LiquidGlassEffect | undefined {
   return (effects ?? []).find(
     (ef): ef is LiquidGlassEffect => ef.enabled !== false && ef.type === "liquid-glass"
@@ -117,7 +106,7 @@ export function bakeGlass(
   const width = Math.max(1, Math.round(box?.width ?? el.width));
   const height = Math.max(1, Math.round(box?.height ?? el.height));
   const borderRadius = box ? box.borderRadius : (el as { borderRadius?: CornerRadius }).borderRadius;
-  const borderRadiusY = box ? box.borderRadiusY : ((el.sizing as any)?.borderRadiusY as CornerRadius | undefined);
+  const borderRadiusY = box ? box.borderRadiusY : el.borderRadiusY;
   const rawSmoothing = box ? box.cornerSmoothing : (el as { cornerSmoothing?: number }).cornerSmoothing;
   const smoothing = effectiveCornerSmoothing(rawSmoothing, borderRadius, width, height);
   const analytic = analyticShapeOf(el, width, height, smoothing, borderRadius, borderRadiusY);
@@ -128,7 +117,7 @@ export function bakeGlass(
         height,
         borderRadius,
         cornerSmoothing: rawSmoothing,
-        sizing: borderRadiusY !== undefined ? { borderRadiusY } : undefined
+        borderRadiusY
       } as RectElement);
     }
     return getShapeLocalPath(el);
@@ -142,8 +131,6 @@ export function bakeGlass(
       : `rect:${analytic.radii.join(",")}:${analytic.smoothing.toFixed(3)}`
     : `path:${smoothing}:${lazyPathD}`;
 
-  // Keyed on geometry, display scale and parameters (not `el.id`) so identical
-  // glass elements and component instances share a single bake across the page.
   const key = [
     width,
     height,
@@ -205,20 +192,12 @@ export function bakeGlass(
   return bake;
 }
 
-/**
- * The `backdrop-filter` chain for an element's glass.
- *
- * Frost first and displacement second: the field samples an already-frosted
- * backdrop so the refracted bevel keeps its crisp optical edge.
- */
-export function glassBackdropCss(elId: string, bake: GlassBake): string {
+export function glassBackdropCss(elId: string, bake: GlassBake, defsPrefix = ""): string {
   const parts: string[] = [];
   if (bake.derived.frostPx > 0) parts.push(`blur(${bake.derived.frostPx}px)`);
-  if (bake.field) parts.push(`url(#${refractFilterId(elId)})`);
+  if (bake.field) parts.push(`url(#${defsPrefix}${refractFilterId(elId)})`);
   return parts.join(" ");
 }
-
-/* ---------------------------------------------------------------- geometry */
 
 export function analyticShapeOf(
   el: DesignElement,
@@ -249,8 +228,6 @@ export function analyticShapeOf(
   return null;
 }
 
-/* ------------------------------------------------------------------ baking */
-
 function buildField(
   width: number,
   height: number,
@@ -269,8 +246,7 @@ function buildField(
   if (!work) return null;
   const out = work.ctx.createImageData(gridW, gridH);
   const od = out.data;
-  // Pre-fill every pixel with neutral displacement (R=128, G=128, B=128, A=255)
-  // in a single 32-bit native fill so padding and interior pixels can be skipped.
+
   new Uint32Array(od.buffer).fill(0xff808080);
 
   let ink = 0;
@@ -303,9 +279,7 @@ function buildField(
         innerY1 = height - band;
       }
     } else if (analytic.kind === "ellipse") {
-      // Homothetic inner ellipse E(k*a, k*b) with k = 1 - band / min(a, b) satisfies
-      // E(k*a, k*b) (+) D(band) <= E(a, b), so every point inside it has Euclidean
-      // distance >= band to the outer ellipse boundary.
+
       const band = dv.depth + 1;
       const minSemi = Math.min(cx, cy);
       if (minSemi > band + 1) {
@@ -350,8 +324,7 @@ function buildField(
         const s = glassProfile(u);
         if (s > 0) {
           const o = (rowBase + i) * 4;
-          // Convex dome refraction bends the lookup ray INWARD (`-nx, -ny`),
-          // pulling interior content outward toward the curved edge like Figma.
+
           od[o] = Math.round(255 * (0.5 - 0.5 * sSample.nx * s));
           od[o + 1] = Math.round(255 * (0.5 - 0.5 * sSample.ny * s));
           ink++;
@@ -399,8 +372,6 @@ function buildOverlays(
   const w = Math.max(1, Math.round(width * scale));
   const h = Math.max(1, Math.round(height * scale));
 
-  // Specular rim starts directly on the outer edge (u = 0) with no dark ring
-  // pushing it inward, matching Figma's clean translucent rim highlight.
   const rimReachPx = Math.max(1.5, dv.depth * dv.spread);
   const invRimReach = 1 / rimReachPx;
 
@@ -481,8 +452,7 @@ function buildOverlays(
         const u = 1 - lim;
         const fall = lim <= 0 ? 1 : u * u * Math.sqrt(u);
         const dot = sSample.nx * dv.lx + sSample.ny * dv.ly;
-        // Primary highlight on the lit side (`dot > 0`) plus a softer internal
-        // reflection on the opposite rim (`dot < 0`), matching Figma's Glass rim.
+
         const dotp = dot >= 0 ? Math.pow(dot, 2.2) : 0.22 * Math.pow(-dot, 2.6);
         const env = GLASS_RIM_FLOOR + (1 - GLASS_RIM_FLOOR) * dotp;
         const alpha = Math.round(clamp01(dv.intensity * env * fall * cov) * 255);

@@ -25,11 +25,9 @@ interface StyleListViewProps {
   onDetachStyle?: () => void;
   onCreate: () => void;
   onClose: () => void;
-  /** How a card's mark finds the bitmap an image layer names — see `paintImageUri`. */
   imageUri?: (paint: Paint) => string | undefined;
 }
 
-/** The list half of the style picker: search, the cards, and the three header actions. */
 export function StyleListView({
   styleType,
   boundStyleId,
@@ -78,11 +76,7 @@ export function StyleListView({
         }
       />
 
-      {/* No `border-b` here: the search field and the cards below it are one
-          continuous filter-and-results block, so a rule between them cut the
-          two halves of a single interaction into two separate panels. The gap
-          alone (`pb-1` + the list's `pt-2` = 12 px) is enough to read the
-          break, and it lets the cards start higher up. */}
+      {}
       <div className="pt-2 pb-1">
         <div className="relative flex items-center">
           <Search size={11} className="absolute left-2 text-ink-dim pointer-events-none" />
@@ -97,18 +91,7 @@ export function StyleListView({
         </div>
       </div>
 
-      {/* `pt-2 space-y-1.5` over the earlier `pt-1 space-y-0.5`: two cards sat 10
-          px apart and read as one tall row with a hairline through it, not two
-          cards. 6 px gap + the StyleCard's own 4 px internal padding puts two
-          cards 14 px apart — enough to read as two rows, not enough to make the
-          list airy. Both neighbours were measured and rejected: 4 px
-          (`space-y-1`) still looked like the cards were sharing a row, 8 px
-          (`space-y-2`) opened a gap wider than the row beat elsewhere in the
-          inspector. 6 px is the author's call.
-
-      {/* List container: -mx-2.5 px-2.5 allows the scrollbar to sit at the outer edge
-          while cards maintain their full initial width (matching non-scrolling state exactly,
-          just like Layer Panel). */}
+      {}
       <div className="flex-1 overflow-y-auto -mx-2.5 px-2.5 pt-2 space-y-1.5 max-h-60">
         {styles.length === 0 ? (
           <div className="py-6 text-center text-ink-dim text-ui">
@@ -132,14 +115,7 @@ export function StyleListView({
                 subtitle={getStyleSubtitle(style) || undefined}
                 trailing={
                   <>
-                    {/* The Edit button wears `STYLE_CARD_TRAILING_BG` like the
-                       group list's pair, so the overlay occludes the subtitle
-                       the same way. `opacity-0 group-hover:opacity-100` moved
-                       from a wrapper span to the button itself, because the
-                       `Check` next to it has to stay at full opacity (it's the
-                       bound-state marker, not a hover affordance) — two
-                       children, two opacity answers, no wrapper that has to
-                       pick. */}
+                    {}
                     <Button
                       size="icon"
                       type="button"

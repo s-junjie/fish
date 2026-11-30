@@ -1,47 +1,12 @@
-/**
- * Value-token resolution: CSS custom properties (`var()`) and the length forms
- * CSS authors reach for that are not plain px — `rem` and constant
- * `calc()` / `min()` / `max()` / `clamp()`.
- *
- * It runs ONCE, over the raw document, before any branch reads it, so every
- * reader keeps taking the plain number it always did and none of them has to
- * learn a unit. Two things are deliberately NOT general string rewriting:
- *
- *  - `var()` is resolved in EVERY string, because `var(--x)` is explicit syntax
- *    and useful in copy as much as in a length. The document's `assets` table is
- *    the one exception, and it is skip-by-bulk rather than by semantics: those
- *    strings are bitmaps, and scanning them is the pass's whole cost.
- *  - the length rewrite is confined to keys that HOLD a length (`LENGTH_KEYS`),
- *    plus the per-side keys of a box object (`padding: { top: "2rem" }`), so a
- *    text element whose `text` is literally `"2rem"` is left as written — a
- *    blind rewrite would have silently turned the words into `"32px"`.
- *
- * `%` and `em` are left alone: both need a reference box the document does not
- * carry at normalize time (`em` on `font-size` is the parent's size, which is
- * inheritance this dialect does not have), so they are NOT folded here. Each
- * reader that takes a px length then rejects a unit it cannot read through
- * `pxLength` and, where it has a repair channel, reports it — `gap`, `padding`,
- * `margin`, `fontSize`, the `x`/`y`/`width`/`height` geometry axes, `strokeWidth`
- * and the `sizing` bounds all say so instead of reading `"5%"` as 5px. A reader
- * with no repair channel (an effect offset) still falls back to its default
- * rather than the wrong number. `rem` needs no such reference — the root font
- * size is a constant — which is why it IS resolved here.
- */
 
 import { canonicalKey, isPlainObject } from "./shared";
 import { evalConstantPx, simplifyLengthExpr, splitTopLevelWhitespace } from "../length-expr";
 
-/** CSS's default root font size; the dialect has no field to change it. */
 const ROOT_FONT_SIZE = 16;
 
-/**
- * The keys whose string values are lengths, canonicalised. A `rem` or a constant
- * `calc()` under one of these is folded to px; anything under a key NOT listed
- * is left exactly as written. `lineHeight` is absent on purpose — a unitless
- * `1.5` there is a multiplier, and `"1.5px"` would be a different (always
- * wrong) thing. `columnSizes` / `rowSizes` are absent because `fr` is not a
- * length.
- */
+const FOREIGN_SOURCE_ROOTS = new Set(["assets", "htmlSources"]);
+const FOREIGN_SOURCE_KEYS = new Set(["srcdoc"]);
+
 const LENGTH_KEYS = new Set([
   "width",
   "height",
@@ -54,7 +19,19 @@ const LENGTH_KEYS = new Set([
   "column-gap",
   "column-width-min",
   "padding",
+  "padding-top",
+  "padding-right",
+  "padding-bottom",
+  "padding-left",
+  "padding-inline",
+  "padding-block",
   "margin",
+  "margin-top",
+  "margin-right",
+  "margin-bottom",
+  "margin-left",
+  "margin-inline",
+  "margin-block",
   "border-radius",
   "corner-radius",
   "border-top-left-radius",
@@ -67,6 +44,7 @@ const LENGTH_KEYS = new Set([
   "border-left-width",
   "stroke-width",
   "letter-spacing",
+  "line-height",
   "font-size",
   "x",
   "y",
@@ -75,20 +53,9 @@ const LENGTH_KEYS = new Set([
   "blur"
 ]);
 
-/**
- * Keys whose value may be a per-side BOX object (`{ top, right, bottom, left }`,
- * and the `{ topLeft, … }` radius form). A side key is not a length key on its
- * own — `top`/`left` are also inset names — so it is only folded when the object
- * sits under one of these, which is the one shape where the key means "a side".
- */
 const BOX_SHAPE_KEYS = new Set(["padding", "margin", "border-radius", "corner-radius"]);
-/**
- * Grid track lists are a string of lengths AND non-lengths (`1fr`, `auto`), so
- * the whole-string length rewrite cannot fold them. Each track token is folded
- * on its own instead; `repeat()` and `minmax()` are descended into so a `rem`
- * inside them reaches `trackSizeOf`, which only knows px and fr.
- */
 const TRACK_LIST_KEYS = new Set(["grid-template-columns", "grid-template-rows"]);
+const UNITLESS_NUMBER_RE = /^[+-]?(?:\d+\.?\d*|\.\d+)$/;
 
 
 export type Variables = Record<string, string | number>;
@@ -105,7 +72,6 @@ export const normalizeVarName = (name: string): string => {
   return trimmed.startsWith("--") ? trimmed.slice(2) : trimmed;
 };
 
-/** A document's `variables` object, keyed without the leading `--`. */
 export function collectVariables(raw: unknown): Variables {
   const vars: Variables = {};
   if (!isPlainObject(raw)) return vars;
@@ -115,7 +81,6 @@ export function collectVariables(raw: unknown): Variables {
   return vars;
 }
 
-/** The first top-level comma of `inner`, or `undefined` when there is none. */
 export function splitTopComma(inner: string): { name: string; fallback?: string } {
   let depth = 0;
   for (let i = 0; i < inner.length; i++) {
@@ -127,20 +92,11 @@ export function splitTopComma(inner: string): { name: string; fallback?: string 
   return { name: inner };
 }
 
-/**
- * Whether `input` contains a `var(` call, case-insensitively.
- *
- * `(` first, because it is a native scan with no allocation and every `var(`
- * needs one: the document is walked whole, so this test also runs over every
- * inlined bitmap. `toLowerCase()` used to run unconditionally, which copied
- * 39.6 MB of base64 twice per normalize and cost 23 ms of the 49 ms.
- */
 export function hasVarCall(input: string): boolean {
   if (!input.includes("(")) return false;
   return input.toLowerCase().includes("var(");
 }
 
-/** Deep check for `var(...)` calls anywhere inside a raw JSON value. */
 export function hasVarCallInValue(value: unknown): boolean {
   if (typeof value === "string") return hasVarCall(value);
   if (Array.isArray(value)) return value.some(hasVarCallInValue);
@@ -148,9 +104,6 @@ export function hasVarCallInValue(value: unknown): boolean {
   return false;
 }
 
-/** One substitution sweep: every outer `var(...)` whose name resolves (or has a
- * fallback) is replaced. An unresolved `var(...)` with no fallback is left in
- * place, so a later sweep cannot loop on it and the caller can report it. */
 function substituteOnce(
   input: string,
   vars: Variables,
@@ -211,22 +164,11 @@ function resolveVars(
   return out;
 }
 
-// ---------------------------------------------------------------------------
-// a small px/bare/% calculator for constant calc() / min() / max() / clamp()
-// ---------------------------------------------------------------------------
 
-/** A resolved length as a canonical px string, or `undefined` when unreadable. */
 function toPx(expr: string, root: number): number | undefined {
   return evalConstantPx(expr.trim(), root);
 }
 
-/**
- * Folds a length string when it is a length or CSS math expression this pass
- * understands: constant `px`/`rem`/bare sums fold to `<n>px`, while `%` and
- * `%`-bearing `calc`/`min`/`max`/`clamp` expressions fold their constant/rem
- * sub-terms (`calc(100% - 2rem)` → `calc(100% - 32px)`). Unsupported units
- * (`2em`, `90vw`) and colours are returned unchanged.
- */
 function rewriteLengthToken(token: string, root: number): string | undefined {
   const whole = toPx(token, root);
   if (whole !== undefined) return `${whole}px`;
@@ -244,7 +186,6 @@ function rewriteLengthString(input: string, root: number): string {
   return rewritten.join(" ");
 }
 
-/** Split on top-level commas, so `minmax(8px, 4px)` stays one argument. */
 function splitTopLevelCommas(input: string): string[] {
   const parts: string[] = [];
   let depth = 0;
@@ -308,12 +249,16 @@ function walk(
   modes?: VarModeContext
 ): unknown {
   if (typeof value === "string") {
+    if (key !== undefined && FOREIGN_SOURCE_KEYS.has(canonicalKey(key))) return value;
     let out = resolveVars(value, vars, tokenFallback, modes);
     if (hasVarCall(out)) unresolved.push({ path, text: value });
-    if (key !== undefined && TRACK_LIST_KEYS.has(canonicalKey(key))) {
+    const canon = key !== undefined ? canonicalKey(key) : undefined;
+    if (canon !== undefined && TRACK_LIST_KEYS.has(canon)) {
       out = rewriteTrackList(out, ROOT_FONT_SIZE);
-    } else if (forceLength || (key !== undefined && LENGTH_KEYS.has(canonicalKey(key)))) {
-      out = rewriteLengthString(out, ROOT_FONT_SIZE);
+    } else if (forceLength || (canon !== undefined && LENGTH_KEYS.has(canon))) {
+      if (!(canon === "line-height" && UNITLESS_NUMBER_RE.test(out.trim()))) {
+        out = rewriteLengthString(out, ROOT_FONT_SIZE);
+      }
     }
     return out;
   }
@@ -330,18 +275,10 @@ function walk(
       nextTheme !== modes?.theme || nextNumberMode !== modes?.numberMode
         ? { theme: nextTheme, numberMode: nextNumberMode }
         : modes;
-    // A side of a box shape is a length even though its own key (`top`, `left`,
-    // `topLeft`) is not in `LENGTH_KEYS` — otherwise `padding: { top: "2rem" }`
-    // reached the reader un-folded and the reader's own `?? 0` zeroed the side.
     const forceChildren = key !== undefined && BOX_SHAPE_KEYS.has(canonicalKey(key));
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(value)) {
-      // The document's bitmap table, and the one subtree that is bulk rather
-      // than markup: a `data:` URI holds neither a `var()` nor a length, and it
-      // costs `hasVarCall` a full scan of the payload to establish that — twice,
-      // because the caller checks the result as well. Handed over as it stands;
-      // `normalizeAssetRefs` reads the table itself.
-      if (path === "" && k === "assets") {
+      if (path === "" && FOREIGN_SOURCE_ROOTS.has(k)) {
         out[k] = v;
         continue;
       }
@@ -352,12 +289,6 @@ function walk(
   return value;
 }
 
-/**
- * Returns a copy of `input` with every `var()` against `vars` (falling back
- * to `tokenFallback` when provided) and every understood length token folded,
- * plus the paths of any `var()` that could not be resolved (so the caller can
- * say so rather than ship a broken value).
- */
 export function resolveValueTokens(
   input: unknown,
   vars: Variables,

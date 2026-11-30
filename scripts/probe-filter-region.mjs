@@ -1,31 +1,3 @@
-/**
- * What an `<filter>` region costs a COLOUR ADJUSTMENT, and how much of it is
- * unreachable by anything the chain can do.
- *
- * Two questions this exists to answer rather than argue:
- *
- *   1. Is the paint-level region's padding doing any work? Every primitive an
- *      adjustment emits (`colorFilterPrimitives`) is pointwise, so no pixel of
- *      the result can depend on a neighbour, and the only thing a pad can buy
- *      is room for the fill's own antialiased edge. The region size is compared
- *      against the artwork it is computed over, and against the ELEMENT-level
- *      region, whose pad IS derived from something — `blur * 3 + offset +
- *      spread` — so the two are told apart instead of being one complaint.
- *
- *   2. Does the size actually cost? Architected guesswork either way is not
- *      evidence here: §9 of `plans/CANVAS_PERF.md` measured that a CHIP's filter
- *      cost is per element and not per area, and if that holds at poster sizes
- *      then none of this matters. So the second half renders both regions in
- *      Chromium and times them. It also diffs them pixel-for-pixel, because a
- *      region that clips is a bug and not a saving.
- *
- * Everything it grades comes out of the engine: the region from
- * `paintAdjustRegion` / `computeFilterRegion`, the chain from
- * `colorFilterPrimitives`. Only the stimulus is written here.
- *
- *   node scripts/probe-filter-region.mjs
- *   npm run probe:filter-region
- */
 
 import * as esbuild from "esbuild";
 import path from "node:path";
@@ -62,15 +34,8 @@ const area = (r) => r.width * r.height;
 const multiple = (r, w, h) => area(r) / (w * h);
 const fmt = (n) => (Math.round(n * 100) / 100).toFixed(2);
 
-/**
- * The spelling the paint-level adjustment carried before this change, kept here
- * as the arm everything else is compared against. It is history, not a second
- * source of truth: the region the renderer emits now is read from
- * `paintAdjustRegion`, below.
- */
 const PREVIOUS_REGION = { x: -1, y: -1, width: 3, height: 3 };
 
-/** Boxes that stand for the work this would run on. */
 const BOXES = [
   ["chip", 64, 64],
   ["avatar", 400, 400],
@@ -147,22 +112,6 @@ async function analytic(engine) {
   );
 }
 
-/**
- * Both regions rendered in Chromium, timed and diffed.
- *
- * The stimulus is one `<rect>` per node carrying the engine's own filter chain
- * for one adjustment; only the region differs between the arms. Every frame
- * dirties all of them so the chain actually re-runs rather than being served
- * from a cache the real app would not get to keep.
- */
-/**
- * A floor every arm can hit, and hitting it is not a result.
- *
- * A median at the frame interval means the work FIT in the frame, so the two
- * arms are both "fast enough" and the comparison says nothing. The rows below
- * therefore carry the floor alongside each reading, and any arm that sits on it
- * is reported as floored rather than as a tie.
- */
 const FRAME_FLOOR_MS = 16.7;
 
 async function timed(engine) {
@@ -179,11 +128,6 @@ async function timed(engine) {
 
   const adjust = { exposure: 0.2, contrast: 1.2, saturation: 1.3, highlights: 0.3, shadows: -0.2 };
 
-  /**
-   * Big-enough views only. A chip-sized grid is answered by §9 already — a
-   * per-element cost that does not care about size — and this is asking whether
-   * anything changes once the filtered region is measured in megapixels.
-   */
   const CONFIGS = [
     { label: "poster", nodes: 1, w: 2400, h: 1600 },
     { label: "grid", nodes: 8, w: 1000, h: 1000 },
@@ -205,14 +149,6 @@ async function timed(engine) {
     Object.keys(arms).forEach((k) => (samples[k] = []));
     samples["no filter"] = [];
 
-    /**
-     * Interleaved, one presentation per measurement rather than fifteen in a
-     * row. The first version of this measured each arm in a block and the
-     * numbers moved with the machine instead of with the region: an identical
-     * configuration read 68.75 ms in one run and 99.78 in the next. Alternating
-     * arms inside every round puts whatever the machine is doing equally on all
-     * of them, which a block design cannot.
-     */
     const ROUNDS = 15;
     for (let round = 0; round < ROUNDS; round++) {
       const order = Object.entries(arms);
@@ -242,9 +178,6 @@ async function timed(engine) {
     shot["no filter"] = await page.screenshot({ fullPage: true });
     await page.close();
 
-    // Whether the chain ran at all. Somewhere past a renderer-specific ceiling a
-    // filter is DROPPED rather than computed, and a dropped filter would make
-    // every comparison above a comparison of nothing.
     diffs.push([
       `${cfg.label} (${cfg.nodes}x${cfg.w}x${cfg.h})`,
       applied(shot, "before (1 box)", "after (1 px)", "identical", "CLIPPED"),
@@ -300,16 +233,6 @@ async function setRegion(page, region) {
   await page.waitForTimeout(150);
 }
 
-/**
- * The stimulus, laid out the way the renderer lays it out.
- *
- * Each node sits in its own translated `<g>` with the rect at 0,0 — which is
- * what `SvgShapeNode` does — because the whole question is WHERE the region
- * lands: `userSpaceOnUse` is read in the referencing element's own coordinate
- * system, so without the translate both arms would put their region at the
- * CANVAS origin and every node but the first would be outside it. A version of
- * this harness that forgot that reported the tight region as clipping.
- */
 function stimulus(nodes, w, h, adjust, engine) {
   const perRow = 4;
   const rows = [];
@@ -326,7 +249,6 @@ function stimulus(nodes, w, h, adjust, engine) {
 <defs>${chain(engine, adjust)}</defs>${rows.join("\n")}</svg></body>`;
 }
 
-/** The engine's own primitives for one adjustment, as markup. */
 function chain(engine, adjust) {
   const parts = engine.colorFilterPrimitives(adjust).map((p, i) => {
     if (p.kind === "linear-transfer") {
@@ -357,19 +279,6 @@ function chain(engine, adjust) {
   )}</filter>${lastS === null ? "" : ""}`;
 }
 
-/**
- * A reading that does not depend on the compositor being late.
- *
- * `requestAnimationFrame` cannot see rasterisation: the main thread comes back
- * at vsync whether or not the frame was ready, so every arm lands on the frame
- * interval and the comparison is a lie. Forcing each frame all the way to
- * BITMAPS puts the raster on the clock, and a screenshot is the only
- * synchronous way a page offers to do that.
- *
- * The `none` arm is what licenses the comparison: without it, a harness that
- * cannot tell a filtered node from an unfiltered one would happily report a tie
- * between two regions, and a tie between measurements of nothing says nothing.
- */
 async function measureOnce(page, filterAttr) {
   await page.evaluate((f) => {
     document.querySelectorAll("rect").forEach((r) => {

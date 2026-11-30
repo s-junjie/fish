@@ -10,22 +10,30 @@ import {
   type ResolvedBorderRadiusSpec
 } from "../length-expr";
 import { asNumber, canonicalKey, isPlainObject, lengthUnit, pxLength, NormalizationRepair } from "./shared";
+import { expandFourSides } from "./auto-layout";
 import { normalizePaint } from "./paint";
+
+function parseBorderWidthShorthand(raw: unknown): StrokeSideWeights | undefined {
+  if (typeof raw !== "string") return undefined;
+  const parts = splitTopLevelWhitespace(raw.trim());
+  if (parts.length < 2 || parts.length > 4) return undefined;
+  const nums = parts.map((p) => pxLength(p));
+  if (nums.some((n) => n === undefined || n < 0)) return undefined;
+  const [top, right, bottom, left] = expandFourSides(nums as number[]);
+  return { top, right, bottom, left };
+}
 
 const LINE_CAPS: readonly string[] = ["butt", "round", "square"];
 const LINE_JOINS: readonly string[] = ["miter", "round", "bevel"];
 
-/** The CSS `<line-style>` keywords. */
 const BORDER_STYLES: readonly string[] = [
   "none", "hidden", "dotted", "dashed", "solid", "double", "groove", "ridge", "inset", "outset"
 ];
 
-/** The keywords no stroke style can express, reported instead of silently flattened. */
 const DECORATIVE_BORDER_STYLES: readonly string[] = [
   "double", "groove", "ridge", "inset", "outset"
 ];
 
-/** The element-level spellings that mean CSS's `border`, in either case. */
 const BORDER_SPELLINGS: ReadonlySet<string> = new Set([
   "border", "border-color", "border-width", "border-style",
   "border-top", "border-right", "border-bottom", "border-left",
@@ -53,27 +61,11 @@ function normalizeStrokeStyle(
   return { style: "dashed", none: false };
 }
 
-/**
- * Whether a stroke sits inside a closed box. `line` / `arrow` are open segments
- * with no inside, and a `path` may be either, so those keep the renderer's
- * `center` rather than being clipped to a contour nobody promised.
- */
 const OPEN_STROKE_TYPES: ReadonlySet<string> = new Set(["path", "line", "arrow"]);
 
 const sitsInsideBox = (type: unknown): boolean =>
   typeof type === "string" && type.trim() !== "" && !OPEN_STROKE_TYPES.has(type.trim().toLowerCase());
 
-/**
- * The CSS `border` shorthand, `<width> || <style> || <color>` in any order.
- *
- * The three parts used to be read as one: the whole string became `color`, so
- * `border: "1px solid #E2E8F0"` painted a stroke whose colour was the literal
- * text `1px solid #E2E8F0`, and the 1px width never existed. Each token is
- * classified by what it can only be, which is what makes the order irrelevant.
- *
- * `none` / `hidden` mean "no border at all": CSS renders nothing, and a stroke
- * with a colour and no width is exactly the border the author asked to remove.
- */
 export function parseBorderShorthand(raw: string): { width?: number; style?: string; color?: string; none?: boolean } | undefined {
   const text = raw.trim();
   if (!text) return undefined;
@@ -96,14 +88,6 @@ export function parseBorderShorthand(raw: string): { width?: number; style?: str
   return out;
 }
 
-/**
- * Dash and gap lengths, in document order.
- *
- * An odd-length pattern is legal in SVG — it is doubled to tile evenly — and
- * capping the length would silently drop a value the author typed. Zero-length
- * entries are the one thing rejected: they mean "no gap" for a gap slot but make
- * the pattern stall for a dash slot.
- */
 function normalizeDashArray(raw: unknown): number[] | undefined {
   const list = Array.isArray(raw)
     ? raw
@@ -120,7 +104,6 @@ function normalizeDashArray(raw: unknown): number[] | undefined {
   return out.length > 0 ? out : undefined;
 }
 
-/** One CSS border-radius token (`8`, `8px`, `50%`) to px, given a reference length for `%`. */
 function radiusToken(token: string, reference: number): number | undefined {
   const text = token.trim();
   const percent = text.match(/^(\d+(?:\.\d+)?)%$/);
@@ -132,13 +115,6 @@ function radiusToken(token: string, reference: number): number | undefined {
   return n !== undefined && n >= 0 ? n : undefined;
 }
 
-/**
- * The CSS `border-radius` string form: one to four space-/slash-separated
- * tokens, expanded the way CSS expands it (`"8px"` -> all four, `"8px 4px"` ->
- * `[tl,tr,br,bl]`). A `%` is resolved against `min(width, height)` of the box —
- * the DSL has one length per corner, so `50%` on a square is the circle it
- * means, and on a rectangle it is the closest a single radius can be.
- */
 export function parseRadiusString(
   raw: string,
   box?: { width: number; height: number }
@@ -157,7 +133,6 @@ export function parseRadiusString(
   return corners.every((v) => v === corners[0]) ? Math.max(0, corners[0]) : corners;
 }
 
-/** CSS names one corner per property; the DSL's corner object names the same four. */
 const CORNER_LONGHANDS = [
   ["border-top-left-radius", "topLeft"],
   ["border-top-right-radius", "topRight"],
@@ -165,26 +140,17 @@ const CORNER_LONGHANDS = [
   ["border-bottom-left-radius", "bottomLeft"]
 ] as const;
 
-/** A radius already spread over four corners, or `undefined` when it is not one. */
 const asFourCorners = (v: unknown): readonly [number, number, number, number] | undefined => {
-  if (typeof v === "number" && Number.isFinite(v)) return [v, v, v, v];
-  if (Array.isArray(v) && v.length === 4 && v.every((n) => typeof n === "number")) {
-    return v as [number, number, number, number];
+  const parsed = typeof v === "string" ? parseRadiusString(v) : v;
+  if (typeof parsed === "number" && Number.isFinite(parsed)) return [parsed, parsed, parsed, parsed];
+  if (Array.isArray(parsed) && parsed.length === 4 && parsed.every((n) => typeof n === "number")) {
+    return parsed as [number, number, number, number];
   }
   return undefined;
 };
 
-/**
- * The radius under every spelling an author reaches for, CSS kebab included.
- *
- * A corner longhand is folded onto the corner object rather than rejected: CSS
- * says `border-top-left-radius` where the dialect says `{ topLeft }`, and an
- * author writing the standard property got `unknown property` for it. A corner
- * no longhand names keeps whatever the shorthand gave it, so
- * `border-radius: 8` with `border-top-left-radius: 20` is `[20, 8, 8, 8]`.
- */
 export function cornerRadiusInput(el: Record<string, unknown>): unknown {
-  const shorthand = el.borderRadius ?? el.radius ?? el.cornerRadius ?? el["border-radius"];
+  const shorthand = el.borderRadius ?? el["border-radius"];
   const named: Record<string, unknown> = {};
   let anyCorner = false;
   for (const [key, corner] of CORNER_LONGHANDS) {
@@ -202,8 +168,6 @@ export function cornerRadiusInput(el: Record<string, unknown>): unknown {
   return out;
 }
 
-/** The first unit any string leaf under `value` carries, so a repair can name it.
- *  Bounded: a radius object is four corners, and this only has to reach the first. */
 const firstUnit = (value: unknown, depth = 0): string | undefined => {
   if (depth > 4) return undefined;
   if (typeof value === "string") {
@@ -262,11 +226,6 @@ function parseSingleCornerValue(value: unknown, reportAsEmpty = false): CornerEx
   return undefined;
 }
 
-/**
- * Full CSS `border-radius` resolver: supports `rx / ry` elliptical corners,
- * dynamic `%` (horizontal against `width`, vertical against `height`) &
- * mixed-unit `calc()`/`min()`/`max()`/`clamp()`, 4-tuples, and corner objects.
- */
 export function normalizeBorderRadiusSpec(
   raw: unknown,
   path?: string,
@@ -387,11 +346,9 @@ export function normalizeBorderRadiusSpec(
   return undefined;
 }
 
-/** Applies normalized corner radius + elliptical/dynamic metadata onto `base` and `sizing`. */
 export function applyNormalizedBorderRadius(
   el: Record<string, unknown>,
   base: Record<string, unknown>,
-  sizing: ElementSizing,
   path: string,
   repairs: NormalizationRepair[],
   box: { width: number; height: number }
@@ -399,8 +356,63 @@ export function applyNormalizedBorderRadius(
   const spec = normalizeBorderRadiusSpec(cornerRadiusInput(el), path, repairs, box);
   if (!spec) return;
   base.borderRadius = spec.radius;
-  if (spec.radiusY !== undefined) sizing.borderRadiusY = spec.radiusY;
-  if (spec.expr !== undefined) sizing.borderRadiusExpr = spec.expr;
+  if (spec.radiusY !== undefined) base.borderRadiusY = spec.radiusY;
+  if (spec.expr !== undefined) base.borderRadiusExpr = spec.expr;
+}
+
+interface ParsedBorderSide {
+  side: SideName;
+  sh?: ReturnType<typeof parseBorderShorthand>;
+  shObj?: Record<string, unknown>;
+  shTokenId?: string;
+  color?: string;
+  style?: string;
+  longWidth?: unknown;
+}
+
+function readBorderSides(
+  el: Record<string, unknown>,
+  rawSides?: Record<string, unknown>
+): ParsedBorderSide[] {
+  return SIDE_NAMES.map((side) => {
+    const cap = sideCap(side);
+    const shVal = el[`border-${side}`] ?? el[`border${cap}`];
+    const sh = typeof shVal === "string" ? parseBorderShorthand(shVal) : undefined;
+    const shObj = isPlainObject(shVal) ? shVal : sh;
+    const shTokenId =
+      isPlainObject(shVal) && typeof shVal.tokenId === "string" && shVal.tokenId.trim()
+        ? shVal.tokenId.trim()
+        : undefined;
+    const color =
+      nonEmptyString(el[`border${cap}Color`] ?? el[`border-${side}-color`]) ?? nonEmptyString(shObj?.color);
+    const style =
+      nonEmptyString(el[`border${cap}Style`] ?? el[`border-${side}-style`]) ??
+      (sh?.none ? "none" : nonEmptyString(shObj?.style));
+    const longWidth =
+      rawSides?.[side] ?? el[`border${cap}Width`] ?? el[`border-${side}-width`];
+    return { side, sh, shObj, shTokenId, color, style, longWidth };
+  });
+}
+
+function parseSidePx(
+  value: unknown,
+  side: string,
+  path?: string,
+  repairs?: NormalizationRepair[]
+): number | undefined {
+  if (value === undefined) return undefined;
+  const n = pxLength(value);
+  if (n === undefined && path && repairs) {
+    const unit = lengthUnit(value);
+    repairs.push({
+      kind: "stroke",
+      path: `${path}/border-${side}-width`,
+      message: `border-${side}-width ${JSON.stringify(value)} is not a px length${
+        unit ? ` (it carries "${unit}")` : ""
+      }; dropped`
+    });
+  }
+  return n;
 }
 
 export function normalizeStroke(
@@ -411,50 +423,30 @@ export function normalizeStroke(
 ): Stroke | undefined {
   const direct = isPlainObject(raw) ? raw : typeof raw === "string" ? { color: raw } : undefined;
 
-  // CSS-ish spellings the model reaches for. A `border` STRING is the
-  // `<width> || <style> || <color>` shorthand, not a bare colour.
   const border = el.border;
   const borderShorthand = typeof border === "string" ? parseBorderShorthand(border) : undefined;
   const borderObj = isPlainObject(border) ? border : borderShorthand;
-  // `border: "none"` removes the element-level border; it must not fall through
-  // to `borderColor` / `borderWidth` and paint one anyway. An explicit `strokes`
-  // row is unaffected: the stack outranks the element-level shorthand.
+
   if (borderShorthand?.none && raw === undefined) return undefined;
 
-  // CSS's per-side shorthands (`border-top: "1px solid #E2E8F0"`).
-  const sideShorthand = (side: SideName) => {
-    const value = el[`border-${side}`] ?? el[`border${sideCap(side)}`];
-    return typeof value === "string" ? parseBorderShorthand(value) : undefined;
-  };
-  const topBorder = sideShorthand("top");
-  const rightBorder = sideShorthand("right");
-  const bottomBorder = sideShorthand("bottom");
-  const leftBorder = sideShorthand("left");
-  const sideColor = SIDE_NAMES
-    .map((side, i) => {
-      const sh = [topBorder, rightBorder, bottomBorder, leftBorder][i];
-      return nonEmptyString(el[`border${sideCap(side)}Color`] ?? el[`border-${side}-color`]) ?? nonEmptyString(sh?.color);
-    })
-    .find((value): value is string => Boolean(value));
+  const rawSides = direct && isPlainObject(direct.sides) ? direct.sides : undefined;
+  const parsedSides = readBorderSides(el, rawSides);
 
   const color =
     (direct && typeof direct.color === "string" && direct.color) ||
     (borderObj && typeof borderObj.color === "string" && borderObj.color) ||
     (typeof el.borderColor === "string" && el.borderColor) ||
     (typeof el["border-color"] === "string" && (el["border-color"] as string)) ||
-    sideColor ||
+    parsedSides.find((s) => s.color)?.color ||
     undefined;
 
-  // The first spelling that is present wins; `pxLength` then decides whether it
-  // is a px length. `asNumber` would have read `"2em"` as 2 and `"5%"` as 5 — a
-  // stroke of the wrong weight with nothing said — so a non-px width is dropped
-  // and reported.
   const widthRaw =
     (direct ? direct.width ?? direct.strokeWidth : undefined) ??
     (borderObj ? borderObj.width : undefined) ??
     el.borderWidth ?? el["border-width"] ?? el.strokeWidth;
-  const width = pxLength(widthRaw);
-  if (widthRaw !== undefined && width === undefined && path && repairs) {
+  const multiSideWidths = parseBorderWidthShorthand(widthRaw);
+  const width = multiSideWidths ? undefined : pxLength(widthRaw);
+  if (widthRaw !== undefined && width === undefined && !multiSideWidths && path && repairs) {
     const unit = lengthUnit(widthRaw);
     repairs.push({
       kind: "stroke",
@@ -463,79 +455,35 @@ export function normalizeStroke(
     });
   }
 
-  /* CSS's border is a set of INDEPENDENT longhands, so `border-style` on its own
-     and `border-top-width` on its own each draw a border — the initial value fills
-     the parts the author left out. A JSON author writes the same fragments, and
-     deciding "no stroke" from them dropped the declaration with nothing said, so
-     the per-side weights and the style are resolved BEFORE the guard. */
-  const rawSides =
-    (direct && isPlainObject(direct.sides) ? direct.sides : undefined) ||
-    (isPlainObject(el.strokeSides) ? (el.strokeSides as Record<string, unknown>) : undefined) ||
-    (isPlainObject(el.borderSides) ? (el.borderSides as Record<string, unknown>) : undefined);
-
-  // Per-side weights are INDEPENDENT declarations in CSS (`border-top-width` and
-  // `border-right-width` are separate properties), so an unreadable one is
-  // dropped and reported on its own and the other three still stand — unlike the
-  // box-shape fields, where one shape has to fail whole.
-  const sideWidth = (value: unknown, side: string): number | undefined => {
-    if (value === undefined) return undefined;
-    const n = pxLength(value);
-    if (n === undefined) {
-      const unit = lengthUnit(value);
-      if (path && repairs) {
-        repairs.push({
-          kind: "stroke",
-          path: `${path}/border-${side}-width`,
-          message: `border-${side}-width ${JSON.stringify(value)} is not a px length${
-            unit ? ` (it carries "${unit}")` : ""
-          }; dropped`
-        });
-      }
-      return undefined;
-    }
-    return n;
-  };
-  const sideWidthOf = (
-    side: string,
-    shorthand: ReturnType<typeof parseBorderShorthand>,
-    longhand: unknown
-  ): number | undefined => {
-    // `none` / `hidden` is CSS's "no border on this side", and it outranks any
-    // width longhand written beside it.
-    if (shorthand?.none) return 0;
-    return sideWidth(longhand, side) ?? shorthand?.width;
-  };
-  const t = sideWidthOf("top", topBorder, rawSides?.top ?? rawSides?.t ?? (direct as any)?.strokeTopWeight ?? el.borderTopWidth ?? el["border-top-width"] ?? el.strokeTopWeight);
-  const r = sideWidthOf("right", rightBorder, rawSides?.right ?? rawSides?.r ?? (direct as any)?.strokeRightWeight ?? el.borderRightWidth ?? el["border-right-width"] ?? el.strokeRightWeight);
-  const b = sideWidthOf("bottom", bottomBorder, rawSides?.bottom ?? rawSides?.b ?? (direct as any)?.strokeBottomWeight ?? el.borderBottomWidth ?? el["border-bottom-width"] ?? el.strokeBottomWeight);
-  const l = sideWidthOf("left", leftBorder, rawSides?.left ?? rawSides?.l ?? (direct as any)?.strokeLeftWeight ?? el.borderLeftWidth ?? el["border-left-width"] ?? el.strokeLeftWeight);
+  const [t, r, b, l] = parsedSides.map((s) =>
+    s.sh?.none ? 0 : (parseSidePx(s.longWidth, s.side, path, repairs) ?? s.sh?.width)
+  );
 
   let sides: StrokeSideWeights | undefined;
   if (t !== undefined || r !== undefined || b !== undefined || l !== undefined) {
     sides = {
-      top: Math.max(0, t ?? 0),
-      right: Math.max(0, r ?? 0),
-      bottom: Math.max(0, b ?? 0),
-      left: Math.max(0, l ?? 0)
+      top: Math.max(0, t ?? multiSideWidths?.top ?? 0),
+      right: Math.max(0, r ?? multiSideWidths?.right ?? 0),
+      bottom: Math.max(0, b ?? multiSideWidths?.bottom ?? 0),
+      left: Math.max(0, l ?? multiSideWidths?.left ?? 0)
     };
+  } else if (multiSideWidths) {
+    const allSame =
+      multiSideWidths.top === multiSideWidths.right &&
+      multiSideWidths.right === multiSideWidths.bottom &&
+      multiSideWidths.bottom === multiSideWidths.left;
+    if (!allSame) sides = multiSideWidths;
   }
 
-  // `none` on ONE side is a width, not a style: sharing it would remove the
-  // other three borders too.
-  const sideStyle = SIDE_NAMES
-    .map((side, i) => {
-      const sh = [topBorder, rightBorder, bottomBorder, leftBorder][i];
-      const shStyle = sh && !sh.none && typeof sh.style === "string" ? sh.style : undefined;
-      return nonEmptyString(el[`border${sideCap(side)}Style`] ?? el[`border-${side}-style`]) ?? shStyle;
-    })
-    .find((value): value is string => Boolean(value));
+  const uniformMultiWidth =
+    multiSideWidths && !sides ? multiSideWidths.top : undefined;
+
   const authoredStyle =
     (borderObj && typeof borderObj.style === "string" ? borderObj.style : undefined) ||
     (typeof el.borderStyle === "string" ? el.borderStyle : undefined) ||
     (typeof el["border-style"] === "string" ? (el["border-style"] as string) : undefined) ||
-    sideStyle;
-  // `border-style: none` is CSS's "no border", and it wins over a width or a
-  // colour written beside it.
+    parsedSides.find((s) => s.style && s.style !== "none")?.style;
+
   if (authoredStyle?.trim().toLowerCase() === "none" && raw === undefined) return undefined;
 
   if (!color && width === undefined && !sides && authoredStyle === undefined && !direct?.paint) {
@@ -557,11 +505,7 @@ export function normalizeStroke(
   const declaredAlign = direct && typeof direct.align === "string" && ["inside", "center", "outside"].includes(direct.align)
     ? (direct.align as "inside" | "center" | "outside")
     : undefined;
-  // CSS's border is painted INSIDE the box, and the HTML import has always said
-  // so — but one written by hand fell through to the renderer's `center`, so the
-  // same CSS drew two different boxes depending on the road in. An explicit
-  // `strokes[]` row keeps the renderer's default: that `align` is the dialect's
-  // own field, and `strokeWidth` is not a CSS border either.
+
   const fromCssBorder = Object.keys(el).some((key) => BORDER_SPELLINGS.has(canonicalKey(key)));
   const align =
     declaredAlign ??
@@ -572,44 +516,30 @@ export function normalizeStroke(
     direct && isPlainObject(direct.paint)
       ? normalizePaint(direct.paint, path && `${path}/paint`, repairs)
       : undefined;
-  // The row's colour token, which is what a theme switch repaints `color` from.
-  // Dropped, a token-bound stroke kept the colour it was authored with and the
-  // layer quietly became a value nobody could move again.
-  //
-  // It may ride on the `border` OBJECT as well as here: `$token` shorthand lowers
-  // `borderColor: "$x"` onto `border.tokenId` instead of synthesising a row, so
-  // the CSS border's own alignment and per-side weights stay untouched.
+
   const borderTokenId =
     isPlainObject(border) && typeof border.tokenId === "string" && border.tokenId.trim()
       ? border.tokenId.trim()
       : undefined;
   const tokenId =
     direct && typeof direct.tokenId === "string" && direct.tokenId ? direct.tokenId : borderTokenId;
-  // Read by the renderer as `stroke-linecap` / `stroke-linejoin`; without this a
-  // round-capped stroke reverted to butt/miter on the next save.
+
   const cap = direct && typeof direct.cap === "string" && LINE_CAPS.includes(direct.cap)
     ? (direct.cap as Stroke["cap"])
     : undefined;
   const join = direct && typeof direct.join === "string" && LINE_JOINS.includes(direct.join)
     ? (direct.join as Stroke["join"])
     : undefined;
-  const miterLimitRaw = asNumber(direct?.miterLimit ?? (direct as any)?.strokeMiterLimit);
-  // SVG's floor is 1; below it a miter is always cut back, which is the opposite
-  // of what a smaller number reads like.
+  const miterLimitRaw = asNumber(direct?.miterLimit);
+
   const miterLimit = miterLimitRaw !== undefined ? Math.max(1, miterLimitRaw) : undefined;
-  const dashArray = normalizeDashArray(
-    direct?.dashArray ?? direct?.dash ?? (direct as any)?.strokeDashArray
-  );
-  const dashOffsetRaw = asNumber(direct?.dashOffset ?? (direct as any)?.strokeDashOffset);
+  const dashArray = normalizeDashArray(direct?.dashArray ?? direct?.dash);
+  const dashOffsetRaw = asNumber(direct?.dashOffset);
 
   const sideMax = sides
     ? Math.max(sides.top ?? 0, sides.right ?? 0, sides.bottom ?? 0, sides.left ?? 0)
     : undefined;
-  const rawSide =
-    (direct && typeof direct.side === "string" ? direct.side.toLowerCase() : undefined) ||
-    (direct && typeof (direct as any).strokeSide === "string" ? (direct as any).strokeSide.toLowerCase() : undefined) ||
-    (typeof el.strokeSide === "string" ? el.strokeSide.toLowerCase() : undefined) ||
-    (typeof el.borderSide === "string" ? el.borderSide.toLowerCase() : undefined);
+  const rawSide = direct && typeof direct.side === "string" ? direct.side.toLowerCase() : undefined;
   const side = rawSide && ["all", "top", "right", "bottom", "left", "custom"].includes(rawSide)
     ? (rawSide as StrokeSide)
     : sides
@@ -618,7 +548,7 @@ export function normalizeStroke(
 
   const res: Stroke = {
     color: color || (paint?.type === "solid" ? paint.color : "#000000"),
-    width: Math.max(0, width ?? sideMax ?? 1),
+    width: Math.max(0, width ?? uniformMultiWidth ?? sideMax ?? 1),
     style
   };
   if (align) res.align = align;
@@ -631,8 +561,7 @@ export function normalizeStroke(
   if (cap) res.cap = cap;
   if (join) res.join = join;
   if (miterLimit !== undefined) res.miterLimit = miterLimit;
-  // An explicit pattern outranks the shorthand in both directions: `dashed` with
-  // no array still means the default pattern, `solid` with one is not solid.
+
   if (dashArray) res.dashArray = dashArray;
   else if (style === "dashed") res.dashArray = [...DEFAULT_DASH];
   if (dashOffsetRaw !== undefined) res.dashOffset = dashOffsetRaw;
@@ -645,6 +574,12 @@ function normalizeElementBorders(
   path?: string,
   repairs?: NormalizationRepair[]
 ): Stroke[] | undefined {
+  const parsedSideData = readBorderSides(el);
+  if (!parsedSideData.some((s) => s.color !== undefined || s.style !== undefined)) {
+    const fromElement = normalizeStroke(undefined, el, path, repairs);
+    return fromElement ? [fromElement] : undefined;
+  }
+
   const border = el.border;
   const borderShorthand = typeof border === "string" ? parseBorderShorthand(border) : undefined;
   const borderObj = isPlainObject(border) ? border : borderShorthand;
@@ -665,42 +600,10 @@ function normalizeElementBorders(
   const baseNone = Boolean(borderShorthand?.none || baseStyleLower === "none" || baseStyleLower === "hidden");
 
   const widthRaw = (borderObj ? borderObj.width : undefined) ?? el.borderWidth ?? el["border-width"] ?? el.strokeWidth;
-  const baseWidth = pxLength(widthRaw);
+  const multiSideWidths = parseBorderWidthShorthand(widthRaw);
+  const baseWidth = multiSideWidths ? undefined : pxLength(widthRaw);
 
-  const rawSides =
-    (isPlainObject(el.strokeSides) ? (el.strokeSides as Record<string, unknown>) : undefined) ||
-    (isPlainObject(el.borderSides) ? (el.borderSides as Record<string, unknown>) : undefined);
-
-  // Fast-check whether any side carries a CSS per-side color or style override;
-  // when none do, `normalizeStroke` preserves every single-stroke edge case.
-  let anySideColorOrStyle = false;
-  const parsedSideData = SIDE_NAMES.map((side) => {
-    const cap = sideCap(side);
-    const shVal = el[`border-${side}`] ?? el[`border${cap}`];
-    const sh = typeof shVal === "string" ? parseBorderShorthand(shVal) : undefined;
-    const shObj = isPlainObject(shVal) ? shVal : sh;
-    const shTokenId =
-      isPlainObject(shVal) && typeof shVal.tokenId === "string" && shVal.tokenId.trim()
-        ? shVal.tokenId.trim()
-        : undefined;
-    const sideColor = nonEmptyString(el[`border${cap}Color`] ?? el[`border-${side}-color`]) ?? nonEmptyString(shObj?.color);
-    const sideStyle = nonEmptyString(el[`border${cap}Style`] ?? el[`border-${side}-style`]) ?? (sh?.none ? "none" : nonEmptyString(shObj?.style));
-    if (sideColor !== undefined || sideStyle !== undefined) anySideColorOrStyle = true;
-    const longWidth =
-      rawSides?.[side] ??
-      rawSides?.[side[0]] ??
-      el[`stroke${cap}Weight`] ??
-      el[`border${cap}Width`] ??
-      el[`border-${side}-width`];
-    return { side, cap, sh, shObj, shTokenId, sideColor, sideStyle, longWidth };
-  });
-
-  if (!anySideColorOrStyle) {
-    const fromElement = normalizeStroke(undefined, el, path, repairs);
-    return fromElement ? [fromElement] : undefined;
-  }
-
-  if (widthRaw !== undefined && baseWidth === undefined && path && repairs) {
+  if (widthRaw !== undefined && baseWidth === undefined && !multiSideWidths && path && repairs) {
     const unit = lengthUnit(widthRaw);
     repairs.push({
       kind: "stroke",
@@ -709,7 +612,7 @@ function normalizeElementBorders(
     });
   }
 
-  const hasBaseBorder = Boolean(baseColor || (baseStyleRaw && !baseNone) || borderObj || baseWidth !== undefined);
+  const hasBaseBorder = Boolean(baseColor || (baseStyleRaw && !baseNone) || borderObj || baseWidth !== undefined || multiSideWidths);
   const reportedDecorative = new Set<string>();
   const reportDecorative = (decorative: string) => {
     if (reportedDecorative.has(decorative)) return;
@@ -733,21 +636,8 @@ function normalizeElementBorders(
     authoredSideWeight: boolean;
   }
 
-  const resolved: ResolvedSide[] = parsedSideData.map(({ side, sh, shObj, shTokenId, sideColor, sideStyle, longWidth }) => {
-    let parsedLongWidth: number | undefined;
-    if (longWidth !== undefined) {
-      parsedLongWidth = pxLength(longWidth);
-      if (parsedLongWidth === undefined && path && repairs) {
-        const unit = lengthUnit(longWidth);
-        repairs.push({
-          kind: "stroke",
-          path: `${path}/border-${side}-width`,
-          message: `border-${side}-width ${JSON.stringify(longWidth)} is not a px length${
-            unit ? ` (it carries "${unit}")` : ""
-          }; dropped`
-        });
-      }
-    }
+  const resolved: ResolvedSide[] = parsedSideData.map(({ side, sh, shObj, shTokenId, color: sideColor, style: sideStyle, longWidth }) => {
+    const parsedLongWidth = parseSidePx(longWidth, side, path, repairs);
     const shWidth = sh?.none ? 0 : isPlainObject(shObj) ? pxLength(shObj.width) : sh?.width;
     const explicitSideW = sh?.none ? 0 : (parsedLongWidth ?? shWidth);
     const effectiveStyleRaw = sideStyle ?? (baseNone ? "none" : baseStyleRaw);
@@ -756,11 +646,13 @@ function normalizeElementBorders(
       ? 0
       : explicitSideW !== undefined
         ? Math.max(0, explicitSideW)
-        : baseWidth !== undefined
-          ? Math.max(0, baseWidth)
-          : hasBaseBorder || sideStyle !== undefined || sideColor !== undefined
-            ? 1
-            : 0;
+        : multiSideWidths?.[side] !== undefined
+          ? Math.max(0, multiSideWidths[side]!)
+          : baseWidth !== undefined
+            ? Math.max(0, baseWidth)
+            : hasBaseBorder || sideStyle !== undefined || sideColor !== undefined
+              ? 1
+              : 0;
     const color = sideColor ?? baseColor ?? "#000000";
     const tokenId = shTokenId ?? (!sideColor ? borderTokenId : undefined);
     return {
@@ -811,7 +703,7 @@ function normalizeElementBorders(
     const [topR, rightR, bottomR, leftR] = resolved;
     const allActive = active.length === 4;
     const sameWidth = resolved.every((r) => r.width === topR.width);
-    const anyAuthoredWeights = resolved.some((r) => r.authoredSideWeight) || rawSides !== undefined;
+    const anyAuthoredWeights = resolved.some((r) => r.authoredSideWeight);
     if (allActive && sameWidth && !anyAuthoredWeights) {
       return [makeStroke(g.color, g.style, topR.width, g.tokenId, {})];
     }
@@ -838,23 +730,16 @@ function normalizeElementBorders(
   });
 }
 
-/**
- * The element's stroke stack, bottom layer first — the only stroke spelling the
- * dialect has. It used to also hand back a singular `stroke` carrying the top of
- * the stack, which is where a second layer went to die: a writer that read it
- * back re-saved one stroke and lost the rest.
- */
 export function normalizeStrokes(
   el: Record<string, unknown>,
   path?: string,
   repairs?: NormalizationRepair[]
 ): Stroke[] | undefined {
   if (Array.isArray(el.strokes)) {
+    if (el.strokes.length === 0) return [];
     const list: Stroke[] = [];
     el.strokes.forEach((item, index) => {
-      // `el`, not `{}`: the per-side weights (`borderTopWidth`,
-      // `strokeTopWeight`) are element-level spellings, so a layer normalized
-      // without the element could not author a non-uniform stroke at all.
+
       const s = normalizeStroke(item, el, path && `${path}/strokes/${index}`, repairs);
       if (s) list.push(s);
     });

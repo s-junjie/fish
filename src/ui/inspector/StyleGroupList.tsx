@@ -19,15 +19,11 @@ interface StyleGroupListProps {
   onCreate: (anchor: HTMLElement) => void;
   onEdit: (style: DesignStyle, anchor: HTMLElement) => void;
   onDelete: (styleId: string) => void;
-  /** Rows are in document order, so the slot is a plain insertion index. */
   onReorder: (fromRow: number, insertBeforeRow: number) => void;
-  /** Read-only groups (the surface half of Styles) still edit rows, but offer no plus. */
   canCreate?: boolean;
-  /** How a card's mark finds the bitmap an image layer names — see `paintImageUri`. */
   imageUri?: (paint: Paint) => string | undefined;
 }
 
-/** Behind the checkerboard for a style whose mark has no colour of its own. */
 const STYLE_GHOST_FALLBACK = "#242424";
 
 export function StyleGroupList({
@@ -89,10 +85,6 @@ export function StyleGroupList({
                 key={style.id}
                 rowProps={{ "data-style-row": style.id }}
                 className={`group ${dragUi?.fromUi === uiPos ? "opacity-40" : ""}`}
-                /* The row IS the edit affordance, as a token row is: the design
-                   system's Styles half is a management surface, so a card that
-                   only opened its editor from a hover-only pencil made the
-                   common action (open this style) the hardest one to hit. */
                 onClick={(e) => onEdit(style, e.currentTarget)}
                 leading={
                   <>
@@ -107,8 +99,6 @@ export function StyleGroupList({
                         data-style-handle={style.id}
                         title={t("styles.reorder")}
                         onPointerDown={(e) => beginDrag(uiPos, e)}
-                        /* The grip lives inside the card that opens the editor:
-                           a press that ends here is a grab, not a click. */
                         onClick={(e) => e.stopPropagation()}
                         className="text-ink-muted hover:text-ink p-0 shrink-0 cursor-grab active:cursor-grabbing touch-none -ml-1 -mr-1"
                       >
@@ -121,15 +111,6 @@ export function StyleGroupList({
                 name={style.name}
                 subtitle={sub || undefined}
                 trailing={
-                  /* Each Button wears its own surface so the overlay occludes
-                     the subtitle under it (see `STYLE_CARD_TRAILING_BG`). The
-                     two `opacity-0`/`group-hover:opacity-100` pair used to live
-                     on a single wrapping span, but that span kept them at zero
-                     opacity together — fine when both were always-shown-together,
-                     wrong when one row had a button and the next didn't, because
-                     each row's overlay now lives in its own absolute slot.
-                     The pencil stays even though the row itself edits — the same
-                     pair a token row carries, so the two lists stay one habit. */
                   <>
                     <Button
                       size="icon"

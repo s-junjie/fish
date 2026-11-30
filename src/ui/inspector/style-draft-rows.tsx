@@ -134,8 +134,6 @@ export function DraftTextRows({
   doc?: DesignDocument;
   docRef?: { current: DesignDocument };
   onChange: (patch: Partial<TextStyleDeclaration>, discrete?: boolean) => void;
-  /** The edit drafts here are the style form's undo unit; a token edit inside
-      the picker is a document-level save instead (docRef-only path). */
   onCommitTokenEdit: (newDoc: DesignDocument) => void;
   onDragStart?: () => void;
   onDragEnd?: () => void;
@@ -157,8 +155,6 @@ export function DraftTextRows({
     return Object.keys(next).length > 0 ? next : undefined;
   };
 
-  /** Typing into a bound field detaches it: the draft now holds a value, and a
-      binding it did not author would overwrite that value on the next sync. */
   const apply = (patch: Partial<TextStyleDeclaration>, discrete = true) => {
     const touched = (["fontSize", "lineHeight", "letterSpacing"] as const).find((key) => key in patch);
     onChange(
@@ -255,9 +251,6 @@ export function DraftStrokeRows({
   onDragStart?: () => void;
   onDragEnd?: () => void;
 }) {
-  /* Cap, join, miter, dashes, alignment and per-side weights are the LINE's
-     settings, not the paint's, so they live in the same panel the layer inspector
-     opens (`StrokePanel`) rather than a second spelling of them here. */
   const [settings, setSettings] = useState<{ index: number; anchor: HTMLElement } | null>(null);
   const imageUri = paintImageUri(doc ?? docRef?.current);
 
@@ -285,8 +278,6 @@ export function DraftStrokeRows({
             label={paintRowLabel(strokePaint)}
             showAlpha={false}
             hexClassName="max-w-[48px] shrink"
-            // A row follows the token named on the CANONICAL slot (`stroke.tokenId`)
-            // or, for documents written before it, on the nested solid paint.
             tokenId={stroke.tokenId ?? (strokePaint.type === "solid" ? strokePaint.tokenId : undefined)}
             trailing={
               <>

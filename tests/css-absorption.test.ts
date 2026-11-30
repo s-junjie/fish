@@ -14,7 +14,9 @@ import { flattenLayout, layoutOf } from "../src/core/dsl/layout-flat";
 
 import { describe, expect, it } from "vitest";
 import { normalizeDesignDocument } from "../src/core/dsl/normalize";
-import { normalizeAutoLayout } from "../src/core/dsl/normalize/auto-layout";
+import { applyOps } from "../src/core/ops/apply-ops";
+import { readFlatAutoLayout } from "../src/core/dsl/normalize/flat-layout";
+import { authoredKeyHint } from "../src/core/dsl/normalize/key-hints";
 import { WIDTH_SIZING_MODES } from "../src/core/dsl/schema-enums";
 import { gridColumnCount } from "../src/core/compile";
 
@@ -221,50 +223,40 @@ describe("CSS alignment recovery — the measured defects", () => {
   });
 });
 
-describe("a layout spelling cannot skip the mode gate its camel twin passes", () => {
-  const gridOnly: Array<[string, Record<string, unknown>]> = [
-    ["cellAlign", { mode: "flex", cellAlign: "center" }],
-    ["cell-align", { mode: "flex", "cell-align": "center" }],
-    ["columnsMode", { mode: "flex", columnsMode: "auto" }],
-    ["columns-mode", { mode: "flex", "columns-mode": "auto" }],
-    ["columnWidthMin", { mode: "flex", columnWidthMin: 120 }],
-    ["column-width-min", { mode: "flex", "column-width-min": 120 }],
-    ["columnSizes", { mode: "flex", columnSizes: [1, 2] }],
-    ["column-sizes", { mode: "flex", "column-sizes": [1, 2] }]
+describe("a layout spelling cannot skip the mode gate", () => {
+  const gridOnly: Array<[string, string, Record<string, unknown>]> = [
+    ["grid-template-columns", "columns", { display: "flex", "grid-template-columns": 2 }],
+    ["grid-template-rows", "rows", { display: "flex", "grid-template-rows": 2 }],
+    ["grid-auto-flow", "placement", { display: "flex", "grid-auto-flow": "column" }],
+    ["masonry", "masonry", { display: "flex", masonry: true }],
+    ["columns-mode", "columnsMode", { display: "flex", "columns-mode": "auto" }],
+    ["column-width-min", "columnWidthMin", { display: "flex", "column-width-min": 120 }]
   ];
-  const flexOnly: Array<[string, Record<string, unknown>]> = [
-    ["justify", { mode: "grid", justify: "center" }],
-    ["justify-content", { mode: "grid", "justify-content": "center" }],
-    ["direction", { mode: "grid", direction: "row" }],
-    ["flex-direction", { mode: "grid", "flex-direction": "row" }],
-    ["align", { mode: "grid", align: "center" }],
-    ["align-items", { mode: "grid", "align-items": "center" }],
-    ["alignContent", { mode: "grid", alignContent: "center" }],
-    ["align-content", { mode: "grid", "align-content": "center" }],
-    ["wrap", { mode: "grid", wrap: "wrap" }],
-    ["flex-wrap", { mode: "grid", "flex-wrap": "wrap" }]
+  const flexOnly: Array<[string, string, Record<string, unknown>]> = [
+    ["flex-direction", "direction", { display: "grid", "flex-direction": "row" }],
+    ["justify-content", "justify", { display: "grid", "justify-content": "center" }],
+    ["align-content", "alignContent", { display: "grid", "align-content": "center" }],
+    ["flex-wrap", "wrap", { display: "grid", "flex-wrap": "wrap" }]
   ];
 
-  it.each(gridOnly)("reports %s on a flex layout", (spelling, layout) => {
+  it.each(gridOnly)("reports %s on a flex layout", (_spelling, field, layout) => {
     const repairs: any[] = [];
-    normalizeAutoLayout(layout, "/layout", repairs);
-    const hit = repairs.find((r) => r.path.endsWith(`/${spelling}`) && r.message.includes("only applies to grid"));
-    expect(hit, `no grid-mode gate for "${spelling}" in ${JSON.stringify(repairs)}`).toBeDefined();
+    readFlatAutoLayout(layout, "/el", repairs);
+    const hit = repairs.find((r) => r.path.endsWith(`/${field}`) && r.message.includes("only applies to grid"));
+    expect(hit, `no grid-mode gate for "${field}" in ${JSON.stringify(repairs)}`).toBeDefined();
   });
 
-  it.each(flexOnly)("reports %s on a grid layout", (spelling, layout) => {
+  it.each(flexOnly)("reports %s on a grid layout", (_spelling, field, layout) => {
     const repairs: any[] = [];
-    normalizeAutoLayout(layout, "/layout", repairs);
-    const hit = repairs.find((r) => r.path.endsWith(`/${spelling}`) && r.message.includes("only applies to Stack"));
-    expect(hit, `no flex-mode gate for "${spelling}" in ${JSON.stringify(repairs)}`).toBeDefined();
+    readFlatAutoLayout(layout, "/el", repairs);
+    const hit = repairs.find((r) => r.path.endsWith(`/${field}`) && r.message.includes("only applies to Stack"));
+    expect(hit, `no flex-mode gate for "${field}" in ${JSON.stringify(repairs)}`).toBeDefined();
   });
 });
 
 describe("unknown-key hints come from the vocabulary tables", () => {
   it("points a stray flat layout key at the flat key that means it", () => {
-    const repairs = repairsFor({ columns: 3 });
-    const hit = repairs.find((r) => r.message.includes('unknown property "columns"'));
-    expect(hit?.message).toContain("grid-template-columns");
+    expect(authoredKeyHint("columns", "frame")).toBe("grid-template-columns");
   });
 
   it("does not offer a style.* hint on a frame, which has no style", () => {
@@ -336,15 +328,9 @@ describe("P2 flat layout & CSS alignment regressions", () => {
   });
 
   it("reports legacy flat direction / justify / align aliases with suggestions", () => {
-    const out = normalizeDesignDocument(frameDoc({
-      display: "flex",
-      direction: "row",
-      justify: "space-between",
-      align: "center"
-    }));
-    expect(drops(out.repairs).some((r) => r.message.includes("flex-direction"))).toBe(true);
-    expect(drops(out.repairs).some((r) => r.message.includes("justify-content"))).toBe(true);
-    expect(drops(out.repairs).some((r) => r.message.includes("align-items"))).toBe(true);
+    expect(authoredKeyHint("direction", "frame")).toBe("flex-direction");
+    expect(authoredKeyHint("justify", "frame")).toBe("justify-content");
+    expect(authoredKeyHint("align", "frame")).toBe("align-items");
   });
 
   it("routes align-items on display: inline-grid to cellAlign rather than flex align", () => {
@@ -546,70 +532,6 @@ describe("authored CSS — the keys that had no element-level spelling", () => {
     const out = normalizeDesignDocument(frameDoc({ visible: true, visibility: "hidden" }));
     expect(only(out.document).visible).toBe(true);
   });
-
-  it("lands objectFit on the image fill's fit, which is the one field it means", () => {
-    // `fit` is the dialect's own spelling, in the vocabulary and therefore
-    // accepted by the gate; only the CSS pair used to be read.
-    for (const key of ["objectFit", "object-fit", "fit"]) {
-      const out = normalizeDesignDocument(frameDoc({ [key]: "contain", fills: [imageFill] }));
-      expect(only(out.document).fills?.[0]?.fit, key).toBe("contain");
-      expect(drops(out.repairs), key).toEqual([]);
-    }
-  });
-
-  it("defers to a fit the paint itself declares", () => {
-    const out = normalizeDesignDocument(frameDoc({ objectFit: "contain", fills: [{ ...imageFill, fit: "cover" }] }));
-    expect(only(out.document).fills?.[0]?.fit).toBe("cover");
-  });
-
-  it("says so when an objectFit has no image fill to land on", () => {
-    const out = normalizeDesignDocument(frameDoc({ objectFit: "contain", fills: [{ type: "solid", color: "#fff" }] }));
-    expect(only(out.document).fills?.[0]?.fit).toBeUndefined();
-    expect(out.repairs.some((r) => /no image fill to set it on/.test(r.message))).toBe(true);
-  });
-
-  it("lands an element-level focalPoint on the image fill, the field it means", () => {
-    for (const key of ["focalPoint", "focal-point"]) {
-      const out = normalizeDesignDocument(frameDoc({ [key]: { x: 0.25, y: 0.75 }, fills: [imageFill] }));
-      expect(only(out.document).fills?.[0]?.focalPoint, key).toEqual({ x: 0.25, y: 0.75 });
-      expect(drops(out.repairs), key).toEqual([]);
-    }
-  });
-
-  it("lands an element-level crop on the image fill, under either spelling", () => {
-    for (const key of ["crop", "imageCrop", "image-crop"]) {
-      const out = normalizeDesignDocument(frameDoc({ [key]: { x: 4, y: 8, scale: 2 }, fills: [imageFill] }));
-      expect(only(out.document).fills?.[0]?.crop, key).toMatchObject({ x: 4, y: 8, scale: 2 });
-      expect(drops(out.repairs), key).toEqual([]);
-    }
-  });
-
-  it("defers to a placement the paint itself declares", () => {
-    const out = normalizeDesignDocument(
-      frameDoc({
-        focalPoint: { x: 0.1, y: 0.1 },
-        crop: { x: 1, y: 1, scale: 3 },
-        fills: [{ ...imageFill, focalPoint: { x: 0.9, y: 0.9 }, crop: { x: 5, y: 5, scale: 1 } }]
-      })
-    );
-    expect(only(out.document).fills?.[0]?.focalPoint).toEqual({ x: 0.9, y: 0.9 });
-    expect(only(out.document).fills?.[0]?.crop).toMatchObject({ x: 5, y: 5, scale: 1 });
-  });
-
-  it("says so when an element-level placement has no image fill to land on", () => {
-    const out = normalizeDesignDocument(
-      frameDoc({ focalPoint: { x: 0.2, y: 0.2 }, crop: { x: 1, y: 1, scale: 2 }, fills: [{ type: "solid", color: "#fff" }] })
-    );
-    expect(only(out.document).fills?.[0]?.focalPoint).toBeUndefined();
-    expect(only(out.document).fills?.[0]?.crop).toBeUndefined();
-    expect(out.repairs.filter((r) => /no image fill to set it on/.test(r.message)).length).toBe(2);
-  });
-
-  it("reports a malformed element-level focalPoint instead of silence", () => {
-    const out = normalizeDesignDocument(frameDoc({ focalPoint: { x: "left" }, fills: [imageFill] }));
-    expect(only(out.document).fills?.[0]?.focalPoint).toBeUndefined();
-    expect(out.repairs.some((r) => /focalPoint needs numeric x\/y/.test(r.message))).toBe(true);
-  });
 });
 
 describe("opacity reads CSS's percentage", () => {
@@ -626,5 +548,313 @@ describe("opacity reads CSS's percentage", () => {
 
   it("still clamps a number that is out of range", () => {
     expect(only(normalizeDesignDocument(frameDoc({ opacity: 3 }) as any).document).opacity).toBe(1);
+  });
+
+  it("normalizes background: url(<assetId>) to an image fill", () => {
+    const out = normalizeDesignDocument(frameDoc({ background: "url(asset_1)" }) as any);
+    expect(only(out.document).fills).toEqual([{ type: "image", assetId: "asset_1", fit: "cover" }]);
+    expect(out.repairs.filter((r) => r.kind === "paint" && r.severity !== "info")).toEqual([]);
+  });
+
+  it("normalizes background: url('asset_1') center/contain no-repeat with fit: contain", () => {
+    const out = normalizeDesignDocument(frameDoc({ background: "url('asset_1') center/contain no-repeat" }) as any);
+    expect(only(out.document).fills).toEqual([{ type: "image", assetId: "asset_1", fit: "contain" }]);
+    expect(out.repairs.filter((r) => r.kind === "paint" && r.severity !== "info")).toEqual([]);
+  });
+
+  it("rejects external URLs and local file paths in background: url(...) with a paint repair", () => {
+    for (const bg of ["url(https://example.com/hero.jpg)", "url(./hero.png)"]) {
+      const out = normalizeDesignDocument(frameDoc({ background: bg }) as any);
+      expect(only(out.document).fills).toBeUndefined();
+      const paintRepairs = out.repairs.filter((r) => r.kind === "paint" && r.severity !== "info");
+      expect(paintRepairs.length).toBe(1);
+      expect(paintRepairs[0].message).toContain("doc.assets[]");
+    }
+  });
+
+  it("stacks linear-gradient over url(asset_1) in background", () => {
+    const out = normalizeDesignDocument(
+      frameDoc({ background: "linear-gradient(rgba(0,0,0,0), #000), url(asset_1)" }) as any
+    );
+    const fills = only(out.document).fills;
+    expect(fills).toHaveLength(2);
+    expect(fills?.[0]).toEqual({ type: "image", assetId: "asset_1", fit: "cover" });
+    expect(fills?.[1]?.type).toBe("linear-gradient");
+  });
+});
+
+describe("Tier-1 CSS compatibility shorthands and longhands", () => {
+  it("folds physical and logical padding/margin longhands into padding/margin tuples", () => {
+    const out = normalizeDesignDocument(
+      frameDoc({
+        display: "flex",
+        "flex-direction": "column",
+        padding: 12,
+        "padding-inline": "20px 24px",
+        "padding-top": "1rem",
+        children: [
+          {
+            ...child,
+            "margin-block": "8px 12px",
+            "margin-left": 4
+          }
+        ]
+      }) as any
+    );
+    expect(layoutOf(only(out.document))?.padding).toEqual([16, 24, 12, 20]);
+    expect(only(out.document).children[0].margin).toEqual([8, 0, 12, 4]);
+    expect(drops(out.repairs)).toEqual([]);
+  });
+
+  it("centers flex cross-axis on margin: 0 auto and supports flex none/auto/basis", () => {
+    const out = normalizeDesignDocument({
+      pages: [
+        {
+          id: "p1",
+          name: "P",
+          children: [
+            {
+              id: "f",
+              type: "frame",
+              width: 400,
+              height: 300,
+              display: "flex",
+              "flex-direction": "column",
+              children: [
+                { id: "c1", type: "rect", width: 100, height: 40, margin: "0 auto", flex: "none" },
+                { id: "c2", type: "rect", width: 100, flex: "0 0 120px" },
+                { id: "c3", type: "rect", width: 100, height: 20, flex: "auto" }
+              ]
+            }
+          ]
+        }
+      ],
+      activePageId: "p1"
+    } as any);
+    const [c1, c2, c3] = only(out.document).children;
+    expect(c1["align-self"]).toBe("center");
+    expect(c1.margin).toBeUndefined();
+    expect(c2.height).toBe(120);
+    expect(c2.sizing?.height).toBe("fixed");
+    expect(c3.sizing?.height).toBe("fill");
+    expect(drops(out.repairs)).toEqual([]);
+  });
+
+  it("resolves rem in line-height, box-shadow, and parses 4-side border-width shorthands", () => {
+    const out = normalizeDesignDocument({
+      pages: [
+        {
+          id: "p1",
+          name: "P",
+          children: [
+            {
+              id: "t",
+              type: "text",
+              content: "Hello",
+              "font-size": "1rem",
+              "line-height": "1.5rem"
+            },
+            {
+              id: "b",
+              type: "rect",
+              width: 100,
+              height: 40,
+              "border-color": "#111111",
+              "border-width": "0 0 2px 0",
+              "box-shadow": "0 0.5rem 1rem rgba(0, 0, 0, 0.25)"
+            }
+          ]
+        }
+      ],
+      activePageId: "p1"
+    } as any);
+    const [t, b] = out.document.pages[0].children;
+    expect((t as any).style.fontSize).toBe(16);
+    expect((t as any).style.lineHeight).toBe("24px");
+    expect(b.strokes?.[0]).toMatchObject({
+      color: "#111111",
+      width: 2,
+      side: "custom",
+      sides: { top: 0, right: 0, bottom: 2, left: 0 }
+    });
+    expect(b.effects?.[0]).toMatchObject({
+      type: "drop-shadow",
+      offset: { x: 0, y: 8 },
+      blur: 16
+    });
+    expect(drops(out.repairs)).toEqual([]);
+  });
+
+  it("parses two-position gradient stops, radial circle at center, and conic-gradient turn angles", () => {
+    const out = normalizeDesignDocument(
+      frameDoc({
+        fills: [
+          "linear-gradient(90deg, #ff0000 10% 30%, #0000ff 80%)",
+          "radial-gradient(circle at top, #ffffff, #000000)",
+          "conic-gradient(from 0.25turn at center, #ff0000, #00ff00)"
+        ]
+      }) as any
+    );
+    const fills = only(out.document).fills as any[];
+    expect(fills[0].stops).toEqual([
+      { color: "#FF0000", offset: 0.1 },
+      { color: "#FF0000", offset: 0.3 },
+      { color: "#0000FF", offset: 0.8 }
+    ]);
+    expect(fills[1]).toMatchObject({ type: "radial-gradient", center: { x: 0.5, y: 0 } });
+    expect(fills[2]).toMatchObject({ type: "angular-gradient", angle: 90, center: { x: 0.5, y: 0.5 } });
+  });
+
+  it("folds kebab-case primitives and preserves untouched padding sides during apply patch", () => {
+    const base = normalizeDesignDocument(
+      frameDoc({
+        display: "flex",
+        "flex-direction": "column",
+        padding: 12,
+        children: [{ ...child, margin: 8 }]
+      }) as any
+    ).document;
+    const patched = applyOps(base, [
+      { op: "patch", targetId: "f", props: { "corner-smoothing": 0.6, "padding-top": 24 } },
+      { op: "patch", targetId: "c", props: { "margin-bottom": 20 } }
+    ]);
+    expect(patched.outcomes.every((o) => o.ok)).toBe(true);
+    const frame = only(patched.doc);
+    expect((frame as any).cornerSmoothing).toBe(0.6);
+    expect((frame as any)["corner-smoothing"]).toBeUndefined();
+    expect(layoutOf(frame)?.padding).toEqual([24, 12, 12, 12]);
+    expect((frame.children[0] as any).margin).toEqual([8, 8, 20, 8]);
+  });
+
+  it("keeps unitless line-height strings and CSS vars numeric instead of rewriting to px", () => {
+    const out = normalizeDesignDocument({
+      variables: { leading: "1.5", leadingRem: "1.5rem" },
+      pages: [
+        {
+          id: "p1",
+          name: "P",
+          children: [
+            { id: "t1", type: "text", content: "Hello", "font-size": 24, "line-height": "1.5" },
+            { id: "t2", type: "text", content: "World", style: { lineHeight: "1.4" } },
+            { id: "t3", type: "text", content: "Var", "font-size": 24, "line-height": "var(--leading)" },
+            { id: "t4", type: "text", content: "Rem", "font-size": 24, "line-height": "var(--leadingRem)" }
+          ]
+        }
+      ],
+      activePageId: "p1"
+    } as any);
+    const [t1, t2, t3, t4] = out.document.pages[0].children as any[];
+    expect(t1.style.lineHeight).toBe(1.5);
+    expect(t2.style.lineHeight).toBe(1.4);
+    expect(t3.style.lineHeight).toBe(1.5);
+    expect(t4.style.lineHeight).toBe("24px");
+
+    const patched = applyOps(out.document, [{ op: "patch", targetId: "t4", props: { "line-height": "1.6" } }]);
+    expect(patched.outcomes[0].ok).toBe(true);
+    expect((patched.doc.pages[0].children[3] as any).style.lineHeight).toBe(1.6);
+  });
+
+  it("updates and clears offsetX/offsetY when patching transform", () => {
+    const base = normalizeDesignDocument({
+      pages: [
+        {
+          id: "p1",
+          name: "P",
+          children: [
+            { id: "r", type: "rect", x: 0, y: 0, width: 100, height: 100, transform: "translate(10px, 20px)" }
+          ]
+        }
+      ],
+      activePageId: "p1"
+    } as any).document;
+    expect((base.pages[0].children[0] as any).offsetX).toBe(10);
+    expect((base.pages[0].children[0] as any).offsetY).toBe(20);
+
+    const moved = applyOps(base, [{ op: "patch", targetId: "r", props: { transform: "translate(50px, 0px)" } }]);
+    expect(moved.outcomes[0].ok).toBe(true);
+    expect((moved.doc.pages[0].children[0] as any).offsetX).toBe(50);
+    expect((moved.doc.pages[0].children[0] as any).offsetY).toBe(0);
+
+    const rotated = applyOps(moved.doc, [{ op: "patch", targetId: "r", props: { transform: "rotate(45deg)" } }]);
+    expect(rotated.outcomes[0].ok).toBe(true);
+    expect((rotated.doc.pages[0].children[0] as any).rotation).toBe(45);
+    expect((rotated.doc.pages[0].children[0] as any).offsetX).toBeUndefined();
+    expect((rotated.doc.pages[0].children[0] as any).offsetY).toBeUndefined();
+  });
+
+  it("clears tokenBindings.padding when patching padding longhands and preserves rem/logical precedence", () => {
+    const tokens = [
+      { id: "tok_sm", name: "space-sm", type: "number", value: 12 },
+      { id: "tok_lg", name: "space-lg", type: "number", value: 24 }
+    ];
+    const base = normalizeDesignDocument({
+      tokens,
+      pages: [
+        {
+          id: "p1",
+          name: "P",
+          children: [
+            { id: "f1", type: "frame", width: 200, height: 100, display: "flex", padding: "$space-sm", children: [] },
+            { id: "f2", type: "frame", width: 200, height: 100, display: "flex", padding: "1rem", "padding-top": "$space-lg", children: [] },
+            { id: "f3", type: "frame", width: 200, height: 100, display: "flex", padding: 12, "padding-block": "8px", "padding-top": "$space-lg", children: [] }
+          ]
+        }
+      ],
+      activePageId: "p1"
+    } as any).document;
+
+    expect(layoutOf(base.pages[0].children[1])?.padding).toEqual([24, 16, 16, 16]);
+    expect(layoutOf(base.pages[0].children[2])?.padding).toEqual([24, 12, 8, 12]);
+
+    const patched = applyOps(base, [{ op: "patch", targetId: "f1", props: { "padding-top": 24 } }]);
+    expect(patched.outcomes[0].ok).toBe(true);
+    const f1Patched = patched.doc.pages[0].children[0] as any;
+    expect(f1Patched.tokenBindings?.padding).toBeUndefined();
+    const renormalized = normalizeDesignDocument(patched.doc as any).document;
+    expect(layoutOf(renormalized.pages[0].children[0])?.padding).toEqual([24, 12, 12, 12]);
+  });
+
+  it("applies flex 0 0 basis and margin 0 auto before default container/text sizing", () => {
+    const out = normalizeDesignDocument({
+      pages: [
+        {
+          id: "p1",
+          name: "P",
+          children: [
+            {
+              id: "row",
+              type: "frame",
+              width: 600,
+              height: 200,
+              display: "flex",
+              "flex-direction": "row",
+              children: [
+                { id: "sidebar", type: "frame", display: "flex", "flex-direction": "column", flex: "0 0 240px", children: [] },
+                { id: "title", type: "text", content: "Title", flex: "0 0 180px" }
+              ]
+            },
+            {
+              id: "col",
+              type: "frame",
+              width: 400,
+              height: 300,
+              display: "flex",
+              "flex-direction": "column",
+              children: [
+                { id: "card", type: "frame", display: "flex", "flex-direction": "column", margin: "0 auto", children: [] }
+              ]
+            }
+          ]
+        }
+      ],
+      activePageId: "p1"
+    } as any);
+    const [row, col] = out.document.pages[0].children as any[];
+    expect(row.children[0].width).toBe(240);
+    expect(row.children[0].sizing?.width).toBe("fixed");
+    expect(row.children[1].width).toBe(180);
+    expect(row.children[1].sizing?.width).toBe("fixed");
+    expect(col.children[0]["align-self"]).toBe("center");
+    expect(col.children[0].sizing?.width).toBe("fit-content");
   });
 });

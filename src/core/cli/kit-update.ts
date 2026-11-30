@@ -4,26 +4,10 @@ import path from "node:path";
 import { isNewer } from "../update/manifest";
 import { APP_VERSION, KIT_INSTALL_URL, KIT_MANIFEST_URL } from "../version";
 
-/**
- * Is this copy of the kit behind the release?
- *
- * The only question in the kit that needs the network, and the only one that is
- * allowed to go unanswered: a design tool has to work on a plane, so a failure
- * here is silence, not an error, and the answer is cached for a day so the cost
- * is one request per machine rather than one per command.
- *
- * A warning is all it can be. Installing is a write into the directory an agent
- * reads its instructions from, in a runtime this process does not own — and the
- * copy already loaded into a session does not refresh, so an install made here
- * would only be in place for the next one. Detection, one line, one command to
- * copy: the same boundary as `--version` itself, which reports and does not act.
- */
 export type KitUpdate =
   | { status: "off"; reason: "no-origin" | "dev-build" | "opted-out" }
   | { status: "unknown" }
   | { status: "current"; latest: string }
-  /** `fromCache` is what keeps a warning from repeating on every command: the
-   *  answer is reused for a day, and so is the decision to stay quiet about it. */
   | { status: "behind"; latest: string; message: string; fromCache: boolean };
 
 type FetchLike = (
@@ -40,27 +24,18 @@ export interface KitUpdateOptions {
   cacheFile?: string;
   ttlMs?: number;
   timeoutMs?: number;
-  /** Ignore the cache — the user asked out loud. */
   force?: boolean;
   env?: Record<string, string | undefined>;
   now?: () => number;
   fetchImpl?: FetchLike;
 }
 
-/** One line the agent can act on without opening anything else. */
 export function reinstallCommand(installUrl: string): string {
   return installUrl
     ? `npx skills add "${installUrl}" --skill fish-design -y`
     : `re-run the install command in SKILL.md § "Get the kit"`;
 }
 
-/**
- * The manifest is a signed envelope and this reader does not verify it — it has
- * no key, and a key in a downloadable kit proves nothing. It is only ever used to
- * decide whether to *mention* a newer release; the bytes that get installed are
- * pinned by a digest on the HTTPS page. Reading a version out of it must
- * therefore never be mistaken for trusting it.
- */
 function versionOf(text: string): string | null {
   try {
     const envelope = JSON.parse(text) as { payload?: unknown };
@@ -99,16 +74,11 @@ function readCache(file: string): Cached | null {
   }
 }
 
-/**
- * A negative result is cached too: a machine with no network would otherwise pay
- * the timeout on every command instead of once a day.
- */
 function writeCache(file: string, at: number, latest: string | null): void {
   try {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, JSON.stringify({ at, latest }));
   } catch {
-    // A read-only tmp is not a reason for a document command to fail.
   }
 }
 

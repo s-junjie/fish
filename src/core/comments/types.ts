@@ -2,9 +2,7 @@ export type CommentStatus = "open" | "suggested" | "resolved" | "archived";
 
 export interface CommentTarget {
   elementId?: string;
-  /** Normalized position [0, 1] relative to the target element's top-left origin. */
   relativeOffset?: { u: number; v: number };
-  /** Absolute canvas coordinate as fallback when elementId is missing or deleted. */
   canvasPoint: { x: number; y: number };
   elementSnapshot?: {
     name: string;
@@ -32,11 +30,6 @@ export interface CommentAuthor {
   role: "user" | "ai";
 }
 
-/**
- * Who writes an agent's own message. There is one author for every AI on every
- * surface — a CLI reply and an accepted suggestion are turns of the same
- * conversation, and two spellings of the name would put two people in one thread.
- */
 export const AI_AUTHOR: CommentAuthor = { id: "ai", name: "AI Agent", role: "ai" };
 
 export interface CommentMessage {
@@ -69,15 +62,6 @@ export function createEmptyCommentsDocument(): FishCommentsDocument {
   };
 }
 
-/**
- * A comment block read back from anywhere — the file, a recovery snapshot —
- * as a document, or `undefined` when it is not one.
- *
- * Shared by the loader and the recovery path so the two cannot disagree about
- * what counts as a thread list: a snapshot written by a future build with an
- * extra field is still readable, and a truncated one is refused rather than
- * half-adopted.
- */
 export function normalizeCommentsDocument(raw: unknown): FishCommentsDocument | undefined {
   if (!raw || typeof raw !== "object") return undefined;
   const candidate = raw as { version?: unknown; threads?: unknown };

@@ -72,6 +72,48 @@ describe("SvgHtmlEmbedNode lazy loading and poster gating", () => {
     expect(hitPaths).toHaveLength(1);
   });
 
+  it("blanks the frame as it leaves the document, so the child context can go", () => {
+    const ctx = makeContext({ frameTitles: false });
+    const vnode = SvgHtmlEmbedNode({
+      el: baseElement,
+      shapeLocalD: "M0,0 H600 V400 H0 Z",
+      ctx,
+      onDoubleClick: () => {}
+    });
+    const frame = byTag(vnode, "iframe")[0];
+    const calls: string[] = [];
+    const node = {
+      removeAttribute: (name: string) => calls.push(`remove:${name}`),
+      setAttribute: (name: string, value: string) => calls.push(`set:${name}=${value}`)
+    };
+
+    frame.ref(node);
+    frame.ref(null);
+
+    expect(calls).toEqual(["remove:srcdoc", "set:src=about:blank"]);
+  });
+
+  it("forgets a detached frame's ref entry, so a churned embed table cannot grow", () => {
+    const ctx = makeContext({ frameTitles: false });
+    const mount = () => {
+      const vnode = SvgHtmlEmbedNode({
+        el: baseElement,
+        shapeLocalD: "M0,0 H600 V400 H0 Z",
+        ctx,
+        onDoubleClick: () => {}
+      });
+      return byTag(vnode, "iframe")[0].ref;
+    };
+    const node = { removeAttribute() {}, setAttribute() {} };
+
+    const first = mount();
+    first(node);
+    first(null);
+
+    const second = mount();
+    expect(second).not.toBe(first);
+  });
+
   it("renders <image> poster when posterAssetId is provided and resolves", () => {
     const elementWithPoster: HtmlEmbedElement = {
       ...baseElement,
@@ -196,5 +238,31 @@ describe("SvgHtmlEmbedNode alwaysLive opt-out", () => {
 
     expect(byTag(vnode, "iframe")).toHaveLength(0);
     expect(byTag(vnode, "image")).toHaveLength(1);
+  });
+
+  it("keeps embeds resting in viewer board mode when frameTitles is false but presentMode is false", () => {
+    const resting: HtmlEmbedElement = { ...baseElement, alwaysLive: undefined, posterAssetId: "asset_poster_1" };
+    const vnode = render(
+      resting,
+      makeContext({ frameTitles: false, presentMode: false, zoom: 0.05 }),
+      () => "data:image/webp;base64,abc123"
+    );
+
+    expect(byTag(vnode, "iframe")).toHaveLength(0);
+    expect(byTag(vnode, "image")).toHaveLength(1);
+  });
+
+  it("applies zoom LOD to alwaysLive embeds in viewer board mode", () => {
+    const zoomedOut = render(
+      baseElement,
+      makeContext({ frameTitles: false, presentMode: false, zoom: 0.05 })
+    );
+    expect(byTag(zoomedOut, "iframe")).toHaveLength(0);
+
+    const zoomedIn = render(
+      baseElement,
+      makeContext({ frameTitles: false, presentMode: false, zoom: 0.5 })
+    );
+    expect(byTag(zoomedIn, "iframe")).toHaveLength(1);
   });
 });

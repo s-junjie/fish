@@ -29,14 +29,6 @@ export interface UsePenEditingOptions {
   showHint: (msg: string) => void;
 }
 
-/**
- * The pen: which of its three modes is live, the path it just drew, and every
- * path it may edit.
- *
- * The mode resets to `draw` on leaving the tool, so the next `P` always starts a
- * new path rather than editing whichever shape is under the cursor — the mode is
- * a gesture, not a preference.
- */
 export function usePenEditing({
   docRef,
   doc,
@@ -106,19 +98,6 @@ export function usePenEditing({
     [commitSnapshot, docRef]
   );
 
-  /**
-   * Every path the pen may edit, with its geometry placed on the canvas.
-   *
-   * Flattened and filtered once per render rather than hit-tested through the
-   * tree on every mousemove: the overlay compares against all of them, so this is
-   * the hot path and walking nested frames per pointer event would not keep up.
-   *
-   * `doc` is the dependency, not `docRef.current`: a ref is not a value React can
-   * compare, so listing it only silences the reviewer. Everything the matrices
-   * are derived from hangs off the document — the walk reads the whole tree,
-   * masters on other pages included — so `doc` changing is the only signal there
-   * is to recompute on.
-   */
   const targets = useMemo<PenTarget[]>(
     () =>
       flattenElements(activePage.children)

@@ -1,17 +1,8 @@
-/**
- * `fish` — the CLI half of the agent kit.
- *
- * `check` exists because every other answer the engine gives comes back through
- * a browser: a document had to be rendered before anyone could say whether the
- * engine had quietly rewritten it. Normalize and validate are pure, so they run
- * here with no browser at all, which makes "did I break it" a one-line question
- * instead of a screenshot round-trip — and gives CI an exit code.
- *
- * Bundled by `scripts/build-fish-agent-kit.mjs` into a single dependency-free file.
- */
+
 
 import fs from "node:fs";
 import { assetsCommand, compactCommand } from "./fish-assets";
+import { diffCommand } from "./fish-diff";
 import { importHtmlPage } from "./html-import";
 import { kitIdentityCheck, kitRootOf } from "./kit-identity";
 import { checkKitUpdate } from "./kit-update";
@@ -45,14 +36,9 @@ What each flag's diagnostics are: references/dsl.md.
 The key contract is tools/fish.schema.json — one published spelling per key; run ./fish schema to list definitions and keys, or query ./fish schema <key|Def> or --find <word> (never read the whole file).
 This text is the syntax, not the judgement.
 `;
-// ---------------------------------------------------------------------------
 
 function main(argv: string[]): number | Promise<number> {
-  // Answered before anything else: the kit's `SKILL.md` tells an agent to compare
-  // this against the version it was written for, so it must cost nothing to ask.
-  // `--check` is the manual form of the question, and the only path here that
-  // touches the network — an agent that suspects it is behind can ask on purpose
-  // instead of paying for a probe it did not need.
+
   if (argv[0] === "--version" || argv[0] === "-v" || argv[0] === "version") {
     console.log(`fish ${APP_VERSION}`);
     if (!argv.includes("--check")) return 0;
@@ -65,32 +51,24 @@ function main(argv: string[]): number | Promise<number> {
     console.log(USAGE);
     return 0;
   }
-  // Asked before any command acts, and after `--version` / `help`: the two ways
-  // to diagnose a broken install must keep working when it is broken. A skill is
-  // installed once and never refreshed by the app it drives, so this is the only
-  // place the prose and the engine can be compared — and when they disagree the
-  // prose is what an agent has already read.
+
   const identity = kitIdentityCheck(kitRootOf(process.argv[1]));
   if (identity.status === "mismatch") {
     console.error(identity.message);
     return 2;
   }
   return checkKitUpdate().then((result) => {
-    // Once a day, on the run that asked: a warning repeated from the cache would
-    // greet every `check` in a loop, which is how a real warning gets ignored.
+
     if (result.status === "behind" && !result.fromCache) console.error(result.message);
     return dispatch(argv);
   });
 }
 
-/** Everything the pre-flight decided not to answer: the command itself. */
 function dispatch(argv: string[]): number | Promise<number> {
   const [command, ...rest] = argv;
   const spec = commandSpec(command);
   if (!spec) return usage(`unknown command "${command}"`);
 
-  // Against the command's own table, so a flag the command does not read is
-  // refused here instead of being parsed and then silently dropped.
   const parsed = parseArgs(rest, spec);
   if (!parsed.ok) return usage(parsed.message);
 
@@ -117,6 +95,7 @@ function dispatch(argv: string[]): number | Promise<number> {
     embed: values.has("--embed"),
     all: values.has("--all"),
     replace: values.has("--replace"),
+    trim: values.has("--trim"),
     out: valueOf("--out"),
     outDir: valueOf("--out-dir"),
     pages: valueOf("--pages"),
@@ -139,8 +118,6 @@ function dispatch(argv: string[]): number | Promise<number> {
     viewportHeight: numberOf("--viewport-height"),
     template: valueOf("--template"),
     auditTolerance: auditToleranceOf(valueOf("--audit-tolerance")),
-    summary: valueOf("--summary"),
-    ops: valueOf("--ops"),
     reply: valueOf("--reply"),
     text: valueOf("--text"),
     list: values.has("--list"),
@@ -150,19 +127,21 @@ function dispatch(argv: string[]): number | Promise<number> {
     if (args.length < 1) return usage("check needs a document");
     return check(args[0], opts);
   }
-  // No document is where a design starts. `brief` answering the directory
-  // instead of the syntax is what makes it the first command of a new project.
+
   if (command === "brief") return brief(args[0] ?? null, opts);
   if (command === "inspect") {
     if (args.length < 2) return usage("inspect needs an element id and a document");
-    // `<id> <doc>` reads like the command; `<doc> <id>` is how every other
-    // subcommand is written, so the order is taken from which one is a file.
+
     const [first, second] = fs.existsSync(args[0]) ? [args[1], args[0]] : [args[0], args[1]];
     return inspect(second, first, { json: opts.json, allSlots: opts.all });
   }
   if (command === "compact") {
     if (args.length < 1) return usage("compact needs a document");
     return compactCommand(args[0], opts);
+  }
+  if (command === "diff") {
+    if (args.length < 2) return usage("diff needs two documents: diff <v1> <v2>");
+    return diffCommand(args[0], args[1], { json: opts.json });
   }
   if (command === "schema") {
     if (args.length > 1) return usage("schema takes at most one key or definition");
@@ -206,12 +185,6 @@ function dispatch(argv: string[]): number | Promise<number> {
   return usage(`unknown command "${command}"`);
 }
 
-/**
- * The answer to `--version --check`, in one line per state. "I could not ask" and
- * "you are current" are worded differently on purpose: a check that cannot
- * distinguish them would report the first as the second, which is the one claim
- * it has no basis for.
- */
 function freshnessLine(result: KitUpdate): string {
   switch (result.status) {
     case "behind":
@@ -232,10 +205,6 @@ function usage(message: string): number {
   return 2;
 }
 
-// `exitCode`, not `exit()`: Node writes asynchronously to a pipe and synchronously
-// to a file or TTY, so `process.exit()` drops everything past the first pending
-// buffer and still exits 0 — and only `| cat` sees the truncation. Letting the loop
-// drain is the whole fix.
 const cliResult = main(process.argv.slice(2));
 if (typeof cliResult === "number") {
   process.exitCode = cliResult;

@@ -1,11 +1,14 @@
-import { useState, useRef, useEffect, useCallback } from "preact/hooks";
+import { useState, useRef, useCallback } from "preact/hooks";
 import { ChevronDown, Check, Copy, Save, History, FileDown, FilePlus, FileUp, FileInput, AlertTriangle, ShieldCheck, RotateCcw, Lock } from "lucide-react";
 import { t } from "../../i18n";
 import type { AutosaveStatus } from "../../core/persistence/autosave-controller";
+import { DEV_SHELL_MISSING } from "../../core/persistence/standalone-shell";
 import { Button } from "../Button";
+import { Switch } from "../Switch";
 import { MENU_ITEM_CLASS, MENU_SEPARATOR_CLASS, MENU_SHORTCUT_CLASS, POPOVER_SURFACE_CLASS } from "../menu-style";
 import { ROW_CLASS } from "../row-style";
 import { useDismiss } from "../hooks/useDismiss";
+import { useTimedFlag } from "../hooks/useTimedFlag";
 
 interface AutosaveBadgeProps {
   autosaveStatus: AutosaveStatus | null;
@@ -14,10 +17,11 @@ interface AutosaveBadgeProps {
   openedName: string | null;
   filePath?: string;
   fileDirectory?: string;
-  /** Set when a save-as moved this tab onto a file the URL cannot name. */
   savedAsCopyOf?: string | null;
   otherTabActive: boolean;
+  writebackPaused: boolean;
   onActivateAutosave: () => void | Promise<unknown>;
+  onToggleWritebackPaused: (paused: boolean) => void;
   onSave: () => void | Promise<unknown>;
   onSaveAs: () => void | Promise<unknown>;
   onSaveReadOnly: () => void | Promise<unknown>;
@@ -26,7 +30,6 @@ interface AutosaveBadgeProps {
   onExportJson: () => Promise<boolean>;
   onImportJson: () => void | Promise<unknown>;
   onImportFromFile: (file: File) => void;
-  /** False without `showOpenFilePicker`, where the row opens a file input instead. */
   canUseFilePicker: boolean;
 }
 
@@ -40,15 +43,10 @@ const WRITE_REASON_KEYS: Record<string, string> = {
   "no-writable": "autosave.reasonWriteFailed",
   "write-failed": "autosave.reasonWriteFailed",
   "no-save-picker": "autosave.reasonUnsupported",
-  "no-open-picker": "autosave.reasonUnsupported"
+  "no-open-picker": "autosave.reasonUnsupported",
+  [DEV_SHELL_MISSING]: "app.saveNeedsShell"
 };
 
-/**
- * `writeBackFile` classifies what it can as `permission:<state>` and
- * `backup-unavailable:<error>` and passes a raw DOMException message through
- * otherwise. Only the prefix is worth translating; the tail is diagnostic and
- * stays verbatim so a bug report still carries it.
- */
 function describeUnavailableReason(reason: string): string {
   const known = WRITE_REASON_KEYS[reason];
   if (known) return t(known);
@@ -82,7 +80,9 @@ export function AutosaveBadge(props: AutosaveBadgeProps) {
     fileDirectory,
     savedAsCopyOf,
     otherTabActive,
+    writebackPaused,
     onActivateAutosave,
+    onToggleWritebackPaused,
     onSave,
     onSaveAs,
     onSaveReadOnly,
@@ -95,39 +95,24 @@ export function AutosaveBadge(props: AutosaveBadgeProps) {
   } = props;
 
   const [isOpen, setIsOpen] = useState(false);
-  const [copied, setCopied] = useState(false);
-  const [exported, setExported] = useState(false);
+  const popoverRef = useRef<HTMLDivElement>(null);
+  const [copied, markCopied] = useTimedFlag(2000);
+  const [exported, markExported] = useTimedFlag(2000);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
 
-  // `containerRef` wraps the trigger and the popover, so both count as inside —
-  // the rule this panel used to hand-roll. `useDismiss` is the same rule with the
-  // IME guard and the panel stack the hand-rolled pair never had.
   const closePopover = useCallback(() => setIsOpen(false), []);
-  useDismiss(isOpen, closePopover, containerRef);
+  const popoverHost = useDismiss(closePopover, popoverRef, containerRef);
 
   const handleCopyPath = useCallback((e: MouseEvent) => {
     e.stopPropagation();
     const target = fileDirectory || filePath;
     if (!target) return;
     void navigator.clipboard.writeText(target).then(() => {
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+      markCopied();
     });
   }, [fileDirectory, filePath]);
 
-  /**
-   * Run a row's action, and close the popover only once it has settled.
-   *
-   * The close cannot be timed. The native dialog is built in the browser
-   * process a frame or two after the call returns, so *any* delay — a `0ms`
-   * timer included — can still unmount the button that owns focus while macOS
-   * is assembling the panel, and an `NSOpenPanel` without a key window comes up
-   * with every file greyed out. That is the intermittent first-open failure;
-   * the second attempt works because by then the window is key again. Waiting
-   * for the action's promise keeps the row mounted for as long as the dialog
-   * exists.
-   */
   const closeAfter = (action: () => void | Promise<unknown>) => {
     const pending = action();
     void Promise.resolve(pending).finally(() => setIsOpen(false));
@@ -137,8 +122,7 @@ export function AutosaveBadge(props: AutosaveBadgeProps) {
     closeAfter(() =>
       onExportJson().then((ok) => {
         if (!ok) return;
-        setExported(true);
-        setTimeout(() => setExported(false), 2000);
+        markExported();
       })
     );
   }, [onExportJson]);
@@ -150,10 +134,6 @@ export function AutosaveBadge(props: AutosaveBadgeProps) {
     });
   }, [canUseFilePicker, onImportJson]);
 
-  // Derive visual state
-  // Two different holders of the file, one label: another tab, and a program
-  // outside this app. Both mean "this tab is not allowed to write", which is the
-  // only thing the badge is asked to say.
   const fileConflict = autosaveStatus?.kind === "file-conflict";
   const isConflict = otherTabActive || fileConflict;
   const isSaving = autosaveStatus?.kind === "file-writing" || autosaveStatus?.kind === "local-saving";
@@ -161,20 +141,13 @@ export function AutosaveBadge(props: AutosaveBadgeProps) {
   const isLocalSaved = autosaveStatus?.kind === "local-saved";
   const errorStatus = autosaveStatus?.kind === "error" ? autosaveStatus : null;
   const unavailableStatus = autosaveStatus?.kind === "file-unavailable" ? autosaveStatus : null;
-  // A failed write and a failed local snapshot are not the same ask: re-granting
-  // a handle fixes the first and does nothing for the second, so only the first
-  // offers the button. Collapsing both into "off" is what made a dead handle
-  // read as "you never turned auto-save on".
   const needsGrant = showActivateAutosave || unavailableStatus !== null;
+  const isPaused = writebackPaused && !needsGrant;
   const isOff =
-    needsGrant || (!isFileSaved && !isSaving && !isLocalSaved && errorStatus === null);
+    !isPaused && (needsGrant || (!isFileSaved && !isSaving && !isLocalSaved && errorStatus === null));
   const isGranted = !needsGrant && !isOff;
 
   const activeDocName = writebackTarget || openedName;
-  // "Select this file" only helps if it says which file. The picker is an *open*
-  // picker — it grants a handle to a file that already exists, and the one
-  // auto-save needs is the tab's own — so name it when the tab was opened from a
-  // file, and describe it when it was not.
   const grantTarget = activeDocName ?? t("autosave.fileInThisTab");
   const offDescription = canUseFilePicker
     ? t("autosave.popoverDescOff", { file: grantTarget })
@@ -190,15 +163,6 @@ export function AutosaveBadge(props: AutosaveBadgeProps) {
     descText = fileConflict ? t("autosave.popoverDescFileConflict") : t("autosave.popoverDescPaused");
     dotColor = "bg-measure-coral";
     statusKind = "error";
-  } else if (isSaving) {
-    labelText = t("app.saving");
-    // Write-back is already armed here, so describing it as "off" would tell the
-    // user to redo an action they do not need to redo.
-    descText = isOff ? offDescription : t("autosave.popoverDescOn");
-    // Neutral, not brand. `brand` means "armed tool" or "commit"; a save in
-    // flight is neither, and painting it amber made the title bar's least
-    // important state the loudest thing in it. The pulse still carries "working".
-    dotColor = "bg-ink-dim animate-pulse-soft";
   } else if (errorStatus) {
     labelText = t("autosave.statusError");
     descText = t("autosave.popoverDescError", { message: errorStatus.message });
@@ -211,14 +175,20 @@ export function AutosaveBadge(props: AutosaveBadgeProps) {
     });
     dotColor = "bg-measure-coral";
     statusKind = "unavailable";
+  } else if (isPaused) {
+    labelText = t("autosave.statusPaused");
+    descText = t("autosave.popoverDescPausedByUser", { file: grantTarget });
+    statusKind = "paused";
+  } else if (isSaving) {
+    labelText = t("app.saving");
+    descText = isOff ? offDescription : t("autosave.popoverDescOn");
+    dotColor = "bg-ink-dim animate-pulse-soft";
   } else if (isFileSaved) {
     labelText = t("autosave.statusOn");
     descText = t("autosave.popoverDescOn");
     dotColor = "bg-ink-dim";
   } else if (isLocalSaved) {
     labelText = t("autosave.statusLocal");
-    // The Grant Access button sits directly under this line, so the line has to
-    // name that action — otherwise the two read as unrelated controls.
     descText = isOff ? offDescription : t("autosave.popoverDescLocal");
     dotColor = "bg-ink-dim";
   }
@@ -228,10 +198,6 @@ export function AutosaveBadge(props: AutosaveBadgeProps) {
       <button
         onClick={() => setIsOpen((prev) => !prev)}
         data-autosave-status="true"
-        /* Saving finishing is an event, not a decoration: a screen reader has no
-           other way to learn the write landed. `assertive` only for the states
-           that need to interrupt — another tab holding the file, and a save that
-           did not land. */
         aria-live={isConflict || errorStatus ? "assertive" : "polite"}
         data-autosave-kind={statusKind}
         className="font-sans flex items-center gap-1.5 px-2 py-0.5 rounded-ctl text-row text-ink-dim hover:text-ink hover:bg-raised transition-colors duration-micro ease-snap"
@@ -245,37 +211,49 @@ export function AutosaveBadge(props: AutosaveBadgeProps) {
 
       {isOpen && (
         <div
+          ref={popoverHost}
           data-autosave-popover="true"
           className={`absolute left-1/2 -ml-36 top-full mt-1.5 w-72 origin-top ${POPOVER_SURFACE_CLASS} font-sans px-3 py-3.5 text-ui text-ink flex flex-col gap-3 animate-pop-in`}
         >
-          {/* Status Header */}
           <div className="flex items-start gap-2.5">
             {isConflict || errorStatus || unavailableStatus ? (
               <AlertTriangle size={15} className="text-measure-coral shrink-0 mt-0.5" />
-            ) : isFileSaved ? (
+            ) : isFileSaved && !isPaused ? (
               <ShieldCheck size={15} className="text-ink-dim shrink-0 mt-0.5" />
             ) : (
               <span className={`w-2 h-2 rounded-full mt-1 shrink-0 ${dotColor}`} />
             )}
             <div className="min-w-0 flex-1 space-y-1">
-              <div className="text-displaySm font-semibold text-ink leading-tight">
-                {isConflict
-                  ? t("autosave.statusPaused")
-                  : errorStatus
-                  ? t("autosave.statusError")
-                  : unavailableStatus
-                  ? t("autosave.statusUnavailable")
-                  : isFileSaved
-                  ? t("autosave.statusOn")
-                  : isLocalSaved
-                  ? t("autosave.statusLocal")
-                  : t("autosave.statusOff")}
+              <div className="flex items-center justify-between gap-3">
+                <div className="text-displaySm font-semibold text-ink leading-tight">
+                  {isConflict
+                    ? t("autosave.statusPaused")
+                    : errorStatus
+                    ? t("autosave.statusError")
+                    : unavailableStatus
+                    ? t("autosave.statusUnavailable")
+                    : isPaused
+                    ? t("autosave.statusPaused")
+                    : isFileSaved
+                    ? t("autosave.statusOn")
+                    : isLocalSaved
+                    ? t("autosave.statusLocal")
+                    : t("autosave.statusOff")}
+                </div>
+                {isGranted && !isConflict && (
+                  <Switch
+                    checked={!isPaused}
+                    onChange={(on) => onToggleWritebackPaused(!on)}
+                    title={isPaused ? t("autosave.resumeToggle") : t("autosave.pauseToggle")}
+                    aria-label={isPaused ? t("autosave.resumeToggle") : t("autosave.pauseToggle")}
+                    data-autosave-toggle={isPaused ? "paused" : "running"}
+                  />
+                )}
               </div>
               <p className="text-row text-ink-dim leading-normal">{descText}</p>
             </div>
           </div>
 
-          {/* File & Folder Details */}
           {(activeDocName || fileDirectory) && (
             <div className="bg-raised border border-rule-strong rounded-ctl p-2 flex flex-col gap-1.5 text-ui">
               <div className="flex items-center justify-between gap-2 min-w-0">
@@ -294,10 +272,6 @@ export function AutosaveBadge(props: AutosaveBadgeProps) {
                 )}
               </div>
               {savedAsCopyOf ? (
-                /* The tab writes to a file the address bar cannot name: the URL
-                   still opens the original, and its folder is not this target's.
-                   Say which file the URL belongs to instead of showing a path
-                   that describes neither the tab nor what auto-save writes. */
                 <div
                   data-autosave-copy-note="true"
                   className="pt-1 border-t border-rule text-ink-muted text-row leading-relaxed"
@@ -323,7 +297,6 @@ export function AutosaveBadge(props: AutosaveBadgeProps) {
             </div>
           )}
 
-          {/* Activation Action Button when Off */}
           {isOff && canUseFilePicker && (
             <Button
               variant="primary"
@@ -335,7 +308,6 @@ export function AutosaveBadge(props: AutosaveBadgeProps) {
             </Button>
           )}
 
-          {/* Operations Menu */}
           <div className="border-t border-rule pt-2 flex flex-col gap-0.5 -mx-1">
             {isGranted && (
               <button
@@ -363,10 +335,6 @@ export function AutosaveBadge(props: AutosaveBadgeProps) {
               <span className={MENU_SHORTCUT_CLASS}>⇧⌘S</span>
             </button>
 
-            {/* A save variant, not a transport: it writes the same document into
-                the same kind of file, and the only difference is who may edit it
-                afterwards. No shortcut — the wrong one of the two saves is the
-                one you cannot undo. */}
             <button
               onClick={() => closeAfter(onSaveReadOnly)}
               data-title-bar-save-read-only="true"
@@ -380,10 +348,6 @@ export function AutosaveBadge(props: AutosaveBadgeProps) {
 
             <div className={MENU_SEPARATOR_CLASS} />
 
-            {/* One section: the two ways a document leaves or enters this tab.
-                They are a set because they are the transport, not the file — what
-                they share is that none of them is "save", so grouping them apart
-                from Save / Save As is what keeps the destructive rows honest. */}
             <button onClick={handleExportJson} data-title-bar-export-json="true" className={`${MENU_ITEM_CLASS} justify-between`}>
               <div className={ROW_CLASS}>
                 {exported ? <Check size={13} className="text-brand" /> : <FileUp size={13} />}
@@ -416,9 +380,6 @@ export function AutosaveBadge(props: AutosaveBadgeProps) {
 
             <div className={MENU_SEPARATOR_CLASS} />
 
-            {/* Last, alone. It is the only row that puts the document into a
-                read-only mode and fills the right edge of the screen, so it reads
-                as leaving the editor rather than as one more file operation. */}
             <button
               onClick={() => {
                 setIsOpen(false);
@@ -436,9 +397,6 @@ export function AutosaveBadge(props: AutosaveBadgeProps) {
         </div>
       )}
 
-      {/* Outside the popover on purpose: this input owns the native dialog it
-          opens, and unmounting it with the menu would close that dialog's owner
-          mid-flight — the same no-key-window state that greys the list out. */}
       <input
         ref={fileInputRef}
         type="file"

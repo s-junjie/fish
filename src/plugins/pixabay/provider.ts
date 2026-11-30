@@ -4,7 +4,6 @@ const API = "https://pixabay.com/api/";
 
 export type PixabayErrorCode = "invalidKey" | "throttled" | "searchFailed";
 
-/** Messages are codes, not prose: the panel owns the locale. */
 export class PixabayError extends Error {
   constructor(readonly code: PixabayErrorCode) {
     super(code);
@@ -24,13 +23,6 @@ interface PixabayHit {
   user?: string;
 }
 
-/**
- * Search only. Insertion goes through the host's generic remote-image path, so
- * this module never builds an element or knows where a page's tree lives.
- *
- * Pixabay's free tier is 100 requests per minute, and the panel searches on
- * submit rather than while typing — no client-side spacing is needed here.
- */
 export async function searchPixabay(
   apiKey: string,
   query: string,
@@ -49,8 +41,6 @@ export async function searchPixabay(
   });
 
   const res = await fetch(`${API}?${params.toString()}`);
-  // Pixabay answers an unknown key with 400, not 401, and says so only in the
-  // body — the status is the only reliable signal.
   if (res.status === 400 || res.status === 401) throw new PixabayError("invalidKey");
   if (res.status === 429) throw new PixabayError("throttled");
   if (!res.ok) throw new PixabayError("searchFailed");
@@ -60,8 +50,6 @@ export async function searchPixabay(
 
   return hits
     .map((hit) => {
-      // `largeImageURL` is 1280px and the best link to keep; `webformatURL`
-      // (640px) is the grid thumbnail and the fallback for the document.
       const src = hit.largeImageURL?.trim() || hit.webformatURL?.trim();
       const preview = hit.webformatURL?.trim() || hit.previewURL?.trim();
       if (!src) return null;

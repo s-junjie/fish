@@ -205,9 +205,30 @@ describe("wrapping", () => {
     // comma that belongs to the character before it. The box is allowed to
     // overflow by the one glyph instead, which is what the browser does.
     expect(layoutTextRun(run({ content: "你好，世界" })).lines).toEqual(["你好，", "世界"]);
-    // An opener that fit has to keep what follows it: without the rule this
-    // would be ["你好（", "世界"], orphaning the bracket on an empty tail.
-    expect(layoutTextRun(run({ content: "你好（世界", width: 35 })).lines).toEqual(["你好（世", "界"]);
+    // An opener is pushed OUT instead: the browser will not end a line on "（",
+    // so it leaves together with the character that overflowed. Settling for
+    // ["你好（世", "界"] keeps the bracket but overflows the box by a glyph,
+    // which is the other rule applied to the wrong side of the line.
+    expect(layoutTextRun(run({ content: "你好（世界", width: 35 })).lines).toEqual(["你好", "（世界"]);
+  });
+
+  it("hangs the punctuation that lives outside every CJK block", () => {
+    withTally();
+    // U+201C/D, U+2026 and U+2014 are outside every CJK range in Unicode. Out of
+    // the class, a closing one was its own Latin token: `single` was false, the
+    // 禁则 rule never ran, and the mark was pushed to the next line alone.
+    expect(layoutTextRun(run({ content: "你好…" })).lines).toEqual(["你好…"]);
+    expect(layoutTextRun(run({ content: "你好”" })).lines).toEqual(["你好”"]);
+    expect(layoutTextRun(run({ content: "你好—" })).lines).toEqual(["你好—"]);
+    // An opener on this side of the class moves down the same way "（" does.
+    expect(layoutTextRun(run({ content: "你好“世界", width: 35 })).lines).toEqual(["你好", "“世界"]);
+  });
+
+  it("breaks around an astral ideograph as if it were one character", () => {
+    // Counted in code points: the tally measurer would weigh a surrogate pair twice.
+    setTextMeasurer((content) => ({ ...tally(content), width: [...content].length * 10 }));
+    const astral = String.fromCodePoint(0x20000);
+    expect(layoutTextRun(run({ content: `${astral}好`, width: 10 })).lines).toEqual([astral, "好"]);
   });
 
   it("leaves Latin breaking exactly where it was", () => {

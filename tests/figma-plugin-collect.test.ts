@@ -12,7 +12,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { buildPlugin, buildUi, generatedPlugin, generatedUi, loadCollect, loadPluginSource, PLUGIN_DIR, pluginBundle } from "./helpers/figma-plugin-runtime";
+import { buildPlugin, buildUi, generatedPlugin, generatedUi, loadCollect, loadPluginSource, PLUGIN_DIR, pluginBundle, writeFigmaPlugin } from "./helpers/figma-plugin-runtime";
 import { MIXED, toPluginNode } from "./helpers/figma-plugin-nodes";
 
 const collect = loadCollect();
@@ -32,6 +32,7 @@ interface BundleApi {
 
 describe("the shipped plugin", () => {
   it("is the two sources concatenated, so it cannot become a third copy of anything", () => {
+    writeFigmaPlugin();
     expect(generatedPlugin()).toBe(buildPlugin());
   });
 
@@ -214,6 +215,7 @@ describe("the shipped plugin", () => {
     // the other could not have caught. So `ui.html` is GENERATED from
     // `ui.src.html` + `bundle.js` — the same file the sandbox runs — and this is
     // what stops the generated copy going stale.
+    writeFigmaPlugin();
     expect(generatedUi()).toBe(buildUi());
     const html = generatedUi();
     expect(html).toContain("createArchiveReceiver");

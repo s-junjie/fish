@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { useMemo, useRef, useState } from "preact/hooks";
+import { focusAndSelectOnMount, useRefEffect } from "../hooks/lifecycle";
 import { Plus } from "lucide-react";
 import type {
   ColorToken,
@@ -23,23 +24,15 @@ import { groupTokensByName, type TokenGroup } from "./token-table-utils";
 type AnyToken = AnyTableToken;
 
 interface TokensTableProps {
-  /** Which token axis this table edits — drives filtering, mode ops and cell editors. */
   variant: "color" | "number";
   doc: DesignDocument;
   docRef: { current: DesignDocument };
   commitSnapshot: (newDoc: DesignDocument) => void;
-  /**
-   * A drag's frames, written without history; `onDragStart`/`onDragEnd` bracket
-   * them into one undo step. Without `setDoc` every frame records its own step,
-   * which is what a scrub of a mode cell used to do.
-   */
   setDoc?: (updater: (doc: DesignDocument) => DesignDocument) => void;
   onDragStart?: () => void;
   onDragEnd?: () => void;
   searchQuery: string;
-  /** The active axis' modes — the colour list for `color`, the NUMBER list for `number`. */
   modes: DocumentMode[];
-  /** `number` variant only: which NUMBER category is being viewed. */
   activeCategory?: NumberTokenCategory | "all";
   onAddMode?: () => void;
   newlyCreatedTokenId?: string | null;
@@ -67,7 +60,6 @@ export function TokensTable({
 
   const [editingModeId, setEditingModeId] = useState<string | null>(null);
   const [editingModeName, setEditingModeName] = useState("");
-  const editModeInputRef = useRef<HTMLInputElement | null>(null);
 
   const [colWidths, setColWidths] = useState<Record<string, number>>({
     name: 130
@@ -90,28 +82,11 @@ export function TokensTable({
     el: HTMLElement;
   } | null>(null);
 
-  const editNameInputRef = useRef<HTMLInputElement | null>(null);
-
   const baseModeId = modes[0]?.id || "default";
   const singleMode = modes.length <= 1;
 
-  // Colour values are wide (hex + opacity); numbers need far less room.
   const modeColDefaultW = variant === "color" ? 190 : 110;
   const modeColMinW = variant === "color" ? 130 : 80;
-
-  useEffect(() => {
-    if (editingNameId) {
-      editNameInputRef.current?.focus();
-      editNameInputRef.current?.select();
-    }
-  }, [editingNameId]);
-
-  useEffect(() => {
-    if (editingModeId) {
-      editModeInputRef.current?.focus();
-      editModeInputRef.current?.select();
-    }
-  }, [editingModeId]);
 
   const startColResize = (colKey: string, e: PointerEvent) => {
     e.stopPropagation();
@@ -159,16 +134,17 @@ export function TokensTable({
           });
   const groups: TokenGroup<AnyToken>[] = groupTokensByName(allTokens, searchQuery);
 
-  useEffect(() => {
-    if (newlyCreatedTokenId) {
-      const target = allTokens.find((t) => t.id === newlyCreatedTokenId);
-      if (target) {
-        setEditingNameId(target.id);
-        setEditingNameValue(target.name);
-        onClearNewlyCreated?.();
-      }
-    }
-  }, [newlyCreatedTokenId, allTokens]);
+  const tableHost = useRefEffect<HTMLDivElement>(
+    () => {
+      if (!newlyCreatedTokenId) return;
+      const created = allTokens.find((entry) => entry.id === newlyCreatedTokenId);
+      if (!created) return;
+      setEditingNameId(created.id);
+      setEditingNameValue(created.name);
+      onClearNewlyCreated?.();
+    },
+    [newlyCreatedTokenId]
+  );
 
   const toggleGroup = (groupName: string) => {
     setCollapsedGroups((prev) => ({
@@ -239,7 +215,7 @@ export function TokensTable({
   const modeColW = (modeId: string) => colWidths[modeId] || modeColDefaultW;
 
   return (
-    <div className="flex-1 flex flex-col min-h-0 select-none">
+    <div ref={tableHost} className="flex-1 flex flex-col min-h-0 select-none">
       <div className="flex-1 overflow-auto min-h-0">
         <table className="min-w-full w-max text-left border-collapse">
           <thead className="sticky top-0 z-20 bg-surface border-b border-rule text-micro font-medium uppercase tracking-wider text-ink-muted">
@@ -264,7 +240,7 @@ export function TokensTable({
                   showDelete={modes.length > 1}
                   editing={editingModeId === mode.id}
                   editingName={editingModeName}
-                  inputRef={editModeInputRef}
+                  inputRef={focusAndSelectOnMount}
                   resizing={resizingColKey === mode.id}
                   onStartResize={startColResize}
                   onStartRename={handleStartRenameMode}
@@ -274,7 +250,6 @@ export function TokensTable({
                   onDelete={() => actions.deleteMode(mode.id)}
                 />
               ))}
-              {/* Placeholder column with New mode button */}
               <th className="px-3 py-1.5 shrink-0 min-w-[110px] text-left border-l border-rule">
                 {onAddMode && (
                   <button
@@ -332,7 +307,7 @@ export function TokensTable({
                               width={nameColW}
                               isEditingName={isEditingName}
                               editingNameValue={editingNameValue}
-                              editNameInputRef={editNameInputRef}
+                              editNameInputRef={focusAndSelectOnMount}
                               onDelete={() => actions.deleteToken(token.id)}
                               onCategoryChange={(cat) => actions.changeCategory(token as NumberToken, cat)}
                               onStartRename={() => handleStartRename(token)}
@@ -341,7 +316,6 @@ export function TokensTable({
                               onCancelRename={() => setEditingNameId(null)}
                             />
 
-                            {/* Mode Columns */}
                             {modes.map((mode) => {
                               const isBase = mode.id === baseModeId;
                               const hasOverride =
@@ -389,7 +363,6 @@ export function TokensTable({
                               );
                             })}
 
-                            {/* Placeholder cell beneath New mode header */}
                             <td className="px-3 py-1.5 min-w-[110px] border-l border-rule/60" />
                           </tr>
                         );

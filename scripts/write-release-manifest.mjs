@@ -1,19 +1,4 @@
 #!/usr/bin/env node
-// Write the release manifest an auto-updating FISH checks against, and sign it.
-//
-// A "release" here is one shell file at one URL. The manifest is what lets a
-// running build decide whether that URL holds something newer AND prove it: the
-// signature covers the payload string, and the payload names the file's SHA-256.
-// Neither half is secret — the public key ships inside the shell — but both are
-// required, because a manifest fetched over an ordinary HTTPS request is
-// otherwise just a suggestion from whoever answered it.
-//
-//   node scripts/write-release-manifest.mjs --url https://host/fish/index.html
-//   FISH_UPDATE_PRIVATE_JWK='{"kty":"EC",…}' node scripts/write-release-manifest.mjs \
-//     --url https://host/fish/index.html --out dist/manifest.json
-//
-// The private key is read from the environment and never written anywhere by
-// this script, including to `--out`.
 
 import { createHash } from "node:crypto";
 import { createPublicKey, createPrivateKey, sign as cryptoSign } from "node:crypto";
@@ -95,18 +80,12 @@ if (!fs.existsSync(shellPath)) {
 const bytes = fs.readFileSync(shellPath);
 const sha256 = createHash("sha256").update(bytes).digest("hex");
 
-// The payload is signed as a STRING, and the same string is what ships, because
-// that is what the shell verifies. Re-serialising it on the reader's side would
-// make the signature depend on key order and spacing.
 const payload = JSON.stringify(
   { app: RELEASE_APP_ID, version: pkg.version, url: url.toString(), sha256 },
   null,
   2
 );
 
-// WebCrypto's ECDSA signature is raw r‖s, which is also what
-// `crypto.subtle.verify` expects; a DER envelope would need unwrapping in the
-// browser for no gain.
 const key = createPrivateKey({ key: JSON.parse(privateJwk), format: "jwk" });
 const sig = cryptoSign("sha256", Buffer.from(payload, "utf8"), { key, dsaEncoding: "ieee-p1363" });
 

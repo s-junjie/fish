@@ -1,31 +1,14 @@
-const SVG_NS = "http://www.w3.org/2000/svg";
-const LINK_ATTRIBUTE = "data-link";
+import { INTERACTION_ATTRIBUTE, parseInteractionsAttr, staticExportUrlOf } from "./dsl/interactions";
+import { normalizeLink } from "./dsl/link";
 
-/**
- * Turn the renderer's `data-link` marker into a real SVG `<a>`.
- *
- * The marker is what the app's own click handling resolves against, and it means
- * nothing in a file someone opens on its own — so the export replaces it, one
- * wrapper per linked group, rather than shipping an inert attribute. `target` is
- * set because a link in an exported diagram is almost never meant to navigate
- * away from it; HTML's `rel` rides along even though SVG has no such attribute,
- * because the same file is often re-embedded in a page that does.
- *
- * `href` alone, not `xlink:href` beside it: a namespaced attribute with no
- * `xmlns:xlink` declaration on the root makes the file invalid XML, and an
- * invalid SVG loaded as an image is a blank one. `href` is SVG 2 and is what
- * every browser that can open this file reads.
- *
- * Nested links are kept, not flattened: an SVG `<a>` is a container, and the
- * innermost one is what a click hits — the same rule the canvas's own
- * nearest-ancestor lookup follows.
- */
+const SVG_NS = "http://www.w3.org/2000/svg";
+
 export function wrapLinkedElements(root: Element): void {
-  // Collected before any splice: `querySelectorAll` is static, but the DOM it was
-  // read from is not, and document order is what makes an outer link wrap first.
-  for (const node of Array.from(root.querySelectorAll(`[${LINK_ATTRIBUTE}]`))) {
-    const href = node.getAttribute(LINK_ATTRIBUTE);
-    node.removeAttribute(LINK_ATTRIBUTE);
+  for (const node of Array.from(root.querySelectorAll(`[${INTERACTION_ATTRIBUTE}]`))) {
+    const raw = node.getAttribute(INTERACTION_ATTRIBUTE);
+    node.removeAttribute(INTERACTION_ATTRIBUTE);
+    const url = staticExportUrlOf(parseInteractionsAttr(raw));
+    const href = url ? normalizeLink(url) : undefined;
     const parent = node.parentNode;
     const doc = node.ownerDocument;
     if (!href || !parent || !doc) continue;

@@ -71,19 +71,8 @@ export function horizontalAlignOf(
   return fallback;
 }
 
-/** Scripts a vertical line sets upright instead of turning sideways. */
 const UPRIGHT_SCRIPTS = /[\u1100-\u11ff\u2e80-\u303f\u3041-\u33ff\u3400-\u4dbf\u4e00-\u9fff\ua960-\ua97c\uac00-\ud7a3\uf900-\ufaff\ufe10-\ufe19\ufe30-\ufe6b\uff01-\uff60\uffe0-\uffe6]/;
 
-/**
- * The angle a vertical writing mode turns through to be drawn as horizontal
- * text, or nothing when one turn cannot reproduce it.
- *
- * `vertical-rl` and `vertical-lr` both run the line top-to-bottom and set Latin
- * glyphs a quarter turn clockwise, which is exactly horizontal text carrying
- * `rotation: 90`. What a single turn cannot hold is type the browser keeps
- * UPRIGHT and merely stacks — `text-orientation: upright`, and CJK under the
- * default `mixed` — because that is a vertical line box, not a sideways one.
- */
 export function verticalTextRotation(cs: CSSStyleDeclaration, text: string): number | undefined {
   if (cs.writingMode !== "vertical-rl" && cs.writingMode !== "vertical-lr") return undefined;
   if (cs.getPropertyValue("text-orientation").trim() === "upright") return undefined;
@@ -232,9 +221,6 @@ export function textElement(
 
   const spans = runs.spans.filter((s) => s.text.length > 0);
   const hasRichRuns = spans.length > 1 || spans.some((s) => s.style);
-  /* Both spellings land on the ELEMENT, not on `style.tokenBindings`: that one is
-     a text style's own bindings, and a text element carries no style id for the
-     canvas to resolve them through. */
   const tokenBindings = { ...style.tokenBindings, ...textStyle.tokenBindings };
 
   return {

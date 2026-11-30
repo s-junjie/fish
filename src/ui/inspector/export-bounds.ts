@@ -9,23 +9,6 @@ import { measureElement } from "../../core/measure";
 import { dropShadowReach } from "../canvas/shadow-lod";
 import type { ExportBounds } from "../../core/export";
 
-/**
- * What the Export button crops to.
- *
- * Every box has to be in canvas coordinates. `elementAABB` alone is
- * parent-LOCAL, and an element's own `x`/`y` is the distance from its parent —
- * so exporting one nested layer without the ancestor origin chain cropped a
- * region at the top-left of the page instead of the layer the user selected. The
- * multi-selection path had the origin; the single-selection path did not.
- *
- * And the origin alone is not enough either: the chain has to be the one the
- * renderer draws, rotations included, or a layer inside a turned frame exports
- * from the place the frame was before it was turned.
- *
- * Nor is the geometry box the whole painted extent: an effect reaches past it,
- * and the crop IS the export viewBox — so the box grows by the effect's reach,
- * the way it already grows by a tilt's projected quad.
- */
 export function exportBounds(
   doc: DesignDocument,
   selected: readonly DesignElement[]
@@ -49,21 +32,8 @@ export function exportBounds(
       maxY: b.y + b.height
     }));
 
-  // A perspective tilt paints OUTSIDE the flat box — the near edge projects
-  // wider than the stored geometry, which is the whole point of the effect —
-  // so a tilted layer's crop grows to the projected quad. The projection is
-  // in the element's own box space and the measured box above is in canvas
-  // space; the flat box's centre is the same point in both (the tilt pivots
-  // there and no ancestor turns the PIVOT's offset), so the projected excess
-  // applies around the measured centre.
   for (const [i, el] of selected.entries()) {
     const b = boxes[i];
-    // An effect paints OUTSIDE the flat box too, and the crop is the flat box:
-    // a drop shadow's blur and offset reach past the silhouette it is cast
-    // from, so the export viewBox cut every shadowed frame's shadow off at
-    // the frame's own edge. Figma grows the export to the paint; the growth
-    // is the reach the canvas already decides shadow visibility with, so a
-    // shadow worth painting on screen is worth cropping to on export.
     const reach = effectsReach(doc, el);
     if (reach > 0) {
       b.minX -= reach;
@@ -94,29 +64,12 @@ export function exportBounds(
   };
 }
 
-/**
- * The effects an element PAINTS with — which for an instance is not the list
- * on the node. `resolveInstanceBox` folds the master's effects in, and the
- * export keeps that resolution: an instance that declares no effects of its
- * own exports its master's shadow, so the crop has to see it too.
- */
 function paintedEffects(doc: DesignDocument, el: DesignElement): Effect[] {
   if (el.type !== "instance") return el.effects ?? [];
   const master = el.componentId ? findMasterComponent(doc, el.componentId) : null;
   return master ? resolveInstanceBox(el as InstanceElement, master).effects : el.effects ?? [];
 }
 
-/**
- * How far past its own box the element's own paint reaches, in the element's
- * units.
- *
- * `dropShadowReach` is the canvas's own number for a shadow's reach — the one
- * `applyShadowLod` decides visibility with — and `blur * 3` is the pad
- * `computeFilterRegion` gives a layer blur, so the crop and the paint agree
- * by construction instead of by two spellings of the same blur. An inner
- * shadow's RESULT is inside the box (only its intermediates are not), and a
- * backdrop effect paints nothing of its own, so neither grows the crop.
- */
 function effectsReach(doc: DesignDocument, el: DesignElement): number {
   let reach = 0;
   for (const ef of paintedEffects(doc, el)) {
@@ -130,11 +83,6 @@ function effectsReach(doc: DesignDocument, el: DesignElement): number {
   return reach;
 }
 
-/**
- * The projected quad's canvas size for one tilted element, in its own box
- * space — the same math the tilt wrapper paints and `export-tilt` bakes.
- * Null when the tilt projects to nothing usable (view distance hit).
- */
 function tiltProjectedSize(el: DesignElement): { w: number; h: number } | null {
   const rx = ((el.rotateX || 0) * Math.PI) / 180;
   const ry = ((el.rotateY || 0) * Math.PI) / 180;
@@ -163,13 +111,6 @@ function tiltProjectedSize(el: DesignElement): { w: number; h: number } | null {
   return { w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) };
 }
 
-/**
- * An id the measure walk cannot reach (a detached, mid-edit node) still has a box.
- *
- * The four corners go through the world matrix rather than having an origin
- * added, so this agrees with `measureDocument` on where a turned node paints
- * instead of disagreeing with it.
- */
 function localBoxOf(doc: DesignDocument, el: DesignElement): Rect {
   return transformBoundsToAABB(elementAABB(el), worldMatrixOf(doc, el))!;
 }

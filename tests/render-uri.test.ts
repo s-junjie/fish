@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { imageRenderUri, restoreSourceUris } from "../src/core/assets/render-uri";
+import { imageProxyTier, imageRenderUri, restoreSourceUris } from "../src/core/assets/render-uri";
+import { deviceScale, imageDisplayScale } from "../src/ui/canvas/device-scale";
 
 const photo = { uri: "data:image/png;base64,iVBORw0KGgo=", width: 4800, height: 1186 };
 
@@ -20,6 +21,37 @@ describe("what the canvas points an <image> at", () => {
 
   it("asks for no bake while the layer covers more pixels than one", () => {
     expect(imageRenderUri(photo, 3000, 900)).toBe(photo.uri);
+  });
+});
+
+describe("the bake a layer is given", () => {
+  it("covers the layer with the cheapest tier that does, not the biggest one", () => {
+    expect(imageProxyTier(120)).toBe(256);
+    expect(imageProxyTier(256)).toBe(256);
+    expect(imageProxyTier(512)).toBe(512);
+    expect(imageProxyTier(900)).toBe(1024);
+    expect(imageProxyTier(1024)).toBe(1024);
+    expect(imageProxyTier(1025)).toBe(2048);
+    expect(imageProxyTier(1920)).toBe(2048);
+  });
+
+  it("refuses a bake that would be smaller than the layer", () => {
+    expect(imageProxyTier(2049)).toBeNull();
+    expect(imageProxyTier(3840)).toBeNull();
+    expect(imageProxyTier(0)).toBeNull();
+  });
+});
+
+describe("the scale a bitmap is sampled at", () => {
+  it("goes below 1 as the canvas shrinks, which is what a proxy needs", () => {
+    expect(imageDisplayScale(0.2)).toBeLessThan(1);
+    expect(imageDisplayScale(0.2)).toBeGreaterThan(0);
+  });
+
+  it("is quantised, and floors at 1 only where the old scale still belongs", () => {
+    expect(imageDisplayScale(0.2)).toBe(imageDisplayScale(0.21));
+    expect(imageDisplayScale(1)).toBeGreaterThanOrEqual(1);
+    expect(deviceScale(0.2)).toBeGreaterThanOrEqual(1);
   });
 });
 

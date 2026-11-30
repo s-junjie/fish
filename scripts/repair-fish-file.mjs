@@ -1,21 +1,6 @@
 #!/usr/bin/env node
 import { readFileSync, writeFileSync } from "node:fs";
 
-/**
- * Recovery for a `.fish.html` damaged by the two write bugs fixed in
- * `core/data-bridge.ts`:
- *
- * 1. `serializeSelf` used a template literal as the replacement of
- *    `String.replace`, so `$1` in the document text became a capture reference
- *    and spliced the shell's `<meta name="fish:fileId" …>` tag into the JSON.
- * 2. `writeFileSafely` asked for `keepExistingData` without truncating, so a
- *    document smaller than the file it was written into left the old file's
- *    bytes after the first `</html>`.
- *
- * (1) is reversible only for the `$1` form, which is what money labels produce.
- * `$&` / `` $` `` / `$'` splice shell text in irreversibly; if the block still
- * does not parse afterwards the file is left untouched and the reason reported.
- */
 
 const args = process.argv.slice(2);
 const inPlace = args.includes("--in-place");

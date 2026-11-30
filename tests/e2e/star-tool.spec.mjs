@@ -264,7 +264,7 @@ const setField = async (title, value) => {
 // and neither may move the other's value.
 check("the radius field is reachable", await setField("Corner Radius", 18));
 const radiused = await readStar();
-check("the radius control wrote the document", radiused?.cornerRadius === 18, `stored=${radiused?.cornerRadius}`);
+check("the radius control wrote the document", radiused?.borderRadius === 18, `stored=${radiused?.borderRadius}`);
 const dRadius = await paintedD();
 check("a radius alone rounds every corner", (dRadius.match(/C/g) || []).length === 10);
 const cutAfterRadius = /^M ([-\d.]+) ([-\d.]+)/.exec(dRadius);

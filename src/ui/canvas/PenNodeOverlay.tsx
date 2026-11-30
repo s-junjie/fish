@@ -1,4 +1,6 @@
-import { useEffect, useRef, useState } from "preact/hooks";
+import { mergeRefs } from "../hooks/lifecycle";
+import { useRef, useState } from "preact/hooks";
+import { useRefEffect } from "../hooks/lifecycle";
 import { useWindowKeydown } from "../hooks/useWindowKeydown";
 import { PathElement } from "../../core/dsl/types";
 import {
@@ -13,16 +15,8 @@ import { invert, matrixToSvg, transformPoint, type Matrix2D } from "../../core/g
 import { PenMode } from "../../core/tools";
 import { CANVAS_SELECT, CANVAS_COMPONENT, CANVAS_ON_SELECT } from "./canvas-colors";
 
-/** A path the pen may edit, with its geometry coordinates placed on the canvas. */
 export interface PenTarget {
   element: PathElement;
-  /**
-   * This path's geometry coordinates → canvas, ancestors' turns included. Not an
-   * origin to subtract from `x`/`y`: a path inside a turned frame stores its
-   * anchors relative to itself and is PAINTED inside the frame's turned `<g>`, so
-   * resolving against the translation alone aims the pen at a place the outline
-   * is not.
-   */
   matrix: Matrix2D;
 }
 
@@ -39,27 +33,15 @@ interface PenNodeOverlayProps {
 interface Hover {
   target: PenTarget;
   model: EditablePath;
-  /** Nearest anchor, and how far the cursor is from it. */
   anchorIdx: number;
   anchorDist: number;
-  /** Nearest point along the outline, and how far the cursor is from it. */
   pathHit: PathHit | null;
   pathDist: number;
-  /** The cursor in the path's own local coordinates. */
   local: Pt;
 }
 
 const distanceTo = (a: Pt, b: Pt): number => Math.hypot(a.x - b.x, a.y - b.y);
 
-/**
- * The pen's add / remove modes, over paths that already exist.
- *
- * Figma reaches these by pointing the pen at a shape and cycling its cursor; the
- * cursor state here is the same three-state cycle, with `draw` handled by
- * `PenDrawOverlay` and these two modes by this one. Both work by resolving the
- * path under the cursor first, so the modes stay usable on a crowded canvas
- * without having to select the path first.
- */
 export function PenNodeOverlay({
   mode,
   zoom,
@@ -83,14 +65,11 @@ export function PenNodeOverlay({
     };
   };
 
-  /** The target whose outline is closest to the cursor, within one handle's reach. */
   const resolve = (world: Pt, reach: number): Hover | null => {
     let best: Hover | null = null;
     for (const target of targets) {
       const model = parsePathData(target.element.d || "");
       if (!model || model.anchors.length === 0) continue;
-      // Through the same matrix the overlay draws under, so "near the cursor"
-      // and "drawn under the cursor" are the same claim.
       const inv = invert(target.matrix);
       if (!inv) continue;
       const local = transformPoint(inv, world);
@@ -113,10 +92,8 @@ export function PenNodeOverlay({
     return best;
   };
 
-  useEffect(() => {
+  const hoverHost = useRefEffect<SVGGElement>(() => {
     const onMove = (e: MouseEvent) => {
-      // One handle radius: past that the cursor is not "on" the path, and the
-      // mode should read as inactive instead of editing whatever is nearby.
       const found = resolve(getWorldCoords(e), 8 / zoom);
       setHover((prev) => {
         if (!found && !prev) return prev;
@@ -131,17 +108,12 @@ export function PenNodeOverlay({
       });
     };
     const onLeave = () => setHover(null);
-    // `mouseleave` on the document, NOT `mouseout`: mouseout bubbles, so every
-    // element the cursor crossed on its way to the outline fired it and wiped the
-    // hover the same event had just set.
     document.addEventListener("mouseleave", onLeave);
     window.addEventListener("mousemove", onMove);
     return () => {
       document.removeEventListener("mouseleave", onLeave);
       window.removeEventListener("mousemove", onMove);
     };
-    // `targets` is rebuilt every render; the resolver only reads it, so keying on
-    // its contents (not its identity) keeps the listener from re-binding per frame.
   }, [zoom, pan.x, pan.y, targets.map((t) => t.element.d).join("|")]);
 
   const onKeyDown = (e: KeyboardEvent) => {
@@ -153,13 +125,11 @@ export function PenNodeOverlay({
       onExit();
     }
   };
-  useWindowKeydown(onKeyDown, [onExit]);
+  const keyHost = useWindowKeydown(onKeyDown, [onExit]);
 
   const apply = () => {
     const h = hoverRef.current;
     if (!h) return;
-    // The edit is undone by switching tools, not by an Escape here: Escape is how
-    // the user leaves the pen, and spending it on a no-op edit would strand them.
     if (mode === "remove") {
       if (h.anchorDist > 8 / zoom) return;
       const next = removeAnchor(h.model, h.anchorIdx);
@@ -183,7 +153,7 @@ export function PenNodeOverlay({
     : false;
 
   return (
-    <g data-pen-mode={mode} data-pen-hover={hover ? "yes" : "no"} className="cursor-crosshair" onMouseDown={(e) => { e.stopPropagation(); e.preventDefault(); apply(); }}>
+    <g ref={mergeRefs(hoverHost, keyHost)} data-pen-mode={mode} data-pen-hover={hover ? "yes" : "no"} className="cursor-crosshair" onMouseDown={(e) => { e.stopPropagation(); e.preventDefault(); apply(); }}>
       <rect x={-50000} y={-50000} width={100000} height={100000} fill="transparent" />
 
       {hover && (
@@ -215,7 +185,7 @@ export function PenNodeOverlay({
             );
           })}
 
-          {/* Where a click would land in add mode: on the outline, not on an anchor. */}
+          {}
           {mode === "add" && hover.pathHit && hover.anchorDist > reach && (
             <g pointerEvents="none">
               <line

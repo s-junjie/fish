@@ -19,37 +19,17 @@ import {
 } from "lucide-react";
 import { SectionMark } from "../SectionMark";
 
-/**
- * The glyph that names what KIND of layer this is.
- *
- * `size` defaults to the 13px a layer ROW draws. The rail footer's context line
- * sets 11px: the same glyph list, at a readout's scale — one function rather
- * than a second switch that could fall behind it.
- *
- * `tone` is how loudly the glyph speaks its kind. The layer list earns its
- * amber auto-layout frames and violet components — kind is the thing being read
- * there, row after row. A one-line footer does not: every glyph in the strip
- * already sits at 11px beside at most eleven characters, and a third colour
- * family in that little room would be noise, so `neutral` drops the colour
- * classes and each icon inherits whatever its crumb's text is wearing. Every
- * glyph here paints `currentColor` (lucide by default, the marks and the three
- * frame grids by their own attribute), so inheritance is real, not approximate.
- */
 export function getElementIcon(el: DesignElement, size = 13, tone: "kind" | "neutral" = "kind") {
   const ink = tone === "neutral" ? "shrink-0" : "shrink-0 text-ink-dim";
   const brand = tone === "neutral" ? ink : "shrink-0 text-brand";
   const component = tone === "neutral" ? ink : "shrink-0 text-component";
 
-  // An image is a fill, so the icon reads the layer stack: a rect that is
-  // really a photo must not be indistinguishable from a plain rectangle.
   if (firstImagePaint(el as { fills?: PaintStack })) {
     return <ImageIcon size={size} className={ink} />;
   }
   const kind = el.type;
   switch (kind) {
     case "frame": {
-      // A section is a frame that names a region, so it reads as a bracket ring
-      // rather than as a container: same column, different statement.
       if (el.section === true) return <SectionMark size={size} className={ink} />;
       const frameEl = el as FrameElement;
       const flat = layoutOf(frameEl);
@@ -81,8 +61,6 @@ export function getElementIcon(el: DesignElement, size = 13, tone: "kind" | "neu
       return <Frame size={size} className={ink} />;
     }
     case "component":
-      /* A member of a variant set reads as the single solid diamond; a free
-         master keeps the four-diamond mark. */
       if ((el as ComponentElement).setId) {
         return <VariantMark size={size} className={component} />;
       }

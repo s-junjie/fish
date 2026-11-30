@@ -1,16 +1,3 @@
-/**
- * `fish import` — a web page into an editable document.
- *
- * The importer measures a rendered page rather than parsing its CSS, so the
- * markup is mounted in a real browser and the DSL is written from what the
- * browser laid out. That is why this needs a browser at all, and why the CLI
- * must not grow a second opinion about what `display: grid` means — the harness
- * runs `importHtmlDocument` where it was written to run.
- *
- * The result is an ordinary `.fish.html`: editable, and the source from here on.
- * The page is a seed, not a round-trip — re-importing after edits would discard
- * them, and there is no command that does.
- */
 
 import fs from "node:fs";
 import path from "node:path";
@@ -51,12 +38,9 @@ function findHarness(): string | null {
   return null;
 }
 
-/**
- * Served over HTTP rather than opened as `file://` so the report POST is
- * same-origin — the same reason `image-embed.ts` does it.
- */
-function harnessPage(source: string, html: string, width: number, height: number, name: string): string {
+export function harnessPage(source: string, html: string, width: number, height: number, name: string): string {
   const inline = source.replace(/<\/(script)/gi, "<\\/$1");
+  const safeJson = (v: unknown): string => JSON.stringify(v).replace(/</g, "\\u003c");
   return `<!doctype html><meta charset="utf-8"><body>
 <script>${inline}</script>
 <script>
@@ -66,10 +50,10 @@ window.addEventListener("error", (e) => report({ ok: false, error: String(e.mess
 (async () => {
   try {
     const r = await window.fishImportPage(
-      ${JSON.stringify(html)},
-      ${JSON.stringify(width)},
-      ${JSON.stringify(height)},
-      ${JSON.stringify(name)}
+      ${safeJson(html)},
+      ${safeJson(width)},
+      ${safeJson(height)},
+      ${safeJson(name)}
     );
     await report(Object.assign({ ok: true }, r));
   } catch (err) {
@@ -152,7 +136,6 @@ async function runImport(html: string, opts: ImportOptions): Promise<HarnessResu
   }
 }
 
-/** The page's own width, and as tall as the frame the import produced. */
 function canvasOf(root: { width?: unknown; height?: unknown } | undefined, width: number, height: number) {
   const num = (v: unknown, fallback: number): number =>
     typeof v === "number" && Number.isFinite(v) && v > 0 ? v : fallback;
@@ -201,8 +184,6 @@ export async function importHtmlPage(htmlFile: string, opts: ImportOptions): Pro
     ...(result.tokens?.numberModes?.length ? { numberModes: result.tokens.numberModes } : {})
   };
 
-  // Normalized for the same reason `compose` is: the file on disk has to be the
-  // dialect the engine reads back, not whatever the importer happened to emit.
   const canonical = normalizeDesignDocument(doc as unknown as DesignDocument).document;
   const serialized = opts.compact ? compactDocumentJson(canonical) : documentJson(canonical);
   const jsonStr = serialized.replace(/<\//g, "\\u003c/");

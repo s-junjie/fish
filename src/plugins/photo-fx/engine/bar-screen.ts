@@ -2,21 +2,14 @@ import { parseHex, getLuminance, applyContrast } from "./color-utils";
 import { computeFadeFactor } from "./transition";
 import type { RetroPrintOptions } from "./types";
 
-/** Below this ink fraction the bar is dropped entirely, so paper stays paper instead of collecting a 1px hairline. */
 const INK_FLOOR = 0.02;
 
-/**
- * Any bar that survives is at least a hairline of solid ink, the way a real
- * line screen prints. Without this a light tone thins the bar below one pixel and
- * it turns into a translucent grey line instead of a black one.
- */
 const MIN_HALF_WIDTH = 0.7;
 
 function clampIndex(i: number, n: number): number {
   return i < 0 ? 0 : i >= n ? n - 1 : i;
 }
 
-/** Separable box blur, in place. Kills source grain without smearing the contours bars are supposed to trace. */
 function blurField(field: Float32Array, width: number, height: number, radius: number): void {
   if (radius < 1) return;
   const span = radius * 2 + 1;
@@ -46,15 +39,6 @@ function blurField(field: Float32Array, width: number, height: number, radius: n
   }
 }
 
-/**
- * Bar screen ("slit" screen): straight bars on a fixed lattice whose width tracks
- * local ink demand, so each bar's edges follow the photo's tonal contours and
- * taper to a point where the tone lifts.
- *
- * Drawn as a per-pixel coverage mask, never as a stroke. A stroked path cannot
- * hold this look: `lineCap` rounds every tip, width can only change once per
- * segment so the edge scallops, and each segment is antialiased on its own.
- */
 export function renderBarScreen(
   ctx: CanvasRenderingContext2D,
   imageData: ImageData,
@@ -80,8 +64,6 @@ export function renderBarScreen(
   const overlay = options.transitionBlend === "overlay";
   const hasFade = options.transitionMode !== "none";
 
-  // Luminance -> ink fraction, folded once so the pixel loop does no tone math.
-  // `level` is the tone that prints solid; `falloff` is how fast width decays above it.
   const toneLut = new Float32Array(256);
   for (let i = 0; i < 256; i++) {
     const intensity = applyContrast(i / 255, options.contrast, options.invert);
@@ -98,7 +80,6 @@ export function renderBarScreen(
   const out = ctx.createImageData(width, height);
   const px = out.data;
 
-  // Pass 1 — the substrate: the photo (overlay), the paper, or nothing.
   for (let o = 0; o < px.length; o += 4) {
     if (overlay) {
       px[o] = data[o];
@@ -113,7 +94,6 @@ export function renderBarScreen(
     }
   }
 
-  // Pass 2 — ink, source-over, with the bar's own edge coverage as the alpha.
   for (let y = 0; y < height; y++) {
     const ry = y - cy;
     const rowBase = y * width;
@@ -122,7 +102,6 @@ export function renderBarScreen(
       const u = (x - cx) * cos + ry * sin;
       const dist = Math.abs(u - Math.round(u * invPeriod) * period);
 
-      // Bar half-width at this pixel, plus how much of the pixel the bar covers.
       const ink = toneLut[Math.min(255, Math.max(0, (lum[idx] * 255) | 0))];
       if (ink === 0) continue;
       const halfWidth = Math.max(ink * halfPeriod, MIN_HALF_WIDTH);

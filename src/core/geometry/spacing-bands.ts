@@ -8,53 +8,21 @@ import { resolveContentInsets } from "../layout/box";
 import { inFlowChildren } from "../layout/auto-layout";
 import { gridColumnTracks, gridPlacements } from "../layout/grid-layout";
 
-/**
- * The bands the canvas draws while a spacing value is being scrubbed in the
- * inspector — padding, margin, gap.
- *
- * This is geometry only: it answers "which rectangles, and how big", and the
- * overlay answers "how do they look". Everything here is reported in CANVAS
- * space, because that is the space the overlay draws in and nothing else — a
- * child positioned inside an auto-layout frame carries a parent-local `x`, and
- * reading it raw put the whole readout at the frame's origin. `originOf` is
- * the same injection `detectSmartSelection` takes, for the same reason.
- */
 
 export type SpacingKind = "padding" | "margin" | "gap";
 
-/** The canvas origin an element's own `x` / `y` are relative to. */
 export type OriginOf = (el: DesignElement) => { x: number; y: number };
 
-/**
- * The same answer as a matrix, for the element's whole box.
- *
- * Optional on purpose: a caller with no document to hand keeps working exactly as
- * before, and a caller that does pass one gets boxes that land where the element
- * paints rather than where a sum of offsets says — which differ the moment any
- * ancestor is turned.
- */
 export type MatrixOf = (el: DesignElement) => Matrix2D;
 
-/** `[top, right, bottom, left]` — the shape `padding` and `margin` share. */
 export type Quad = [number, number, number, number];
 
-/**
- * Which sides ONE field writes, as indices into {@link Quad}.
- *
- * A `PadMode` of "1" writes all four, "2" writes a vertical or horizontal pair,
- * "4" writes one. Only the sides under the pointer are drawn: showing all four
- * while the user scrubs `T` would be four bands, three of which are telling them
- * nothing about the thing they are holding.
- */
 export type SideSet = number[];
 
 export interface SpacingScrub {
-  /** The element whose spacing is being scrubbed — the frame for padding/gap, the child for margin. */
   elementId: string;
   kind: SpacingKind;
-  /** Ignored for `gap`, which is one number between siblings rather than four around a box. */
   sides: SideSet;
-  /** gap only: the axis the field pushes children along. */
   axis?: "x" | "y";
 }
 
@@ -63,12 +31,9 @@ export interface SpacingBand {
   y: number;
   width: number;
   height: number;
-  /** Where the readout pill sits, in canvas space. */
   cx: number;
   cy: number;
-  /** The number the field is showing, already rounded the way the inspector shows it. */
   label: string;
-  /** `margin` = the margin band's own accent, outlined and dashed; `coral` = a filled wash. */
   tone: "coral" | "margin";
 }
 
@@ -98,14 +63,6 @@ const union = (a: Rect, b: Rect): Rect => {
   };
 };
 
-/**
- * Padding: the band between the frame's own edge and its content box.
- *
- * `sides` picks which of the four to draw. A side the user is not holding is
- * omitted entirely; a side they ARE holding is drawn even at 0, because the
- * overlay component floors it to a hairline — a band that vanishes at zero is a
- * scrub with no readout at the value most people set it to.
- */
 export function paddingBands(box: Rect, pad: Quad, sides: SideSet): SpacingBand[] {
   const [pt, pr, pb, pl] = pad;
   const inner = {
@@ -122,18 +79,6 @@ export function paddingBands(box: Rect, pad: Quad, sides: SideSet): SpacingBand[
   return out;
 }
 
-/**
- * Margin: the band immediately OUTSIDE the child's own box.
- *
- * The layout pass has already placed the child after its margin, so the space
- * the margin owns is the strip between the child's edge and whatever the parent
- * put there — nothing has to be derived, it is read off the child's position.
- *
- * A NEGATIVE margin pulls the child back over its neighbour, so `y - mt` lands
- * inside the child instead of above it. That is deliberate: it draws the overlap
- * the value actually causes, and the label keeps its sign, because a band drawn
- * in the wrong direction with the right number would be worse than either.
- */
 export function marginBands(box: Rect, m: Quad, sides: SideSet): SpacingBand[] {
   const out: SpacingBand[] = [];
   if (sides.includes(0)) out.push(band({ x: box.x, y: box.y - m[0], width: box.width, height: Math.abs(m[0]) }, m[0], "margin"));
@@ -143,7 +88,6 @@ export function marginBands(box: Rect, m: Quad, sides: SideSet): SpacingBand[] {
   return out;
 }
 
-/** The box as the child PAINTS it, in canvas space. */
 function worldBoxOf(child: DesignElement, originOf: OriginOf, matrixOf?: MatrixOf): Rect {
   const box = elementAABB(child);
   return matrixOf?.(child) != null
@@ -151,21 +95,6 @@ function worldBoxOf(child: DesignElement, originOf: OriginOf, matrixOf?: MatrixO
     : { x: box.x + originOf(child).x, y: box.y + originOf(child).y, width: box.width, height: box.height };
 }
 
-/**
- * The gap bands of a FLEX frame.
- *
- * One line of children is what the canvas's gap pills already measure, so an
- * unwrapped stack keeps reading off that detector — the same rectangles, whether
- * the gesture started in the field or on the pill. The label is the field's own
- * value, because the detector measures the empty space between two children,
- * which is the gap plus any margin the child carries.
- *
- * A WRAPPED stack is several lines, and the detector sorts the whole child list
- * along the main axis — so it pairs a child in line 1 with a child in line 2 and
- * reports a seam that does not exist. Lines are therefore measured here: bands
- * within a line for the main axis, bands between lines for the cross axis, the
- * same way a grid measures its tracks.
- */
 function flexGapBands(
   frame: FrameElement,
   axis: "x" | "y",
@@ -189,12 +118,9 @@ function flexGapBands(
   const crossStart = (b: Rect) => (main === "x" ? b.y : b.x);
   const crossEnd = (b: Rect) => (main === "x" ? b.y + b.height : b.x + b.width);
 
-  // A line is a run of children whose cross extents overlap, in either direction:
-  // `align-items: center` leaves a short child's edge inside its line, so the
   const lines = groupFlexLines(boxes, main);
 
   const out: SpacingBand[] = [];
-  /** A band between two boxes along the scrubbed axis, spanning their union on the other. */
   const between = (a: Rect, b: Rect, along: "main" | "cross") => {
     const m0 = along === "main" ? mainEnd(a) : Math.min(mainStart(a), mainStart(b));
     const m1 = along === "main" ? mainStart(b) : Math.max(mainEnd(a), mainEnd(b));
@@ -222,20 +148,6 @@ function flexGapBands(
   return out;
 }
 
-/**
- * The gap bands of a GRID frame.
- *
- * `detectSmartSelection` only knows a flex frame (it was written for the pill
- * drag), so the grid's two axes are derived from the placements the layout pass
- * already computed: the band sits between the last cell of track N and the first
- * cell of track N+1, and spans the union of both tracks so it reads as a seam
- * across the whole grid rather than a sliver between two boxes.
- *
- * Edges are read from span-1 children only. A child that covers two tracks has
- * no edge inside the gap by definition, and letting it set the boundary produced
- * a band with a negative width — so a track whose cells all span is simply not
- * reported, rather than reported wrong.
- */
 function gridGapBands(
   frame: FrameElement,
   axis: "x" | "y",
@@ -294,10 +206,6 @@ function gridGapBands(
   return out;
 }
 
-/**
- * Every band for one scrub, in canvas space. The single entry point the overlay
- * calls; each branch is a pure function over the element and the descriptor.
- */
 export function spacingBands(
   scrub: SpacingScrub,
   el: DesignElement,
@@ -305,10 +213,6 @@ export function spacingBands(
   matrixOf?: MatrixOf
 ): SpacingBand[] {
   const local = elementAABB(el);
-  // The element's box where it PAINTS. A translation alone cannot place a box
-  // inside a TURNED ancestor — the renderer draws the element there, not where
-  // its `x`/`y` summed with an offset says — so the matrix answers this whenever
-  // the caller has one.
   const box: Rect =
     matrixOf?.(el) != null
       ? transformBoundsToAABB(local, matrixOf(el))!
@@ -328,14 +232,11 @@ export function spacingBands(
     const axis = scrub.axis ?? "x";
     return gridGapBands(el, axis, gapOf(layout, axis), originOf, matrixOf);
   }
-  // A flex frame has one gap along the main axis and, once it wraps, a second
-  // between lines — the same two numbers the inspector's two fields hold.
   const isRow = layout.direction !== "column";
   const axis = scrub.axis ?? (isRow ? "x" : "y");
   return flexGapBands(el, axis, gapOf(layout, axis), originOf, matrixOf);
 }
 
-/** The gap the field for `axis` holds: its own override first, the uniform `gap` after. */
 function gapOf(layout: AutoLayout, axis: "x" | "y"): number {
   return (axis === "x" ? layout.columnGap : layout.rowGap) ?? layout.gap ?? 0;
 }

@@ -1,11 +1,3 @@
-/**
- * The noise every irregular profile is built from.
- *
- * Determinism is the reason this exists at all: `mulberry32` runs from a seed
- * that lives in the document, so the same break draws on canvas, in an export
- * and on the next machine. `Math.random` anywhere here would make undo, export
- * and collaboration disagree about a shape the user can see.
- */
 
 export function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
@@ -22,7 +14,6 @@ function mulberry32(seed: number): () => number {
   };
 }
 
-/** A 1-D value-noise lattice, smoothstep-interpolated. */
 export function lattice(seed: number): (x: number) => number {
   const r = mulberry32(seed);
   const v = Array.from({ length: 2048 }, r);
@@ -36,8 +27,6 @@ export function lattice(seed: number): (x: number) => number {
   };
 }
 
-/** Sharp-crested ridge transform in [-0.5, 0.5]: turns rounded value-noise hills
- *  into crisp vector fracture corners and V-notches. */
 export function ridge(v: number): number {
   return 0.5 - Math.abs(v - 0.5) * 2;
 }

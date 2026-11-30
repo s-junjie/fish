@@ -1,8 +1,3 @@
-/**
- * Registry for modal draft editors (Token / Style popovers) that keep edits in
- * local state until Save. While one is open, ⌘Z / ⇧⌘Z / ⌘Y routes to the top
- * editor's draft history instead of leaking to the document underneath.
- */
 export interface DraftUndoHandler {
   undo: () => boolean;
   redo: () => boolean;

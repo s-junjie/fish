@@ -9,19 +9,9 @@ import { Columns, Grid, Rows } from "lucide-react";
 
 export const GUIDE_KINDS: LayoutGuideKind[] = ["columns", "rows", "grid"];
 
-/** The leading mark of a guide row — the same one the layer section draws. */
 export const GUIDE_KIND_ICON = { columns: Columns, rows: Rows, grid: Grid } as const;
 const ALIGNS: LayoutGuideAlign[] = ["start", "center", "end", "stretch"];
 
-/**
- * One guide's settings, as rows.
- *
- * Shared by the two places a guide is edited — the popover on a layer, and a
- * saved style in the design system — so the two cannot drift into asking for the
- * same numbers differently. `box` is only ever used to seed a fixed-size set's
- * width when the alignment changes; a style has no frame, so it passes a nominal
- * one and the author edits the number anyway.
- */
 export function LayoutGuideFields({
   guide,
   box,
@@ -37,7 +27,6 @@ export function LayoutGuideFields({
   onChange: (next: LayoutGuide, commit?: boolean) => void;
   onDragStart: () => void;
   onDragEnd: () => void;
-  /** Sits beside the kind select — the remove button of a multi-guide style. */
   trailing?: ComponentChildren;
 }) {
   const align = guide.align ?? "stretch";
@@ -111,9 +100,7 @@ export function LayoutGuideFields({
               ))}
             </Select>
 
-          {/* A fixed-size set is the only one with a size to state. Showing the
-              stretched width here as a disabled number would be a control that
-              changes when the box resizes without ever being edited. */}
+          {}
           {align !== "stretch" && (
             <ScrubInput
               className="w-full"

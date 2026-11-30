@@ -2,6 +2,7 @@ import { DesignElement } from "../../core/dsl/types";
 import { isGradientPaint } from "../../core/geometry/gradient-utils";
 import { strokeDashAttrs } from "../../core/geometry/stroke-utils";
 import { CANVAS_ON_SELECT } from "./canvas-colors";
+import { scopedDefUrl } from "./defs-prefix";
 import { NodeRenderContext } from "./NodeRenderContext";
 
 export interface SvgLineArrowNodeProps {
@@ -21,19 +22,23 @@ export function SvgLineArrowNode({
   ctx,
   onDoubleClick
 }: SvgLineArrowNodeProps) {
+  const defsPrefix = ctx.defsPrefix ?? "";
   const lineEl = el as any;
   const strokesToRender =
     activeStrokes.length > 0
       ? activeStrokes
       : [{ color: lineEl.strokes?.[0]?.color || CANVAS_ON_SELECT, width: 2 }];
 
-  const x1 = el.x;
-  const y1 = el.y;
-  const x2 = x1 + lineEl.dx;
-  const y2 = y1 + lineEl.dy;
+  const minX = Math.min(el.x, el.x + lineEl.dx);
+  const minY = Math.min(el.y, el.y + lineEl.dy);
+  const x1 = el.x - minX;
+  const y1 = el.y - minY;
+  const x2 = el.x + lineEl.dx - minX;
+  const y2 = el.y + lineEl.dy - minY;
 
   return (
     <g
+      transform={`translate(${minX}, ${minY})`}
       onMouseDown={(e) => ctx.onElementMouseDown(e, el)}
       onDblClick={onDoubleClick}
     >
@@ -52,16 +57,16 @@ export function SvgLineArrowNode({
         const rawColor = s.color || (s.paint?.type === "solid" ? s.paint.color : undefined) || CANVAS_ON_SELECT;
         let strokeColorAttr = rawColor;
         if (s.paint && isGradientPaint(s.paint)) {
-          strokeColorAttr = `url(#grad_stroke_${el.id}_${strokeLayerIndex(s, idx)})`;
+          strokeColorAttr = scopedDefUrl(defsPrefix, `grad_stroke_${el.id}_${strokeLayerIndex(s, idx)}`);
         } else if (s.paint?.type === "pattern") {
-          strokeColorAttr = `url(#pat_stroke_${el.id}_${strokeLayerIndex(s, idx)})`;
+          strokeColorAttr = scopedDefUrl(defsPrefix, `pat_stroke_${el.id}_${strokeLayerIndex(s, idx)}`);
         }
         const strokeWidth = s.width || 2;
         const strokeCapJoin = strokeDashAttrs(s);
         const strokeOpacity = typeof s.opacity === "number" ? s.opacity : 1;
         const markerEnd =
           isArrow && idx === strokesToRender.length - 1
-            ? "url(#arrowhead)"
+            ? scopedDefUrl(defsPrefix, "arrowhead")
             : undefined;
 
         return (

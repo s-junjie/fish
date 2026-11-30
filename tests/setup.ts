@@ -1,7 +1,21 @@
-import { afterEach } from "vitest";
+import { afterAll, afterEach } from "vitest";
+import { options } from "preact";
 import { resetRenderUris } from "../src/core/assets/render-uri";
 import { clearHeldMasters } from "../src/core/interactions/detached-masters";
 import { clearTextMeasureCache, setTextMeasurer } from "../src/core/geometry/text-measure";
+import { resetFontStatus, setFontWidthProbe } from "../src/core/fonts/font-status";
+
+const initialVNodeHook = options.vnode;
+const initialEventHook = options.event;
+const initialDiffedHook = options.diffed;
+const initialRenderHook = (options as any)._render;
+
+afterAll(() => {
+  options.vnode = initialVNodeHook;
+  options.event = initialEventHook;
+  options.diffed = initialDiffedHook;
+  (options as any)._render = initialRenderHook;
+});
 
 /**
  * The module state `isolate: false` would otherwise share between test FILES.
@@ -27,6 +41,8 @@ afterEach(() => {
   clearTextMeasureCache();
   // Restores the analytic fallback, and clears the cache with it.
   setTextMeasurer(null);
+  setFontWidthProbe(null);
+  resetFontStatus();
   // Releases each bake's blob handle. Its key is a whole base64 bitmap, so an
   // entry left behind pins megabytes that the file that made it has dropped.
   resetRenderUris();

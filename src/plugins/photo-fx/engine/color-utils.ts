@@ -32,12 +32,10 @@ export function lerpRgb(c1: RgbColor, c2: RgbColor, t: number): RgbColor {
   };
 }
 
-/** Rec. 709 luminance in [0, 1] */
 export function getLuminance(r: number, g: number, b: number): number {
   return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
 }
 
-/** Adjust contrast around mid-tone 0.5 */
 export function applyContrast(lum: number, contrast: number, invert: boolean): number {
   let val = invert ? 1 - lum : lum;
   if (contrast !== 1.0) {
@@ -46,7 +44,6 @@ export function applyContrast(lum: number, contrast: number, invert: boolean): n
   return Math.max(0, Math.min(1, val));
 }
 
-/** Map pixel luminance to duotone gradient */
 export function applyDuotoneToImageData(
   imgData: ImageData,
   darkColorHex: string,

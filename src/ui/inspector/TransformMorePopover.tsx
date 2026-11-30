@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "preact/hooks";
+import { useRef } from "preact/hooks";
 import { createPortal } from "preact/compat";
 import type { DesignElement } from "../../core/dsl/types";
 import { t } from "../../i18n";
@@ -8,14 +8,22 @@ import { SUB_LABEL_CLASS } from "../label-tier";
 import { ScrubInput } from "../ScrubInput";
 import { placementStyle, sidePanelCompute, useAnchoredPosition } from "../hooks/useAnchoredPosition";
 import { useDismiss } from "../hooks/useDismiss";
-import { setPickerOpen } from "../hooks/picker-focus";
+import { mergeRefs } from "../hooks/lifecycle";
+import { usePickerFocus } from "../hooks/picker-focus";
 import { POPOVER_WIDTH } from "./StylePickerPopover";
+import { OffsetScaleFields } from "./OffsetScaleFields";
 import type { Resolved } from "./mixed";
 
 interface TransformMorePopoverProps {
   anchor: HTMLElement;
   onClose: () => void;
   elementId?: string;
+  offsetX: Resolved<number>;
+  offsetY: Resolved<number>;
+  scaleX: Resolved<number>;
+  scaleY: Resolved<number>;
+  scaleLocked: boolean;
+  onToggleScaleLock: () => void;
   tiltX: Resolved<number>;
   tiltY: Resolved<number>;
   perspective: Resolved<number>;
@@ -23,20 +31,22 @@ interface TransformMorePopoverProps {
   skewY: Resolved<number>;
   locked: boolean;
   lockedHint?: string;
+  showOffsetScale?: boolean;
   onMutate: (updater: (el: DesignElement) => DesignElement, commitImmediately?: boolean) => void;
   onDragStart: () => void;
   onDragEnd: () => void;
 }
 
-/**
- * Perspective tilt and shear, anchored to the Position group's More button.
- * Both are paint-side numbers with no canvas handles, so they do not need two
- * captioned rows of the panel at rest — the Typography group's More trade.
- */
 export function TransformMorePopover({
   anchor,
   onClose,
   elementId,
+  offsetX,
+  offsetY,
+  scaleX,
+  scaleY,
+  scaleLocked,
+  onToggleScaleLock,
   tiltX,
   tiltY,
   perspective,
@@ -44,33 +54,29 @@ export function TransformMorePopover({
   skewY,
   locked,
   lockedHint,
+  showOffsetScale = true,
   onMutate,
   onDragStart,
   onDragEnd
 }: TransformMorePopoverProps) {
   const panelRef = useRef<HTMLDivElement | null>(null);
+  const panelHost = usePickerFocus(panelRef);
   const anchorRef = useRef<HTMLElement | null>(anchor);
   anchorRef.current = anchor;
+  const dismissHost = useDismiss(onClose, panelRef, anchorRef);
 
   const pos = useAnchoredPosition({
     anchorRef,
     panelRef,
-    compute: sidePanelCompute(POPOVER_WIDTH, 240)
+    compute: sidePanelCompute(POPOVER_WIDTH, 240),
+    deps: [anchor]
   });
-  useDismiss(true, onClose, panelRef, anchorRef);
-
-  // The shortcut layer listens in capture, so Escape would reach it first and
-  // clear the selection — taking this popover's host section with it.
-  useEffect(() => {
-    setPickerOpen(true);
-    return () => setPickerOpen(false);
-  }, []);
-
+  
   const fieldKey = (name: string) => (elementId ? `${elementId}_${name}` : `multi_${name}`);
 
   return createPortal(
     <div
-      ref={panelRef}
+      ref={mergeRefs(panelHost, dismissHost)}
       role="dialog"
       aria-label={t("properties.transformSettings")}
       data-transform-more-popover="true"
@@ -152,6 +158,23 @@ export function TransformMorePopover({
           onChange={(v) => onMutate((el) => ({ ...el, skewY: v }))}
         />
       </div>
+
+      {showOffsetScale && (
+        <OffsetScaleFields
+          elementId={elementId}
+          offsetX={offsetX}
+          offsetY={offsetY}
+          scaleX={scaleX}
+          scaleY={scaleY}
+          scaleLocked={scaleLocked}
+          onToggleScaleLock={onToggleScaleLock}
+          locked={locked}
+          lockedHint={lockedHint}
+          onMutate={onMutate}
+          onDragStart={onDragStart}
+          onDragEnd={onDragEnd}
+        />
+      )}
     </div>,
     document.body
   );

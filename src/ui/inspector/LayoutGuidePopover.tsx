@@ -11,18 +11,6 @@ import { t } from "../../i18n";
 
 export const GUIDE_POPOVER_WIDTH = 240;
 
-/**
- * One guide's settings, floating beside the row that opened it.
- *
- * A guide's every field is read against the canvas ("drag the gutter, watch the
- * bands"), so none of them may sit in a panel that pushes the drawing away. That
- * is the whole reason this is a popover anchored to its row rather than a block
- * that expands inside the inspector — the row keeps its place, the numbers stay
- * beside the drawing, and the inspector stays one line per ruler.
- *
- * The fields themselves are `LayoutGuideFields`, shared with the style editor in
- * the design system so the two cannot ask for the same numbers differently.
- */
 export function LayoutGuidePopover({
   anchor,
   guide,
@@ -52,11 +40,11 @@ export function LayoutGuidePopover({
     deps: [guide],
     compute: sidePanelCompute(GUIDE_POPOVER_WIDTH, 320)
   });
-  useDismiss(true, onClose, panelRef, anchorRef);
+  const panelHost = useDismiss(onClose, panelRef, anchorRef);
 
   return createPortal(
     <div
-      ref={panelRef}
+      ref={panelHost}
       role="dialog"
       aria-label={t("layoutGuide.title")}
       data-layout-guide-popover={guide.kind}
@@ -64,9 +52,6 @@ export function LayoutGuidePopover({
       style={placementStyle(pos, GUIDE_POPOVER_WIDTH)}
       className={`fixed z-[70] px-2.5 py-2 flex flex-col gap-1.5 text-ui select-none ${POPOVER_SURFACE_CLASS}`}
     >
-      {/* The title is the SECTION, not the kind: the kind is the first control
-          under it, and a heading that repeats the value below it is a second
-          place to read the same word. */}
       <PanelHeader title={t("layoutGuide.title")} onClose={onClose} />
       <LayoutGuideFields
         guide={guide}

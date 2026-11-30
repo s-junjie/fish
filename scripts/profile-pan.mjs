@@ -1,68 +1,45 @@
 #!/usr/bin/env node
-/**
- * Where a pan, a zoom or a drag actually spends its frame.
- *
- * The perf work in this repo has been measured with microbenchmarks, which is
- * how the algorithmic wins were found — but they cannot say what a real frame
- * costs once Preact, the browser and the compositor are in the loop, and a
- * microbenchmark cannot drop a frame. This drives the built file in Chromium,
- * records every animation frame the gesture produced, and attributes the CPU
- * samples to functions.
- *
- * Usage: node scripts/profile-pan.mjs [file.fish.html] [options]
- *
- *   --scenario pan|zoom|drag|all   which gesture to drive (default: all)
- *   --frames                       frame pacing: dropped frames, not CPU samples
- *   --trace                        trace paint/raster/decode, per phase and per tile
- *   --dpr 2 --size 1728x1080       model a Retina laptop rather than the default
- *   --open assets|layers           open a side panel first, as a user would
- *   --zoom-to 1                    wheel in before measuring, where editing happens
- *   --strip images|backdrops|both  remove an ingredient to attribute the paint cost
- *   --inject '<css>'               try a candidate style before changing any code
- *   --bitmaps 512                  replace bitmaps with copies at most N px
- *
- * `--frames` answers "does it stutter"; `--trace` answers "on what". A micro-
- * benchmark cannot drop a frame, and a CPU profile cannot see raster or decode —
- * on a document with 39.6 MB of inline bitmaps, that is where the frame goes.
- */
 
 import path from "path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import fs from "node:fs";
+import { execFileSync } from "node:child_process";
 import { loadPlaywright } from "./lib/playwright-loader.mjs";
 
 const args = process.argv.slice(2);
+
+const RIGS = new Set(["heap-diff.mjs", "heap-reach.mjs", "heap-retainers.mjs", "stress-reload.mjs"]);
+const rig = args[0];
+if (RIGS.has(rig)) {
+  try {
+    execFileSync(process.execPath, [fileURLToPath(new URL(rig, import.meta.url)), ...args.slice(1)], {
+      stdio: "inherit"
+    });
+  } catch (err) {
+    process.exit(err.status ?? 1);
+  }
+  process.exit(0);
+}
+
 const fileArg = args.find((a) => !a.startsWith("--")) ?? "demo/performance.fish.html";
 const scenarioArg = args.includes("--scenario") ? args[args.indexOf("--scenario") + 1] : "all";
 const tracing = args.includes("--trace");
-/** Optional `start:end` (ms) filter for the trace, so one bad frame can be read. */
 const traceWindow = args.includes("--trace-window")
   ? args[args.indexOf("--trace-window") + 1].split(":").map(Number)
   : null;
-/** `--strip backdrops|images|both`: isolate what the paint cost is spent on. */
 const strip = args.includes("--strip") ? args[args.indexOf("--strip") + 1] : "none";
-/** `--dpr 2` / `--size 1728x1080`: match the machine being modelled. */
 const dpr = args.includes("--dpr") ? Number(args[args.indexOf("--dpr") + 1]) : 1;
 const size = args.includes("--size")
   ? args[args.indexOf("--size") + 1].split("x").map(Number)
   : [1440, 900];
-/** `--frames`: report frame pacing (dropped frames) instead of CPU/trace work. */
 const frames = args.includes("--frames");
-/** `--window 80:200`: restrict the profile to that slice of the gesture, in ms. */
 const windowArg = args.includes("--window") ? args[args.indexOf("--window") + 1].split(":").map(Number) : null;
-/** `--inclusive <fn>`: total time spent inside a function and everything it calls. */
 const inclusive = args.includes("--inclusive") ? args[args.indexOf("--inclusive") + 1] : "";
-/** `--callers <fn>`: print the call path into a hot function. */
 const callers = args.includes("--callers") ? args[args.indexOf("--callers") + 1] : "";
-/** `--target largest`: drag the biggest on-screen element, not the first. */
 const dragTarget = args.includes("--target") ? args[args.indexOf("--target") + 1] : "first";
-/** `--open assets|layers`: put the side panel on screen first, as a user would. */
 const openPanel = args.includes("--open") ? args[args.indexOf("--open") + 1] : "";
-/** `--zoom-to 1`: wheel in to this zoom before measuring, where editing happens. */
 const zoomTo = args.includes("--zoom-to") ? Number(args[args.indexOf("--zoom-to") + 1]) : 0;
-/** `--bitmaps N`: replace bitmaps with copies at most N px, then measure again. */
 const bitmapLimit = args.includes("--bitmaps") ? Number(args[args.indexOf("--bitmaps") + 1]) : 0;
-/** `--inject <css>`: try a candidate style on the live canvas before changing code. */
 const inject = args.includes("--inject") ? args[args.indexOf("--inject") + 1] : "";
 const target = path.resolve(process.cwd(), fileArg);
 if (!fs.existsSync(target)) {
@@ -73,8 +50,6 @@ if (!fs.existsSync(target)) {
 async function main() {
   const { chromium } = await loadPlaywright();
   const browser = await chromium.launch({ headless: true });
-  // A Retina laptop is the machine that stutters: the same tiles are rastered at
-  // 4x the pixels, and raster (not JS) is where a zoom frame goes.
   const context = await browser.newContext({
     viewport: { width: size[0], height: size[1] },
     deviceScaleFactor: dpr
@@ -87,18 +62,9 @@ async function main() {
   await page.waitForFunction(() => Boolean(document.querySelector("[data-canvas-root]")), null, {
     timeout: 120000
   });
-  // The file's cover is generated on a 400 ms debounce after boot; its encode is
-  // a ~100 ms main-thread task that would otherwise be charged to the first
-  // gesture. Wait it out before measuring anything.
   await page.waitForTimeout(2500);
   console.log(`booted in ${Date.now() - t0} ms (settled) · ${size[0]}x${size[1]} @${dpr}x`);
 
-  /**
-   * Long tasks, not rAF gaps: headless Chromium does not throttle rAF to a
-   * display, so a frame gap there says nothing about a dropped frame. A task
-   * that blocks the main thread for over 50 ms is what the user feels, and it
-   * is the number this report is about.
-   */
   await page.evaluate(() => {
     const state = { tasks: [] };
     window.__longTasks = state;
@@ -106,21 +72,6 @@ async function main() {
       for (const entry of list.getEntries()) state.tasks.push({ d: entry.duration, at: entry.startTime - (window.__t0 || 0) });
     }).observe({ entryTypes: ["longtask"] });
   });
-  /**
-   * Take one ingredient out of the picture and measure again.
-   *
-   * Raster is where a frame goes on a document like this one, and a CPU profile
-   * cannot say which ingredient it is. Removing the glass, or the bitmaps, and
-   * re-running the same gesture is the only honest attribution.
-   */
-/**
- * Replace every large bitmap with a display-resolution copy.
- *
- * The question this answers: how much of a zoom frame is spent re-scaling a
- * 4800-pixel-wide source into a 300-pixel box, at every rung of the zoom. The
- * copies are made on a canvas in the page, so it is the same pipeline the app
- * would use — only the source resolution changes.
- */
 async function downscaleBitmaps(limit) {
   const replaced = await page.evaluate(async (max) => {
     const svg = document.querySelector("[data-canvas-root] svg");
@@ -188,11 +139,6 @@ async function downscaleBitmaps(limit) {
   const stopRecording = () =>
     page.evaluate(() => ({ tasks: window.__longTasks.tasks.slice(), wall: performance.now() - window.__t0 }));
 
-  /**
-   * Raster and image decode do not run in JS, so a CPU profile cannot see them —
-   * and on a document carrying 39.6 MB of bitmaps they are where the frame goes.
-   * The trace reports them per phase, on the renderer main thread only.
-   */
   const beginTrace = async () => {
     const { categories } = await cdp.send("Tracing.getCategories");
     void categories;
@@ -228,14 +174,6 @@ async function downscaleBitmaps(limit) {
 
   const at = { x: 720, y: 450 };
 
-  /**
-   * Frame pacing, measured as the renderer sees it.
-   *
-   * Chromium in headless drives rAF from BeginFrame, so a rAF callback that
-   * arrives 33 ms after the previous one means exactly one dropped frame — the
-   * number the user feels. No CPU profile runs in this mode (sampling adds its
-   * own gaps), which is why it is a separate switch rather than always on.
-   */
   const beginFrames = () =>
     page.evaluate(() => {
       const log = { gaps: [], last: 0, on: false };
@@ -401,12 +339,6 @@ async function downscaleBitmaps(limit) {
   }
 
   if (scenarioArg === "drag" || scenarioArg === "all") {
-    // The FIRST `[data-hit]` in document order is usually a zero-sized or
-    // off-screen node, which is why this scenario used to report "no target".
-    // Take the first one that is actually on screen and big enough to grab.
-    // Which element gets dragged decides the measurement: moving a full frame
-    // touches every child, moving a rect touches one. `--target largest` takes
-    // the biggest thing on screen, which is the case a user notices.
     const box = await page.evaluate((pick) => {
       const candidates = [];
       for (const hit of document.querySelectorAll("[data-hit]")) {
@@ -423,8 +355,6 @@ async function downscaleBitmaps(limit) {
       console.log("\ndrag: no [data-hit] target found");
     } else {
       if (args.includes("--preselect")) {
-        // Select first, then drag the same element: separates the cost of
-        // "something got selected" from "something started moving".
         await page.mouse.move(box.x, box.y);
         await page.mouse.down();
         await page.mouse.up();
@@ -434,10 +364,6 @@ async function downscaleBitmaps(limit) {
       await runScenario("drag (40 moves)", async () => {
         await page.mouse.move(box.x, box.y);
         await page.mouse.down();
-        // One move per ~8 ms, which is what a real pointer delivers. Firing them
-        // all at once is worse than useless: the rAF coalescer keeps only the
-        // last position, so 40 moves collapse into a handful of frames and the
-        // gesture measures as if it were instant.
         for (let i = 1; i <= 40; i++) {
           await page.mouse.move(box.x + i * 4, box.y + i * 3);
           await page.waitForTimeout(8);
@@ -450,13 +376,6 @@ async function downscaleBitmaps(limit) {
   await browser.close();
 }
 
-/**
- * Self time per function, from the V8 CPU profile.
- *
- * `timeDeltas[i]` is the time charged to `samples[i]`, so summing by sample and
- * mapping through `callFrame` gives the function that was ON the stack — the
- * only attribution that says what to fix.
- */
 function selfTimeByFunction(profile) {
   const byId = new Map(profile.nodes.map((n) => [n.id, n]));
   const totals = new Map();
@@ -470,13 +389,6 @@ function selfTimeByFunction(profile) {
   return [...totals.entries()].sort((a, b) => b[1] - a[1]);
 }
 
-/**
- * The profile, cut to a slice of the gesture.
- *
- * A 70 ms task somewhere in a 1.3 s gesture disappears into the totals, and
- * "which function" is not the question — "which function in THAT window" is.
- * `timeDeltas` is a running clock, so the slice is an offset filter.
- */
 function sliceProfile(profile, fromMs, toMs) {
   const samples = [];
   const timeDeltas = [];
@@ -490,14 +402,6 @@ function sliceProfile(profile, fromMs, toMs) {
   return { ...profile, samples, timeDeltas };
 }
 
-/**
- * Inclusive time: everything that ran while `needle` was on the stack.
- *
- * Self time answers "which line is expensive" and is useless for a component:
- * `<CanvasDefs>` may own 2 ms itself and 30 ms of the work it delegates. The
- * stack is already in the profile, so tagging each sample by its ancestors gives
- * the cost of the subtree.
- */
 function inclusiveTime(profile, needle) {
   const byId = new Map(profile.nodes.map((n) => [n.id, n]));
   const parentOf = new Map();
@@ -507,7 +411,6 @@ function inclusiveTime(profile, needle) {
   for (let i = 0; i < profile.samples.length; i++) {
     const start = byId.get(profile.samples[i]);
     if (!start) continue;
-    // Walk up until the needle is found; if it is, charge the sample to it.
     let cursor = start;
     let found = false;
     for (let depth = 0; depth < 64 && cursor; depth++) {
@@ -528,14 +431,6 @@ function inclusiveTime(profile, needle) {
   return [...totals.entries()].sort((a, b) => b[1] - a[1]);
 }
 
-/**
- * Who calls `needle`, and how often.
- *
- * Self time names the expensive function but not the code that decided to run
- * it, and for a hot function reached from three places that is the difference
- * between fixing the right caller and the wrong one. The profile is a tree of
- * nodes with `parent` pointers, so the path from the root is already there.
- */
 function callPaths(profile, needle) {
   const byId = new Map(profile.nodes.map((n) => [n.id, n]));
   const parentOf = new Map();
@@ -560,12 +455,6 @@ function callPaths(profile, needle) {
   return { count, paths: [...hits.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6) };
 }
 
-/**
- * Frame gaps as a user perceives them: a gap of two refresh intervals is one
- * dropped frame. The budget is taken from the fixture itself (its own p50) rather
- * than assumed to be 16.7 ms, because a headless BeginFrame source is not
- * guaranteed to be a 60 Hz display.
- */
 function reportFrames(name, gaps) {
   if (gaps.length === 0) {
     console.log(`\n${name}: no frames recorded`);
@@ -582,16 +471,7 @@ function reportFrames(name, gaps) {
   );
 }
 
-/**
- * Time per trace event name, renderer main thread only, in ms.
- *
- * `Rasterize`/`Paint`/`Decode Image` are what the compositor and the image cache
- * cost a frame; `RunTask`/`FunctionCall` would otherwise swamp them, so tasks
- * are excluded and only the leaf work is summed.
- */
-/** Durations of the last trace, by event name, for the per-frame percentiles. */
 let lastPerEvent = new Map();
-/** The last CPU profile, kept so `--callers` can walk up from a hot function. */
 let lastProfile = null;
 
 function traceSummary(trace) {
@@ -599,8 +479,6 @@ function traceSummary(trace) {
   const samples = new Map();
   const skip = new Set(["RunTask", "ThreadControllerImpl::RunTask", "ThreadPool_RunTask", "SequenceTask"]);
   const events = trace.traceEvents ?? trace;
-  // Trace timestamps are absolute microseconds; the window is relative to the
-  // first event, which is where the gesture starts.
   const origin = events.length ? events[0].ts : 0;
   for (const e of events) {
     if (e.ph !== "X" || typeof e.dur !== "number") continue;
@@ -620,15 +498,6 @@ function traceSummary(trace) {
   return [...totals.entries()].sort((a, b) => b[1] - a[1]);
 }
 
-/**
- * The per-frame question, which the totals cannot answer.
- *
- * Raster fans out over worker threads, so a sum over a 40-step gesture says what
- * the gesture cost and nothing about whether ONE frame fit in 16.7 ms. The
- * distribution of a single task does: a p95 of 3 ms under a 21 ms sum means the
- * threads were busy in parallel and the frame was fine; a p95 of 21 ms means one
- * thread carried it.
- */
 function percentiles(list) {
   if (!list || list.length === 0) return null;
   const sorted = [...list].sort((a, b) => a - b);

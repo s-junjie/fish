@@ -12,20 +12,14 @@ import { iconCell } from "./icon-cell-style";
 
 interface AlignmentToolbarProps {
   onAlign: (type: AlignmentType) => void;
-  /** The selection's position is owned by an auto-layout container, so align has nothing to move. */
   disabled?: boolean;
 }
 
-// `iconCell` is the six cells' shared box — see icon-cell-style.ts. The
-// disabled half is theirs alone: why a row is dead is a property of the
-// selection, not of the grid.
 const BUTTON =
   `${iconCell()} ` +
   "disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-field disabled:hover:text-ink-muted";
 
 export function AlignmentToolbar({ onAlign, disabled = false }: AlignmentToolbarProps) {
-  // One hint for the whole row: why it is dead is a property of the selection,
-  // not of any one of the six alignments.
   const blockedTitle = disabled ? t("stack.sizingControlled") : undefined;
   const title = (key: string) => blockedTitle ?? t(`alignText.${key}`);
 

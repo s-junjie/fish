@@ -75,8 +75,6 @@ export function rectToVectorPath(el: RectElement): string {
   return parts.join(" ");
 }
 
-// Shares the renderer's implementation so a converted element keeps its sweep
-// and inner radius; `parsePathData` turns the arcs back into cubics for editing.
 export function ellipseToVectorPath(el: EllipseElement): string {
   return ellipseToPathData(el);
 }
@@ -120,14 +118,14 @@ export function isConvertibleToPath(el: DesignElement): boolean {
   );
 }
 
-/**
- * Whether the vector editor can open on this layer at all — a path it already
- * holds, or a shape it can be converted into. Text, images and containers answer
- * no, and a caller that offers Enter has to ask first: a rule that claims the key
- * and then does nothing is a key that silently swallowed the press.
- */
 export function isVectorEditable(el: DesignElement): boolean {
-  return el.type === "path" || isConvertibleToPath(el);
+  return (
+    el.type === "path" ||
+    el.type === "rect" ||
+    el.type === "ellipse" ||
+    el.type === "polygon" ||
+    el.type === "star"
+  );
 }
 
 export function convertShapeToPathElement(el: DesignElement): PathElement | null {

@@ -437,4 +437,29 @@ describe("id lookups come from a per-tree index", () => {
   it("returns null for a tree that does not contain the id", () => {
     expect(findElementById([], "anything")).toBeNull();
   });
+
+  it("does not re-scan the tree on cache misses once indexed", () => {
+    let childReads = 0;
+    const child: RectElement = { id: "c", type: "rect", x: 0, y: 0, width: 5, height: 5 };
+    const box: FrameElement = {
+      id: "box",
+      type: "frame",
+      x: 0,
+      y: 0,
+      width: 10,
+      height: 10,
+      get children() {
+        childReads += 1;
+        return [child];
+      }
+    };
+    const list: DesignElement[] = [box];
+    expect(findElementById(list, "c")?.id).toBe("c");
+    expect(findElementById(list, "c")?.id).toBe("c");
+    const readsAfterIndex = childReads;
+    expect(findElementById(list, "inst_virtual_child")).toBeNull();
+    expect(findParentById(list, "box")).toBeNull();
+    expect(findParentById(list, "inst_virtual_child")).toBeNull();
+    expect(childReads).toBe(readsAfterIndex);
+  });
 });

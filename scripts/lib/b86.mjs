@@ -1,23 +1,3 @@
-// base86 — the densest ASCII carrier that is safe inside an HTML script block by
-// construction, for the deflated runtime payloads.
-//
-// Alphabet: printable ASCII 0x21–0x7E (94 symbols) minus `<` `>` `&` `"` `'`
-// `\` `-` and `{` — 86 symbols. Every one of `</script`, `<!--`, `-->`, `]]>`
-// and `${` needs a character from that excluded set, so the payload text cannot
-// express any of them whatever bytes it carries. Quotes, ampersand and backslash
-// go so the text is also safe inside an attribute or a JS string; space is out so
-// a run of payload never wraps or tokenises.
-//
-// Groups: 4 bytes → 5 chars (86^5 = 4,704,270,176 > 2^32). log2(86) = 6.43 bits
-// per char against 6.4 achieved, and 7 bytes → 9 chars would be *worse* (6.22),
-// so 4→5 is the densest grouping here and 32-bit arithmetic is all a decoder
-// needs. That is ×1.25 on the wire against base64's ×1.333.
-//
-// Tail: the last partial group of n bytes (1–3) is zero-padded, encoded, and
-// n+1 chars emitted; a decoder pads the missing chars with the highest symbol and
-// keeps the first n bytes. The padding is maximal on purpose: it rounds the
-// reconstructed value UP, and the true value sits at the bottom of its byte
-// bucket, so the first n bytes come back correct (the Ascii85 rule).
 
 export const ALPHABET = (() => {
   let s = "";
@@ -37,7 +17,6 @@ for (let i = 0; i < BASE; i++) VALUE[ALPHABET.charCodeAt(i)] = i;
 
 export const FORBIDDEN = ["</script", "<!--", "-->", "]]>", "${"];
 
-/** Uint8Array → base86 text. */
 export function encode(bytes) {
   const out = [];
   const n = bytes.length;
@@ -68,7 +47,6 @@ export function encode(bytes) {
   return out.join("");
 }
 
-/** base86 text → Uint8Array. */
 export function decode(text) {
   const bytes = [];
   const n = text.length;
@@ -81,7 +59,6 @@ export function decode(text) {
       if (d < 0) throw new Error(`b86: character outside the alphabet: ${JSON.stringify(text[i + k])}`);
       v = v * BASE + d;
     }
-    // division rather than shifts: a corrupt group can exceed 2^32, and 86^5 does
     bytes.push(
       Math.floor(v / 16777216) % 256,
       Math.floor(v / 65536) % 256,
@@ -98,7 +75,6 @@ export function decode(text) {
       if (d < 0) throw new Error("b86: character outside the alphabet");
       v = v * BASE + d;
     }
-    // keep the first rem-1 bytes of the reconstructed group
     for (let k = 0; k < rem - 1; k++) {
       bytes.push(Math.floor(v / Math.pow(256, 3 - k)) % 256);
     }
@@ -106,14 +82,6 @@ export function decode(text) {
   return new Uint8Array(bytes);
 }
 
-/**
- * The same decoder as a string, for inlining into the shell's loader.
- *
- * It is a separate copy rather than a serialisation of the one above because the
- * loader has no module system: it runs as a classic script inside a file that must
- * work from `file://`. `tests/shell-compression.test.ts` asserts the two agree
- * byte for byte, so this copy cannot drift without the suite going red.
- */
 export const LOADER_DECODER = `
 var FISH_B86_ALPHABET=${JSON.stringify(ALPHABET)};
 var FISH_B86_BASE=FISH_B86_ALPHABET.length;

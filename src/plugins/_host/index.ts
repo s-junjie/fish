@@ -1,16 +1,3 @@
-/**
- * The host surface, as a plugin sees it.
- *
- * A plugin bundle is one `blob:` module with no base URL, so it cannot resolve a
- * bare or relative specifier — everything shared with the shell arrives through
- * `globalThis.__FISH_HOST__`. These bindings are taken once, at module evaluation,
- * which is after the shell has installed the bridge and before any render: hooks
- * therefore keep a single identity for the lifetime of the panel.
- *
- * Nothing here is re-implemented. In particular `doc.*` is the shell's own
- * helper, because a plugin holding its own copy of "where a page's tree lives"
- * would drift the first time that shape changed.
- */
 import type * as Preact from "preact";
 import type * as PreactHooks from "preact/hooks";
 import type * as JsxRuntime from "preact/jsx-runtime";
@@ -21,6 +8,8 @@ import type * as IdModule from "../../core/id";
 import type * as DragModule from "../../core/plugins/drag";
 import type * as RemoteImageModule from "../../core/plugins/remote-image";
 import type * as StylesModule from "../../core/plugins/plugin-styles";
+import type * as EncodeModule from "../../core/assets/encode-policy";
+import type * as AssetUrlModule from "../../core/assets/asset-url";
 
 type HooksModule = typeof PreactHooks;
 type JsxModule = typeof JsxRuntime;
@@ -34,7 +23,6 @@ export interface FishHostBridge {
   doc: {
     getActivePage: typeof DocOps.getActivePage;
     updateActivePageElements: typeof DocOps.updateActivePageElements;
-    /** Deep map over the page tree — a nested selection is not a top-level child. */
     mapElements: typeof TreeEdit.mapElements;
     firstImagePaint: typeof ImageFill.firstImagePaint;
     createId: typeof IdModule.createId;
@@ -42,6 +30,12 @@ export interface FishHostBridge {
   assets: {
     insertRemoteImage: typeof RemoteImageModule.insertRemoteImage;
     dragPayload: typeof DragModule.dragPayload;
+  };
+  image: {
+    assetUri: typeof EncodeModule.canvasDataUri;
+    displayUriFor: typeof AssetUrlModule.displayUriFor;
+    assetDisplayUri: typeof AssetUrlModule.assetDisplayUri;
+    onAssetUrlReady: typeof AssetUrlModule.onAssetUrlReady;
   };
   styles: {
     inject: typeof StylesModule.injectPluginStyles;
@@ -74,4 +68,23 @@ export const firstImagePaint = bridge.doc.firstImagePaint;
 export const createId = bridge.doc.createId;
 export const insertRemoteImage = bridge.assets.insertRemoteImage;
 export const dragPayload = bridge.assets.dragPayload;
+export const assetUri = bridge.image.assetUri;
+export const displayUriFor = bridge.image.displayUriFor;
+export const assetDisplayUri = bridge.image.assetDisplayUri;
+export const onAssetUrlReady = bridge.image.onAssetUrlReady;
 export const injectPluginStyles = bridge.styles.inject;
+
+export function useAssetDisplayUri(uri: string | null | undefined): {
+  value: string | undefined;
+  host: (el: Element | null) => void;
+} {
+  const [rev, setRev] = useState(0);
+  const off = useRef<(() => void) | null>(null);
+  const host = useCallback((el: Element | null) => {
+    off.current?.();
+    off.current = null;
+    if (el) off.current = onAssetUrlReady(() => setRev((n) => n + 1));
+  }, []);
+  void rev;
+  return { value: uri ? displayUriFor(uri) : undefined, host };
+}

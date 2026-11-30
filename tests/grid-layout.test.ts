@@ -2,10 +2,11 @@ import { flattenLayout, layoutOf } from "../src/core/dsl/layout-flat";
 import { getActivePage } from "../src/core/dsl/document-ops";
 import { describe, it, expect } from "vitest";
 import { applyAutoLayout, gridCellRects, gridRowCount, sortChildrenByLayoutOrder } from "../src/core/compile";
+import { gridCellTargets } from "../src/core/layout/grid-cell-targets";
 import { resolveDynamicLineHeight } from "../src/core/layout/text-sizing";
 import { validateDocument } from "../src/core/validate";
 import { normalizeDesignDocument } from "../src/core/dsl/normalize";
-import { normalizeAutoLayout } from "../src/core/dsl/normalize/auto-layout";
+import { readFlatAutoLayout } from "../src/core/dsl/normalize/flat-layout";
 import { elementRotatedAABB } from "../src/core/geometry/element-bounds";
 import { ContainerElement, DesignDocument, DesignElement, FrameElement, RectElement, TextElement } from "../src/core/dsl/types";
 
@@ -248,7 +249,7 @@ describe("grid rows are a minimum, and say so", () => {
     expect(gridRowCount({ mode: "grid", columns: 3, rows: 3 }, 600, 9)).toEqual({ rows: 3, used: 3 });
   });
 
-  it("does not bill a hugging frame for rows nothing landed in", () => {
+  it("reserves space for authored rows even when a hugging frame is empty", () => {
     const res = applyAutoLayout(
       grid({
         height: 0,
@@ -257,8 +258,8 @@ describe("grid rows are a minimum, and say so", () => {
         children: [rect("a", 100, 40), rect("b", 100, 40), rect("c", 100, 40), rect("d", 100, 40)]
       })
     );
-    // Two rows of 40 and one row gap — the reserved third row costs nothing.
-    expect(res.height).toBe(100);
+    // Three rows of 40 and two row gaps — the authored row is reserved space.
+    expect(res.height).toBe(160);
   });
 
   it("keeps the reserved row when the frame owns its own height", () => {
@@ -304,25 +305,25 @@ describe("grid rows are a minimum, and say so", () => {
 describe("a layout carries only what its mode reads", () => {
   it("drops stack-only fields from a grid layout", () => {
     const repairs: any[] = [];
-    const layout = normalizeAutoLayout(
-      { mode: "grid", columns: 2, direction: "row", justify: "center", align: "start", wrap: "wrap" },
-      "/elements/0/layout",
+    const layout = readFlatAutoLayout(
+      { display: "grid", "grid-template-columns": 2, "flex-direction": "row", "justify-content": "center", "align-content": "start", "flex-wrap": "wrap" },
+      "/elements/0",
       repairs
     );
     expect(layout).toEqual({ mode: "grid", columns: 2 });
     expect(repairs.filter((r) => r.kind === "layout").map((r) => r.path)).toEqual([
       "/elements/0/layout/direction",
       "/elements/0/layout/justify",
-      "/elements/0/layout/align",
+      "/elements/0/layout/alignContent",
       "/elements/0/layout/wrap"
     ]);
   });
 
   it("drops grid-only fields from a stack layout", () => {
     const repairs: any[] = [];
-    const layout = normalizeAutoLayout(
-      { mode: "flex", columns: 2, rows: 3, cellAlign: "center", masonry: true },
-      "/elements/0/layout",
+    const layout = readFlatAutoLayout(
+      { display: "flex", "grid-template-columns": 2, "grid-template-rows": 3, "grid-auto-flow": "column", masonry: true },
+      "/elements/0",
       repairs
     );
     expect(layout).toEqual({ mode: "flex", direction: "row" });
@@ -331,9 +332,9 @@ describe("a layout carries only what its mode reads", () => {
 
   it("refuses rows alongside masonry instead of ignoring it silently", () => {
     const repairs: any[] = [];
-    const layout = normalizeAutoLayout(
-      { mode: "grid", columns: 2, rows: 3, masonry: true },
-      "/elements/0/layout",
+    const layout = readFlatAutoLayout(
+      { display: "grid", "grid-template-columns": 2, "grid-template-rows": 3, masonry: true },
+      "/elements/0",
       repairs
     );
     expect(layout).toEqual({ mode: "grid", columns: 2, masonry: true });
@@ -782,6 +783,42 @@ describe("the cell rects a grid would place into", () => {
   });
 });
 
+describe("grid cell targets", () => {
+  it("keeps authored empty rows inside the frame with the same height as filled rows", () => {
+    const frame = applyAutoLayout(
+      grid({
+        height: 0,
+        sizing: { height: "fit-content" },
+        ...flattenLayout({ mode: "grid", columns: 3, rows: 4, rowGap: 8 }),
+        children: [rect("a", 100, 40), rect("b", 100, 40), rect("c", 100, 40)]
+      })
+    );
+    const targets = gridCellTargets(frame);
+    expect(targets).toHaveLength(12);
+    expect(targets.slice(0, 3).map((c) => [c.y, c.height])).toEqual([
+      [0, 40],
+      [0, 40],
+      [0, 40]
+    ]);
+    const empty = targets.slice(3);
+    expect(empty.every((c) => c.height === 40)).toBe(true);
+    expect(empty[0].y).toBe(48);
+    expect(empty[3].y).toBe(96);
+    expect(Math.max(...targets.map((c) => c.y + c.height))).toBeLessThanOrEqual(frame.height);
+  });
+
+  it("leaves real row geometry untouched", () => {
+    const frame = applyAutoLayout(
+      grid({
+        height: 300,
+        ...flattenLayout({ mode: "grid", columns: 2, rows: 3 }),
+        children: [rect("a", 50, 40)]
+      })
+    );
+    expect(gridCellTargets(frame)).toEqual(gridCellRects(frame));
+  });
+});
+
 describe("a turned child in a grid", () => {
   // `fixed` on both axes so the cell cannot resize it: what is under test is the
   // room it is given, not the size it ends up with.
@@ -818,5 +855,93 @@ describe("a turned child in a grid", () => {
     // exactly what puts the 160x40 envelope on it.
     expect(painted(res.children[0])).toEqual([10, 10, 160, 40]);
     expect([res.children[0].x, res.children[0].y]).toEqual([70, -50]);
+  });
+});
+
+describe("grid and masonry edge fixes", () => {
+  it("reports used >= rows when explicit grid-area cells extend beyond authored rows", () => {
+    const res = gridRowCount(
+      flattenLayout({ mode: "grid", columns: 2, rows: 1 }) as any,
+      200,
+      1,
+      [{ row: 2, rowSpan: 2 }]
+    );
+    expect(res).toEqual({ rows: 3, used: 3 });
+  });
+
+  it("computes identical hug-height row heights regardless of whether rowSpan > 1 comes before rowSpan === 1", () => {
+    const spanItem = { ...rect("span", 40, 100), "grid-area": { column: 1, row: 1, rowSpan: 2 } };
+    const row1Item = { ...rect("r1", 40, 30), "grid-area": { column: 2, row: 1 } };
+    const row2Item = { ...rect("r2", 40, 80), "grid-area": { column: 2, row: 2 } };
+
+    const first = applyAutoLayout(
+      grid({
+        width: 200,
+        height: 100,
+        ...flattenLayout({ mode: "grid", columns: 2, gap: 10, padding: 0 }),
+        sizing: { width: "fixed", height: "fit-content" },
+        children: [spanItem, row1Item, row2Item]
+      })
+    );
+    const second = applyAutoLayout(
+      grid({
+        width: 200,
+        height: 100,
+        ...flattenLayout({ mode: "grid", columns: 2, gap: 10, padding: 0 }),
+        sizing: { width: "fixed", height: "fit-content" },
+        children: [row1Item, row2Item, spanItem]
+      })
+    );
+    expect(first.height).toBe(120);
+    expect(second.height).toBe(120);
+  });
+
+  it("excludes hidden and absolute-positioned children from gridCellRects and validateDocument grid row checks", () => {
+    const hidden = { ...rect("h", 40, 40), visible: false };
+    const abs = { ...rect("abs", 40, 40), position: "absolute" as const };
+    const frame = grid({
+      id: "g1",
+      width: 200,
+      height: 200,
+      ...flattenLayout({ mode: "grid", columns: 2, rows: 1, gap: 0, padding: 0 }),
+      children: [rect("v1", 40, 40), hidden, abs]
+    });
+    expect(gridCellRects(frame)).toHaveLength(2);
+
+    const doc = {
+      version: "0.1",
+      id: "d",
+      name: "d",
+      createdAt: "",
+      updatedAt: "",
+      canvas: { width: 400, height: 400, unit: "px" as const, background: { type: "solid" as const, color: "#fff" } },
+      pages: [{ id: "p1", name: "P1", canvas: { width: 400, height: 400, unit: "px" as const, background: { type: "solid" as const, color: "#fff" } }, children: [frame] }],
+      activePageId: "p1"
+    };
+    const frame2 = grid({
+      id: "g2",
+      width: 200,
+      height: 200,
+      ...flattenLayout({ mode: "grid", columns: 2, rows: 2, gap: 0, padding: 0 }),
+      children: [rect("v1", 40, 40), rect("v2", 40, 40), hidden, abs]
+    });
+    doc.pages[0].children = [frame2];
+    const diags = validateDocument(doc);
+    expect(diags.some((d) => d.message.includes("only fill 1"))).toBe(true);
+  });
+
+  it("sorts masonry children by (col, cy) without numeric overflow on negative or huge y", () => {
+    const frame = grid({
+      width: 200,
+      height: 200,
+      ...flattenLayout({ mode: "grid", columns: 2, masonry: true, gap: 0, padding: 0 }),
+      children: [
+        { ...rect("c1_neg", 100, 20), x: 100, y: -500 },
+        { ...rect("c0_huge", 100, 20), x: 0, y: 2_000_000 },
+        { ...rect("c0_top", 100, 20), x: 0, y: 10 }
+      ]
+    });
+    const sorted = sortChildrenByLayoutOrder(frame);
+    expect(sorted.map((c) => c.id)).toEqual(["c0_top", "c0_huge", "c1_neg"]);
   });
 });

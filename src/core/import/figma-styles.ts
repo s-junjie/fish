@@ -1,22 +1,3 @@
-/**
- * Figma styles → FISH styles, with the variables they are built from still linked.
- *
- * A style and a token are two different things on both sides of the crossing, and
- * the DSL keeps them apart the same way Figma does: `fillStyleId` / `textStyleId`
- * / `effectStyleId` name a STYLE, while `paint.tokenId`, `effect.tokenId` and
- * `TextStyle.tokenBindings` name a TOKEN. A Figma colour style whose fill is a
- * semantic variable therefore has a faithful FISH spelling — a `PaintStyle` whose
- * paint carries `tokenId` — and building it from the resolved literal instead
- * would lose the link the moment the token changed.
- *
- * Styles are minted LAZILY, on the first layer that points at one. A Figma file's
- * style library is the whole team's; importing one board should not arrive with
- * forty styles nobody in it uses.
- *
- * Values are never invented. REST's `file.styles` is a directory with no values,
- * so a payload in that shape binds nothing — a style built from a guess is worse
- * than a style that did not arrive.
- */
 
 import type { DesignStyle, Paint, PaintStack, TextStyle } from "../dsl/types";
 import { createEffectStyle, createPaintStyle, createTextStyle } from "../interactions/style-ops";
@@ -26,20 +7,14 @@ import type { FigmaEffect, FigmaPaint, FigmaStyle, FigmaTypeStyle, FigmaVariable
 import type { FigmaTokens } from "./figma-tokens";
 
 export interface FigmaStyleOptions {
-  /** The document's own styles, so a second import reuses what is already there. */
   styles?: readonly DesignStyle[];
-  /** Byte lookup for an IMAGE fill inside a style definition. */
   resolve?: ImageRefResolver;
 }
 
 export interface FigmaStyleIndex {
-  /** The styles minted so far, in the order the walk first asked for them. */
   readonly styles: DesignStyle[];
-  /** How many layer channels point at one of them. */
   readonly links: number;
-  /** Style definitions this import could not express, named rather than dropped. */
   readonly unsupported: Array<{ id: string; name: string; styleType: string }>;
-  /** The FISH style id a layer's style channel resolves to. */
   link: (figmaStyleId: string | undefined) => string | undefined;
 }
 
@@ -48,7 +23,6 @@ const isAlias = (value: unknown): value is FigmaVariableAlias =>
 
 const aliasOf = (value: unknown): FigmaVariableAlias | undefined => (isAlias(value) ? value : undefined);
 
-/** Positional aliases, one per paint — the shape a paint channel binds in. */
 const aliasList = (value: unknown): Array<FigmaVariableAlias | null> | undefined =>
   Array.isArray(value) ? (value as Array<FigmaVariableAlias | null>) : undefined;
 
@@ -58,7 +32,6 @@ const firstSolid = (fills: FigmaPaint[] | undefined): string | undefined => {
   return figmaColor(paint.color, paint.opacity ?? 1);
 };
 
-/** What a style's definition actually IS, for the "already have one" comparison. */
 function shapeOf(style: DesignStyle): unknown {
   switch (style.styleType) {
     case "paint":
@@ -84,12 +57,19 @@ export function createFigmaStyles(
   const unsupported: FigmaStyleIndex["unsupported"] = [];
   let links = 0;
 
-  // A directory is not a definition. REST hands back `{ key, name, styleType }`
-  // with no values, so there is nothing here a FISH style could be built from.
-  for (const def of Array.isArray(payload) ? payload : []) {
-    if (!def || typeof def.id !== "string") continue;
-    byId.set(def.id, def);
-    if (def.key) byId.set(def.key, def);
+  const entries: Array<[string | undefined, FigmaStyle]> = Array.isArray(payload)
+    ? payload.map((def) => [undefined, def])
+    : payload && typeof payload === "object"
+      ? Object.entries(payload)
+      : [];
+  for (const [entryKey, def] of entries) {
+    if (!def || typeof def !== "object") continue;
+    const id = typeof def.id === "string" && def.id ? def.id : entryKey;
+    if (!id) continue;
+    const normalized = def.id === id ? def : { ...def, id };
+    byId.set(id, normalized);
+    if (entryKey) byId.set(entryKey, normalized);
+    if (def.key) byId.set(def.key, normalized);
   }
 
   const styleName = (style: FigmaStyle): string => (style.name ?? "").trim() || "Style";
@@ -109,9 +89,6 @@ export function createFigmaStyles(
     const paints = mapFigmaFills(source, options.resolve);
     if (!paints) return undefined;
 
-    // A style binds variables the same way a layer does, and the binding is on
-    // the PAINT — a gradient's stops are not one variable, so nothing is guessed
-    // past `color`.
     const positional = aliasList(style.boundVariables?.paints) ?? aliasList(style.boundVariables?.fills);
     for (let i = 0; i < paints.length; i++) {
       const bound = aliasOf((source?.[i] as { boundVariables?: { color?: unknown } } | undefined)?.boundVariables?.color);
@@ -120,10 +97,6 @@ export function createFigmaStyles(
       if (tokenId) paints[i] = { ...(paints[i] as Paint), tokenId } as Paint;
     }
 
-    // A colour style is a STYLE, even when it is one solid bound to one
-    // variable: the binding lives on its paint (`paints[0].tokenId`) and the
-    // style keeps its own name. Collapsing it into the token threw that name
-    // away, which is fine only while a token and a style are the same shape.
     const name = styleName(style);
     const found = reuse(name, "paint", paints);
     return found ? found.id : keep(createPaintStyle(name, paints as PaintStack));
@@ -164,9 +137,6 @@ export function createFigmaStyles(
     const effects = mapFigmaEffects(source);
     if (!effects) return undefined;
 
-    // `mapFigmaEffects` drops hidden and unknown effects, so the two lists line up
-    // only when nothing was dropped. Anything else would attach a binding to the
-    // wrong shadow, which is a link to a token that describes a different layer.
     const drawn = (source ?? []).filter((e) => e.visible !== false);
     if (drawn.length === effects.length) {
       for (let i = 0; i < effects.length; i++) {
@@ -175,10 +145,14 @@ export function createFigmaStyles(
         const color = aliasOf(aliases.color);
         const colorToken = color && tokens?.token(color.id);
         const bindings: Record<string, string> = {};
-        for (const key of ["radius", "spread"] as const) {
-          const alias = aliasOf(aliases[key]);
+        const radiusField = (effects[i] as { type?: string }).type === "liquid-glass" ? "frost" : "blur";
+        for (const [figmaKey, fishField] of [
+          ["radius", radiusField],
+          ["spread", "spread"]
+        ] as const) {
+          const alias = aliasOf(aliases[figmaKey]);
           const tokenId = alias && tokens?.token(alias.id);
-          if (tokenId) bindings[key] = tokenId;
+          if (tokenId) bindings[fishField] = tokenId;
         }
         const effect = effects[i] as unknown as Record<string, unknown>;
         if (colorToken) effect.tokenId = colorToken;
@@ -201,8 +175,6 @@ export function createFigmaStyles(
       case "EFFECT":
         return mintEffect(style);
       default:
-        // GRID has no FISH counterpart: the DSL's grid is a layout a container
-        // carries, not a named preset, so there is nothing to point at.
         unsupported.push({ id: style.id, name: styleName(style), styleType: style.styleType ?? "UNKNOWN" });
         return undefined;
     }
@@ -224,13 +196,9 @@ export function createFigmaStyles(
         if (!def) return undefined;
         fishId = mint(def);
         if (!fishId) {
-          // Recorded once, not once per layer: the same unsupported style on a
-          // hundred layers is one gap, and a report is read, not scrolled.
           failed.add(figmaStyleId);
           return undefined;
         }
-        // Under BOTH names: the plugin points with ids and REST with keys, and a
-        // layer from either door has to reach the same style.
         byFigmaId.set(def.id, fishId);
         if (def.key) byFigmaId.set(def.key, fishId);
       }

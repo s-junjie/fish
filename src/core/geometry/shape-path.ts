@@ -1,7 +1,6 @@
 import { CornerRadius, RectElement, EllipseElement, PolygonElement, StarElement } from "../dsl/types";
 import { closedOutlineToPathData, OutlinePoint } from "./corner-smoothing";
 
-/** A closed ring of corners, rounded — the shared entry for every generated outline. */
 const roundedRectOutline = (verts: OutlinePoint[], radius: number, smoothing: number): string =>
   closedOutlineToPathData(verts, radius, smoothing);
 
@@ -45,7 +44,6 @@ export function cornerRadiiXYOf(
   ];
 }
 
-/** CSS `border-radius` string (supports `rx / ry` for HTML/SVG foreignObject / backdrop CSS). */
 export function formatCssCornerRadius(
   radiusX: CornerRadius | undefined,
   radiusY: CornerRadius | undefined,
@@ -95,12 +93,11 @@ export function effectiveCornerSmoothing(
   return Math.min(s, maxSmoothing);
 }
 
-/** Rect outline as clockwise path data in the element's local box. */
 export function rectToPathData(el: RectElement): string {
   const w = el.width;
   const h = el.height;
   if (!(w > 0) || !(h > 0)) return "";
-  const borderRadiusY = el.sizing?.borderRadiusY;
+  const borderRadiusY = el.borderRadiusY;
   if (borderRadiusY !== undefined) {
     const [rx, ry] = cornerRadiiXYOf(el.borderRadius, borderRadiusY, w, h);
     return ellipticalRectPath(w, h, rx, ry);
@@ -109,12 +106,7 @@ export function rectToPathData(el: RectElement): string {
   if (tl === 0 && tr === 0 && br === 0 && bl === 0) {
     return `M 0 0 H ${round2(w)} V ${round2(h)} H 0 Z`;
   }
-  // Smoothing replaces the circular arc with a fuller curve. At 0 it stays an
-  // `A`, so every document written before this field existed still emits the
-  // exact bytes it always did — a rounding change nobody asked for.
-  // When a corner's radius consumes the side (e.g. pill/stadium shapes where
-  // r >= min(w, h) / 2), Figma leaves no straight-edge transition zone and
-  // smoothing drops to 0, preserving circular pill ends.
+
   const smoothing = effectiveCornerSmoothing(el.cornerSmoothing, el.borderRadius, w, h);
   if (smoothing > 0.001) {
     return roundedRectOutline(
@@ -124,15 +116,12 @@ export function rectToPathData(el: RectElement): string {
         { x: w, y: h },
         { x: 0, y: h }
       ],
-      // The outline builder rounds every corner by ONE radius, and FISH allows
-      // four independent ones, so a smoothed rect with mixed radii cannot go
-      // through it. Uniform is the overwhelmingly common case and the only one
-      // Figma's shape-wide smoothing is defined for.
+
       tl === tr && tr === br && br === bl ? tl : Math.max(tl, tr, br, bl),
       smoothing
     );
   }
-  // Degenerate radii render as straight lines per the SVG arc spec (r=0).
+
   return (
     `M ${round2(tl)} 0 ` +
     `H ${round2(w - tr)} A ${round2(tr)} ${round2(tr)} 0 0 1 ${round2(w)} ${round2(tr)} ` +
@@ -141,8 +130,7 @@ export function rectToPathData(el: RectElement): string {
     `V ${round2(tl)} A ${round2(tl)} ${round2(tl)} 0 0 1 ${round2(tl)} 0 Z`
   );
 }
-// Inspector edits mutate the live doc without passing through normalize, so the
-// renderer clamps these itself instead of trusting the stored value.
+
 const clampSweep = (v: unknown): number => {
   const n = typeof v === "number" && Number.isFinite(v) ? v : 360;
   return Math.min(360, Math.max(0, n));
@@ -163,19 +151,11 @@ const clampGap = (v: unknown): number => {
   return Math.min(180, Math.max(0, n));
 };
 
-/** Point on the ellipse at eccentric angle `deg`, clockwise from top centre. */
 const ellipseArcPoint = (rx: number, ry: number, scale: number, deg: number) => {
   const t = (deg * Math.PI) / 180;
   return { x: rx + rx * scale * Math.sin(t), y: ry - ry * scale * Math.cos(t) };
 };
 
-/**
- * Ellipse outline. A full turn is emitted as two half arcs because an arc whose
- * start and end coincide is dropped by the SVG spec. A partial sweep is closed
- * (wedge to the centre, or a ring when `innerRadius` is set), so fills and
- * strokes both describe the same silhouette. `gap` trims both ends of the sweep,
- * which is what lets stacked ellipses show a seam between segments.
- */
 export function ellipseToPathData(el: EllipseElement): string {
   const rx = el.width / 2;
   const ry = el.height / 2;
@@ -202,8 +182,7 @@ export function ellipseToPathData(el: EllipseElement): string {
   }
 
   if (span >= 360) {
-    // The inner loop runs counter-clockwise so the default nonzero fill-rule
-    // carves the hole instead of filling it.
+
     return [
       `M ${round2(rx)} 0`,
       `A ${round2(rx)} ${round2(ry)} 0 1 1 ${round2(rx)} ${round2(ry * 2)}`,
@@ -227,12 +206,6 @@ export function ellipseToPathData(el: EllipseElement): string {
   ].join(" ");
 }
 
-/**
- * Regular polygon inscribed in the local box, first vertex at top center.
- *
- * `cornerRadius` and `cornerSmoothing` are Figma's two corner controls, read
- * here off the shared outline builder rather than reimplemented.
- */
 export function polygonToPathData(el: PolygonElement): string {
   const sides = Math.min(24, Math.max(3, Math.round(el.sides ?? 5)));
   const rx = el.width / 2;
@@ -243,14 +216,9 @@ export function polygonToPathData(el: PolygonElement): string {
     const angle = -Math.PI / 2 + (2 * Math.PI * i) / sides;
     verts.push({ x: rx + rx * Math.cos(angle), y: ry + ry * Math.sin(angle) });
   }
-  return closedOutlineToPathData(verts, el.cornerRadius ?? 0, el.cornerSmoothing ?? 0);
+  return closedOutlineToPathData(verts, el.borderRadius ?? 0, el.cornerSmoothing ?? 0);
 }
 
-/**
- * Regular star inscribed in the local box, first point at top center. Alternating
- * vertices step between the outer radius and `innerRadius`, so `points` spikes
- * cost `points * 2` vertices.
- */
 export function starToPathData(el: StarElement): string {
   const points = Math.min(24, Math.max(3, Math.round(el.points ?? 5)));
   const inner = Math.min(0.99, Math.max(0, el.innerRadius ?? 0.382));
@@ -265,5 +233,5 @@ export function starToPathData(el: StarElement): string {
     const angle = -Math.PI / 2 + (Math.PI * i) / points;
     verts.push({ x: rx + rx * radius * Math.cos(angle), y: ry + ry * radius * Math.sin(angle) });
   }
-  return closedOutlineToPathData(verts, el.cornerRadius ?? 0, smoothing);
+  return closedOutlineToPathData(verts, el.borderRadius ?? 0, smoothing);
 }

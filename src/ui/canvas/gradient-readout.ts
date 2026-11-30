@@ -5,16 +5,6 @@ import type { GradientHandle } from "../hooks/canvas-gestures/gradient-gesture";
 const pct = (fraction: number) => Math.round(fraction * 100);
 const deg = (value: number) => Math.round(value);
 
-/**
- * What the drag badge says, per grip.
- *
- * Read from the LIVE paint, never from the gesture's own accumulator: the two
- * would agree anyway, and deriving it here means the number on screen is the
- * number the document holds — a readout that can disagree with the artwork is
- * worse than no readout.
- *
- * `null` for a grip with nothing honest to report (never a placeholder).
- */
 export function gradientReadout(paint: Paint, handle: GradientHandle): string | null {
   if (paint.type === "linear-gradient") {
     if (handle === "axis") {

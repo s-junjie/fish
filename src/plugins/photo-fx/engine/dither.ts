@@ -32,7 +32,6 @@ export function renderDither(
   const darkRgb = parseHex(options.darkColor);
   const lightRgb = parseHex(options.lightColor);
 
-  // Pre-calculate gray buffer with contrast
   const gray = new Float32Array(width * height);
   const alpha = new Uint8Array(width * height);
 
@@ -65,7 +64,7 @@ export function renderDither(
         }
 
         const threshold = (mat[y % size][x % size] + 0.5) * factor;
-        const val = gray[i] < threshold ? 0 : 1; // 0 = dark, 1 = light
+        const val = gray[i] < threshold ? 0 : 1;
 
         if (val === 0) {
           if (options.colorMode === "original") {
@@ -84,7 +83,6 @@ export function renderDither(
       }
     }
   } else if (algo === "floyd") {
-    // Floyd-Steinberg error diffusion
     for (let y = 0; y < height; y++) {
       for (let x = 0; x < width; x++) {
         const i = y * width + x;
@@ -119,7 +117,6 @@ export function renderDither(
       }
     }
   } else if (algo === "atkinson") {
-    // Atkinson error diffusion (1/8 distributed across 6 neighbors)
     for (let y = 0; y < height; y++) {
       for (let x = 0; x < width; x++) {
         const i = y * width + x;

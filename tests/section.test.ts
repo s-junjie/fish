@@ -5,16 +5,20 @@ import { isSectionElement } from "../src/core/geometry/tree-ops";
 import { reparentRefusal } from "../src/core/geometry/tree-reparent";
 import { commitCreatedShape } from "../src/ui/hooks/canvas-gestures/shape-creation";
 import { isSlideHost } from "../src/core/dsl/slide";
-import { presentationFrames } from "../src/core/presentation/frames";
+import {
+  deckEdgeIndex,
+  deckStepIndex,
+  isSkippedSlide,
+  isTopLevelSection,
+  isTopLevelSlideHost,
+  nextSlideOf,
+  overlayFrameById,
+  overlayFrames,
+  presentationFrameIdOf,
+  presentationFrames
+} from "../src/core/presentation/frames";
 import { findThumbnailTargetFrame } from "../src/core/thumbnail-target";
 import type { DesignDocument, DesignElement } from "../src/core/dsl/types";
-
-/**
- * A section is a named region of the page — a frame with `section: true`. It is
- * a CONTAINER (children in its own coordinates, moves and resizes with them) and
- * not a SCREEN: it does not lay out, clip or present. Those three refusals are
- * the whole difference, and each is reported rather than silently dropped.
- */
 
 const canvas = {
   width: 1200,
@@ -173,9 +177,9 @@ describe("drawing one around what is already there", () => {
       dist: 120,
       docRef: { current: doc },
       commitSnapshot: (next) => commits.push(next),
-      setSelectedIds: () => {},
-      setActiveTool: () => {},
-      startCanvasTextEdit: () => {}
+      setSelectedIds: () => { },
+      setActiveTool: () => { },
+      startCanvasTextEdit: () => { }
     });
 
     expect(commits).toHaveLength(1);
@@ -186,7 +190,6 @@ describe("drawing one around what is already there", () => {
     expect(section.children.map((c: any) => c.id).sort()).toEqual(["a", "b"]);
     // Local coordinates: the children travelled with the region.
     expect(section.children.find((c: any) => c.id === "a")).toMatchObject({ x: 40, y: 40 });
-    // The frame it did not cover is still on the page, a sibling.
     expect(page.children.map((el) => el.id)).toContain("outside");
   });
 
@@ -202,9 +205,9 @@ describe("drawing one around what is already there", () => {
       dist: 120,
       docRef: { current: doc },
       commitSnapshot: (next) => commits.push(next),
-      setSelectedIds: () => {},
-      setActiveTool: () => {},
-      startCanvasTextEdit: () => {}
+      setSelectedIds: () => { },
+      setActiveTool: () => { },
+      startCanvasTextEdit: () => { }
     });
 
     const page = commits[0].pages[0];
@@ -212,5 +215,165 @@ describe("drawing one around what is already there", () => {
     expect(created.children.map((c: any) => c.id)).toEqual(["board"]);
     expect(page.children.map((el) => el.id)).toContain("old");
     expect(isSectionElement(page.children.find((el) => el.id === "old")!)).toBe(true);
+  });
+});
+
+describe("presentation plays top-level frames inside a section, never the section", () => {
+  it("collects top-level frames inside a section in world-space reading order", () => {
+    const { document } = read([
+      {
+        id: "s1",
+        type: "frame",
+        section: true,
+        name: "Flow A",
+        x: 500,
+        y: 0,
+        width: 500,
+        height: 400,
+        children: [
+          {
+            id: "f2",
+            type: "frame",
+            name: "Second",
+            x: 20,
+            y: 40,
+            width: 200,
+            height: 300,
+            children: [
+              { id: "nested", type: "frame", name: "Nested", x: 10, y: 10, width: 80, height: 80, children: [] }
+            ]
+          },
+          { id: "loose_rect", type: "rect", x: 250, y: 40, width: 50, height: 50 }
+        ]
+      },
+      { id: "f1", type: "frame", name: "First", x: 50, y: 20, width: 200, height: 300, children: [] }
+    ]);
+
+    const frames = presentationFrames(document);
+    expect(frames.map((f) => f.id)).toEqual(["f1", "f2"]);
+    expect(frames[1].bounds).toEqual({ x: 520, y: 40, width: 200, height: 300 });
+    expect(frames[1].elements[0]).toMatchObject({ id: "f2", x: 520, y: 40 });
+
+    const pageChildren = document.pages[0].children;
+    expect(overlayFrames(pageChildren).map((f) => f.id)).toEqual(["f1", "f2"]);
+    expect(overlayFrameById(pageChildren, "s1")).toBeNull();
+    expect(overlayFrameById(pageChildren, "f2")?.bounds).toEqual({ x: 520, y: 40, width: 200, height: 300 });
+    expect(overlayFrameById(pageChildren, "nested")).toBeNull();
+    expect(presentationFrameIdOf(frames, document, "nested")).toBe("f2");
+  });
+
+  it("ignores frames inside a hidden section", () => {
+    const { document } = read([
+      {
+        id: "s1",
+        type: "frame",
+        section: true,
+        visible: false,
+        x: 100,
+        y: 100,
+        width: 400,
+        height: 400,
+        children: [{ id: "hidden_child", type: "frame", x: 20, y: 20, width: 200, height: 200 }]
+      },
+      { id: "board", type: "frame", x: 600, y: 100, width: 200, height: 200 }
+    ]);
+
+    expect(presentationFrames(document).map((f) => f.id)).toEqual(["board"]);
+    expect(overlayFrameById(document.pages[0].children, "hidden_child")).toBeNull();
+  });
+
+  it("identifies top-level slide hosts on the page or directly inside a section", () => {
+    const { document } = read([
+      {
+        id: "s1",
+        type: "frame",
+        section: true,
+        ...box,
+        children: [
+          {
+            id: "f_in_s",
+            type: "frame",
+            x: 10,
+            y: 10,
+            width: 100,
+            height: 100,
+            children: [{ id: "f_nested", type: "frame", x: 0, y: 0, width: 50, height: 50 }]
+          }
+        ]
+      },
+      { id: "f_page", type: "frame", x: 500, y: 0, width: 100, height: 100 }
+    ]);
+
+    const pageChildren = document.pages[0].children;
+    const section = pageChildren[0] as any;
+    const fInSection = section.children[0];
+    const fNested = fInSection.children[0];
+    const fOnPage = pageChildren[1];
+
+    expect(isTopLevelSlideHost(pageChildren, section)).toBe(false);
+    expect(isTopLevelSlideHost(pageChildren, fInSection)).toBe(true);
+    expect(isTopLevelSlideHost(pageChildren, fNested)).toBe(false);
+    expect(isTopLevelSlideHost(pageChildren, fOnPage)).toBe(true);
+    expect(isTopLevelSection(pageChildren, section)).toBe(true);
+    expect(isTopLevelSection(pageChildren, fOnPage)).toBe(false);
+  });
+
+  it("keeps slide.skip on a section without repair while still dropping transition keys", () => {
+    const { document, repairs } = read([
+      { id: "s1", type: "frame", section: true, slide: { skip: true }, ...box },
+      {
+        id: "s2",
+        type: "frame",
+        section: true,
+        slide: { skip: true, transition: "dissolve" },
+        ...box
+      }
+    ]);
+    expect(repairs.filter((r) => r.path.startsWith("/pages/0/children/0"))).toEqual([]);
+    expect((document.pages[0].children[0] as any).slide).toEqual({ skip: true });
+    expect((document.pages[0].children[1] as any).slide).toEqual({ skip: true });
+    expect(repairs.some((r) => r.path === "/pages/0/children/1/slide")).toBe(true);
+  });
+
+  it("propagates section skip to top-level frames inside it while the section never presents", () => {
+    const { document } = read([
+      { id: "f1", type: "frame", x: 0, y: 0, width: 200, height: 200 },
+      {
+        id: "s1",
+        type: "frame",
+        section: true,
+        slide: { skip: true },
+        x: 300,
+        y: 0,
+        width: 500,
+        height: 400,
+        children: [
+          { id: "f2", type: "frame", x: 20, y: 20, width: 150, height: 150 },
+          {
+            id: "s2",
+            type: "frame",
+            section: true,
+            x: 200,
+            y: 20,
+            width: 220,
+            height: 220,
+            children: [{ id: "f3", type: "frame", x: 10, y: 10, width: 150, height: 150 }]
+          }
+        ]
+      },
+      { id: "f4", type: "frame", x: 900, y: 0, width: 200, height: 200 }
+    ]);
+
+    const frames = presentationFrames(document);
+    expect(frames.map((f) => f.id)).toEqual(["f1", "f2", "f3", "f4"]);
+    expect(isSkippedSlide(frames[0])).toBe(false);
+    expect(isSkippedSlide(frames[1])).toBe(true);
+    expect(isSkippedSlide(frames[2])).toBe(true);
+    expect(isSkippedSlide(frames[3])).toBe(false);
+    expect(deckStepIndex(frames, 0, 1)).toBe(3);
+    expect(deckStepIndex(frames, 3, -1)).toBe(0);
+    expect(deckEdgeIndex(frames, 1)).toBe(0);
+    expect(deckEdgeIndex(frames, -1)).toBe(3);
+    expect(nextSlideOf(frames, "f1")?.id).toBe("f4");
   });
 });

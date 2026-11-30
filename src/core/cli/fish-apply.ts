@@ -1,14 +1,11 @@
 import fs from "node:fs";
-import { readDocument, DOC_BLOCK_RE, reportRepairs } from "./doc-source";
+import { injectDocumentBlock, readDocument, reportRepairs, REPAIRED_HINT } from "./doc-source";
 import { parseLenientJson } from "../dsl/lenient-json";
 import { normalizeDesignDocument } from "../dsl/normalize";
 import type { NormalizationRepair } from "../dsl/normalize/shared";
 import { applyOps } from "../ops/apply-ops";
 import { compactDocumentJson, documentJson } from "../document-json";
 
-// ---------------------------------------------------------------------------
-// apply
-// ---------------------------------------------------------------------------
 
 export function apply(opsArg: string, file: string, opts: { json: boolean; out?: string; compact?: boolean }): number {
   const read = readDocument(file);
@@ -26,37 +23,35 @@ export function apply(opsArg: string, file: string, opts: { json: boolean; out?:
     return 1;
   }
 
-  // `#design-doc` is the CSS-spelled dialect: `x: "320px"`, `overflow`, not the
-  // stored field names. Every op below does arithmetic on these fields, so the
-  // document is read once here exactly as the app reads it on load.
-  const normalized = normalizeDesignDocument(doc).document;
+  const normalizeReport = normalizeDesignDocument(doc);
+  const normalized = normalizeReport.document;
   const result = applyOps(normalized, ops);
-  // Serializing is where a value the patch could not express is finally dropped:
-  // the text is the canonical document, so the loss is invisible to anything that
-  // reads the file afterwards. Collected here so the op cannot report `ok` for a
-  // declaration that never landed.
   const repairs: NormalizationRepair[] = [];
   const serialized = opts.compact
     ? compactDocumentJson(result.doc, (repair) => repairs.push(repair))
     : documentJson(result.doc, (repair) => repairs.push(repair));
   const json = serialized.replace(/<\//g, "\\u003c/");
   const target = opts.out ?? src.file;
-  const next = src.html
-    ? src.source.replace(DOC_BLOCK_RE, (_m, _body: string) => `<script id="design-doc" type="application/json">\n${json}\n  </script>`)
-    : json;
+  const wantsJson = target.toLowerCase().endsWith(".json");
+  const next = src.html && !wantsJson ? injectDocumentBlock(src.source, json) : json;
   fs.writeFileSync(target, next);
 
   const failed = result.outcomes.filter((o) => !o.ok);
-  // Outcomes first, then what the write dropped: `ok patch …` directly above an
-  // error about the same op reads as a contradiction, and the error is the one
-  // that decides the exit code.
   if (!opts.json) {
     console.log(`${target}`);
     for (const o of result.outcomes) {
       console.log(`  ${o.ok ? "ok  " : "FAIL"} ${o.op}${o.id ? ` ${o.id}` : ""} — ${o.detail}`);
     }
   }
-  const lossy = reportRepairs(repairs, target, "Fix the op and apply it again.");
+  const inputLossy = reportRepairs(
+    normalizeReport.repairs,
+    src.file,
+    REPAIRED_HINT,
+    { info: false }
+  );
+  const outputLossy = reportRepairs(repairs, target, "Fix the op and apply it again.", { info: false });
+  const lossy = inputLossy + outputLossy;
+  const allRepairs = [...normalizeReport.repairs, ...repairs];
   if (opts.json) {
     console.log(
       JSON.stringify(
@@ -64,7 +59,7 @@ export function apply(opsArg: string, file: string, opts: { json: boolean; out?:
           ok: failed.length === 0 && lossy === 0,
           file: target,
           outcomes: result.outcomes,
-          ...(repairs.length > 0 ? { repairs } : {})
+          ...(allRepairs.length > 0 ? { repairs: allRepairs } : {})
         },
         null,
         2

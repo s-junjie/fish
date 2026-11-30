@@ -1,9 +1,3 @@
-/**
- * The published layout, for the type-checked side (`vite.config.ts`, `tests/`).
- * `assemble-site.mjs` writes these paths and `verify-published.mjs` reads them
- * back; a test that grades the client's URL against them has to see the same
- * strings, so this mirror must stay complete.
- */
 export const DEFAULT_ORIGIN: string;
 export const APP_ID: string;
 export const SHELL_DIR: string;

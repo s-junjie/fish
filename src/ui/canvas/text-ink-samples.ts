@@ -1,16 +1,3 @@
-/**
- * Reads the rendered page and turns it into the samples `auditTextInk` grades.
- *
- * Everything here is DOM reading; every judgement lives in `core/audit/text-ink`.
- * The split is what makes the rules testable without a browser, and it keeps the
- * one part that cannot be tested in Node (a rect is whatever Chromium says it is)
- * down to measurement and lookup.
- *
- * Rects come from `getBoundingClientRect`, so the ink and its box are already in
- * one space — the page may be zoomed or panned, and only offsets between the two
- * are ever compared. The one thing that is NOT zoom-invariant is the tolerance,
- * so the canvas's own scale is measured and the rules are given it.
- */
 
 import type { DesignDocument, DesignElement } from "../../core/dsl/types";
 import { getActivePage } from "../../core/dsl/document-ops";
@@ -26,28 +13,13 @@ import {
 
 export interface InkCollection {
   samples: TextInkSample[];
-  /** Elements the audit could not grade, and why — never dropped in silence. */
   skipped: Array<{ elementId: string; reason: string }>;
-  /** Screen pixels per canvas pixel, so a tolerance written in canvas px still means that. */
   zoom: number;
 }
 
 const rectOf = (r: DOMRect): Rect => ({ x: r.left, y: r.top, width: r.width, height: r.height });
 const area = (r: Rect) => r.width * r.height;
 
-/**
- * The glyph fragments inside `container`, as rects.
- *
- * Walked text node by text node rather than `selectNodeContents` on the
- * container. The text is rendered as a chain of block-level divs, each at full
- * box width, so a range over them reports the BOX — and every alignment would
- * "pass" by definition. A range over a text node returns the inline box of that
- * run, which is the only thing that moves when an alignment changes.
- *
- * The box is then assembled in `core/audit/text-ink`, which is where the
- * per-line tracking correction lives — that is geometry, and it is testable
- * without a browser.
- */
 function inkRects(container: Element): Rect[] {
   const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
   const out: Rect[] = [];
@@ -60,26 +32,15 @@ function inkRects(container: Element): Rect[] {
   return out;
 }
 
-/** The tracking the browser reserves past the last glyph of a line, in px. */
 function trackingOf(container: Element): number {
   const spacing = parseFloat(getComputedStyle(container).letterSpacing);
   return Number.isFinite(spacing) ? spacing : 0;
 }
 
-/** The `<g>` that owns an element's paint, found by the id the renderer already writes. */
 function nodeOf(id: string): SVGGElement | null {
   return document.querySelector(`[data-element-id="${CSS.escape(id)}"]`) as SVGGElement | null;
 }
 
-/**
- * Every sibling that could be the pair, with what it paints.
- *
- * Only a sibling of the same parent counts: an icon one row up is not the thing
- * this label is glued to. Sharing a parent is not enough — a full-bleed texture is
- * a sibling too — so the placement gate lives in `pickGroupAnchor`, and the paint
- * question ("is this a surface the text sits on?") is answered here, where the
- * element tree is readable.
- */
 function groupCandidates(
   node: SVGGElement,
   byId: Map<string, DesignElement>
@@ -88,11 +49,6 @@ function groupCandidates(
   if (!parent) return null;
   const own = rectOf(node.getBoundingClientRect());
   const parentBox = rectOf(parent.getBoundingClientRect());
-  // Descendants, not direct children: an element's paint sits under wrapper `<g>`s
-  // for clip, mask and effects, so the DOM tree is deeper than the element tree.
-  // The parent walk starts one level up — `closest` includes the node it starts
-  // from, so asking `sib.closest(...)` would answer with `sib` itself and reject
-  // every candidate.
   const candidates = Array.from(parent.querySelectorAll("[data-element-id]"))
     .filter((sib) => sib !== node && sib.parentElement?.closest("[data-element-id]") === parent)
     .map((sib) => {
@@ -117,10 +73,6 @@ const SURFACE_PAINTS: ReadonlySet<string> = new Set([
   "pattern"
 ]);
 
-/**
- * Whether an element is something text sits ON rather than something it lines up
- * with: a photograph, a gradient scrim, a blended or blurred layer.
- */
 function paintsSurface(el: DesignElement): boolean {
   const any = el as unknown as Record<string, unknown>;
   const fills = Array.isArray(any.fills) ? (any.fills as Array<{ type?: string; enabled?: boolean }>) : [];
@@ -132,7 +84,6 @@ function paintsSurface(el: DesignElement): boolean {
   );
 }
 
-/** Screen px per canvas px, taken as the median of measured-vs-declared widths. */
 function measureZoom(pairs: Array<{ measured: number; declared: number }>): number {
   const ratios = pairs
     .filter((p) => p.declared > 0.5 && p.measured > 0.5)
@@ -180,9 +131,6 @@ export function collectTextInk(doc: DesignDocument, rawDoc: unknown): InkCollect
         if (!node) {
           skipped.push({ elementId: el.id, reason: "not on the canvas (hidden, or under a hidden ancestor)" });
         } else if ((el as { onPath?: unknown }).onPath) {
-          // A `textPath` has no line box: `Range` over SVG `<text>` yields no
-          // inline rects, and glyphs laid along a curve are not an alignment
-          // answer. Grading one needs `getExtentOfChar` per character.
           skipped.push({ elementId: el.id, reason: "text on a path — no line box to grade" });
         } else if (!foreign || !container) {
           skipped.push({ elementId: el.id, reason: "no HTML line box under this text node" });
@@ -194,8 +142,6 @@ export function collectTextInk(doc: DesignDocument, rawDoc: unknown): InkCollect
             content: (el as { content?: string }).content ?? "",
             authored: authoredAlignmentOf(rawById.get(el.id)),
             computedAlign: getComputedStyle(container).textAlign,
-            // `vertical-align` is painted as a column flex box, so this is where
-            // the authored value either arrived or did not.
             computedJustify: getComputedStyle(container).justifyContent,
             box,
             ink: unionInkRects(inkRects(container), trackingOf(container)),
@@ -212,7 +158,6 @@ export function collectTextInk(doc: DesignDocument, rawDoc: unknown): InkCollect
   return { samples, skipped, zoom: measureZoom(sizes) };
 }
 
-/** Raw top-level elements of whichever page the block declares active. */
 function* rawElements(rawDoc: unknown): Generator<Record<string, unknown>> {
   const doc = rawDoc as Record<string, unknown> | null;
   if (!doc || typeof doc !== "object") return;

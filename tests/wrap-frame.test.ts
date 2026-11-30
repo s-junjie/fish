@@ -22,6 +22,19 @@ describe("buildWrapFrame", () => {
     expect([frame!.x, frame!.y]).toEqual([100, 100]);
   });
 
+  it("infers the flex gap from the loose elements' actual spacing", () => {
+    const frame = buildWrapFrame(
+      [rect("a", 0, 0, 100, 50), rect("b", 120, 0, 100, 50), rect("c", 240, 0, 100, 50)],
+      { mode: "flex" }
+    )!;
+    expect(layoutOf(frame)?.gap).toBe(20);
+  });
+
+  it("keeps an explicitly requested gap", () => {
+    const frame = buildWrapFrame(spread(), { mode: "flex", gap: 7 })!;
+    expect(layoutOf(frame)?.gap).toBe(7);
+  });
+
   it("orders children by reading order, whatever order they were given in", () => {
     const frame = buildWrapFrame([spread()[2], spread()[0], spread()[1]], { mode: "flex" });
     expect(frame!.children.map((c) => c.id)).toEqual(["c0", "c1", "c2"]);
@@ -35,5 +48,19 @@ describe("buildWrapFrame", () => {
     expect(layoutOf(grid)?.mode).toBe("grid");
     expect(layoutOf(grid)?.columns).toBe(3);
     expect(layoutOf(grid)?.direction).toBeUndefined();
+  });
+
+  it("wraps into a layout box, not a surface", () => {
+    const frame = buildWrapFrame(spread(), { mode: "flex" })!;
+    expect(frame.fills ?? []).toEqual([]);
+    expect(frame.borderRadius).toBeUndefined();
+    expect(frame.name).toBe("Frame");
+  });
+
+  it("paints only when a fill is asked for", () => {
+    const fill = { type: "solid" as const, color: "#FFFFFF" };
+    const frame = buildWrapFrame(spread(), { mode: "grid", fills: [fill], borderRadius: 8 })!;
+    expect(frame.fills).toEqual([fill]);
+    expect(frame.borderRadius).toBe(8);
   });
 });

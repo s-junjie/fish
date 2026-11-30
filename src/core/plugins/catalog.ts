@@ -33,7 +33,6 @@ export function catalogUrl(): string {
     try {
       if (/^https?:$/.test(new URL(override).protocol)) return override;
     } catch {
-      // Fall back to default
     }
   }
   return defaultCatalogUrl();

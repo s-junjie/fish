@@ -1,17 +1,23 @@
 import fs from "node:fs";
 import { parseLenientJson } from "../dsl/lenient-json";
+import type { DesignDocument } from "../dsl/types";
 import { LATEST_DOCUMENT_VERSION } from "../dsl/version";
 import type { NormalizationRepair } from "../dsl/normalize/shared";
+import { ASSETS_BLOCK_RE, DOC_BLOCK_RE, mergeAssets, parseAssetsText } from "../persistence/container";
+
+export const REPAIRED_HINT = "Restore the original if the drop was not intended.";
 
 export function reportRepairs(
   repairs: readonly NormalizationRepair[],
   source: string,
-  hint?: string
+  hint?: string,
+  options?: { info?: boolean }
 ): number {
+  const includeInfo = options?.info ?? true;
   let lossy = 0;
   for (const repair of repairs) {
     if (repair.severity === "info") {
-      console.error(`note: ${repair.path} — ${repair.message}`);
+      if (includeInfo) console.error(`note: ${repair.path} — ${repair.message}`);
       continue;
     }
     lossy++;
@@ -26,11 +32,17 @@ export function reportRepairs(
   return lossy;
 }
 
-export const DOC_BLOCK_RE = /<script\s+id=["']design-doc["'][^>]*>([\s\S]*?)<\/script>/i;
+export { DOC_BLOCK_RE };
 
+function stripAssetsBlock(html: string): string {
+  return html.replace(
+    new RegExp(`\\s*${ASSETS_BLOCK_RE.source}`, "gi"),
+    (full, body: string) => (/^\s*\{/.test(body) ? "" : full)
+  );
+}
 
 export function injectDocumentBlock(html: string, json: string): string {
-  return html.replace(
+  return stripAssetsBlock(html).replace(
     DOC_BLOCK_RE,
     () => `<script id="design-doc" type="application/json">\n${json}\n  </script>`
   );
@@ -40,7 +52,10 @@ export type Source = { file: string; html: boolean; text: string; source: string
 
 export function readSource(file: string): Source | string {
   if (!fs.existsSync(file)) return `no such file: ${file}`;
+  if (fs.statSync(file).isDirectory()) return `${file} is a directory, not a FISH document`;
   const source = fs.readFileSync(file, "utf8");
+  if (!source.trim()) return `${file} is empty — not a FISH document`;
+  if (source.includes("\0")) return `${file} appears to be a binary file — not a FISH document`;
   if (file.endsWith(".json")) return { file, html: false, text: source, source };
   const match = DOC_BLOCK_RE.exec(source);
   if (!match) return `no #design-doc block in ${file} — not a FISH document`;
@@ -77,6 +92,17 @@ export function readDocument(file: string): DocRead {
 
   const mismatch = dialectMismatch(value, src.file);
   if (mismatch) return { error: mismatch, code: 2 };
+
+  if (src.html && value && typeof value === "object" && !Array.isArray(value)) {
+    let assetUris: Record<string, string> = {};
+    for (const match of src.source.matchAll(new RegExp(ASSETS_BLOCK_RE.source, "gi"))) {
+      if (!/^\s*\{/.test(match[1])) continue;
+      Object.assign(assetUris, parseAssetsText(match[1]));
+    }
+    if (Object.keys(assetUris).length > 0) {
+      value = mergeAssets(value as DesignDocument, assetUris);
+    }
+  }
 
   return { src, value };
 }

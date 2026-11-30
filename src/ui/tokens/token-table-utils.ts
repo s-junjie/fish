@@ -1,6 +1,3 @@
-/**
- * Utility functions for grouping and formatting tokens for the Tokens Table Overview.
- */
 
 export interface TokenGroupItem<T> {
   token: T;
@@ -52,10 +49,6 @@ export function groupTokensByName<T extends { name: string }>(
   }));
 }
 
-/**
- * Generate a sequential, human-friendly unique token name:
- * e.g. `color 1`, `color 2`, `color 3`... or `group/color 1`...
- */
 export function generateUniqueTokenName(
   existingTokens: { name: string }[],
   baseName: string,

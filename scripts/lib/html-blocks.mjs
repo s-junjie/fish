@@ -1,13 +1,3 @@
-/**
- * The closing tag for `name`, searched case-insensitively WITHOUT lowercasing the
- * file.
- *
- * `html.toLowerCase().indexOf(...)` runs per element, and a saved document is
- * tens of megabytes: the walker copied the whole buffer once per `<script` it
- * found. A char scan allocates nothing, and it also sidesteps the trap that a
- * lowercased string is not always the same length as the original — every offset
- * here is used against the original.
- */
 function indexOfClosingTag(html, name, from) {
   const needle = `</${name}`;
   const last = html.length - needle.length;
@@ -27,18 +17,6 @@ function indexOfClosingTag(html, name, from) {
   return -1;
 }
 
-/**
- * The `<script>` / `<style>` walker the shell scripts share.
- *
- * A regex over the raw bytes finds `<script` inside the document JSON, inside a
- * comment, or inside a base64 asset, and each hit looks like a plausible open
- * tag. Walking the markup instead means the body of an element is consumed as
- * one opaque run, so a `<script` two hundred kilobytes inside #design-doc cannot
- * be mistaken for the runtime bundle — and quoted attribute values are skipped
- * rather than ending the open tag at the first `>`.
- *
- * Yields each element with its source spans, so a caller can splice it out.
- */
 export function* scanElements(html) {
   let pos = 0;
   while (pos < html.length) {
@@ -75,15 +53,12 @@ export function* scanElements(html) {
       id: /\bid\s*=\s*"([^"]*)"/.exec(attrText)?.[1] ?? "",
       start: open,
       end: bodyEnd + 1,
-      // `close`, not the next `<`: bundle text is full of `<` from comparisons and
-      // arrow-free minified templates, and cutting there would truncate the payload.
       text: html.slice(cursor + 1, close)
     };
     pos = bodyEnd + 1;
   }
 }
 
-/** The real `<script id="...">` in the file, not the copy of its markup inside the bundle. */
 export function blockById(html, id) {
   return [...scanElements(html)].find((el) => el.tag === "script" && el.id === id);
 }

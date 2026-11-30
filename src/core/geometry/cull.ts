@@ -9,9 +9,6 @@ export interface ViewportBox {
   height: number;
 }
 
-/**
- * Calculates current visible viewport bounding box in world canvas coordinates.
- */
 export function calculateVisibleViewport(
   pan: { x: number; y: number },
   zoom: number,
@@ -28,9 +25,6 @@ export function calculateVisibleViewport(
   return { x, y, width, height };
 }
 
-/**
- * Checks whether an element's AABB overlaps with the visible viewport.
- */
 export function isElementInViewport(elBox: Rect, vp: ViewportBox): boolean {
   return !(
     elBox.x + elBox.width < vp.x ||
@@ -49,22 +43,10 @@ export function areViewportBoxesEqual(
   return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
 }
 
-/**
- * The static half of the cull: which elements are roots, which subtree each one
- * owns, and which paint outside their own box regardless of the viewport.
- *
- * It is a function of the TREE, not of the camera, and the tree is shared
- * structurally — a pan hands back the same element array — so rebuilding it per
- * frame allocates a 1,841-entry parent map and a filtered roots list to answer a
- * question whose answer has not moved. Keyed on the array identity, the same
- * invariant `worldSubtreeBounds` and `flattenElements` already rely on.
- */
 interface CullTopology {
   ids: Set<string>;
   roots: DesignElement[];
-  /** Root id → every id in its subtree, root included. */
   byRoot: Map<string, string[]>;
-  /** Masks and on-path text: the renderer keeps painting these anywhere. */
   alwaysVisible: string[];
 }
 
@@ -104,23 +86,6 @@ function topologyOf(allElements: DesignElement[]): CullTopology {
   return topology;
 }
 
-/**
- * Decides which flattened elements need their <defs> emitted (gradients, image
- * patterns, filters, clips). A def is only reachable through a rendered element.
- *
- * The renderer only culls TOP-LEVEL elements (SvgElementRenderer): once a top-level
- * element passes the viewport test it paints its ENTIRE subtree, so every descendant's
- * defs must be emitted whenever that top-level ancestor is in view. We therefore gate
- * by the world bounds of each element's top-level ancestor — never by the element's own
- * (local) subtree bounds. `subtreeBounds` returns coordinates in the element's local
- * space, so comparing it directly to the world `viewportBox` mis-culls nested elements:
- * a frame placed away from the origin keeps rendering while its nested image/gradient
- * defs get dropped, making those fills vanish (then reappear as you zoom/pan the origin
- * through the viewport).
- *
- * `allElements` is the flattened tree. Selected elements and mask stencils stay because
- * the renderer keeps painting those outside the viewport.
- */
 export function computeVisibleElementIds(
   allElements: DesignElement[],
   viewportBox: ViewportBox | null | undefined,
@@ -132,13 +97,9 @@ export function computeVisibleElementIds(
   const visible = new Set<string>();
 
   for (const root of topology.roots) {
-    // A root has no parent offset, so its subtree bounds are already world-space.
     if (
       selectedIds.has(root.id) ||
       root.isMask === true ||
-      // Glyphs of an on-path text paint along the target path, far away from
-      // the element's own stored box — a box-based viewport test would cull
-      // visible text (and then it could never be measured back either).
       onPathOf(root) ||
       isElementInViewport(subtreeBounds(root), viewportBox)
     ) {

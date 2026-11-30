@@ -1,4 +1,5 @@
-import { useEffect, useRef } from "preact/hooks";
+import { mergeRefs } from "../hooks/lifecycle";
+import { useRef } from "preact/hooks";
 import { createPortal } from "preact/compat";
 import type { ComponentChildren } from "preact";
 
@@ -10,56 +11,40 @@ import { ROW_CLASS } from "../row-style";
 import { POPOVER_SURFACE_CLASS } from "../menu-style";
 import { useAnchoredPosition, placementStyle, sidePanelCompute } from "../hooks/useAnchoredPosition";
 import { useDismiss } from "../hooks/useDismiss";
+import { focusAndSelectOnMount, useRefEffect } from "../hooks/lifecycle";
 import { POPOVER_WIDTH } from "./StylePickerPopover";
 
-/** One "label + control" line of the form — the base value, or one mode's. */
 export interface TokenEditorRow {
   key: string;
   label: string;
-  /** The full label, when the 16-width column truncates it. */
   title?: string;
   control: ComponentChildren;
 }
 
 interface TokenEditorDialogProps {
-  /** "Edit colour token" / "New number token" — the dialog's accessible name. */
   ariaLabel: string;
-  /** Data attributes the callers' rigs and e2e specs reach for. */
   panelAttr: Record<string, string>;
   fieldScope: string;
-  /** The row or `+` that opened this dialog. */
   anchorRef: { current: HTMLElement | null };
-  /** Re-measure when the token being edited changes. */
   deps?: unknown[];
-  /** The tallest this dialog is expected to be before it has a measured height. */
   fallbackHeight: number;
-  /** A nested picker prepends its own host attribute to the default chain. */
   hostSelector?: string;
 
   name: { value: string; placeholder: string; onInput: (next: string) => void };
   description: { value: string; placeholder: string; onInput: (next: string) => void };
-  /** Rows above the name row — the number axis' category picker. */
   leadingRows?: ComponentChildren;
-  /** The per-mode value lines, base mode first. */
   rows: TokenEditorRow[];
 
   submitLabel: string;
   canSubmit: boolean;
   onSubmit: () => void;
   onClose: () => void;
-  /** Selectors a click must NOT dismiss on (a nested colour panel). */
   keepOpenFor?: string[];
-  /** Whether a nested popover is up, so Escape unwinds one layer at a time. */
   nestedOpen?: () => boolean;
-  /** Portalled content that belongs to this dialog (the colour panel). */
+  undoHost?: (el: Element | null) => void;
   children?: ComponentChildren;
 }
 
-/**
- * The floating editor both token axes share: name, description, one line per
- * document mode, cancel/save. The two axes differed only in how a mode's value
- * is edited — that is a row slot — and copied the other eighty lines.
- */
 export function TokenEditorDialog({
   ariaLabel,
   panelAttr,
@@ -78,11 +63,15 @@ export function TokenEditorDialog({
   onClose,
   keepOpenFor,
   nestedOpen,
+  undoHost,
   children
 }: TokenEditorDialogProps) {
   const panelRef = useRef<HTMLDivElement | null>(null);
   const nameRef = useRef<HTMLInputElement | null>(null);
-  const focusedOnceRef = useRef(false);
+  const nameHost = useRefEffect<HTMLInputElement>((el) => {
+    nameRef.current = el;
+    focusAndSelectOnMount(el);
+  });
 
   const pos = useAnchoredPosition({
     anchorRef,
@@ -91,16 +80,8 @@ export function TokenEditorDialog({
     compute: sidePanelCompute(POPOVER_WIDTH, fallbackHeight, hostSelector)
   });
 
-  useDismiss(true, onClose, panelRef, anchorRef, keepOpenFor, nestedOpen);
-
-  // Focusing is a separate effect gated on `pos`: a hidden panel cannot take
-  // focus, so focusing on mount silently did nothing on the slow path.
-  useEffect(() => {
-    if (focusedOnceRef.current || !pos) return;
-    focusedOnceRef.current = true;
-    nameRef.current?.focus();
-    nameRef.current?.select();
-  }, [pos]);
+  const panelHost = useDismiss(onClose, panelRef, anchorRef, keepOpenFor, nestedOpen);
+  const dialogHost = undoHost ? mergeRefs(panelHost, undoHost) : panelHost;
 
   const submit = (event?: Event) => {
     event?.preventDefault();
@@ -113,7 +94,7 @@ export function TokenEditorDialog({
 
   return createPortal(
     <div
-      ref={panelRef}
+      ref={dialogHost}
       role="dialog"
       aria-label={ariaLabel}
       {...panelAttr}
@@ -129,7 +110,7 @@ export function TokenEditorDialog({
         <div className={ROW_CLASS}>
           <span className={`${SUB_LABEL_CLASS} w-16 shrink-0`}>{t("tokens.name")}</span>
           <input
-            ref={nameRef}
+            ref={nameHost}
             data-token-name="1"
             name="token-name"
             value={name.value}

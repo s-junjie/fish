@@ -22,10 +22,13 @@ export interface PresentFitResult {
   pan: { x: number; y: number };
 }
 
-/**
- * Calculates pan and zoom transforms for the presentation frame
- * according to the selected Figma-style scale mode.
- */
+export interface PresentBox {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
 export function calculatePresentFit(
   bounds: PresentBounds | null,
   viewport: PresentViewport,
@@ -46,7 +49,6 @@ export function calculatePresentFit(
       break;
 
     case "responsive":
-      // Scale down to fit the window if larger, but never scale up beyond 100%
       zoom = Math.min(1.0, vw / bw, vh / bh);
       break;
 
@@ -55,24 +57,19 @@ export function calculatePresentFit(
       break;
 
     case "fit":
-      // Fit both width and height within viewport (can scale up or down)
       zoom = Math.min(vw / bw, vh / bh);
       break;
 
     case "fill":
-      // Fill the entire screen (cover), clipping any overflow
       zoom = Math.max(vw / bw, vh / bh);
       break;
   }
 
-  // Ensure finite and positive zoom
   if (!Number.isFinite(zoom) || zoom <= 0) {
     zoom = 1;
   }
 
-  // Center the frame horizontally in the viewport
   const panX = (vw - bw * zoom) / 2 - bx * zoom;
-  // If content height exceeds viewport, align to the top (like previewing a web page); otherwise center vertically
   const renderedHeight = bh * zoom;
   const panY = renderedHeight > vh ? -by * zoom : (vh - renderedHeight) / 2 - by * zoom;
 
@@ -80,4 +77,43 @@ export function calculatePresentFit(
     zoom,
     pan: { x: panX, y: panY }
   };
+}
+
+export function presentFrameBox(
+  bounds: PresentBounds | null,
+  fit: PresentFitResult | null,
+  scrollY = 0
+): PresentBox | null {
+  if (!bounds || !fit) return null;
+  return {
+    left: fit.pan.x + bounds.x * fit.zoom,
+    top: fit.pan.y + bounds.y * fit.zoom - scrollY,
+    width: bounds.width * fit.zoom,
+    height: bounds.height * fit.zoom
+  };
+}
+
+export function presentFrameSpan(
+  bounds: PresentBounds | null,
+  fit: PresentFitResult | null,
+  fallback: PresentViewport
+): PresentViewport {
+  if (!bounds || !fit) return fallback;
+  return { width: bounds.width * fit.zoom, height: bounds.height * fit.zoom };
+}
+
+export function unionPresentBox(a: PresentBox, b: PresentBox): PresentBox {
+  const left = Math.min(a.left, b.left);
+  const top = Math.min(a.top, b.top);
+  const right = Math.max(a.left + a.width, b.left + b.width);
+  const bottom = Math.max(a.top + a.height, b.top + b.height);
+  return { left, top, width: right - left, height: bottom - top };
+}
+
+export function presentClipInset(box: PresentBox, viewport: PresentViewport): string {
+  const top = Math.max(0, box.top);
+  const left = Math.max(0, box.left);
+  const right = Math.max(0, viewport.width - (box.left + box.width));
+  const bottom = Math.max(0, viewport.height - (box.top + box.height));
+  return `inset(${top}px ${right}px ${bottom}px ${left}px)`;
 }

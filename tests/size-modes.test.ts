@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { sizeModeOptions } from "../src/ui/size-modes";
+import { isAxisModeEffective, sizeModeOptions, sizeModeOptionsForElements } from "../src/ui/size-modes";
 import { AutoLayout, FrameElement, RectElement, SizeMode, TextElement } from "../src/core/dsl/types";
 import { flattenLayout } from "../src/core/dsl/layout-flat";
 
@@ -129,5 +129,58 @@ describe("a hug nothing can compute is shown as unavailable", () => {
     // The cross axis (height) is unaffected: wrapping stacks hug their height
     const hugHeight = find(sizeModeOptions(rowWrap, null, "height"), "fit-content");
     expect(hugHeight.effective).toBe(true);
+  });
+});
+
+describe("multi-selection sizeModeOptionsForElements", () => {
+  it("enables fit-content and max-content when multiple texts are selected", () => {
+    const targets = [
+      { el: text("t1"), parent: null },
+      { el: text("t2"), parent: null }
+    ];
+    const widthOpts = sizeModeOptionsForElements(targets, "width");
+    expect(find(widthOpts, "fixed").effective).toBe(true);
+    expect(find(widthOpts, "fit-content").effective).toBe(true);
+    expect(find(widthOpts, "max-content").effective).toBe(true);
+    expect(find(widthOpts, "fill").effective).toBe(false);
+    expect(find(widthOpts, "fit-content").note).toMatch(/wrap|line/i);
+
+    const heightOpts = sizeModeOptionsForElements(targets, "height");
+    expect(find(heightOpts, "fit-content").effective).toBe(true);
+    expect(find(heightOpts, "max-content").effective).toBe(false);
+  });
+
+  it("disables fit-content, max-content, and fill when only shapes without layout parents are selected", () => {
+    const targets = [
+      { el: rect, parent: null },
+      { el: { ...rect, id: "r2" }, parent: null }
+    ];
+    const widthOpts = sizeModeOptionsForElements(targets, "width");
+    expect(find(widthOpts, "fixed").effective).toBe(true);
+    expect(find(widthOpts, "fit-content").effective).toBe(false);
+    expect(find(widthOpts, "max-content").effective).toBe(false);
+    expect(find(widthOpts, "fill").effective).toBe(false);
+  });
+
+  it("enables a mode if at least one selected element supports it and reports per-element eligibility", () => {
+    const stack = frameEl({ mode: "flex", direction: "row" });
+    const t = text("t1");
+    const r = { ...rect, id: "r1" };
+    const widthOpts = sizeModeOptionsForElements(
+      [
+        { el: t, parent: null },
+        { el: r, parent: stack }
+      ],
+      "width"
+    );
+
+    expect(find(widthOpts, "fit-content").effective).toBe(true);
+    expect(find(widthOpts, "max-content").effective).toBe(true);
+    expect(find(widthOpts, "fill").effective).toBe(true);
+
+    expect(isAxisModeEffective(t, null, "width", "fit-content").effective).toBe(true);
+    expect(isAxisModeEffective(r, stack, "width", "fit-content").effective).toBe(false);
+    expect(isAxisModeEffective(t, null, "width", "fill").effective).toBe(false);
+    expect(isAxisModeEffective(r, stack, "width", "fill").effective).toBe(true);
   });
 });
