@@ -7,6 +7,7 @@ import { fetchPluginCatalog } from "../../core/plugins/catalog";
 import type { PluginManifest } from "../../core/plugins/manifest";
 import { ContextMenu } from "../context-menu/ContextMenu";
 import { useDismiss } from "../hooks/useDismiss";
+import { usePickerFocus } from "../hooks/picker-focus";
 import { mergeRefs, useRefEffect } from "../hooks/lifecycle";
 import { useSignalValue } from "../hooks/useSignalValue";
 import { Button } from "../Button";
@@ -44,6 +45,7 @@ const MENU_INSIDE = "[data-plugin-menu]";
 
 export function ResourcesPopover({ onClose, onOpenPlugin, anchorRef }: ResourcesPopoverProps) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const pickerHost = usePickerFocus();
   const inputRef = useRef<HTMLInputElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
@@ -179,7 +181,7 @@ export function ResourcesPopover({ onClose, onOpenPlugin, anchorRef }: Resources
         }}
       />
       <div
-        ref={mergeRefs(containerHost, catalogHost)}
+        ref={mergeRefs(containerHost, catalogHost, pickerHost)}
         className="w-80 bg-panel border border-rule-strong shadow-popover rounded-panel overflow-hidden flex flex-col font-sans select-none animate-pop-in"
       >
         {}

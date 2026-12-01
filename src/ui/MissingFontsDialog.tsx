@@ -10,6 +10,8 @@ import { flattenElements } from "../core/geometry/tree-ops";
 import { closeMissingFonts, missingFontsState } from "./missing-fonts";
 import { useSignalValue } from "./hooks/useSignalValue";
 import { useWindowKeydown } from "./hooks/useWindowKeydown";
+import { mergeRefs } from "./hooks/lifecycle";
+import { usePickerFocus } from "./hooks/picker-focus";
 import { Button } from "./Button";
 import { SegmentedControl } from "./SegmentedControl";
 import { FontFamilyPicker } from "./inspector/FontFamilyPicker";
@@ -51,6 +53,7 @@ export function MissingFontsDialog({ doc, commitSnapshot, selectedIds }: Missing
   const [pendingReplacements, setPendingReplacements] = useState<Record<string, string>>({});
 
   const panel = useSignalValue(missingFontsState);
+  const pickerHost = usePickerFocus();
   const revision = useSignalValue(fontStatusRevision);
   const missing = useMemo(
     () => fontStatusSnapshot().filter((entry) => entry.status === "missing"),
@@ -109,7 +112,7 @@ export function MissingFontsDialog({ doc, commitSnapshot, selectedIds }: Missing
 
   return (
     <div
-      ref={keyHost}
+      ref={mergeRefs(keyHost, pickerHost)}
       role="dialog"
       aria-modal="true"
       aria-label={t("fonts.panelTitle")}

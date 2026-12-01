@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
-import { useRefEffect } from "../hooks/lifecycle";
+import { mergeRefs, useRefEffect } from "../hooks/lifecycle";
+import { usePickerFocus } from "../hooks/picker-focus";
 import {
   MENU_ITEM_CLASS,
   MENU_ROW_HEIGHT,
@@ -62,6 +63,7 @@ function place(
 }
 
 export function ContextMenu(props: ContextMenuProps) {
+  const pickerHost = usePickerFocus();
   const { entries, onClose } = props;
   const anchor = props.anchor ?? null;
   const x = props.x ?? 0;
@@ -108,7 +110,7 @@ export function ContextMenu(props: ContextMenuProps) {
 
   return (
     <div
-      ref={menuHost}
+      ref={mergeRefs(menuHost, pickerHost)}
       data-context-menu="true"
       role="menu"
       style={{

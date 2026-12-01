@@ -37,6 +37,13 @@ export interface PendingAssets {
   missing: MissingAsset[];
 }
 
+export interface HtmlFilePlacement {
+  x?: number;
+  y?: number;
+  positionForSize?: (size: { width: number; height: number }) => { x: number; y: number };
+  focus?: boolean;
+}
+
 interface UseHtmlImportOptions {
   docRef: { current: DesignDocument };
   commitSnapshot: (doc: DesignDocument) => void;
@@ -62,7 +69,7 @@ export function useHtmlImport({
   const abortControllerRef = useRef<AbortController | null>(null);
 
   const importHtmlFile = useCallback(
-    async (file: File | Blob) => {
+    async (file: File | Blob, placement?: HtmlFilePlacement) => {
       if (busyRef.current) {
         showHint?.(t("htmlImport.alreadyImporting"));
         return;
@@ -114,6 +121,17 @@ export function useHtmlImport({
         const activePage = getActivePage(current);
         const root = result.elements[0];
         let placedElements = result.elements;
+        if (root) {
+          const target =
+            placement?.x !== undefined && placement?.y !== undefined
+              ? { x: placement.x, y: placement.y }
+              : placement?.positionForSize?.({ width: root.width, height: root.height });
+          if (target) {
+            const dx = target.x - root.x;
+            const dy = target.y - root.y;
+            placedElements = result.elements.map((el) => ({ ...el, x: el.x + dx, y: el.y + dy }));
+          }
+        }
 
         const nextElements = [...activePage.children, ...placedElements];
         commitSnapshot({
@@ -124,7 +142,9 @@ export function useHtmlImport({
             : {})
         });
         select(new Set(placedElements.map((el) => el.id)));
-        focusOn({ ...activePage, children: placedElements }, setPan, setZoom);
+        if (placement?.focus !== false) {
+          focusOn({ ...activePage, children: placedElements }, setPan, setZoom);
+        }
 
         const { elementCount, downgraded, unmapped, styleBindings, tokensCreated } = result.report;
         const message =

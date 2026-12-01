@@ -11,6 +11,7 @@ import { ROW_CLASS } from "../row-style";
 import { POPOVER_SURFACE_CLASS } from "../menu-style";
 import { useAnchoredPosition, placementStyle, sidePanelCompute } from "../hooks/useAnchoredPosition";
 import { useDismiss } from "../hooks/useDismiss";
+import { usePickerFocus } from "../hooks/picker-focus";
 import { focusAndSelectOnMount, useRefEffect } from "../hooks/lifecycle";
 import { POPOVER_WIDTH } from "./StylePickerPopover";
 
@@ -67,6 +68,7 @@ export function TokenEditorDialog({
   children
 }: TokenEditorDialogProps) {
   const panelRef = useRef<HTMLDivElement | null>(null);
+  const pickerHost = usePickerFocus();
   const nameRef = useRef<HTMLInputElement | null>(null);
   const nameHost = useRefEffect<HTMLInputElement>((el) => {
     nameRef.current = el;
@@ -81,7 +83,7 @@ export function TokenEditorDialog({
   });
 
   const panelHost = useDismiss(onClose, panelRef, anchorRef, keepOpenFor, nestedOpen);
-  const dialogHost = undoHost ? mergeRefs(panelHost, undoHost) : panelHost;
+  const dialogHost = undoHost ? mergeRefs(panelHost, undoHost, pickerHost) : mergeRefs(panelHost, pickerHost);
 
   const submit = (event?: Event) => {
     event?.preventDefault();

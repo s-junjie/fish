@@ -247,6 +247,79 @@ check(
 );
 check("no page errors after the text import", pageErrors.length === 0, pageErrors.join(" | "));
 
+await clearPage();
+await page.mouse.move(700, 450);
+await page.mouse.wheel(0, -180);
+await page.waitForTimeout(100);
+
+const cameraBefore = await page.evaluate(() => {
+  const stage = document.querySelector("[data-stage-transform='true']");
+  const svg = stage?.closest("svg");
+  const container = svg?.parentElement;
+  const rect = container?.getBoundingClientRect();
+  const transform = stage?.getAttribute("transform") || svg?.style.transform || "";
+  const m = /translate\(([-\d.]+)(?:px)?,\s*([-\d.]+)(?:px)?\)\s*scale\(([-\d.]+)\)/.exec(transform);
+  return m && rect
+    ? { panX: Number(m[1]), panY: Number(m[2]), zoom: Number(m[3]), left: rect.left, top: rect.top, transform }
+    : null;
+});
+
+const dropClient = { x: 960, y: 610 };
+await page.evaluate(
+  ({ svgText, clientX, clientY }) => {
+    const stage = document.querySelector("[data-stage-transform='true']");
+    const target = stage?.closest("svg")?.parentElement;
+    if (!target) throw new Error("Canvas container missing");
+    const file = new File([svgText], "dropped.svg", { type: "image/svg+xml" });
+    const dt = new DataTransfer();
+    dt.items.add(file);
+    target.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: dt, clientX, clientY }));
+  },
+  {
+    svgText: `<svg xmlns="http://www.w3.org/2000/svg" width="80" height="60" viewBox="0 0 80 60"><rect width="80" height="60" fill="#10B981"/></svg>`,
+    clientX: dropClient.x,
+    clientY: dropClient.y
+  }
+);
+
+try {
+  await page.waitForFunction(
+    () => (window.__fish.doc.pages || []).some((p) => (p.children || []).length > 0),
+    { timeout: 20000 }
+  );
+} catch {
+  /* checked below */
+}
+await page.waitForTimeout(150);
+
+const cameraAfter = await page.evaluate(() => {
+  const stage = document.querySelector("[data-stage-transform='true']");
+  const svg = stage?.closest("svg");
+  return stage?.getAttribute("transform") || svg?.style.transform || "";
+});
+const droppedRoots = await page.evaluate(() => {
+  const pageDoc = (window.__fish.doc.pages || []).find((p) => p.id === window.__fish.doc.activePageId);
+  return (pageDoc?.children || []).map((e) => ({ x: e.x, y: e.y, width: e.width, height: e.height }));
+});
+const expectedDrop = cameraBefore
+  ? {
+      x: Math.round((dropClient.x - cameraBefore.left - cameraBefore.panX) / cameraBefore.zoom),
+      y: Math.round((dropClient.y - cameraBefore.top - cameraBefore.panY) / cameraBefore.zoom)
+    }
+  : null;
+
+check(
+  "dropping an .svg onto the canvas places it at the dropped world coordinates",
+  Boolean(expectedDrop && droppedRoots[0] && droppedRoots[0].x === expectedDrop.x && droppedRoots[0].y === expectedDrop.y),
+  droppedRoots[0] && expectedDrop ? `got (${droppedRoots[0].x}, ${droppedRoots[0].y}), expected (${expectedDrop.x}, ${expectedDrop.y})` : "missing"
+);
+check(
+  "dropping an .svg onto the canvas does not zoom or pan the camera",
+  Boolean(cameraBefore && cameraAfter === cameraBefore.transform),
+  cameraBefore ? `before=${cameraBefore.transform} after=${cameraAfter}` : "missing camera"
+);
+check("no page errors after canvas drop", pageErrors.length === 0, pageErrors.join(" | "));
+
 await browser.close();
 
 const failed = results.filter((r) => !r.ok);

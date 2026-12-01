@@ -1,7 +1,8 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DesignDocument, DesignElement, FrameElement, InstanceElement, RectElement, TextElement } from "../src/core/dsl/types";
 import { registerEditorCommand } from "../src/ui/commands/editor-commands";
 import { handleShortcut } from "../src/ui/hooks/shortcuts/dispatch";
+import { setPickerOpen } from "../src/ui/hooks/picker-focus";
 import type { ShortcutContext } from "../src/ui/hooks/shortcuts/types";
 
 const rect = (id: string, extra: Partial<RectElement> = {}): RectElement => ({
@@ -414,5 +415,38 @@ describe("shortcut bindings — view", () => {
     const drill = makeCtx([frame("f", [rect("a"), rect("b")])], ["f"]);
     expect(handleShortcut(key({ key: "Enter" }), drill)).toBe(true);
     expect(drill.setSelectedIds).toHaveBeenCalledWith(new Set(["a", "b"]));
+  });
+});
+
+describe("shortcut bindings — an open popover owns the keyboard", () => {
+  afterEach(() => setPickerOpen(false));
+
+  it("does not edit the document from unmodified canvas keys", () => {
+    setPickerOpen(true);
+    const commitSnapshot = vi.fn();
+    const ctx = makeCtx([rect("a"), rect("b")], ["a"], { commitSnapshot });
+
+    expect(handleShortcut(key({ key: "Delete" }), ctx)).toBe(false);
+    expect(commanded("delete")).toBe(0);
+
+    expect(handleShortcut(key({ key: "ArrowRight", code: "ArrowRight" }), ctx)).toBe(false);
+    expect(commitSnapshot).not.toHaveBeenCalled();
+
+    expect(handleShortcut(key({ key: "v", code: "KeyV" }), ctx)).toBe(false);
+    expect(ctx.setActiveTool).not.toHaveBeenCalled();
+
+    expect(handleShortcut(key({ key: "Tab" }), ctx)).toBe(false);
+  });
+
+  it("still runs chorded commands such as undo and save", () => {
+    setPickerOpen(true);
+    const triggerSave = vi.fn();
+    const ctx = makeCtx([rect("a")], ["a"], { triggerSave });
+
+    expect(handleShortcut(key({ key: "z", code: "KeyZ", meta: true }), ctx)).toBe(true);
+    expect(ctx.handleUndo).toHaveBeenCalledTimes(1);
+
+    expect(handleShortcut(key({ key: "s", code: "KeyS", meta: true }), ctx)).toBe(true);
+    expect(triggerSave).toHaveBeenCalledTimes(1);
   });
 });

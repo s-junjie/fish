@@ -5,6 +5,8 @@ import { getFileHandle } from "../../core/data-bridge";
 import type { UpdateStatus } from "../hooks/useUpdateStatus";
 import type { DisabledReason } from "../../core/update";
 import { useDismiss } from "../hooks/useDismiss";
+import { mergeRefs } from "../hooks/lifecycle";
+import { usePickerFocus } from "../hooks/picker-focus";
 import { Button } from "../Button";
 import { CheckRow } from "../CheckRow";
 import { MENU_ITEM_CLASS, POPOVER_SURFACE_CLASS } from "../menu-style";
@@ -18,6 +20,7 @@ interface LogoMenuProps {
 
 export function LogoMenu({ status }: LogoMenuProps) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const pickerHost = usePickerFocus();
   const panelRef = useRef<HTMLDivElement>(null);
   const panelHost = useDismiss(status.closePanel, panelRef, containerRef);
 
@@ -58,7 +61,7 @@ export function LogoMenu({ status }: LogoMenuProps) {
 
       {status.panelOpen && (
         <div
-          ref={panelHost}
+          ref={mergeRefs(panelHost, pickerHost)}
           data-update-popover="true"
           className={`absolute left-0 top-full mt-1.5 w-72 origin-top-left ${POPOVER_SURFACE_CLASS} font-sans px-3 py-3 text-ui text-ink flex flex-col gap-2.5 animate-pop-in z-50`}
         >

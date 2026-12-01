@@ -4,6 +4,8 @@ import { ChevronDown, Check, Search, Loader2, AlertCircle } from "lucide-react";
 import { t } from "../../i18n";
 import { useAnchoredPosition, placementStyle } from "../hooks/useAnchoredPosition";
 import { useDismiss } from "../hooks/useDismiss";
+import { mergeRefs } from "../hooks/lifecycle";
+import { usePickerFocus } from "../hooks/picker-focus";
 import { focusOnMount } from "../hooks/lifecycle";
 import { POPOVER_SURFACE_CLASS } from "../menu-style";
 import { readLocalFonts, supportsLocalFonts } from "../../core/fonts/local-font-access";
@@ -81,6 +83,7 @@ const loadLocalFamilies = () => {
   });
 
 const panelHost = useDismiss(() => closeRef.current(), panelRef, triggerRef);
+  const pickerHost = usePickerFocus();
 
   const options = useMemo(() => buildFontOptions(value, localFamilies), [value, localFamilies]);
   const triggerLabel = label ?? currentLabel(options, value);
@@ -141,7 +144,7 @@ const panelHost = useDismiss(() => closeRef.current(), panelRef, triggerRef);
       {open &&
         createPortal(
           <div
-            ref={panelHost}
+            ref={mergeRefs(panelHost, pickerHost)}
             data-font-panel="1"
             role="dialog"
             style={placementStyle(pos, PANEL_WIDTH)}

@@ -7,6 +7,8 @@ import { ArrowDown, ArrowRight, Check, ChevronDown, GapHorizontal, GapVertical }
 import { useCallback, useRef, useState } from "preact/hooks";
 import { t } from "../../i18n";
 import { useDismiss } from "../hooks/useDismiss";
+import { mergeRefs } from "../hooks/lifecycle";
+import { usePickerFocus } from "../hooks/picker-focus";
 import { PanelHeader } from "../PanelHeader";
 import { ACTION_BUTTON_CLASS, ACTION_BAR_ON } from "./action-bar-style";
 import { MENU_OPTION_CLASS, MENU_OPTION_NAME_CLASS, MENU_OPTION_NAME_ON_CLASS, MENU_OPTION_NOTE_CLASS, POPOVER_SURFACE_CLASS } from "../menu-style";
@@ -43,6 +45,7 @@ function TrackAxis({
   const replace = (index: number, track: TrackSize, discrete?: boolean) =>
     onChange(list.map((s, i) => (i === index ? track : s)), discrete);
   const [openUnit, setOpenUnit] = useState<number | null>(null);
+  const pickerHost = usePickerFocus();
   const menuHost = useRef<HTMLDivElement>(null);
   const unitMenuHost = useDismiss(useCallback(() => setOpenUnit(null), []), menuHost);
   return (
@@ -104,7 +107,7 @@ function TrackAxis({
                 const open = pair.find((p) => p.index === openUnit)!;
                 const isFr = trackFr(open.track) > 0 || typeof open.track !== "number";
                 return (
-                  <FieldDropdown hostRef={unitMenuHost} data-track-unit-menu={axis}>
+                  <FieldDropdown hostRef={mergeRefs(unitMenuHost, pickerHost)} data-track-unit-menu={axis}>
                     {(["px", "fr"] as const).map((unit) => {
                       const on = unit === "fr" ? isFr : !isFr;
                       return (

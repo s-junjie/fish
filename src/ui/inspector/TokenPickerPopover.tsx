@@ -9,6 +9,8 @@ import { TEXT_FIELD_CLASS } from "../ScrubInput";
 import { POPOVER_SURFACE_CLASS } from "../menu-style";
 import { useAnchoredPosition, placementStyle, sidePanelCompute } from "../hooks/useAnchoredPosition";
 import { useDismiss } from "../hooks/useDismiss";
+import { mergeRefs } from "../hooks/lifecycle";
+import { usePickerFocus } from "../hooks/picker-focus";
 import { focusOnMount } from "../hooks/lifecycle";
 import { POPOVER_WIDTH } from "./StylePickerPopover";
 import { StyleCard } from "./StyleCard";
@@ -82,6 +84,7 @@ export function TokenPickerPopover<T>({
   editor
 }: TokenPickerPopoverProps<T>) {
   const [filter, setFilter] = useState("");
+  const pickerHost = usePickerFocus();
   const panelRef = useRef<HTMLDivElement | null>(null);
   const anchorRef = useRef<HTMLElement | null>(anchor);
   anchorRef.current = anchor;
@@ -105,7 +108,7 @@ export function TokenPickerPopover<T>({
 
   return createPortal(
     <div
-      ref={panelHost}
+      ref={mergeRefs(panelHost, pickerHost)}
       role="dialog"
       aria-label={ariaLabel}
       {...rootAttr}

@@ -14,6 +14,7 @@ import { createImageFillElement } from "../../core/dsl/image-fill";
 import { insertRemoteImage } from "../../core/plugins/remote-image";
 import { t } from "../../i18n";
 import type { AssetInsertPayload, AssetInsertResult } from "../../core/plugins/types";
+import type { HtmlFilePlacement } from "./useHtmlImport";
 
 interface AssetInsertionOptions {
   docRef: { current: DesignDocument };
@@ -21,7 +22,7 @@ interface AssetInsertionOptions {
   select: (ids: Set<string>) => void;
   showHint?: (message: string) => void;
   dropTopLeft: (size: { width: number; height: number }) => { x: number; y: number };
-  importVectorFile?: (file: File | Blob) => unknown;
+  importVectorFile?: (file: File | Blob, placement?: HtmlFilePlacement) => unknown;
 }
 
 export function useAssetInsertion({
@@ -52,7 +53,12 @@ export function useAssetInsertion({
   const insertMediaFile = async (file: File | Blob, worldX?: number, worldY?: number) => {
     try {
       if (isSvg(file) && importVectorFile) {
-        await importVectorFile(file);
+        await importVectorFile(file, {
+          x: worldX,
+          y: worldY,
+          positionForSize: dropTopLeft,
+          focus: false
+        });
         return;
       }
       const res = isVideoFile(file)

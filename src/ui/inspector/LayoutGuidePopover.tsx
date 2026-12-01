@@ -7,6 +7,8 @@ import { POPOVER_SURFACE_CLASS } from "../menu-style";
 import { LayoutGuideFields } from "./layout-guide-fields";
 import { useAnchoredPosition, placementStyle, sidePanelCompute } from "../hooks/useAnchoredPosition";
 import { useDismiss } from "../hooks/useDismiss";
+import { mergeRefs } from "../hooks/lifecycle";
+import { usePickerFocus } from "../hooks/picker-focus";
 import { t } from "../../i18n";
 
 export const GUIDE_POPOVER_WIDTH = 240;
@@ -41,10 +43,11 @@ export function LayoutGuidePopover({
     compute: sidePanelCompute(GUIDE_POPOVER_WIDTH, 320)
   });
   const panelHost = useDismiss(onClose, panelRef, anchorRef);
+  const pickerHost = usePickerFocus();
 
   return createPortal(
     <div
-      ref={panelHost}
+      ref={mergeRefs(panelHost, pickerHost)}
       role="dialog"
       aria-label={t("layoutGuide.title")}
       data-layout-guide-popover={guide.kind}

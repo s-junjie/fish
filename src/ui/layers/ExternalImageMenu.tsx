@@ -3,6 +3,8 @@ import { createPortal } from "preact/compat";
 import { Loader2, HardDriveDownload } from "lucide-react";
 import { useAnchoredPosition, placementStyle } from "../hooks/useAnchoredPosition";
 import { useDismiss } from "../hooks/useDismiss";
+import { mergeRefs } from "../hooks/lifecycle";
+import { usePickerFocus } from "../hooks/picker-focus";
 import { MENU_ITEM_CLASS, MENU_SURFACE_CLASS } from "../menu-style";
 import { t } from "../../i18n";
 
@@ -26,6 +28,7 @@ export function ExternalImageMenu({
   onClose
 }: ExternalImageMenuProps) {
   const ref = useRef<HTMLDivElement | null>(null);
+  const pickerHost = usePickerFocus();
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
 
@@ -53,7 +56,7 @@ export function ExternalImageMenu({
 
   return createPortal(
     <div
-      ref={refHost}
+      ref={mergeRefs(refHost, pickerHost)}
       data-external-image-menu="1"
       role="menu"
       style={placementStyle(pos, MENU_POPUP_WIDTH)}

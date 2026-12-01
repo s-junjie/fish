@@ -29,6 +29,7 @@ import { SUB_LABEL_CLASS } from "../label-tier";
 import { t } from "../../i18n";
 import { useDismiss } from "../hooks/useDismiss";
 import { useState, useCallback, useRef } from "preact/hooks";
+import { usePickerFocus } from "../hooks/picker-focus";
 import {
   Lock,
   Unlock,
@@ -109,6 +110,7 @@ export function SizeFields({
   locked = false
 }: SizeFieldsProps) {
   const [openAxis, setOpenAxis] = useState<SizingAxis | null>(null);
+  const pickerHost = usePickerFocus();
   const [showBounds, setShowBounds] = useState(false);
   const [tokenPicker, setTokenPicker] = useState<{ axis: "width" | "height"; anchor: HTMLElement } | null>(null);
   const menuHost = useRef<HTMLDivElement | null>(null);
@@ -332,7 +334,7 @@ export function SizeFields({
           )}
 
           {openAxis && menuModeState && (
-            <FieldDropdown>
+            <FieldDropdown hostRef={pickerHost}>
               {menuOptions.map((opt) => {
                 const active = !menuModeState.mixed && menuModeState.value === opt.mode;
                 const detail = !opt.effective ? (opt.reason ?? opt.note) : opt.note;

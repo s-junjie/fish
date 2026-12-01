@@ -3,6 +3,8 @@ import { createPortal } from "preact/compat";
 import { EFFECT_KINDS, EffectKind, effectLabel } from "../EffectRows";
 import { useAnchoredPosition, placementStyle } from "../hooks/useAnchoredPosition";
 import { useDismiss } from "../hooks/useDismiss";
+import { mergeRefs } from "../hooks/lifecycle";
+import { usePickerFocus } from "../hooks/picker-focus";
 import { MENU_ITEM_CLASS, MENU_SURFACE_CLASS } from "../menu-style";
 
 const VIEWPORT_MARGIN = 8;
@@ -22,6 +24,7 @@ export function EffectTypeMenu({
   isText?: boolean;
 }) {
   const ref = useRef<HTMLDivElement | null>(null);
+  const pickerHost = usePickerFocus(ref);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
 
@@ -49,7 +52,7 @@ export function EffectTypeMenu({
 
   return createPortal(
     <div
-      ref={ref}
+      ref={mergeRefs(host, pickerHost)}
       data-effect-menu="1"
       role="menu"
       style={placementStyle(pos, MENU_WIDTH)}

@@ -3,6 +3,8 @@ import { t } from "../../i18n";
 import { ChevronDown, Check, Search } from "lucide-react";
 import { POPOVER_SURFACE_CLASS } from "../menu-style";
 import { useDismiss } from "../hooks/useDismiss";
+import { mergeRefs } from "../hooks/lifecycle";
+import { usePickerFocus } from "../hooks/picker-focus";
 import { focusOnMount } from "../hooks/lifecycle";
 import { ComponentMark, VariantSetMark } from "../ComponentMark";
 
@@ -42,6 +44,7 @@ export function InstanceSwapPicker({
   };
 
   const panelHost = useDismiss(close, panelRef, triggerRef);
+  const pickerHost = usePickerFocus();
 
   const current = options.find((o) => o.id === value);
   const needle = query.trim().toLowerCase();
@@ -110,7 +113,7 @@ export function InstanceSwapPicker({
 
       {open && (
         <div
-          ref={panelHost}
+          ref={mergeRefs(panelHost, pickerHost)}
           data-swap-picker="true"
           role="dialog"
           className={`absolute left-0 right-0 top-full mt-1 overflow-hidden shadow-popover ${POPOVER_SURFACE_CLASS}`}

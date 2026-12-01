@@ -8,6 +8,8 @@ import { Switch } from "../Switch";
 import { MENU_ITEM_CLASS, MENU_SEPARATOR_CLASS, MENU_SHORTCUT_CLASS, POPOVER_SURFACE_CLASS } from "../menu-style";
 import { ROW_CLASS } from "../row-style";
 import { useDismiss } from "../hooks/useDismiss";
+import { mergeRefs } from "../hooks/lifecycle";
+import { usePickerFocus } from "../hooks/picker-focus";
 import { useTimedFlag } from "../hooks/useTimedFlag";
 
 interface AutosaveBadgeProps {
@@ -103,6 +105,7 @@ export function AutosaveBadge(props: AutosaveBadgeProps) {
 
   const closePopover = useCallback(() => setIsOpen(false), []);
   const popoverHost = useDismiss(closePopover, popoverRef, containerRef);
+  const pickerHost = usePickerFocus();
 
   const handleCopyPath = useCallback((e: MouseEvent) => {
     e.stopPropagation();
@@ -211,7 +214,7 @@ export function AutosaveBadge(props: AutosaveBadgeProps) {
 
       {isOpen && (
         <div
-          ref={popoverHost}
+          ref={mergeRefs(popoverHost, pickerHost)}
           data-autosave-popover="true"
           className={`absolute left-1/2 -ml-36 top-full mt-1.5 w-72 origin-top ${POPOVER_SURFACE_CLASS} font-sans px-3 py-3.5 text-ui text-ink flex flex-col gap-3 animate-pop-in`}
         >

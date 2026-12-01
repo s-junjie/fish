@@ -3,6 +3,8 @@ import { DesignDocument, DesignElement } from "../../core/dsl/types";
 import { getActivePage } from "../../core/dsl/document-ops";
 import { ScrubInput } from "../ScrubInput";
 import { useDismiss } from "../hooks/useDismiss";
+import { mergeRefs } from "../hooks/lifecycle";
+import { usePickerFocus } from "../hooks/picker-focus";
 import { t } from "../../i18n";
 import {
   scaleSelectionToSizeInDocument,
@@ -54,6 +56,7 @@ export function ScaleSection({
   const [menuOpen, setMenuOpen] = useState(false);
   const menuHost = useRef<HTMLDivElement | null>(null);
   const menuHostRef = useDismiss(() => setMenuOpen(false), menuHost);
+  const pickerHost = usePickerFocus();
 
   const ids = new Set(selectedElements.map((el) => el.id));
   const page = getActivePage(docRef.current);
@@ -169,7 +172,7 @@ export function ScaleSection({
               title={t("scale.factor")}
             />
             {menuOpen && (
-              <FieldDropdown hostRef={menuHostRef} data-scale-factor-presets="true">
+              <FieldDropdown hostRef={mergeRefs(menuHostRef, pickerHost)} data-scale-factor-presets="true">
                 {PRESETS.map((preset) => (
                   <button
                     key={preset}

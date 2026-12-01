@@ -1,6 +1,7 @@
 
-import type { DesignElement, LineHeight, Paint, PaintStack, Stroke, TextSpan, TextStyle } from "../dsl/types";
+import type { DesignElement, LineHeight, PaintStack, Stroke, TextSpan, TextStyle } from "../dsl/types";
 import {
+  computePathBounds,
   normalizePathOrigin,
   parsePathData,
   serializePathData,
@@ -12,6 +13,8 @@ import { scaleLetterSpacing } from "../geometry/scale-geometry";
 import { resolveDynamicLineHeight } from "../layout/text-sizing";
 import { textElement } from "./html-text";
 import { parseCssColor, px } from "./css-values";
+import { resolveSvgPaint, type SvgPaintContext } from "./svg-paint";
+import { insideDefinitionHost, withExpandedSvgUses } from "./svg-use";
 
 export interface SvgShape {
   tag: string;
@@ -38,28 +41,6 @@ export interface SvgText {
 
 const SHAPE_SELECTOR = "path, rect, circle, ellipse, line, polyline, polygon";
 
-const DEFINITION_HOSTS = new Set([
-  "defs",
-  "clippath",
-  "mask",
-  "symbol",
-  "marker",
-  "pattern",
-  "lineargradient",
-  "radialgradient",
-  "filter"
-]);
-
-function insideDefinitionHost(shape: Element, svg: Element): boolean {
-  let current = shape.parentElement;
-  while (current) {
-    if (DEFINITION_HOSTS.has(current.tagName.toLowerCase())) return true;
-    if (current === svg) return false;
-    current = current.parentElement;
-  }
-  return false;
-}
-
 function ancestorOpacity(shape: Element, svg: Element): number {
   let factor = 1;
   let current = shape.parentElement;
@@ -77,57 +58,70 @@ export function svgShapes(
   origin: { x: number; y: number },
   report: (property: string, value: string) => void
 ): SvgShape[] {
-  const out: SvgShape[] = [];
+  return withExpandedSvgUses(svg, () => {
+    const out: SvgShape[] = [];
 
-  for (const skipped of Array.from(svg.querySelectorAll("use, foreignObject, image"))) {
-    if (insideDefinitionHost(skipped, svg)) continue;
-    report("svg-element", skipped.tagName.toLowerCase());
-  }
-  for (const gradient of Array.from(svg.querySelectorAll("linearGradient, radialGradient, pattern"))) {
-    report("svg-paint", gradient.tagName.toLowerCase());
-  }
-
-  const order = documentOrder(svg);
-  for (const node of Array.from(svg.querySelectorAll(SHAPE_SELECTOR))) {
-    const shape = node as SVGGraphicsElement;
-    if (insideDefinitionHost(shape, svg)) continue;
-    const cs = getComputedStyle(shape);
-    if (cs.display === "none" || cs.visibility === "hidden") continue;
-
-    const data = shapePathData(shape);
-    if (!data) continue;
-    const parsed = parsePathData(data);
-    if (!parsed) {
-      report("svg-shape", `${shape.tagName.toLowerCase()} (unparsable path data)`);
-      continue;
+    for (const skipped of Array.from(svg.querySelectorAll("use, foreignObject, image"))) {
+      if (insideDefinitionHost(skipped, svg)) continue;
+      report("svg-element", skipped.tagName.toLowerCase());
     }
-    const matrix = typeof shape.getCTM === "function" ? shape.getCTM() : null;
-    if (!matrix) {
-      report("svg-shape", `${shape.tagName.toLowerCase()} (no transform)`);
-      continue;
+    for (const pattern of Array.from(svg.querySelectorAll("pattern"))) {
+      report("svg-paint", pattern.tagName.toLowerCase());
     }
 
-    const { normalized, offsetX, offsetY, width, height } = normalizePathOrigin(transformPath(parsed, matrix));
-    const d = serializePathData(normalized);
-    if (!d) continue;
+    const order = documentOrder(svg);
+    for (const node of Array.from(svg.querySelectorAll(SHAPE_SELECTOR))) {
+      const shape = node as SVGGraphicsElement;
+      if (insideDefinitionHost(shape, svg)) continue;
+      const cs = getComputedStyle(shape);
+      if (cs.display === "none" || cs.visibility === "hidden") continue;
 
-    const scale = Math.sqrt(Math.abs(matrix.a * matrix.d - matrix.b * matrix.c)) || 1;
-    const style = shapeStyle(cs, scale, svg, report, ancestorOpacity(shape, svg));
+      const data = shapePathData(shape);
+      if (!data) continue;
+      const parsed = parsePathData(data);
+      if (!parsed) {
+        report("svg-shape", `${shape.tagName.toLowerCase()} (unparsable path data)`);
+        continue;
+      }
+      const matrix = typeof shape.getCTM === "function" ? shape.getCTM() : null;
+      if (!matrix) {
+        report("svg-shape", `${shape.tagName.toLowerCase()} (no transform)`);
+        continue;
+      }
 
-    out.push({
-      tag: shape.tagName.toLowerCase(),
-      order: order.get(shape) ?? Number.MAX_SAFE_INTEGER,
-      box: {
-        x: origin.x + offsetX,
-        y: origin.y + offsetY,
-        width,
-        height
-      },
-      d,
-      ...style
-    });
-  }
-  return out;
+      const bounds = computePathBounds(parsed);
+      const { normalized, offsetX, offsetY, width, height } = normalizePathOrigin(transformPath(parsed, matrix));
+      const d = serializePathData(normalized);
+      if (!d) continue;
+
+      const paintCtx: SvgPaintContext = {
+        matrix,
+        preBox: {
+          x: bounds.minX,
+          y: bounds.minY,
+          width: Math.max(0, bounds.maxX - bounds.minX),
+          height: Math.max(0, bounds.maxY - bounds.minY)
+        },
+        postBox: { x: offsetX, y: offsetY, width, height }
+      };
+      const scale = Math.sqrt(Math.abs(matrix.a * matrix.d - matrix.b * matrix.c)) || 1;
+      const style = shapeStyle(cs, scale, svg, report, ancestorOpacity(shape, svg), paintCtx);
+
+      out.push({
+        tag: shape.tagName.toLowerCase(),
+        order: order.get(shape) ?? Number.MAX_SAFE_INTEGER,
+        box: {
+          x: origin.x + offsetX,
+          y: origin.y + offsetY,
+          width,
+          height
+        },
+        d,
+        ...style
+      });
+    }
+    return out;
+  });
 }
 
 function documentOrder(svg: Element): Map<Element, number> {
@@ -229,35 +223,6 @@ function shapePathData(shape: SVGGraphicsElement): string | null {
 
 function ellipseData(cx: number, cy: number, rx: number, ry: number): string {
   return `M${cx - rx} ${cy}A${rx} ${ry} 0 1 0 ${cx + rx} ${cy}A${rx} ${ry} 0 1 0 ${cx - rx} ${cy}Z`;
-}
-
-function paintServerColor(svg: Element, raw: string): string | null {
-  const ref = /url\(\s*['"]?#([^'")\s]+)['"]?\s*\)/.exec(raw);
-  if (!ref) return null;
-
-  let id: string | null = ref[1];
-  for (let hop = 0; id && hop < 4; hop++) {
-    const server = definitionById(svg, id);
-    if (!server) return null;
-    const tag = server.tagName.toLowerCase();
-    if (tag !== "lineargradient" && tag !== "radialgradient") return null;
-
-    const stop = server.querySelector("stop");
-    if (stop) {
-      const color = parseCssColor(stop.getAttribute("stop-color") ?? getComputedStyle(stop).stopColor);
-      if (color) return color.color;
-    }
-    const href = server.getAttribute("href") ?? server.getAttribute("xlink:href");
-    id = href && href.startsWith("#") ? href.slice(1) : null;
-  }
-  return null;
-}
-
-function definitionById(svg: Element, id: string): Element | null {
-  for (const el of Array.from(svg.querySelectorAll("linearGradient, radialGradient, pattern"))) {
-    if (el.getAttribute("id") === id) return el;
-  }
-  return null;
 }
 
 
@@ -367,7 +332,6 @@ function bboxOfSlice(node: Element, from: number, to: number): DOMRect | null {
   if (!parent) return null;
   parent.insertBefore(clone, node);
   let box: DOMRect | null = null;
-  // eslint-disable-next-line no-empty
   try {
     box = (clone as SVGGraphicsElement).getBBox();
   } catch {
@@ -411,150 +375,152 @@ export function svgTexts(
   origin: { x: number; y: number },
   report: (property: string, value: string) => void
 ): SvgText[] {
-  const out: SvgText[] = [];
-  const order = documentOrder(svg);
+  return withExpandedSvgUses(svg, () => {
+    const out: SvgText[] = [];
+    const order = documentOrder(svg);
 
-  for (const node of Array.from(svg.querySelectorAll("text"))) {
-    if (insideDefinitionHost(node, svg)) continue;
-    if (!(node.textContent ?? "").trim()) continue;
-    const cs = getComputedStyle(node);
-    if (cs.display === "none" || cs.visibility === "hidden") continue;
-    if (node.querySelector("textPath")) {
-      report("svg-text", "textPath");
-      continue;
-    }
-    if (/^vertical/.test(cs.writingMode ?? "")) {
-      report("svg-text", `writing-mode: ${cs.writingMode}`);
-      continue;
-    }
-    const matrix = typeof (node as SVGGraphicsElement).getCTM === "function" ? (node as SVGGraphicsElement).getCTM() : null;
-    if (!matrix) {
-      report("svg-text", "no transform");
-      continue;
-    }
-    if (Math.abs(matrix.b) > 1e-6 || Math.abs(matrix.c) > 1e-6 || Math.abs(matrix.a - matrix.d) > 1e-6) {
-      report("svg-text-transform", "rotated or skewed");
-    }
-    if (node.querySelector("[textLength], [lengthAdjust]")) report("svg-text-length", "textLength");
+    for (const node of Array.from(svg.querySelectorAll("text"))) {
+      if (insideDefinitionHost(node, svg)) continue;
+      if (!(node.textContent ?? "").trim()) continue;
+      const cs = getComputedStyle(node);
+      if (cs.display === "none" || cs.visibility === "hidden") continue;
+      if (node.querySelector("textPath")) {
+        report("svg-text", "textPath");
+        continue;
+      }
+      if (/^vertical/.test(cs.writingMode ?? "")) {
+        report("svg-text", `writing-mode: ${cs.writingMode}`);
+        continue;
+      }
+      const matrix = typeof (node as SVGGraphicsElement).getCTM === "function" ? (node as SVGGraphicsElement).getCTM() : null;
+      if (!matrix) {
+        report("svg-text", "no transform");
+        continue;
+      }
+      if (Math.abs(matrix.b) > 1e-6 || Math.abs(matrix.c) > 1e-6 || Math.abs(matrix.a - matrix.d) > 1e-6) {
+        report("svg-text-transform", "rotated or skewed");
+      }
+      if (node.querySelector("[textLength], [lengthAdjust]")) report("svg-text-length", "textLength");
 
-    const scale = Math.sqrt(Math.abs(matrix.a * matrix.d - matrix.b * matrix.c)) || 1;
-    const toViewport = (x: number, y: number) => ({
-      x: matrix.a * x + matrix.c * y + matrix.e,
-      y: matrix.b * x + matrix.d * y + matrix.f
-    });
+      const scale = Math.sqrt(Math.abs(matrix.a * matrix.d - matrix.b * matrix.c)) || 1;
+      const toViewport = (x: number, y: number) => ({
+        x: matrix.a * x + matrix.c * y + matrix.e,
+        y: matrix.b * x + matrix.d * y + matrix.f
+      });
 
-    const baseSize = Math.max(1, px(cs.fontSize) ?? 16);
-    const weightRaw = cs.fontWeight;
-    const weight = /^\d+$/.test(weightRaw) ? parseInt(weightRaw, 10) : 400;
-    const italic = cs.fontStyle === "italic" || cs.fontStyle === "oblique";
-    const metricsSpec: FontSpec = {
-      fontFamily: cs.fontFamily,
-      fontSize: baseSize,
-      fontWeight: weight,
-      fontStyle: italic ? "italic" : undefined
-    };
-
-    const lines = textLinesOf(node, cs, report);
-    const measured = lines.map((line) => {
-      const box = bboxOfSlice(node, line.from, line.to);
-      if (!box) return null;
-      const text = line.chunks.map((c) => c.text).join("").replace(/^\u00A0$/, "");
-      const topLeft = toViewport(box.x, box.y);
-      const bottomRight = toViewport(box.x + box.width, box.y + box.height);
-      const size = Math.max(baseSize, ...line.chunks.map((c) => c.style?.fontSize ?? 0));
-      const ascent = fontMetricsOf({ ...metricsSpec, fontSize: size }).ascent * scale;
-      return {
-        text,
-        chunks: line.chunks,
-        x: Math.min(topLeft.x, bottomRight.x),
-        y: Math.min(topLeft.y, bottomRight.y),
-        width: Math.abs(bottomRight.x - topLeft.x),
-        height: Math.abs(bottomRight.y - topLeft.y),
-        size: size * scale,
-        baseline: Math.min(topLeft.y, bottomRight.y) + ascent
+      const baseSize = Math.max(1, px(cs.fontSize) ?? 16);
+      const weightRaw = cs.fontWeight;
+      const weight = /^\d+$/.test(weightRaw) ? parseInt(weightRaw, 10) : 400;
+      const italic = cs.fontStyle === "italic" || cs.fontStyle === "oblique";
+      const metricsSpec: FontSpec = {
+        fontFamily: cs.fontFamily,
+        fontSize: baseSize,
+        fontWeight: weight,
+        fontStyle: italic ? "italic" : undefined
       };
-    });
-    if (measured.some((m) => m === null)) {
-      report("svg-text", "no box");
-      continue;
-    }
-    const rows = measured as NonNullable<(typeof measured)[number]>[];
 
-    const fontSize = r2(Math.max(...rows.map((r) => r.size)));
-    const letterSpacing = px(cs.letterSpacing);
-    const lineHeight =
-      rows.length > 1
-        ? r2(rows[1].baseline - rows[0].baseline)
-        : resolveDynamicLineHeight(fontSize, undefined);
-    if (rows.length > 2) {
-      for (let i = 2; i < rows.length; i++) {
-        if (Math.abs(rows[i].baseline - rows[i - 1].baseline - lineHeight) > 0.5) {
-          report("svg-text-line-height", "uneven line spacing");
-          break;
+      const lines = textLinesOf(node, cs, report);
+      const measured = lines.map((line) => {
+        const box = bboxOfSlice(node, line.from, line.to);
+        if (!box) return null;
+        const text = line.chunks.map((c) => c.text).join("").replace(/^\u00A0$/, "");
+        const topLeft = toViewport(box.x, box.y);
+        const bottomRight = toViewport(box.x + box.width, box.y + box.height);
+        const size = Math.max(baseSize, ...line.chunks.map((c) => c.style?.fontSize ?? 0));
+        const ascent = fontMetricsOf({ ...metricsSpec, fontSize: size }).ascent * scale;
+        return {
+          text,
+          chunks: line.chunks,
+          x: Math.min(topLeft.x, bottomRight.x),
+          y: Math.min(topLeft.y, bottomRight.y),
+          width: Math.abs(bottomRight.x - topLeft.x),
+          height: Math.abs(bottomRight.y - topLeft.y),
+          size: size * scale,
+          baseline: Math.min(topLeft.y, bottomRight.y) + ascent
+        };
+      });
+      if (measured.some((m) => m === null)) {
+        report("svg-text", "no box");
+        continue;
+      }
+      const rows = measured as NonNullable<(typeof measured)[number]>[];
+
+      const fontSize = r2(Math.max(...rows.map((r) => r.size)));
+      const letterSpacing = px(cs.letterSpacing);
+      const lineHeight =
+        rows.length > 1
+          ? r2(rows[1].baseline - rows[0].baseline)
+          : resolveDynamicLineHeight(fontSize, undefined);
+      if (rows.length > 2) {
+        for (let i = 2; i < rows.length; i++) {
+          if (Math.abs(rows[i].baseline - rows[i - 1].baseline - lineHeight) > 0.5) {
+            report("svg-text-line-height", "uneven line spacing");
+            break;
+          }
         }
       }
+
+      const paint = shapeStyle(cs, scale, svg, report, ancestorOpacity(node, svg), { matrix });
+      const fills: PaintStack = paint.fills ?? [];
+      const ink = fills.length > 0 && fills[0].type === "solid" ? fills[0].color : null;
+      const transformRaw = cs.textTransform;
+      const textTransform =
+        transformRaw === "uppercase" || transformRaw === "lowercase" || transformRaw === "capitalize" ? transformRaw : undefined;
+
+      const widths = rows.map((r) =>
+        Math.max(
+          r.width,
+          measureText(r.text, {
+            fontFamily: cs.fontFamily,
+            fontSize,
+            fontWeight: weight,
+            fontStyle: italic ? "italic" : undefined,
+            letterSpacing: letterSpacing !== undefined ? letterSpacing * scale : 0,
+            lineHeight,
+            textTransform
+          }).width
+        )
+      );
+
+      const anchorRaw = (cs as unknown as { textAnchor?: string }).textAnchor ?? node.getAttribute("text-anchor") ?? "start";
+      const requested = anchorRaw === "middle" ? "center" : anchorRaw === "end" ? "right" : "left";
+      const placed = placeLines(rows, widths, requested, report);
+
+      const style: TextStyle = {
+        fontFamily: cs.fontFamily,
+        fontSize,
+        ...(weight !== 400 ? { fontWeight: weight } : {}),
+        ...(italic ? { fontStyle: "italic" as const } : {}),
+        ...(letterSpacing !== undefined && letterSpacing !== 0 ? { letterSpacing: r2(letterSpacing * scale) } : {}),
+        lineHeight: `${lineHeight}px` as LineHeight,
+        align: placed.align,
+        verticalAlign: "top",
+        color: ink ?? "#000000",
+        ...(decorationLines(cs).length > 0 ? { textDecoration: decorationLines(cs) } : {}),
+        ...(textTransform ? { textTransform } : {})
+      };
+
+      const { content, spans } = textRunsOf(rows, scale);
+
+      out.push({
+        tag: "text",
+        order: order.get(node) ?? Number.MAX_SAFE_INTEGER,
+        box: {
+          x: r2(origin.x + placed.x),
+          y: r2(origin.y + rows[0].baseline - baselineOffsetOf({ ...metricsSpec, lineHeight })),
+          width: r2(placed.width),
+          height: r2(rows.length * lineHeight)
+        },
+        content,
+        ...(spans ? { spans } : {}),
+        style,
+        fills,
+        ...(paint.stroke ? { strokes: [paint.stroke] } : {}),
+        ...(paint.opacity !== undefined ? { opacity: paint.opacity } : {})
+      });
     }
-
-    const paint = shapeStyle(cs, scale, svg, report, ancestorOpacity(node, svg));
-    const fills: PaintStack = paint.fills ?? [];
-    const ink = fills.length > 0 && fills[0].type === "solid" ? fills[0].color : null;
-    const transformRaw = cs.textTransform;
-    const textTransform =
-      transformRaw === "uppercase" || transformRaw === "lowercase" || transformRaw === "capitalize" ? transformRaw : undefined;
-
-    const widths = rows.map((r) =>
-      Math.max(
-        r.width,
-        measureText(r.text, {
-          fontFamily: cs.fontFamily,
-          fontSize,
-          fontWeight: weight,
-          fontStyle: italic ? "italic" : undefined,
-          letterSpacing: letterSpacing !== undefined ? letterSpacing * scale : 0,
-          lineHeight,
-          textTransform
-        }).width
-      )
-    );
-
-    const anchorRaw = (cs as unknown as { textAnchor?: string }).textAnchor ?? node.getAttribute("text-anchor") ?? "start";
-    const requested = anchorRaw === "middle" ? "center" : anchorRaw === "end" ? "right" : "left";
-    const placed = placeLines(rows, widths, requested, report);
-
-    const style: TextStyle = {
-      fontFamily: cs.fontFamily,
-      fontSize,
-      ...(weight !== 400 ? { fontWeight: weight } : {}),
-      ...(italic ? { fontStyle: "italic" as const } : {}),
-      ...(letterSpacing !== undefined && letterSpacing !== 0 ? { letterSpacing: r2(letterSpacing * scale) } : {}),
-      lineHeight: `${lineHeight}px` as LineHeight,
-      align: placed.align,
-      verticalAlign: "top",
-      color: ink ?? "#000000",
-      ...(decorationLines(cs).length > 0 ? { textDecoration: decorationLines(cs) } : {}),
-      ...(textTransform ? { textTransform } : {})
-    };
-
-    const { content, spans } = textRunsOf(rows, scale);
-
-    out.push({
-      tag: "text",
-      order: order.get(node) ?? Number.MAX_SAFE_INTEGER,
-      box: {
-        x: r2(origin.x + placed.x),
-        y: r2(origin.y + rows[0].baseline - baselineOffsetOf({ ...metricsSpec, lineHeight })),
-        width: r2(placed.width),
-        height: r2(rows.length * lineHeight)
-      },
-      content,
-      ...(spans ? { spans } : {}),
-      style,
-      fills,
-      ...(paint.stroke ? { strokes: [paint.stroke] } : {}),
-      ...(paint.opacity !== undefined ? { opacity: paint.opacity } : {})
-    });
-  }
-  return out;
+    return out;
+  });
 }
 
 function placeLines(
@@ -608,54 +574,81 @@ export function svgTextToElement(id: string, text: SvgText, local: { x: number; 
   );
 }
 
+function combineOpacity(a: number | undefined, b: number | undefined): number | undefined {
+  if (a === undefined && b === undefined) return undefined;
+  const v = (a ?? 1) * (b ?? 1);
+  return v < 1 ? Math.round(Math.max(0, v) * 1000) / 1000 : undefined;
+}
+
 function shapeStyle(
   cs: CSSStyleDeclaration,
   scale: number,
   svg: Element,
   report: (property: string, value: string) => void,
-  inherited: number = 1
+  inherited: number = 1,
+  paintCtx?: SvgPaintContext
 ): Pick<SvgShape, "fillRule" | "fills" | "stroke" | "opacity"> {
   const out: Pick<SvgShape, "fillRule" | "fills" | "stroke" | "opacity"> = {};
 
   const fillRaw = cs.fill;
   const fill = parseCssColor(fillRaw);
+  const fillAlphaRaw = Number.parseFloat(cs.fillOpacity);
+  const fillAlpha = Number.isFinite(fillAlphaRaw) && fillAlphaRaw < 1 ? Math.max(0, fillAlphaRaw) : undefined;
   if (fillRaw && fillRaw !== "none") {
     if (fill) {
-      const alpha = Number.parseFloat(cs.fillOpacity);
-      const opacity = fill.opacity !== undefined ? fill.opacity : Number.isFinite(alpha) && alpha < 1 ? alpha : undefined;
+      const opacity = combineOpacity(fill.opacity, fillAlpha);
       out.fills = [{ type: "solid", color: fill.color, ...(opacity !== undefined ? { opacity } : {}) }];
     } else {
-      const fallback = paintServerColor(svg, fillRaw);
-      if (fallback) out.fills = [{ type: "solid", color: fallback }];
-      report("fill", fillRaw);
+      const resolved = resolveSvgPaint(svg, fillRaw, paintCtx);
+      if (resolved) {
+        const opacity = combineOpacity(resolved.opacity, fillAlpha);
+        out.fills = [opacity !== undefined ? { ...resolved, opacity } : resolved];
+      } else {
+        report("fill", fillRaw);
+      }
     }
   }
   if (cs.fillRule === "evenodd") out.fillRule = "evenodd";
 
   const strokeRaw = cs.stroke;
   const strokeParsed = parseCssColor(strokeRaw);
-  const strokeFallback = !strokeParsed && strokeRaw ? paintServerColor(svg, strokeRaw) : null;
-  const strokeColor = strokeParsed ?? (strokeFallback ? { color: strokeFallback, opacity: undefined } : null);
+  const strokeResolved =
+    !strokeParsed && strokeRaw && strokeRaw !== "none" ? resolveSvgPaint(svg, strokeRaw, paintCtx) : null;
+  if (strokeRaw && strokeRaw !== "none" && !strokeParsed && !strokeResolved) {
+    report("stroke", strokeRaw);
+  }
+  const strokeColor = strokeParsed
+    ? strokeParsed.color
+    : strokeResolved
+      ? strokeResolved.type === "solid"
+        ? strokeResolved.color
+        : strokeResolved.type === "linear-gradient" || strokeResolved.type === "radial-gradient"
+          ? strokeResolved.from
+          : null
+      : null;
   const width = Number.parseFloat(cs.strokeWidth);
   if (strokeRaw && strokeRaw !== "none" && strokeColor && Number.isFinite(width) && width > 0) {
     const nonScaling = cs.vectorEffect === "non-scaling-stroke";
-    const strokeAlpha = Number.parseFloat(cs.strokeOpacity);
+    const strokeAlphaRaw = Number.parseFloat(cs.strokeOpacity);
+    const strokeAlpha = Number.isFinite(strokeAlphaRaw) && strokeAlphaRaw < 1 ? Math.max(0, strokeAlphaRaw) : undefined;
+    const strokeOpacity = combineOpacity(strokeParsed?.opacity, strokeAlpha);
     const dash = cs.strokeDasharray
       .split(/[\s,]+/)
       .map(parseFloat)
       .filter((n) => Number.isFinite(n) && n >= 0);
     const dashOffset = px(cs.strokeDashoffset);
     out.stroke = {
-      color: strokeColor.color,
+      color: strokeColor,
       width: Math.round(width * (nonScaling ? 1 : scale) * 100) / 100,
       align: "center",
       style: "solid",
+      ...(strokeResolved && strokeResolved.type !== "solid" ? { paint: strokeResolved } : {}),
       ...(cs.strokeLinecap === "round" || cs.strokeLinecap === "square" ? { cap: cs.strokeLinecap } : {}),
       ...(cs.strokeLinejoin === "round" || cs.strokeLinejoin === "bevel" ? { join: cs.strokeLinejoin } : {}),
       ...(Number.isFinite(Number.parseFloat(cs.strokeMiterlimit)) ? { miterLimit: Number.parseFloat(cs.strokeMiterlimit) } : {}),
       ...(dash.length > 0 ? { dashArray: dash.map((n) => Math.round(n * (nonScaling ? 1 : scale) * 100) / 100) } : {}),
       ...(dashOffset !== undefined && dashOffset !== 0 ? { dashOffset: Math.round(dashOffset * (nonScaling ? 1 : scale) * 100) / 100 } : {}),
-      ...(Number.isFinite(strokeAlpha) && strokeAlpha < 1 ? { opacity: strokeAlpha } : {})
+      ...(strokeOpacity !== undefined ? { opacity: strokeOpacity } : {})
     };
   }
 

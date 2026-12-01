@@ -1,5 +1,7 @@
 import { useCallback } from "preact/hooks";
 import { useWindowKeydown } from "../hooks/useWindowKeydown";
+import { mergeRefs } from "../hooks/lifecycle";
+import { usePickerFocus } from "../hooks/picker-focus";
 import { useTimedFlag } from "../hooks/useTimedFlag";
 import { AlertTriangle, Copy, Check } from "lucide-react";
 import { t } from "../../i18n";
@@ -21,6 +23,7 @@ export function FileMismatchDialog({
   onDismiss,
   onRetry
 }: FileMismatchDialogProps) {
+  const pickerHost = usePickerFocus();
   const [copied, markCopied] = useTimedFlag(2000);
 
   const handleKeyDown = (e: KeyboardEvent) => {
@@ -52,7 +55,7 @@ export function FileMismatchDialog({
 
   return (
     <div
-      ref={keyHost}
+      ref={mergeRefs(keyHost, pickerHost)}
       role="dialog"
       aria-modal="true"
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"

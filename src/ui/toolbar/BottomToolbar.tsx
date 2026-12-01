@@ -30,6 +30,8 @@ import { t } from "../../i18n";
 import type { NavToolType, ShapeToolType, ToolType } from "../../core/tools";
 import { Button } from "../Button";
 import { useDismiss } from "../hooks/useDismiss";
+import { mergeRefs } from "../hooks/lifecycle";
+import { usePickerFocus } from "../hooks/picker-focus";
 import {
   MENU_ITEM_CLASS,
   MENU_ITEM_ON_CLASS,
@@ -161,6 +163,7 @@ export const BottomToolbar = memo(function BottomToolbar({
   onExitPathEdit
 }: BottomToolbarProps) {
   const [openMenu, setOpenMenu] = useState<DockMenu | null>(null);
+  const pickerHost = usePickerFocus();
   const [mediaPopover, setMediaPopover] = useState<MediaUrlKey | null>(null);
   const imageFileInputRef = useRef<HTMLInputElement>(null);
   const videoFileInputRef = useRef<HTMLInputElement>(null);
@@ -316,7 +319,7 @@ export const BottomToolbar = memo(function BottomToolbar({
         </Button>
 
         {openMenu === "nav" && (
-          <div ref={navMenuHost} data-nav-menu="true" className={`absolute bottom-11 left-0 ${MENU_SURFACE_CLASS}`}>
+          <div ref={mergeRefs(navMenuHost, pickerHost)} data-nav-menu="true" className={`absolute bottom-11 left-0 ${MENU_SURFACE_CLASS}`}>
             {NAV_TOOLS.map(({ tool, Icon, labelKey, shortcut }) => (
               <button
                 key={tool}
@@ -379,7 +382,7 @@ export const BottomToolbar = memo(function BottomToolbar({
         </Button>
 
         {openMenu === "frame" && (
-          <div ref={frameMenuHost} data-frame-menu="true" className={`absolute bottom-11 left-0 ${MENU_SURFACE_CLASS}`}>
+          <div ref={mergeRefs(frameMenuHost, pickerHost)} data-frame-menu="true" className={`absolute bottom-11 left-0 ${MENU_SURFACE_CLASS}`}>
             {FRAME_TOOLS.map(({ tool, Icon, labelKey, shortcut }) => (
               <button
                 key={tool}
@@ -425,7 +428,7 @@ export const BottomToolbar = memo(function BottomToolbar({
         </Button>
 
         {openMenu === "shape" && (
-          <div ref={shapeMenuHost} className={`absolute bottom-11 left-0 ${MENU_SURFACE_CLASS}`}>
+          <div ref={mergeRefs(shapeMenuHost, pickerHost)} className={`absolute bottom-11 left-0 ${MENU_SURFACE_CLASS}`}>
             {SHAPE_TOOLS.map(({ tool, Icon, labelKey, shortcut }) => (
               <button
                 key={tool}
@@ -470,7 +473,7 @@ export const BottomToolbar = memo(function BottomToolbar({
         </Button>
 
         {openMenu === "text" && (
-          <div ref={textMenuHost} className={`absolute bottom-11 left-0 ${MENU_SURFACE_CLASS}`}>
+          <div ref={mergeRefs(textMenuHost, pickerHost)} className={`absolute bottom-11 left-0 ${MENU_SURFACE_CLASS}`}>
             {TEXT_ITEMS.map((item) => (
               <button
                 key={item.tool}
@@ -510,7 +513,7 @@ export const BottomToolbar = memo(function BottomToolbar({
         </Button>
 
         {openMenu === "media" && (
-          <div ref={mediaMenuHost} className={`absolute bottom-11 left-0 ${MENU_SURFACE_CLASS} min-w-[200px]`}>
+          <div ref={mergeRefs(mediaMenuHost, pickerHost)} className={`absolute bottom-11 left-0 ${MENU_SURFACE_CLASS} min-w-[200px]`}>
             {MEDIA_GROUPS.map((group, index) => (
               <Fragment key={index}>
                 {index > 0 && <div className={MENU_SEPARATOR_CLASS} />}
