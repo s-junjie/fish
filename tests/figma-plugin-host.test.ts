@@ -316,6 +316,16 @@ describe("the sandbox export", () => {
     const parsed = parseFigmaExport(copiedEnvelope(await copyScope(world(), "page", false)));
     expect(parsed.unreadable.map((u) => u.property)).not.toContain("videoBytes");
   });
+
+  it("carries page flowStartingPoints and prototypeBackgrounds into the exported CANVAS", async () => {
+    const p = page("0:1", "Screens", [container("0:10", "Home")]);
+    p.flowStartingPoints = [{ nodeId: "0:10", name: "Flow 1" }];
+    p.prototypeBackgrounds = [{ type: "SOLID", color: { r: 0.1, g: 0.1, b: 0.1 }, opacity: 1, visible: true }];
+    const envelope = copiedEnvelope(await copyScope([p], "page", false));
+    const canvas = envelope.document.children[0];
+    expect(canvas.flowStartingPoints).toEqual([{ nodeId: "0:10", name: "Flow 1" }]);
+    expect(canvas.prototypeBackground).toEqual({ r: 0.1, g: 0.1, b: 0.1, a: 1 });
+  });
 });
 
 /**

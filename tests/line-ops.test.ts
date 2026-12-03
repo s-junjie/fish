@@ -6,7 +6,9 @@ import {
   translateElement,
   setLineEndpoint,
   setLineEndpoints,
+  setLineLength,
   setLineSize,
+  lineLength,
   mirrorElement,
   placeChildAt
 } from "../src/core/interactions/line-ops";
@@ -183,5 +185,57 @@ describe("Independent endpoint updates and point snapping", () => {
     expect(snap.x).toBe(300);
     expect(snap.y).toBe(240);
     expect(snap.guides.length).toBe(2);
+  });
+});
+
+describe("Figma-aligned line/arrow length and canonical angle", () => {
+  it("computes Euclidean length via lineLength regardless of angle or dy", () => {
+    expect(lineLength(line({ dx: 125, dy: 0 }))).toBe(125);
+    expect(lineLength(line({ dx: -125, dy: 0 }))).toBe(125);
+    expect(lineLength(line({ dx: 30, dy: 40 }))).toBe(50);
+  });
+
+  it("resizes line length along its direction with height locked at 0", () => {
+    const rotated = line({ dx: 100, dy: 0, width: 100, height: 0, rotation: 37 });
+    const resized = setLineLength(rotated, 125.5);
+    expect(resized.dx).toBe(125.5);
+    expect(resized.dy).toBe(0);
+    expect(resized.width).toBe(125.5);
+    expect(resized.height).toBe(0);
+    expect(resized.rotation).toBe(37);
+
+    // Zero length preserves rotation so growing back restores the same angle
+    const collapsed = setLineLength(resized, 0);
+    expect(collapsed.dx).toBe(0);
+    expect(collapsed.width).toBe(0);
+    expect(collapsed.height).toBe(0);
+    expect(collapsed.rotation).toBe(37);
+    expect(setLineLength(collapsed, 80)).toMatchObject({
+      dx: 80,
+      dy: 0,
+      width: 80,
+      height: 0,
+      rotation: 37
+    });
+  });
+
+  it("canonicalizes legacy diagonal dx/dy lines when resizing length", () => {
+    const legacy = line({ dx: 30, dy: 40, width: 30, height: 40 });
+    const resized = setLineLength(legacy, 100);
+    expect(resized.dx).toBe(100);
+    expect(resized.dy).toBe(0);
+    expect(resized.width).toBe(100);
+    expect(resized.height).toBe(0);
+    expect(resized.rotation).toBeCloseTo(53.13, 2);
+  });
+
+  it("canonicalizes dragged endpoints to length W with dy=0, height=0 and rotation", () => {
+    const horiz = line({ x: 100, y: 100, dx: 100, dy: 0, width: 100, height: 0 });
+    const diag = setLineEndpoints(horiz, { x: 100, y: 100 }, { x: 200, y: 200 });
+    expect(diag.dy).toBe(0);
+    expect(diag.height).toBe(0);
+    expect(diag.width).toBeCloseTo(141.42, 2);
+    expect(diag.dx).toBeCloseTo(141.42, 2);
+    expect(diag.rotation).toBe(45);
   });
 });

@@ -57,6 +57,7 @@ export interface FigmaTypeStyle {
   italic?: boolean;
   textCase?: string;
   textDecoration?: string;
+  hyperlink?: FigmaHyperlink;
 }
 
 export interface FigmaVectorPath {
@@ -78,6 +79,70 @@ export interface FigmaLayoutGrid {
   count?: number;
   sectionSize?: number;
   color?: FigmaColor;
+}
+
+export interface FigmaFlowStartingPoint {
+  nodeId: string;
+  name?: string;
+}
+
+export interface FigmaOverlayBackground {
+  type?: string;
+  color?: FigmaColor;
+}
+
+export interface FigmaTransition {
+  type?: string;
+  direction?: string;
+  duration?: number;
+  easing?: { type?: string };
+  matchLayers?: boolean;
+}
+
+export interface FigmaAction {
+  type?: string;
+  url?: string;
+  destinationId?: string | null;
+  navigation?: string;
+  preserveScrollPosition?: boolean;
+  resetScrollPosition?: boolean;
+  resetVideoPosition?: boolean;
+  resetInteractiveComponents?: boolean;
+  overlayRelativePosition?: { x: number; y: number };
+  transition?: FigmaTransition | null;
+}
+
+export interface FigmaTrigger {
+  type?: string;
+  timeout?: number;
+  delay?: number;
+  device?: string;
+  keyCodes?: number[];
+}
+
+export interface FigmaReaction {
+  trigger?: FigmaTrigger | null;
+  action?: FigmaAction | null;
+  actions?: FigmaAction[];
+}
+
+export interface FigmaArcData {
+  startingAngle?: number;
+  endingAngle?: number;
+  innerRadius?: number;
+}
+
+export interface FigmaHyperlink {
+  type?: string;
+  value?: string;
+  url?: string;
+  nodeID?: string;
+}
+
+export interface FigmaComponentPropertyDef {
+  type?: string;
+  defaultValue?: unknown;
+  variantOptions?: string[];
 }
 
 export interface FigmaNode {
@@ -169,6 +234,25 @@ export interface FigmaNode {
   rotation?: number;
 
   slideTransition?: { style?: string; duration?: number; curve?: string; timing?: { type?: string; delay?: number } };
+  isSkippedSlide?: boolean;
+
+  reactions?: FigmaReaction[];
+  overflowDirection?: string;
+  scrollBehavior?: string;
+  isFixed?: boolean;
+  overlayPositionType?: string;
+  overlayBackground?: FigmaOverlayBackground;
+  overlayBackgroundInteraction?: string;
+  flowStartingPoints?: FigmaFlowStartingPoint[];
+  prototypeStartNodeID?: string | null;
+  prototypeBackground?: FigmaColor;
+  prototypeBackgrounds?: FigmaPaint[];
+  counterAxisAlignContent?: string;
+  arcData?: FigmaArcData;
+  variantProperties?: Record<string, string>;
+  componentPropertyDefinitions?: Record<string, FigmaComponentPropertyDef>;
+  hyperlink?: FigmaHyperlink;
+  explicitVariableModes?: Record<string, string>;
 
   boundVariables?: Record<string, FigmaVariableAlias | Array<FigmaVariableAlias | null> | null>;
 
@@ -203,6 +287,7 @@ export interface FigmaStyle {
   textCase?: string;
   textDecoration?: string;
   fills?: FigmaPaint[];
+  layoutGrids?: FigmaLayoutGrid[];
   boundVariables?: Record<string, FigmaVariableAlias | Array<FigmaVariableAlias | null> | null>;
   [key: string]: unknown;
 }

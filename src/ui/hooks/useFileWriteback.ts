@@ -27,8 +27,10 @@ import {
   writebackTargetName,
   saveDocAsNewFile,
   saveAsCopyName,
-  readOnlyCopyName
+  readOnlyCopyName,
+  presentationCopyName
 } from "../../core/persistence/writeback";
+import { PRESENTATION_POLICY, READ_ONLY_POLICY, type FilePolicy } from "../../core/persistence/file-policy";
 import {
   TabCoordinator,
   createBroadcastTabChannel
@@ -507,31 +509,50 @@ const triggerSaveAs = useCallback(async () => {
   }
   }, [openedName, store, fileDoc, clearSaveStatus, flashSaveStatus, latestBaseline, markSaved, armWriteback, noteSavedBestEffort]);
 
-const triggerSaveAsReadOnly = useCallback(async () => {
-  flashSaveStatus(t("app.saving"), "busy");
-  const doc = fileDoc();
-  const defaultName = readOnlyCopyName(defaultDocumentFileName(doc, openedName));
-  try {
-      const res = await saveDocAsNewFile(doc, defaultName, undefined, {
-        freshFileId: true,
-        readOnly: true
-      });
-      if(res.ok) {
-        flashSaveStatus(t("app.savedReadOnly"));
-  } else if (res.reason === "aborted") {
-    clearSaveStatus();
-  } else if (res.reason === DEV_SHELL_MISSING) {
-    clearSaveStatus();
-    flashSaveStatus(t("app.saveNeedsShell"), "error");
-  } else {
-    console.error("FISH: read-only copy failed:", res.reason ?? "unknown");
-    flashSaveStatus(t("app.saveFailed"), "error");
-  }
-} catch (err) {
-  console.error("FISH: read-only copy threw:", err);
-  flashSaveStatus(t("app.saveFailed"), "error");
-}
-  }, [openedName, fileDoc, clearSaveStatus, flashSaveStatus]);
+const savePolicyCopy = useCallback(
+  async (policy: FilePolicy, suggestedName: (doc: DesignDocument) => string, savedMessage: string) => {
+    flashSaveStatus(t("app.saving"), "busy");
+    const doc = fileDoc();
+    try {
+      const res = await saveDocAsNewFile(doc, suggestedName(doc), undefined, { freshFileId: true, policy });
+      if (res.ok) {
+        flashSaveStatus(savedMessage);
+      } else if (res.reason === "aborted") {
+        clearSaveStatus();
+      } else if (res.reason === DEV_SHELL_MISSING) {
+        clearSaveStatus();
+        flashSaveStatus(t("app.saveNeedsShell"), "error");
+      } else {
+        console.error(`FISH: ${policy} copy failed:`, res.reason ?? "unknown");
+        flashSaveStatus(t("app.saveFailed"), "error");
+      }
+    } catch (err) {
+      console.error(`FISH: ${policy} copy threw:`, err);
+      flashSaveStatus(t("app.saveFailed"), "error");
+    }
+  },
+  [fileDoc, clearSaveStatus, flashSaveStatus]
+);
+
+const triggerSaveAsReadOnly = useCallback(
+  () =>
+    savePolicyCopy(
+      READ_ONLY_POLICY,
+      (doc) => readOnlyCopyName(defaultDocumentFileName(doc, openedName)),
+      t("app.savedReadOnly")
+    ),
+  [savePolicyCopy, openedName]
+);
+
+const triggerSaveAsPresentation = useCallback(
+  () =>
+    savePolicyCopy(
+      PRESENTATION_POLICY,
+      (doc) => presentationCopyName(defaultDocumentFileName(doc, openedName)),
+      t("app.savedPresentation")
+    ),
+  [savePolicyCopy, openedName]
+);
 
 const triggerNewFile = useCallback(() => {
   const doc = store.getDoc();
@@ -648,6 +669,7 @@ return {
   triggerSave,
   triggerSaveAs,
   triggerSaveAsReadOnly,
+  triggerSaveAsPresentation,
   triggerNewFile,
   noteUpdatedFile,
   savedAsCopyOf,

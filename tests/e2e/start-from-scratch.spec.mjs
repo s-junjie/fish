@@ -91,6 +91,7 @@ const order = await page.evaluate(() => {
     c.dataset.titleBarSave ? "[save]" :
     c.dataset.titleBarSaveAs ? "[save-as]" :
     c.dataset.titleBarSaveReadOnly ? "[save-read-only]" :
+    c.dataset.titleBarSavePresentation ? "[save-presentation]" :
     c.dataset.titleBarHistory ? "[history]" :
     c.dataset.titleBarNewFile ? "[new]" :
     c.dataset.titleBarExportJson ? "[export]" :

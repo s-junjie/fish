@@ -1,7 +1,7 @@
 import { AutoLayoutFields, DesignElement, DesignDocument, SizeMode } from "../../core/dsl/types";
 import { getActivePage } from "../../core/dsl/document-ops";
-import { isLineElement, elementAABB } from "../../core/geometry/element-bounds";
-import { setLineSize } from "../../core/interactions/line-ops";
+import { isLineElement, elementAABB, type LineElementLike } from "../../core/geometry/element-bounds";
+import { lineLength, setLineLength } from "../../core/interactions/line-ops";
 import { findParentById } from "../../core/geometry/tree-ops";
 import { layoutOf } from "../../core/dsl/layout-flat";
 import { containerSizesAxis, resolveAxis, withAxisMode, SizingAxis } from "../../core/geometry/resolve-axis";
@@ -73,6 +73,11 @@ export function resizeSelectedMember(
   axis: SizingAxis,
   value: number
 ): DesignElement {
+  if (isLineElement(el)) {
+    if (axis === "height") return el;
+    const bound = unbindNumberTokenFromElement(el, "width") as LineElementLike;
+    return setLineLength(bound, value);
+  }
   const bound = unbindNumberTokenFromElement(el, axis);
   if (!elementIsAspectLocked(el)) {
     return axis === "width" ? { ...bound, width: value } : { ...bound, height: value };
@@ -80,7 +85,6 @@ export function resizeSelectedMember(
   const ratio = el.width / Math.max(1, el.height);
   const width = axis === "width" ? value : Math.max(1, Math.round(value * ratio));
   const height = axis === "height" ? value : Math.max(1, Math.round(value / ratio));
-  if (isLineElement(el)) return setLineSize(bound as any, width, height);
   return resizeElementWithConstraints(bound, { width, height });
 }
 
@@ -132,12 +136,15 @@ export function SizeFields({
         el.sizing?.maxHeight !== undefined
     );
   const sizingHint = t("stack.sizingControlled");
+  const allLines = selectedElements.length > 0 && selectedElements.every(isLineElement);
   const isAspectLocked = elementIsAspectLocked(primarySelected);
+  const effectiveAspectLocked = !allLines && isAspectLocked;
+  const aspectLockDisabled = locked || allLines;
   const aspectLockedCount = selectedElements.filter(elementIsAspectLocked).length;
-  const aspectMixed = aspectLockedCount > 0 && aspectLockedCount < selectedElements.length;
+  const aspectMixed = !allLines && aspectLockedCount > 0 && aspectLockedCount < selectedElements.length;
   const multi = multiBounds !== null;
-  const sharedWidth = resolveAcross(selectedElements, (el) => el.width);
-  const sharedHeight = resolveAcross(selectedElements, (el) => el.height);
+  const sharedWidth = resolveAcross(selectedElements, (el) => (isLineElement(el) ? lineLength(el) : el.width));
+  const sharedHeight = resolveAcross(selectedElements, (el) => (isLineElement(el) ? 0 : el.height));
   const hasScale = selectedElements.some(hasVisualScale);
   const scaleX = resolveAcross(selectedElements, (el) => el.scaleX ?? TRANSFORM_DEFAULTS.scaleX);
   const scaleY = resolveAcross(selectedElements, (el) => el.scaleY ?? TRANSFORM_DEFAULTS.scaleY);
@@ -150,6 +157,9 @@ export function SizeFields({
 
   const axisValue = (axis: SizingAxis, fallback: number): number => {
     if (!singleSelected) return fallback;
+    if (isLineElement(singleSelected)) {
+      return axis === "width" ? lineLength(singleSelected) : 0;
+    }
     return axis === "width" ? singleSelected.width : singleSelected.height;
   };
 
@@ -157,28 +167,31 @@ export function SizeFields({
     containerSizesAxis(el, parent, axis) ? withAxisMode(el, axis, "fixed") : el;
 
   const renderSizeField = (axis: SizingAxis, label: string, onResize: (v: number) => void) => {
+    const lineHeightLocked = axis === "height" && allLines;
     const modeState =
       selectedElements.length > 0
         ? resolveValues(selectedElements.map((el) => resolveAxis(el, parentOf(el), axis)))
         : { value: "fixed" as SizeMode, mixed: false };
     const mode: SizeMode = modeState.value ?? "fixed";
     const modeMixed = modeState.mixed;
-    const modeReadOnly = !modeMixed && mode !== "fixed";
-    const readOnly = locked || modeReadOnly;
-    const selectable = !locked && selectedElements.length > 0 && openAxis !== null;
-    const boundTokenId = singleSelected?.tokenBindings?.[axis];
+    const modeReadOnly = !lineHeightLocked && !modeMixed && mode !== "fixed";
+    const readOnly = locked || modeReadOnly || lineHeightLocked;
+    const selectable = !locked && !lineHeightLocked && selectedElements.length > 0 && openAxis !== null;
+    const boundTokenId = lineHeightLocked ? undefined : singleSelected?.tokenBindings?.[axis];
     const boundToken = boundTokenId ? findNumberToken(docRef.current.tokens ?? [], boundTokenId) : undefined;
     return (
       <ScrubInput
         key={singleSelected ? `${singleSelected.id}_${axis}` : `multi_${axis}`}
         label={label}
-        value={multi
-          ? (axis === "width" ? sharedWidth : sharedHeight).mixed
-            ? undefined
-            : (axis === "width" ? sharedWidth : sharedHeight).value
-          : axisValue(axis, primarySelected?.[axis] ?? 1)}
-        mixed={multi ? (axis === "width" ? sharedWidth : sharedHeight).mixed : false}
-        min={1}
+        value={lineHeightLocked
+          ? 0
+          : multi
+            ? (axis === "width" ? sharedWidth : sharedHeight).mixed
+              ? undefined
+              : (axis === "width" ? sharedWidth : sharedHeight).value
+            : axisValue(axis, primarySelected?.[axis] ?? 1)}
+        mixed={lineHeightLocked ? false : multi ? (axis === "width" ? sharedWidth : sharedHeight).mixed : false}
+        min={lineHeightLocked || (axis === "width" && allLines) ? 0 : 1}
         disabled={readOnly}
         tokenName={boundToken?.name}
         onDetachToken={
@@ -194,9 +207,17 @@ export function SizeFields({
         onDragStart={onDragStart}
         onDragEnd={onDragEnd}
         onChange={onResize}
-        title={locked ? t("component.geometryFromMain") : readOnly ? sizingHint : undefined}
+        title={
+          locked
+            ? t("component.geometryFromMain")
+            : lineHeightLocked
+              ? t("properties.lineHeightLocked")
+              : readOnly
+                ? sizingHint
+                : undefined
+        }
         trailing={
-          selectedElements.length > 0 ? (
+          selectedElements.length > 0 && !lineHeightLocked ? (
             <button
               type="button"
               disabled={locked}
@@ -231,17 +252,17 @@ export function SizeFields({
                 onMutate((el) => resizeSelectedMember(el, "width", newW));
               } else if (primarySelected) {
                 const targetId = primarySelected.id;
-                const curW = primarySelected.width;
-                const curH = primarySelected.height;
-                const ratio = curW / Math.max(1, curH);
-                const newH = isAspectLocked ? Math.max(1, Math.round(newW / ratio)) : curH;
                 if (isLineElement(primarySelected)) {
                   onMutate((el) =>
                     el.id === targetId && isLineElement(el)
-                      ? setLineSize(unbindNumberTokenFromElement(el, "width") as any, newW, newH)
+                      ? setLineLength(unbindNumberTokenFromElement(el, "width") as LineElementLike, newW)
                       : el
                   );
                 } else {
+                  const curW = primarySelected.width;
+                  const curH = primarySelected.height;
+                  const ratio = curW / Math.max(1, curH);
+                  const newH = isAspectLocked ? Math.max(1, Math.round(newW / ratio)) : curH;
                   onMutate((el) =>
                     el.id === targetId
                       ? pinResizedAxis(
@@ -260,61 +281,56 @@ export function SizeFields({
               if (multiBounds) {
                 onMutate((el) => resizeSelectedMember(el, "height", newH));
               } else if (primarySelected) {
+                if (isLineElement(primarySelected)) return;
                 const targetId = primarySelected.id;
                 const curW = primarySelected.width;
                 const curH = primarySelected.height;
                 const ratio = curW / Math.max(1, curH);
                 const newW = isAspectLocked ? Math.max(1, Math.round(newH * ratio)) : curW;
-                if (isLineElement(primarySelected)) {
-                  onMutate((el) =>
-                    el.id === targetId && isLineElement(el)
-                      ? setLineSize(unbindNumberTokenFromElement(el, "height") as any, newW, newH)
-                      : el
-                  );
-                } else {
-                  onMutate((el) =>
-                    el.id === targetId
-                      ? pinResizedAxis(
-                          resizeElementWithConstraints(unbindNumberTokenFromElement(el, "height"), {
-                            width: newW,
-                            height: newH
-                          }),
-                          "height"
-                        )
-                      : el
-                  );
-                }
+                onMutate((el) =>
+                  el.id === targetId
+                    ? pinResizedAxis(
+                        resizeElementWithConstraints(unbindNumberTokenFromElement(el, "height"), {
+                          width: newW,
+                          height: newH
+                        }),
+                        "height"
+                      )
+                    : el
+                );
               }
             })}
           </div>
 
           <button
             type="button"
-            data-aspect-lock={isAspectLocked ? "locked" : "unlocked"}
-            aria-pressed={isAspectLocked}
-            disabled={locked}
+            data-aspect-lock={effectiveAspectLocked ? "locked" : "unlocked"}
+            aria-pressed={effectiveAspectLocked}
+            disabled={aspectLockDisabled}
             onClick={() => {
               const targetId = singleSelected?.id;
               onMutate((el) => (!targetId || el.id === targetId ? withAspectLock(el, !isAspectLocked) : el), true);
             }}
             className={`${FIELD_BUTTON_CLASS} bg-raised border-rule-strong ${
-              locked
-                ? "opacity-50 cursor-not-allowed"
-                : isAspectLocked
+              aspectLockDisabled
+                ? "opacity-50 cursor-not-allowed text-ink-dim"
+                : effectiveAspectLocked
                 ? "text-brand"
                 : "text-ink-dim hover:text-ink"
             }`}
             title={
               locked
                 ? t("component.geometryFromMain")
+                : allLines
+                ? t("properties.lineHeightLocked")
                 : aspectMixed
                 ? t("properties.aspectMixed")
-                : isAspectLocked
+                : effectiveAspectLocked
                 ? t("properties.aspectLocked")
                 : t("properties.aspectUnlocked")
             }
           >
-            {aspectMixed ? <Unlock size={13} className="opacity-50" /> : isAspectLocked ? <Lock size={13} /> : <Unlock size={13} />}
+            {aspectMixed ? <Unlock size={13} className="opacity-50" /> : effectiveAspectLocked ? <Lock size={13} /> : <Unlock size={13} />}
           </button>
 
           {boundsEveryMember && (
@@ -409,22 +425,27 @@ export function SizeFields({
                 {kind === "min" ? t("stack.min") : t("stack.max")}
               </span>
               <div className="grid grid-cols-2 gap-1 flex-1">
-                {(["width", "height"] as const).map((axis) => (
-                  <ScrubInput
-                    key={axis}
-                    label={axis === "width" ? "W" : "H"}
-                    value={(() => {
-                      const r = resolveAcross(selectedElements, (el) => boundOf(el, kind, axis));
-                      return r.mixed ? undefined : r.value;
-                    })()}
-                    mixed={resolveAcross(selectedElements, (el) => boundOf(el, kind, axis)).mixed}
-                    min={0}
-                    max={100000}
-                    onDragStart={onDragStart}
-                    onDragEnd={onDragEnd}
-                    onChange={(v) => onMutate((el) => withBound(el, kind, axis, Math.max(0, v)))}
-                  />
-                ))}
+                {(["width", "height"] as const).map((axis) => {
+                  const boundDisabled = axis === "height" && allLines;
+                  const boundState = resolveAcross(selectedElements, (el) => boundOf(el, kind, axis));
+                  return (
+                    <ScrubInput
+                      key={axis}
+                      label={axis === "width" ? "W" : "H"}
+                      value={boundDisabled ? 0 : boundState.mixed ? undefined : boundState.value}
+                      mixed={boundDisabled ? false : boundState.mixed}
+                      min={0}
+                      max={100000}
+                      disabled={boundDisabled}
+                      title={boundDisabled ? t("properties.lineHeightLocked") : undefined}
+                      onDragStart={onDragStart}
+                      onDragEnd={onDragEnd}
+                      onChange={(v) => {
+                        if (!boundDisabled) onMutate((el) => withBound(el, kind, axis, Math.max(0, v)));
+                      }}
+                    />
+                  );
+                })}
               </div>
             </div>
           ))}
@@ -463,7 +484,7 @@ export function SizeFields({
                 if (el.id !== targetId) return el;
                 const bound = bindNumberTokenToElement(el, axis, tok.id, tok.value);
                 if (isLineElement(bound)) {
-                  return setLineSize(bound, newW, newH);
+                  return axis === "width" ? setLineLength(bound, tok.value) : el;
                 }
                 return pinResizedAxis(resizeElementWithConstraints(bound, { width: newW, height: newH }), axis);
               }, true);

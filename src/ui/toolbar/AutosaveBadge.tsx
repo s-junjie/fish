@@ -1,5 +1,5 @@
 import { useState, useRef, useCallback } from "preact/hooks";
-import { ChevronDown, Check, Copy, Save, History, FileDown, FilePlus, FileUp, FileInput, AlertTriangle, ShieldCheck, RotateCcw, Lock } from "lucide-react";
+import { ChevronDown, Check, Copy, Save, History, FileDown, FilePlus, FileUp, FileInput, AlertTriangle, ShieldCheck, RotateCcw, Lock, MonitorPlay } from "lucide-react";
 import { t } from "../../i18n";
 import type { AutosaveStatus } from "../../core/persistence/autosave-controller";
 import { DEV_SHELL_MISSING } from "../../core/persistence/standalone-shell";
@@ -27,6 +27,7 @@ interface AutosaveBadgeProps {
   onSave: () => void | Promise<unknown>;
   onSaveAs: () => void | Promise<unknown>;
   onSaveReadOnly: () => void | Promise<unknown>;
+  onSavePresentation: () => void | Promise<unknown>;
   onNewFile: () => void;
   onOpenHistory: () => void;
   onExportJson: () => Promise<boolean>;
@@ -88,6 +89,7 @@ export function AutosaveBadge(props: AutosaveBadgeProps) {
     onSave,
     onSaveAs,
     onSaveReadOnly,
+    onSavePresentation,
     onNewFile,
     onOpenHistory,
     onExportJson,
@@ -346,6 +348,17 @@ export function AutosaveBadge(props: AutosaveBadgeProps) {
               <div className={ROW_CLASS}>
                 <Lock size={13} />
                 <span>{t("app.saveReadOnly")}</span>
+              </div>
+            </button>
+
+            <button
+              onClick={() => closeAfter(onSavePresentation)}
+              data-title-bar-save-presentation="true"
+              className={`${MENU_ITEM_CLASS} justify-between`}
+            >
+              <div className={ROW_CLASS}>
+                <MonitorPlay size={13} />
+                <span>{t("app.savePresentation")}</span>
               </div>
             </button>
 

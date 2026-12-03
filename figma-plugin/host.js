@@ -17,8 +17,28 @@ var SCOPES = {
   }
 };
 
+function collectFlowStartingPoints(page) {
+  var raw = page && page.flowStartingPoints;
+  if (!Array.isArray(raw) || raw.length === 0) return undefined;
+  var out = [];
+  for (var i = 0; i < raw.length; i++) {
+    var pt = raw[i];
+    if (pt && typeof pt.nodeId === "string" && pt.nodeId) {
+      var entry = { nodeId: pt.nodeId };
+      if (typeof pt.name === "string" && pt.name) entry.name = pt.name;
+      out.push(entry);
+    }
+  }
+  return out.length > 0 ? out : undefined;
+}
+
 function pageGroup(page, nodes) {
-  return { id: page.id, name: page.name, nodes: nodes, backgroundColor: pageBackground(page) };
+  var group = { id: page.id, name: page.name, nodes: nodes, backgroundColor: pageBackground(page) };
+  var flows = collectFlowStartingPoints(page);
+  if (flows) group.flowStartingPoints = flows;
+  var protoBg = solidPaintColor(page && page.prototypeBackgrounds);
+  if (protoBg) group.prototypeBackground = protoBg;
+  return group;
 }
 
 figma.ui.onmessage = async function (message) {
@@ -233,10 +253,10 @@ async function runCopy(scope, withImages) {
 }
 
 
-function pageBackground(page) {
-  var paints = (page && page.backgrounds) || [];
-  for (var i = 0; i < paints.length; i++) {
-    var paint = paints[i];
+function solidPaintColor(paints) {
+  var list = paints || [];
+  for (var i = 0; i < list.length; i++) {
+    var paint = list[i];
     if (paint && paint.type === "SOLID" && paint.visible !== false && paint.color) {
       var a = paint.opacity === undefined ? 1 : paint.opacity;
       var alpha = (paint.color.a === undefined ? 1 : paint.color.a) * a;
@@ -244,6 +264,10 @@ function pageBackground(page) {
     }
   }
   return undefined;
+}
+
+function pageBackground(page) {
+  return solidPaintColor(page && page.backgrounds);
 }
 
 async function resolveComponentIds(nodes) {

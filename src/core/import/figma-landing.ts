@@ -2,7 +2,7 @@
 import { AssetRef, DesignDocument, DesignElement, type Page } from "../dsl/types";
 import { getActivePage, updateActivePageElements } from "../dsl/document-ops";
 import { createId } from "../id";
-import { remintFragment } from "../interactions/clipboard-fragment";
+import { remintFragmentWithMap } from "../interactions/clipboard-fragment";
 import { FISH_CLIPBOARD_TAG } from "../interactions/clipboard-payload";
 import { relayoutDocumentTree } from "../compile";
 import { instanceSizeResolver } from "../interactions/instance-size";
@@ -105,7 +105,7 @@ function remintPages(
   result: ImportFigmaFileOutcome
 ): { pages: Page[]; assets: AssetRef[] } {
   const lengths = result.pages.map((page) => page.children.length);
-  const fragment = remintFragment(doc, {
+  const { fragment, idMap } = remintFragmentWithMap(doc, {
     tag: FISH_CLIPBOARD_TAG,
     clipId: createId("clip"),
     elements: result.pages.flatMap((page) => page.children),
@@ -117,7 +117,12 @@ function remintPages(
   const pages: Page[] = [];
   let cursor = 0;
   result.pages.forEach((page, i) => {
-    pages.push({ ...page, children: fragment.sources.slice(cursor, cursor + lengths[i]) });
+    const startFrameId = page.startFrameId ? (idMap.get(page.startFrameId) ?? page.startFrameId) : undefined;
+    pages.push({
+      ...page,
+      ...(startFrameId ? { startFrameId } : {}),
+      children: fragment.sources.slice(cursor, cursor + lengths[i])
+    });
     cursor += lengths[i];
   });
   return { pages, assets: fragment.assets };

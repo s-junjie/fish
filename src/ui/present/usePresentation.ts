@@ -87,8 +87,10 @@ export function usePresentation(
   primarySelectedId: string | null,
   showHint: (message: string) => void,
   page?: Page,
-  onPageChange?: (pageId: string) => void
+  onPageChange?: (pageId: string) => void,
+  options?: { canExit?: boolean }
 ): PresentHost {
+  const canExit = options?.canExit !== false;
   const [active, setActive] = useState(false);
   const [index, setIndex] = useState(0);
   const [pageId, setPageId] = useState<string | null>(null);
@@ -235,10 +237,11 @@ export function usePresentation(
   );
 
   const exit = useCallback(() => {
+    if (!canExit) return;
     settle();
     resetFlow();
     setActive(false);
-  }, [resetFlow, settle]);
+  }, [canExit, resetFlow, settle]);
 
   const runOverlayClock = useCallback(
     (overlayId: string, phase: "enter" | "exit", resolved: ResolvedSlide) => {

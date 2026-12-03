@@ -11,7 +11,7 @@ import { computePayloadHash } from "./recovery";
 import { FishCommentsDocument } from "../comments/types";
 import { getActiveComments, loadInitialComments, parseCommentsBlock } from "../comments/comments-bridge";
 import { readFileIdFromShell } from "./file-identity";
-import { stampFilePolicy } from "./file-policy";
+import { stampFilePolicy, type FilePolicy } from "./file-policy";
 import { getFileName } from "./file-paths";
 import { isAssetMarker, sliceEpoch, sliceKey, slicedAssetFor, type SlicedAsset } from "../assets/asset-source";
 
@@ -239,10 +239,10 @@ export function stripPayloadForShell(html: string): string {
 
 function prepareShellHalves(
   targetHtml: string,
-  opts: { title?: string; readOnly: boolean; previewHtml?: string | null }
+  opts: { title?: string; policy: FilePolicy | null; previewHtml?: string | null }
 ): { prefix: string; suffix: string } {
   let lightShell = stripPayloadForShell(targetHtml);
-  lightShell = stampFilePolicy(lightShell, opts.readOnly);
+  lightShell = stampFilePolicy(lightShell, opts.policy);
   lightShell = stripCoverBlock(lightShell);
   if (opts.title) lightShell = stampDocumentTitle(lightShell, opts.title);
   if (opts.previewHtml && isSafePreviewHtml(opts.previewHtml)) {
@@ -302,7 +302,7 @@ export interface SerializedSelf {
 export function serializeSelfParts(
   doc: DesignDocument,
   templateHtml?: string,
-  opts?: { freshFileId?: boolean; title?: string; comments?: FishCommentsDocument; readOnly?: boolean }
+  opts?: { freshFileId?: boolean; title?: string; comments?: FishCommentsDocument; policy?: FilePolicy | null }
 ): SerializedSelf {
   const { jsonParts, assetUris: uris } = toDocumentTextParts(doc, { pretty: true, assets: "external" });
   const assetsBlob = assetsBlockBlobFor(doc.assets, uris);
@@ -334,7 +334,7 @@ export function serializeSelfParts(
 
   const { prefix, suffix } = prepareShellHalves(targetHtml, {
     title,
-    readOnly: opts?.readOnly === true,
+    policy: opts?.policy ?? null,
     previewHtml
   });
 
@@ -360,7 +360,7 @@ export function serializeSelfParts(
 export function serializeSelf(
   doc: DesignDocument,
   templateHtml?: string,
-  opts?: { freshFileId?: boolean; title?: string; comments?: FishCommentsDocument; readOnly?: boolean }
+  opts?: { freshFileId?: boolean; title?: string; comments?: FishCommentsDocument; policy?: FilePolicy | null }
 ): string {
   const { json, assetUris: uris } = toDocumentText(doc, { pretty: true, assets: "external" });
   const jsonString = json.replace(/<\//g, "\\u003c/");
@@ -398,7 +398,7 @@ export function serializeSelf(
 
   const title = opts?.title ?? documentTitleFor(getFileName(), doc.name);
 
-  resultHtml = stampFilePolicy(resultHtml, opts?.readOnly === true);
+  resultHtml = stampFilePolicy(resultHtml, opts?.policy);
   resultHtml = stripCoverBlock(resultHtml);
   if (title) resultHtml = stampDocumentTitle(resultHtml, title);
 

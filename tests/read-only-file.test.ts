@@ -7,19 +7,19 @@ const FLAG = `<meta name="${POLICY_META_NAME}" content="${READ_ONLY_POLICY}">`;
 
 describe("the read-only policy, as a stamp", () => {
   it("writes one meta into the head", () => {
-    const html = stampFilePolicy(SHELL, true);
+    const html = stampFilePolicy(SHELL, READ_ONLY_POLICY);
     expect(html).toContain(FLAG);
     expect(html.indexOf(FLAG)).toBeLessThan(html.indexOf("</head>"));
   });
 
   it("is idempotent — a re-save cannot end up with two answers", () => {
-    const once = stampFilePolicy(SHELL, true);
-    const twice = stampFilePolicy(once, true);
+    const once = stampFilePolicy(SHELL, READ_ONLY_POLICY);
+    const twice = stampFilePolicy(once, READ_ONLY_POLICY);
     expect(twice).toBe(once);
   });
 
   it("clears the flag when a save makes it untrue", () => {
-    const html = stampFilePolicy(stampFilePolicy(SHELL, true), false);
+    const html = stampFilePolicy(stampFilePolicy(SHELL, READ_ONLY_POLICY), null);
     expect(html).not.toContain(POLICY_META_NAME);
     expect(html).toBe(SHELL);
   });
@@ -27,14 +27,14 @@ describe("the read-only policy, as a stamp", () => {
 
 describe("a read-only file, as a save writes it", () => {
   it("carries the flag", () => {
-    const html = serializeSelf(createEmptyDocument(), SHELL, { readOnly: true });
+    const html = serializeSelf(createEmptyDocument(), SHELL, { policy: READ_ONLY_POLICY });
     expect(html).toContain(FLAG);
     expect(html.match(/fish:policy/g)).toHaveLength(1);
   });
 
   it("stays read-only when it is saved again", () => {
-    const first = serializeSelf(createEmptyDocument(), SHELL, { readOnly: true });
-    const second = serializeSelf(createEmptyDocument(), first, { readOnly: true });
+    const first = serializeSelf(createEmptyDocument(), SHELL, { policy: READ_ONLY_POLICY });
+    const second = serializeSelf(createEmptyDocument(), first, { policy: READ_ONLY_POLICY });
     expect(second.match(/fish:policy/g)).toHaveLength(1);
   });
 

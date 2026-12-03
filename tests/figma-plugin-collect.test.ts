@@ -219,6 +219,7 @@ describe("the shipped plugin", () => {
     expect(generatedUi()).toBe(buildUi());
     const html = generatedUi();
     expect(html).toContain("createArchiveReceiver");
+    expect(html).toContain("const refresh =");
     expect(html).not.toContain("@@FISH_BUNDLE@@");
   });
 
@@ -696,6 +697,195 @@ describe("buildExport", () => {
         ]
       }
     ]);
+  });
+});
+
+describe("collectNode — 0.2 fields & prototype", () => {
+  it("collects reactions while normalizing legacy single-action reactions", () => {
+    const out = collect.collectNode({
+      id: "1:10",
+      type: "FRAME",
+      width: 100,
+      height: 40,
+      absoluteBoundingBox: { x: 0, y: 0, width: 100, height: 40 },
+      reactions: [
+        {
+          trigger: { type: "ON_CLICK" },
+          actions: [
+            {
+              type: "NODE",
+              destinationId: "1:20",
+              navigation: "OVERLAY",
+              overlayRelativePosition: { x: 12, y: 24 },
+              transition: { type: "DISSOLVE", duration: 0.3, easing: { type: "EASE_OUT" } }
+            }
+          ]
+        },
+        {
+          trigger: { type: "AFTER_TIMEOUT", timeout: 1.5 },
+          action: { type: "NODE", destinationId: "1:30", navigation: "NAVIGATE" }
+        }
+      ]
+    });
+    expect(out?.reactions).toHaveLength(2);
+    expect((out?.reactions as Any[])[0]).toMatchObject({
+      trigger: { type: "ON_CLICK" },
+      actions: [
+        {
+          type: "NODE",
+          destinationId: "1:20",
+          navigation: "OVERLAY",
+          overlayRelativePosition: { x: 12, y: 24 },
+          transition: { type: "DISSOLVE", duration: 0.3, easing: { type: "EASE_OUT" } }
+        }
+      ]
+    });
+    expect((out?.reactions as Any[])[1]).toMatchObject({
+      trigger: { type: "AFTER_TIMEOUT", timeout: 1.5 },
+      actions: [{ type: "NODE", destinationId: "1:30", navigation: "NAVIGATE" }]
+    });
+  });
+
+  it("strips Figma default overlay/scroll fields and keeps non-defaults", () => {
+    const defaults = collect.collectNode({
+      id: "1:11",
+      type: "FRAME",
+      width: 100,
+      height: 100,
+      absoluteBoundingBox: { x: 0, y: 0, width: 100, height: 100 },
+      overflowDirection: "NONE",
+      scrollBehavior: "SCROLLS",
+      overlayPositionType: "CENTER",
+      overlayBackground: { type: "NONE" },
+      overlayBackgroundInteraction: "NONE"
+    });
+    expect(defaults).not.toHaveProperty("overflowDirection");
+    expect(defaults).not.toHaveProperty("scrollBehavior");
+    expect(defaults).not.toHaveProperty("overlayPositionType");
+    expect(defaults).not.toHaveProperty("overlayBackground");
+    expect(defaults).not.toHaveProperty("overlayBackgroundInteraction");
+
+    const custom = collect.collectNode({
+      id: "1:12",
+      type: "FRAME",
+      width: 100,
+      height: 100,
+      absoluteBoundingBox: { x: 0, y: 0, width: 100, height: 100 },
+      overflowDirection: "VERTICAL",
+      scrollBehavior: "STICKY_SCROLLS",
+      overlayPositionType: "MANUAL",
+      overlayBackground: { type: "SOLID_COLOR", color: { r: 0, g: 0, b: 0, a: 0.4 } },
+      overlayBackgroundInteraction: "CLOSE_ON_CLICK_OUTSIDE"
+    });
+    expect(custom).toMatchObject({
+      overflowDirection: "VERTICAL",
+      scrollBehavior: "STICKY_SCROLLS",
+      overlayPositionType: "MANUAL",
+      overlayBackground: { type: "SOLID_COLOR", color: { r: 0, g: 0, b: 0, a: 0.4 } },
+      overlayBackgroundInteraction: "CLOSE_ON_CLICK_OUTSIDE"
+    });
+  });
+
+  it("omits full-circle arcData on ELLIPSE and keeps partial arcs or donuts", () => {
+    const full = collect.collectNode({
+      id: "1:13",
+      type: "ELLIPSE",
+      width: 80,
+      height: 80,
+      absoluteBoundingBox: { x: 0, y: 0, width: 80, height: 80 },
+      arcData: { startingAngle: 0, endingAngle: Math.PI * 2, innerRadius: 0 }
+    });
+    expect(full).not.toHaveProperty("arcData");
+
+    const donut = collect.collectNode({
+      id: "1:14",
+      type: "ELLIPSE",
+      width: 80,
+      height: 80,
+      absoluteBoundingBox: { x: 0, y: 0, width: 80, height: 80 },
+      arcData: { startingAngle: -Math.PI / 2, endingAngle: Math.PI / 2, innerRadius: 0.5 }
+    });
+    expect(donut?.arcData).toEqual({ startingAngle: -Math.PI / 2, endingAngle: Math.PI / 2, innerRadius: 0.5 });
+  });
+
+  it("collects child auto-layout properties even when the child has no layoutMode of its own", () => {
+    const leaf = collect.collectNode({
+      id: "1:15",
+      type: "RECTANGLE",
+      width: 100,
+      height: 40,
+      absoluteBoundingBox: { x: 0, y: 0, width: 100, height: 40 },
+      layoutSizingHorizontal: "FILL",
+      layoutSizingVertical: "FIXED",
+      layoutGrow: 1,
+      layoutPositioning: "ABSOLUTE",
+      minWidth: 40
+    });
+    expect(leaf).toMatchObject({
+      layoutSizingHorizontal: "FILL",
+      layoutGrow: 1,
+      layoutPositioning: "ABSOLUTE",
+      minWidth: 40
+    });
+    expect(leaf).not.toHaveProperty("layoutSizingVertical");
+  });
+
+  it("collects slide skip flag, text hyperlink, variants, explicitVariableModes, and counterAxisAlignContent", () => {
+    const slide = collect.collectNode({
+      id: "1:16",
+      type: "SLIDE",
+      width: 1920,
+      height: 1080,
+      absoluteBoundingBox: { x: 0, y: 0, width: 1920, height: 1080 },
+      isSkippedSlide: true
+    });
+    expect(slide?.isSkippedSlide).toBe(true);
+
+    const text = collect.collectNode({
+      id: "1:17",
+      type: "TEXT",
+      width: 100,
+      height: 20,
+      absoluteBoundingBox: { x: 0, y: 0, width: 100, height: 20 },
+      characters: "Link",
+      hyperlink: { type: "NODE", value: "1:20" }
+    });
+    expect(text?.hyperlink).toEqual({ type: "NODE", value: "1:20" });
+
+    const set = collect.collectNode({
+      id: "1:18",
+      type: "COMPONENT_SET",
+      width: 200,
+      height: 100,
+      absoluteBoundingBox: { x: 0, y: 0, width: 200, height: 100 },
+      layoutMode: "HORIZONTAL",
+      layoutWrap: "WRAP",
+      counterAxisAlignContent: "SPACE_BETWEEN",
+      explicitVariableModes: { col1: "mode2" },
+      componentPropertyDefinitions: {
+        State: { type: "VARIANT", defaultValue: "Default", variantOptions: ["Default", "Hover"] },
+        Label: { type: "TEXT", defaultValue: "Go" }
+      },
+      children: [
+        {
+          id: "1:19",
+          type: "COMPONENT",
+          name: "State=Default",
+          width: 80,
+          height: 40,
+          absoluteBoundingBox: { x: 0, y: 0, width: 80, height: 40 },
+          variantProperties: { State: "Default" }
+        }
+      ]
+    });
+    expect(set).toMatchObject({
+      counterAxisAlignContent: "SPACE_BETWEEN",
+      explicitVariableModes: { col1: "mode2" },
+      componentPropertyDefinitions: {
+        State: { type: "VARIANT", defaultValue: "Default", variantOptions: ["Default", "Hover"] }
+      }
+    });
+    expect((set?.children as Any[])[0].variantProperties).toEqual({ State: "Default" });
   });
 });
 

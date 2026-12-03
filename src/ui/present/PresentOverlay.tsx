@@ -48,6 +48,7 @@ interface PresentOverlayProps {
   instanceVariants?: Readonly<Record<string, string>>;
   variantTransitions?: Readonly<Record<string, VariantTransitionState>>;
   docRef: { current: DesignDocument };
+  canExit?: boolean;
   onExit: () => void;
   onNext: () => void;
   onPrev: () => void;
@@ -83,6 +84,7 @@ export function PresentOverlay({
   instanceVariants = {},
   variantTransitions = {},
   docRef,
+  canExit = true,
   onExit,
   onNext,
   onPrev,
@@ -495,16 +497,18 @@ export function PresentOverlay({
         className={chromeClusterClass("top-left", uiVisible)}
         onClick={(e: MouseEvent) => e.stopPropagation()}
       >
-        <button
-          type="button"
-          data-present-exit="true"
-          aria-label={t("present.exit")}
-          title={`${t("present.exit")} (Esc)`}
-          className={chromeRoundClass(touch)}
-          onClick={handleExit}
-        >
-          <X size={14} />
-        </button>
+        {canExit && (
+          <button
+            type="button"
+            data-present-exit="true"
+            aria-label={t("present.exit")}
+            title={`${t("present.exit")} (Esc)`}
+            className={chromeRoundClass(touch)}
+            onClick={handleExit}
+          >
+            <X size={14} />
+          </button>
+        )}
 
         <PageMenu
           page={page}

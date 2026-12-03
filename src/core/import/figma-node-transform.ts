@@ -90,6 +90,7 @@ function hasGeometry(node: FigmaNode): boolean {
 export interface ParentContext {
   rotated?: boolean;
   layoutMode?: string;
+  componentSetId?: string;
 }
 
 export interface Placement {

@@ -1,5 +1,5 @@
 
-import type { ComponentElement, DesignElement, Overflow, Page } from "../dsl/types";
+import type { ComponentElement, DesignElement, Overflow, Page, Paint } from "../dsl/types";
 import { DEFAULT_CANVAS_BACKGROUND } from "../dsl/defaults";
 import { mapFigmaNode, type NodeWalkState } from "./figma-node";
 import { sanitizeElementId } from "../id";
@@ -64,13 +64,38 @@ export function shiftTree(elements: DesignElement[], dx: number, dy: number): De
 
 const round2 = (n: number): number => Math.round(n * 100) / 100;
 
-function canvasFor(width: number, height: number, background: string): Page["canvas"] {
+function canvasFor(width: number, height: number, background: string, presentBackdrop?: Paint): Page["canvas"] {
   return {
     width: Math.max(CANVAS_MIN_WIDTH, Math.ceil((width + FIGMA_PAGE_MARGIN) / 8) * 8),
     height: Math.max(CANVAS_MIN_HEIGHT, Math.ceil((height + FIGMA_PAGE_MARGIN) / 8) * 8),
     background: { type: "solid", color: background },
+    ...(presentBackdrop ? { presentBackdrop } : {}),
     unit: "px"
   };
+}
+
+function canvasBackdrop(canvas: FigmaNode): Paint | undefined {
+  const color = canvas.prototypeBackground;
+  if (color && (color.a ?? 1) > 0) return { type: "solid", color: figmaColor(color) };
+  const paints = canvas.prototypeBackgrounds;
+  if (Array.isArray(paints)) {
+    for (const p of paints) {
+      if (p && p.type === "SOLID" && p.visible !== false && p.color) {
+        const a = (p.color.a ?? 1) * (p.opacity ?? 1);
+        if (a > 0) return { type: "solid", color: figmaColor(p.color, p.opacity ?? 1) };
+      }
+    }
+  }
+  return undefined;
+}
+
+function hasElementId(elements: readonly DesignElement[], id: string): boolean {
+  for (const el of elements) {
+    if (el.id === id) return true;
+    const children = (el as { children?: DesignElement[] }).children;
+    if (children?.length && hasElementId(children, id)) return true;
+  }
+  return false;
 }
 
 export interface BuiltPages {
@@ -100,12 +125,13 @@ export function buildFigmaPages(
       .map((child) => mapFigmaNode(child, 0, 0, state))
       .filter((el): el is DesignElement => el !== null);
 
+    const backdrop = canvasBackdrop(canvas);
     const bounds = absoluteBounds(elements, { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity });
     if (!Number.isFinite(bounds.minX)) {
       pages.push({
         id: sanitizeElementId(canvas.id || `figma-page-${i + 1}`),
         name: canvas.name || `Page ${i + 1}`,
-        canvas: canvasFor(0, 0, canvasBackground(canvas)),
+        canvas: canvasFor(0, 0, canvasBackground(canvas), backdrop),
         children: []
       });
       continue;
@@ -116,10 +142,15 @@ export function buildFigmaPages(
     const shifted = shiftTree(elements, dx, dy);
     shiftMeasured(state.measured, dx, dy);
 
+    const rawStart = canvas.flowStartingPoints?.[0]?.nodeId ?? canvas.prototypeStartNodeID ?? undefined;
+    const resolvedStart = rawStart ? (state.prototype?.figmaIdToFishId.get(rawStart) ?? sanitizeElementId(rawStart)) : undefined;
+    const startFrameId = resolvedStart && hasElementId(shifted, resolvedStart) ? resolvedStart : undefined;
+
     pages.push({
       id: sanitizeElementId(canvas.id || `figma-page-${i + 1}`),
       name: canvas.name || `Page ${i + 1}`,
-      canvas: canvasFor(bounds.maxX + dx, bounds.maxY + dy, canvasBackground(canvas)),
+      canvas: canvasFor(bounds.maxX + dx, bounds.maxY + dy, canvasBackground(canvas), backdrop),
+      ...(startFrameId ? { startFrameId } : {}),
       children: shifted
     });
   }
@@ -173,9 +204,49 @@ function collectInstanceFrames(elements: DesignElement[], out: DesignElement[] =
   return out;
 }
 
+const INSTANCE_CARRIED_KEYS = [
+  "rotation",
+  "flipX",
+  "flipY",
+  "opacity",
+  "visible",
+  "borderRadius",
+  "cornerSmoothing",
+  "blendMode",
+  "scrollBehavior",
+  "overflow",
+  "overflowX",
+  "overflowY",
+  "sizing",
+  "position",
+  "align-self",
+  "grid-area",
+  "constraints",
+  "interactions",
+  "tokenBindings",
+  "themeMode",
+  "numberMode",
+  "fillStyleId",
+  "strokeStyleId",
+  "effectStyleId",
+  "metadata"
+] as const;
+
+function collectExistingMasters(elements: readonly DesignElement[], out: Map<string, ComponentElement>): void {
+  for (const el of elements) {
+    if (el.type === "component") out.set(el.id, el as ComponentElement);
+    const children = (el as { children?: DesignElement[] }).children;
+    if (children?.length) collectExistingMasters(children, out);
+  }
+}
+
 export function promoteFigmaInstances(pages: Page[]): Page[] {
   const instances: DesignElement[] = [];
-  for (const page of pages) instances.push(...collectInstanceFrames(page.children));
+  const existingMasters = new Map<string, ComponentElement>();
+  for (const page of pages) {
+    instances.push(...collectInstanceFrames(page.children));
+    collectExistingMasters(page.children, existingMasters);
+  }
 
   const masters: DesignElement[] = [];
   const masterByInstanceId = new Map<string, string>();
@@ -198,9 +269,15 @@ export function promoteFigmaInstances(pages: Page[]): Page[] {
   let rowHeight = 0;
 
   for (const [componentId, bySignature] of groups) {
+    const realMaster = existingMasters.get(componentId);
+    const realSig = realMaster ? childSignature(realMaster.children ?? []) : undefined;
     let variant = 0;
     for (const signature of [...bySignature.keys()].sort()) {
       const list = bySignature.get(signature)!;
+      if (realMaster && realSig === signature) {
+        for (const instance of list) masterByInstanceId.set(instance.id, realMaster.id);
+        continue;
+      }
       const sample = list[0];
       let masterId = `cmp_${componentId}${bySignature.size > 1 ? `_v${variant}` : ""}`;
       while (usedIds.has(masterId)) masterId = `${masterId}_${variant}`;
@@ -243,14 +320,14 @@ export function promoteFigmaInstances(pages: Page[]): Page[] {
     }
   }
 
-  if (masters.length === 0) return pages;
+  if (masterByInstanceId.size === 0) return pages;
 
   const replaceIn = (elements: DesignElement[]): void => {
     for (let i = 0; i < elements.length; i++) {
       const el = elements[i];
       const masterId = masterByInstanceId.get(el.id);
       if (masterId && el.type === "frame") {
-        elements[i] = {
+        const next: Record<string, unknown> = {
           id: el.id,
           type: "instance",
           name: el.name,
@@ -258,16 +335,14 @@ export function promoteFigmaInstances(pages: Page[]): Page[] {
           y: el.y,
           width: el.width,
           height: el.height,
-          rotation: el.rotation,
-          flipX: el.flipX,
-          flipY: el.flipY,
-          opacity: el.opacity,
-          visible: el.visible,
           componentId: masterId,
-          overrides: [],
-          borderRadius: (el as { borderRadius?: number | [number, number, number, number] }).borderRadius,
-          metadata: el.metadata
-        } as DesignElement;
+          overrides: []
+        };
+        const source = el as unknown as Record<string, unknown>;
+        for (const key of INSTANCE_CARRIED_KEYS) {
+          if (source[key] !== undefined) next[key] = source[key];
+        }
+        elements[i] = next as unknown as DesignElement;
       } else {
         const children = (el as { children?: DesignElement[] }).children;
         if (children) replaceIn(children);
@@ -276,6 +351,8 @@ export function promoteFigmaInstances(pages: Page[]): Page[] {
   };
 
   for (const page of pages) replaceIn(page.children);
+
+  if (masters.length === 0) return pages;
 
   let maxX = 0;
   let maxY = 0;

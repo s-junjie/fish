@@ -262,4 +262,44 @@ describe("landFigmaImport", () => {
     expect(second.doc.pages.map((p) => p.name)).toEqual(["Mine", "Landing", "Landing 2"]);
     expect(new Set(second.doc.pages.map((p) => p.id)).size).toBe(3);
   });
+
+  it("remints prototype interaction targets and page startFrameId without leaving stale IDs", async () => {
+    const json = file({
+      id: "0:1",
+      name: "Proto",
+      type: "CANVAS",
+      flowStartingPoints: [{ nodeId: "1:1", name: "Entry" }],
+      children: [
+        frame("1:1", [
+          {
+            id: "1:2",
+            name: "Btn",
+            type: "RECTANGLE",
+            absoluteBoundingBox: { x: 10, y: 10, width: 100, height: 40 },
+            reactions: [{ trigger: { type: "ON_CLICK" }, actions: [{ type: "NODE", destinationId: "1:3", navigation: "NAVIGATE" }] }]
+          }
+        ]),
+        frame("1:3", [
+          {
+            id: "1:4",
+            name: "Section",
+            type: "RECTANGLE",
+            absoluteBoundingBox: { x: 400, y: 200, width: 100, height: 40 },
+            reactions: [{ trigger: { type: "ON_CLICK" }, actions: [{ type: "NODE", destinationId: "1:4", navigation: "SCROLL_TO" }] }]
+          }
+        ])
+      ]
+    });
+
+    const result = await importFigmaFile(json);
+    const landing = landFigmaImport(localDoc(), result, { paste: false });
+    const importedPage = landing.doc.pages[1];
+    const [screenA, screenB] = importedPage.children as Array<any>;
+
+    expect(importedPage.startFrameId).toBe(screenA.id);
+    expect(screenA.id).not.toBe("1_1");
+    expect(screenB.id).not.toBe("1_3");
+    expect(screenA.children[0].interactions[0].frame).toBe(screenB.id);
+    expect(screenB.children[0].interactions[0].target).toBe(screenB.children[0].id);
+  });
 });

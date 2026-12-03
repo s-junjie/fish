@@ -1,6 +1,7 @@
 
 import type { DesignStyle, Paint, PaintStack, TextStyle } from "../dsl/types";
-import { createEffectStyle, createPaintStyle, createTextStyle } from "../interactions/style-ops";
+import { createEffectStyle, createLayoutGuideStyle, createPaintStyle, createTextStyle } from "../interactions/style-ops";
+import { mapFigmaLayoutGuides } from "./figma-guides";
 import { figmaColor, mapFigmaEffects, mapFigmaFills, type ImageRefResolver } from "./figma-paint";
 import { textStyleOf } from "./figma-text";
 import type { FigmaEffect, FigmaPaint, FigmaStyle, FigmaTypeStyle, FigmaVariableAlias } from "./figma-types";
@@ -42,6 +43,8 @@ function shapeOf(style: DesignStyle): unknown {
       return style.effects;
     case "stroke":
       return style.strokes;
+    case "layoutGuide":
+      return style.guides;
   }
 }
 
@@ -165,6 +168,17 @@ export function createFigmaStyles(
     return found ? found.id : keep(createEffectStyle(name, effects));
   };
 
+  const mintLayoutGuide = (style: FigmaStyle): string | undefined => {
+    const source = Array.isArray(style.layoutGrids) ? style.layoutGrids : undefined;
+    if (!source || source.length === 0) return undefined;
+    const guides = mapFigmaLayoutGuides(source);
+    if (guides.length === 0) return undefined;
+
+    const name = styleName(style);
+    const found = reuse(name, "layoutGuide", guides);
+    return found ? found.id : keep(createLayoutGuideStyle(name, guides));
+  };
+
   const mint = (style: FigmaStyle): string | undefined => {
     switch ((style.styleType ?? "").toUpperCase()) {
       case "PAINT":
@@ -174,6 +188,8 @@ export function createFigmaStyles(
         return mintText(style);
       case "EFFECT":
         return mintEffect(style);
+      case "GRID":
+        return mintLayoutGuide(style);
       default:
         unsupported.push({ id: style.id, name: styleName(style), styleType: style.styleType ?? "UNKNOWN" });
         return undefined;

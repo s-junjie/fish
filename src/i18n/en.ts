@@ -11,6 +11,8 @@ export const en = {
     saveAs: "Save As…",
     saveReadOnly: "Save Read-Only Copy…",
     savedReadOnly: "Saved a read-only copy",
+    savePresentation: "Save Presentation Copy…",
+    savedPresentation: "Saved a presentation copy",
     saveFailed: "Failed to save",
     saveNeedsShell: "Run npm run build first — the dev server has no shell to save into"
   },
@@ -581,6 +583,7 @@ export const en = {
     aspectLocked: "Constrain proportions (locked)",
     aspectUnlocked: "Constrain proportions (unlocked)",
     aspectMixed: "Constrain proportions (mixed across selection)",
+    lineHeightLocked: "Height is locked to 0 for lines and arrows",
     showBounds: "Show min/max size",
     hideBounds: "Hide min/max size"
   },

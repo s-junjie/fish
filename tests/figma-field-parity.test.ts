@@ -411,6 +411,275 @@ describe("the fields the two APIs spell differently", () => {
     expect(withoutAssetIds(plugin.pages[0].children)).toEqual(withoutAssetIds(rest.pages[0].children));
     expect(plugin.report.unmapped).toEqual(rest.report.unmapped);
   });
+
+  it("agrees on 0.2 prototype flows, interactions, scroll, variants, arcData, skipped slides, and variable modes", async () => {
+    const rawDoc = {
+      name: "V02",
+      lastModified: "2024-01-01T00:00:00Z",
+      thumbnailUrl: "",
+      version: "1",
+      role: "owner",
+      editorType: "figma",
+      linkAccess: "view",
+      variables: [
+        {
+          id: "v-bg",
+          name: "surface",
+          resolvedType: "COLOR",
+          variableCollectionId: "c-theme",
+          valuesByMode: { "m-light": { r: 1, g: 1, b: 1, a: 1 }, "m-dark": { r: 0, g: 0, b: 0, a: 1 } }
+        },
+        {
+          id: "v-rad",
+          name: "radius",
+          resolvedType: "FLOAT",
+          variableCollectionId: "c-density",
+          valuesByMode: { "m-cozy": 12, "m-compact": 4 }
+        }
+      ],
+      variableCollections: [
+        {
+          id: "c-theme",
+          name: "Theme",
+          defaultModeId: "m-light",
+          modes: [{ modeId: "m-light", name: "Light" }, { modeId: "m-dark", name: "Dark" }]
+        },
+        {
+          id: "c-density",
+          name: "Density",
+          defaultModeId: "m-cozy",
+          modes: [{ modeId: "m-cozy", name: "Cozy" }, { modeId: "m-compact", name: "Compact" }]
+        }
+      ],
+      document: {
+        id: "9:9",
+        name: "V02",
+        type: "DOCUMENT",
+        children: [
+          {
+            id: "9:10",
+            name: "Proto",
+            type: "CANVAS",
+            flowStartingPoints: [{ nodeId: "5:1", name: "Start" }],
+            prototypeBackground: { r: 0.05, g: 0.05, b: 0.08, a: 1 },
+            children: [
+              {
+                id: "5:1",
+                name: "Home",
+                type: "FRAME",
+                absoluteBoundingBox: box(0, 0, 390, 844),
+                overflowDirection: "VERTICAL",
+                clipsContent: true,
+                layoutMode: "VERTICAL",
+                itemSpacing: 0,
+                explicitVariableModes: { "c-theme": "m-dark", "c-density": "m-compact" },
+                fills: [],
+                children: [
+                  {
+                    id: "5:2",
+                    name: "Header",
+                    type: "RECTANGLE",
+                    absoluteBoundingBox: box(0, 0, 390, 60),
+                    scrollBehavior: "STICKY_SCROLLS",
+                    layoutSizingHorizontal: "FILL",
+                    minWidth: 200,
+                    fills: [],
+                    reactions: [
+                      {
+                        trigger: { type: "ON_CLICK" },
+                        actions: [
+                          {
+                            type: "NODE",
+                            destinationId: "5:3",
+                            navigation: "OVERLAY",
+                            overlayRelativePosition: { x: 16, y: 80 },
+                            transition: { type: "MOVE_IN", direction: "BOTTOM", duration: 0.25, easing: { type: "EASE_OUT" } }
+                          }
+                        ]
+                      },
+                      { trigger: { type: "ON_HOVER" }, actions: [{ type: "BACK" }] },
+                      {
+                        trigger: { type: "AFTER_TIMEOUT", timeout: 2 },
+                        actions: [{ type: "NODE", destinationId: "5:4", navigation: "SCROLL_TO", overlayRelativePosition: { x: 0, y: 120 } }]
+                      }
+                    ]
+                  },
+                  {
+                    id: "5:4",
+                    name: "Anchor",
+                    type: "RECTANGLE",
+                    absoluteBoundingBox: box(0, 200, 100, 40),
+                    layoutPositioning: "ABSOLUTE",
+                    scrollBehavior: "FIXED",
+                    fills: []
+                  },
+                  {
+                    id: "5:5",
+                    name: "Donut",
+                    type: "ELLIPSE",
+                    absoluteBoundingBox: box(0, 60, 80, 80),
+                    arcData: { startingAngle: -Math.PI / 2, endingAngle: Math.PI / 2, innerRadius: 0.5 },
+                    fills: []
+                  },
+                  {
+                    id: "5:6",
+                    name: "FullCircle",
+                    type: "ELLIPSE",
+                    absoluteBoundingBox: box(0, 140, 80, 80),
+                    fills: []
+                  },
+                  {
+                    id: "5:7",
+                    name: "Website",
+                    type: "TEXT",
+                    absoluteBoundingBox: box(0, 220, 140, 24),
+                    characters: "Docs",
+                    style: { fontFamily: "Inter", fontWeight: 400, fontSize: 16, hyperlink: { type: "URL", url: "https://example.com" } },
+                    fills: []
+                  },
+                  {
+                    id: "5:8",
+                    name: "ToggleInst",
+                    type: "INSTANCE",
+                    componentId: "5:11",
+                    absoluteBoundingBox: box(0, 244, 80, 40),
+                    scrollBehavior: "FIXED",
+                    reactions: [{ trigger: { type: "ON_PRESS" }, actions: [{ type: "CLOSE" }] }],
+                    children: [{ id: "5:9", name: "Dot", type: "RECTANGLE", absoluteBoundingBox: box(4, 248, 32, 32), fills: [] }]
+                  }
+                ]
+              },
+              {
+                id: "5:30",
+                name: "RowWrap",
+                type: "FRAME",
+                absoluteBoundingBox: box(0, 1100, 200, 100),
+                layoutMode: "HORIZONTAL",
+                layoutWrap: "WRAP",
+                counterAxisAlignItems: "BASELINE",
+                counterAxisAlignContent: "SPACE_BETWEEN",
+                fills: [],
+                children: [
+                  { id: "5:31", name: "ItemA", type: "RECTANGLE", absoluteBoundingBox: box(0, 1100, 120, 30), fills: [] },
+                  { id: "5:32", name: "ItemB", type: "RECTANGLE", absoluteBoundingBox: box(0, 1170, 120, 30), fills: [] }
+                ]
+              },
+              {
+                id: "5:3",
+                name: "Modal",
+                type: "FRAME",
+                absoluteBoundingBox: box(500, 0, 300, 200),
+                overlayPositionType: "MANUAL",
+                overlayBackground: { type: "SOLID_COLOR", color: { r: 0, g: 0, b: 0, a: 0.5 } },
+                overlayBackgroundInteraction: "CLOSE_ON_CLICK_OUTSIDE",
+                fills: []
+              },
+              {
+                id: "5:10",
+                name: "ToggleSet",
+                type: "COMPONENT_SET",
+                absoluteBoundingBox: box(0, 900, 200, 100),
+                componentPropertyDefinitions: {
+                  State: { type: "VARIANT", defaultValue: "Off", variantOptions: ["Off", "On"] }
+                },
+                children: [
+                  {
+                    id: "5:11",
+                    name: "State=Off",
+                    type: "COMPONENT",
+                    absoluteBoundingBox: box(10, 910, 80, 40),
+                    variantProperties: { State: "Off" },
+                    fills: [],
+                    reactions: [{ trigger: { type: "ON_CLICK" }, actions: [{ type: "NODE", destinationId: "5:12", navigation: "CHANGE_TO", transition: { type: "SMART_ANIMATE", duration: 0.2 } }] }],
+                    children: [{ id: "5:13", name: "Dot", type: "RECTANGLE", absoluteBoundingBox: box(14, 914, 32, 32), fills: [] }]
+                  },
+                  {
+                    id: "5:12",
+                    name: "State=On",
+                    type: "COMPONENT",
+                    absoluteBoundingBox: box(110, 910, 80, 40),
+                    variantProperties: { State: "On" },
+                    fills: [],
+                    children: [{ id: "5:14", name: "Dot", type: "RECTANGLE", absoluteBoundingBox: box(144, 914, 32, 32), fills: [] }]
+                  }
+                ]
+              },
+              {
+                id: "5:20",
+                name: "Skipped",
+                type: "SLIDE",
+                absoluteBoundingBox: box(900, 0, 400, 225),
+                isSkippedSlide: true,
+                fills: []
+              }
+            ]
+          }
+        ]
+      }
+    } as unknown as FigmaFileResponse;
+
+    const rest = await importFigmaFile(rawDoc);
+    const groups = toPluginGroups(rawDoc as unknown as Record<string, unknown>);
+    const parsed = parseFigmaExport(collect.buildExport(groups.groups, { ...groups.meta, images: {}, variables: rawDoc.variables, variableCollections: rawDoc.variableCollections }));
+    const plugin = await importFigmaFile({
+      document: parsed.document,
+      variables: parsed.variables,
+      variableCollections: parsed.variableCollections
+    });
+
+    expect(plugin.pages[0].startFrameId).toBe("5_1");
+    expect(plugin.pages[0].canvas.presentBackdrop).toEqual({ type: "solid", color: "#0d0d14" });
+    expect(plugin.pages[0]).toEqual(rest.pages[0]);
+    expect(plugin.report.unmapped).toEqual(rest.report.unmapped);
+
+    const home = byId(plugin.pages[0].children, "5_1");
+    expect(home.overflowX).toBe("hidden");
+    expect(home.overflowY).toBe("auto");
+    expect(home.themeMode).toBe("dark");
+    expect(home.numberMode).toBe("mode_compact");
+
+    const rowWrap = byId(plugin.pages[0].children, "5_30");
+    expect(rowWrap["align-items"]).toBe("baseline");
+    expect(rowWrap["align-content"]).toBe("space-between");
+
+    const header = byId(plugin.pages[0].children, "5_2");
+    expect(header.scrollBehavior).toBe("sticky");
+    expect(header.sizing).toMatchObject({ width: "fill", minWidth: 200 });
+    expect(header.interactions).toEqual([
+      {
+        trigger: "click",
+        action: "open-overlay",
+        frame: "5_3",
+        overlay: { position: "custom", x: 16, y: 80, backdrop: "dim", closeOn: ["outside", "escape"] },
+        transition: "slide",
+        direction: "down",
+        durationMs: 250,
+        easing: "ease-out"
+      },
+      { trigger: "hover", action: "back" },
+      { trigger: "delay", delayMs: 2000, action: "scroll-to", target: "5_4", offset: { y: 120 } }
+    ]);
+
+    expect(byId(plugin.pages[0].children, "5_4")).toMatchObject({ position: "absolute", scrollBehavior: "fixed" });
+    expect(byId(plugin.pages[0].children, "5_5")).toMatchObject({ startAngle: 0, sweep: 180, innerRadius: 0.5 });
+    expect(byId(plugin.pages[0].children, "5_6").sweep).toBeUndefined();
+    expect(byId(plugin.pages[0].children, "5_7").interactions).toEqual([{ trigger: "click", action: "url", url: "https://example.com/" }]);
+
+    const inst = byId(plugin.pages[0].children, "5_8");
+    expect(inst.type).toBe("instance");
+    expect(inst.componentId).toBe("5_11");
+    expect(inst.scrollBehavior).toBe("fixed");
+    expect(inst.interactions).toEqual([{ trigger: "press", action: "close-overlay" }]);
+
+    const set = byId(plugin.pages[0].children, "5_10");
+    expect(set.variantGroupProperties).toEqual({ State: ["Off", "On"] });
+    const offVariant = byId(plugin.pages[0].children, "5_11");
+    expect(offVariant.setId).toBe("5_10");
+    expect(offVariant.variantProperties).toEqual({ State: "Off" });
+    expect(offVariant.interactions).toEqual([{ trigger: "click", action: "change-to", variant: { State: "On" }, transition: "morph", durationMs: 200 }]);
+
+    expect(byId(plugin.pages[0].children, "5_20").slide).toEqual({ skip: true });
+  });
 });
 
 const round2 = (n: number): number => Math.round(n * 100) / 100;

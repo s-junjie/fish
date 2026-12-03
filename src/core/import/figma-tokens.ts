@@ -9,6 +9,7 @@ import type {
 import { createNumberToken } from "../interactions/number-token-ops";
 import { createColorToken } from "../interactions/token-ops";
 import { composeColorAlpha } from "../geometry/color-utils";
+import { DEFAULT_THEME } from "../dsl/token-value";
 import { figmaColor } from "./figma-paint";
 import type {
   FigmaNode,
@@ -47,6 +48,7 @@ export interface FigmaTokens {
   readonly bound: number;
   token: (variableId: string) => string | undefined;
   lookup: (node: FigmaNode) => FigmaTokenLookup;
+  explicitModes: (node: FigmaNode) => { themeMode?: string; numberMode?: string };
 }
 
 export interface FigmaTokenLookup {
@@ -99,7 +101,23 @@ export function createFigmaTokens(
   options: FigmaTokensOptions = {}
 ): FigmaTokens {
   const byId = new Map<string, FigmaVariable>();
-  for (const variable of variables ?? []) byId.set(variable.id, variable);
+  const collectionAxes = new Map<string, Set<"color" | "number">>();
+  for (const variable of variables ?? []) {
+    byId.set(variable.id, variable);
+    if (!variable.variableCollectionId) continue;
+    let axes = collectionAxes.get(variable.variableCollectionId);
+    if (!axes) {
+      axes = new Set();
+      collectionAxes.set(variable.variableCollectionId, axes);
+    }
+    if (variable.resolvedType === "COLOR") axes.add("color");
+    else if (variable.resolvedType === "FLOAT") axes.add("number");
+    else if (variable.valuesByMode) {
+      const sample = Object.values(variable.valuesByMode)[0];
+      if (isColorValue(sample)) axes.add("color");
+      else if (numberOf(sample) !== undefined) axes.add("number");
+    }
+  }
 
   const collectionById = new Map<string, FigmaVariableCollection>();
   for (const collection of collections ?? []) collectionById.set(collection.id, collection);
@@ -277,6 +295,28 @@ export function createFigmaTokens(
           bound += out.length;
           return out;
         }
+      };
+    },
+    explicitModes(node: FigmaNode): { themeMode?: string; numberMode?: string } {
+      const raw = node.explicitVariableModes;
+      if (!raw || typeof raw !== "object") return {};
+      let themeMode: string | undefined;
+      let numberMode: string | undefined;
+      for (const [collectionId, figmaModeId] of Object.entries(raw)) {
+        if (typeof figmaModeId !== "string" || !figmaModeId) continue;
+        const collection = collectionById.get(collectionId);
+        if (!collection?.modes || collection.modes.length <= 1) continue;
+        const mode = collection.modes.find((m) => m.modeId === figmaModeId);
+        if (!mode) continue;
+        const fishMode = figmaModeId === collection.defaultModeId ? DEFAULT_THEME : modeIdOf(mode);
+        const axes = collectionAxes.get(collectionId);
+        if (!axes) continue;
+        if (axes.has("color") && !themeMode) themeMode = fishMode;
+        if (axes.has("number") && !numberMode) numberMode = fishMode;
+      }
+      return {
+        ...(themeMode ? { themeMode } : {}),
+        ...(numberMode ? { numberMode } : {})
       };
     }
   };

@@ -277,6 +277,9 @@ function collectStyleDef(style) {
     }
     var ink = collectStylePaints(style.fills);
     if (ink) out.fills = ink;
+  } else if (type === "GRID") {
+    var grids = collectLayoutGrids(style);
+    if (grids) out.layoutGrids = grids;
   }
 
   var bound = collectBoundVariables(style);
@@ -401,6 +404,115 @@ function collectTextOverrides(textNode, nodeStyle) {
 }
 
 
+function collectTransition(tr) {
+  if (!tr || typeof tr !== "object" || isMixed(tr)) return undefined;
+  if (typeof tr.type !== "string") return undefined;
+  var out = { type: tr.type };
+  put(out, "direction", tr.direction);
+  put(out, "duration", tr.duration);
+  if (tr.easing && typeof tr.easing === "object" && typeof tr.easing.type === "string") {
+    out.easing = { type: tr.easing.type };
+  }
+  put(out, "matchLayers", tr.matchLayers);
+  return out;
+}
+
+function collectAction(action) {
+  if (!action || typeof action !== "object" || isMixed(action)) return null;
+  if (typeof action.type !== "string") return null;
+  var out = { type: action.type };
+  put(out, "url", action.url);
+  if (typeof action.destinationId === "string" || action.destinationId === null) {
+    out.destinationId = action.destinationId;
+  }
+  put(out, "navigation", action.navigation);
+  put(out, "preserveScrollPosition", action.preserveScrollPosition);
+  put(out, "resetScrollPosition", action.resetScrollPosition);
+  put(out, "resetVideoPosition", action.resetVideoPosition);
+  put(out, "resetInteractiveComponents", action.resetInteractiveComponents);
+  if (action.overlayRelativePosition && typeof action.overlayRelativePosition === "object") {
+    var relX = action.overlayRelativePosition.x;
+    var relY = action.overlayRelativePosition.y;
+    if (typeof relX === "number" && isFinite(relX) && typeof relY === "number" && isFinite(relY)) {
+      out.overlayRelativePosition = { x: relX, y: relY };
+    }
+  }
+  var transition = collectTransition(action.transition);
+  if (transition) out.transition = transition;
+  return out;
+}
+
+function collectTrigger(trigger) {
+  if (!trigger || typeof trigger !== "object" || isMixed(trigger)) return undefined;
+  if (typeof trigger.type !== "string") return undefined;
+  var out = { type: trigger.type };
+  put(out, "timeout", trigger.timeout);
+  put(out, "delay", trigger.delay);
+  put(out, "device", trigger.device);
+  if (Array.isArray(trigger.keyCodes)) out.keyCodes = trigger.keyCodes.slice();
+  return out;
+}
+
+function collectReactions(nodeOrList) {
+  var raw;
+  try {
+    raw = Array.isArray(nodeOrList) ? nodeOrList : nodeOrList && nodeOrList.reactions;
+  } catch (err) {
+    return undefined;
+  }
+  if (!Array.isArray(raw) || isMixed(raw) || raw.length === 0) return undefined;
+  var out = [];
+  for (var i = 0; i < raw.length; i++) {
+    var r = raw[i];
+    if (!r || typeof r !== "object" || isMixed(r)) continue;
+    var entry = {};
+    var trigger = collectTrigger(r.trigger);
+    if (trigger) entry.trigger = trigger;
+    var list = Array.isArray(r.actions) ? r.actions : r.action && typeof r.action === "object" ? [r.action] : [];
+    var actions = [];
+    for (var j = 0; j < list.length; j++) {
+      var act = collectAction(list[j]);
+      if (act) actions.push(act);
+    }
+    if (actions.length > 0) entry.actions = actions;
+    if (entry.trigger || entry.actions) out.push(entry);
+  }
+  return out.length > 0 ? out : undefined;
+}
+
+function collectExplicitVariableModes(node) {
+  var raw = node && node.explicitVariableModes;
+  if (!raw || typeof raw !== "object" || isMixed(raw)) return undefined;
+  var out = {};
+  var count = 0;
+  for (var ek in raw) {
+    if (typeof raw[ek] === "string" && raw[ek]) {
+      out[ek] = raw[ek];
+      count += 1;
+    }
+  }
+  return count > 0 ? out : undefined;
+}
+
+function collectVariantProperties(node) {
+  var raw;
+  try {
+    raw = node.variantProperties;
+  } catch (err) {
+    return undefined;
+  }
+  if (!raw || typeof raw !== "object" || isMixed(raw)) return undefined;
+  var out = {};
+  var count = 0;
+  for (var vk in raw) {
+    if (typeof raw[vk] === "string") {
+      out[vk] = raw[vk];
+      count += 1;
+    }
+  }
+  return count > 0 ? out : undefined;
+}
+
 function collectNode(node, ctx) {
   if (!node || typeof node !== "object") return null;
   var options = ctx || {};
@@ -426,15 +538,34 @@ function collectNode(node, ctx) {
   put(out, "isMask", node.isMask);
   put(out, "maskType", node.maskType);
   put(out, "clipsContent", node.clipsContent);
+  if (typeof node.overflowDirection === "string" && node.overflowDirection !== "NONE") {
+    out.overflowDirection = node.overflowDirection;
+  }
+  if (typeof node.scrollBehavior === "string" && node.scrollBehavior !== "SCROLLS") {
+    out.scrollBehavior = node.scrollBehavior;
+  }
+  if (node.isFixed === true) out.isFixed = true;
+  if (typeof node.overlayPositionType === "string" && node.overlayPositionType !== "CENTER") {
+    out.overlayPositionType = node.overlayPositionType;
+  }
+  if (node.overlayBackground && typeof node.overlayBackground === "object" && node.overlayBackground.type === "SOLID_COLOR") {
+    out.overlayBackground = { type: "SOLID_COLOR", color: node.overlayBackground.color };
+  }
+  if (node.overlayBackgroundInteraction === "CLOSE_ON_CLICK_OUTSIDE") {
+    out.overlayBackgroundInteraction = "CLOSE_ON_CLICK_OUTSIDE";
+  }
 
-  if (node.type === "SLIDE" && typeof node.getSlideTransition === "function") {
-    try {
-      var transition = node.getSlideTransition();
-      var styled = transition && transition.style && transition.style !== "NONE";
-      var timed = transition && transition.timing && transition.timing.type === "AFTER_DELAY";
-      if (styled || timed) out.slideTransition = transition;
-    } catch (err) {
+  if (node.type === "SLIDE") {
+    if (typeof node.getSlideTransition === "function") {
+      try {
+        var transition = node.getSlideTransition();
+        var styled = transition && transition.style && transition.style !== "NONE";
+        var timed = transition && transition.timing && transition.timing.type === "AFTER_DELAY";
+        if (styled || timed) out.slideTransition = transition;
+      } catch (err) {
+      }
     }
+    if (node.isSkippedSlide === true) out.isSkippedSlide = true;
   }
 
   var fills = collectPaints(node.fills);
@@ -476,12 +607,31 @@ function collectNode(node, ctx) {
     put(out, "textAutoResize", node.textAutoResize);
     put(out, "textTruncation", node.textTruncation);
     put(out, "maxLines", node.maxLines);
+    if (
+      node.hyperlink &&
+      !isMixed(node.hyperlink) &&
+      typeof node.hyperlink.type === "string" &&
+      typeof node.hyperlink.value === "string"
+    ) {
+      out.hyperlink = { type: node.hyperlink.type, value: node.hyperlink.value };
+    }
     var overrides = collectTextOverrides(node, style);
     if (overrides.characterStyleOverrides) out.characterStyleOverrides = overrides.characterStyleOverrides;
     if (overrides.styleOverrideTable) out.styleOverrideTable = overrides.styleOverrideTable;
   }
 
-  if (node.layoutMode && node.layoutMode !== "NONE") {
+  if (node.type === "ELLIPSE" && node.arcData && typeof node.arcData === "object" && !isMixed(node.arcData)) {
+    var arc = node.arcData;
+    var sa = typeof arc.startingAngle === "number" && isFinite(arc.startingAngle) ? arc.startingAngle : 0;
+    var ea = typeof arc.endingAngle === "number" && isFinite(arc.endingAngle) ? arc.endingAngle : Math.PI * 2;
+    var ir = typeof arc.innerRadius === "number" && isFinite(arc.innerRadius) ? arc.innerRadius : 0;
+    if (ir > 0 || Math.abs(ea - sa - Math.PI * 2) > 1e-4) {
+      out.arcData = { startingAngle: sa, endingAngle: ea, innerRadius: ir };
+    }
+  }
+
+  var hasAutoLayout = Boolean(node.layoutMode && node.layoutMode !== "NONE");
+  if (hasAutoLayout) {
     out.layoutMode = node.layoutMode;
     put(out, "itemSpacing", node.itemSpacing);
     put(out, "counterAxisSpacing", node.counterAxisSpacing);
@@ -492,19 +642,37 @@ function collectNode(node, ctx) {
     put(out, "primaryAxisAlignItems", node.primaryAxisAlignItems);
     put(out, "counterAxisAlignItems", node.counterAxisAlignItems);
     put(out, "primaryAxisAlignContent", node.primaryAxisAlignContent);
+    if (typeof node.counterAxisAlignContent === "string" && node.counterAxisAlignContent !== "AUTO") {
+      out.counterAxisAlignContent = node.counterAxisAlignContent;
+    }
     put(out, "primaryAxisSizingMode", node.primaryAxisSizingMode);
     put(out, "counterAxisSizingMode", node.counterAxisSizingMode);
     put(out, "layoutWrap", node.layoutWrap);
-    if (node.layoutAlign && node.layoutAlign !== "INHERIT") out.layoutAlign = node.layoutAlign;
-    put(out, "layoutGrow", node.layoutGrow);
-    put(out, "layoutPositioning", node.layoutPositioning);
-    put(out, "layoutSizingHorizontal", node.layoutSizingHorizontal);
-    put(out, "layoutSizingVertical", node.layoutSizingVertical);
-    put(out, "minWidth", node.minWidth);
-    put(out, "maxWidth", node.maxWidth);
-    put(out, "minHeight", node.minHeight);
-    put(out, "maxHeight", node.maxHeight);
   }
+
+  if (node.layoutAlign && node.layoutAlign !== "INHERIT") out.layoutAlign = node.layoutAlign;
+  if (typeof node.layoutGrow === "number" && node.layoutGrow > 0) out.layoutGrow = node.layoutGrow;
+  if (typeof node.layoutPositioning === "string" && node.layoutPositioning !== "AUTO") {
+    out.layoutPositioning = node.layoutPositioning;
+  }
+  if (
+    node.layoutSizingHorizontal === "HUG" ||
+    node.layoutSizingHorizontal === "FILL" ||
+    (hasAutoLayout && node.layoutSizingHorizontal === "FIXED")
+  ) {
+    out.layoutSizingHorizontal = node.layoutSizingHorizontal;
+  }
+  if (
+    node.layoutSizingVertical === "HUG" ||
+    node.layoutSizingVertical === "FILL" ||
+    (hasAutoLayout && node.layoutSizingVertical === "FIXED")
+  ) {
+    out.layoutSizingVertical = node.layoutSizingVertical;
+  }
+  put(out, "minWidth", node.minWidth);
+  put(out, "maxWidth", node.maxWidth);
+  put(out, "minHeight", node.minHeight);
+  put(out, "maxHeight", node.maxHeight);
 
   if (node.layoutMode === "GRID") {
     put(out, "gridRowCount", node.gridRowCount);
@@ -535,6 +703,39 @@ function collectNode(node, ctx) {
     if (componentId) out.componentId = componentId;
   }
 
+  if (node.type === "COMPONENT") {
+    var vp = collectVariantProperties(node);
+    if (vp) out.variantProperties = vp;
+  }
+
+  if (node.type === "COMPONENT_SET") {
+    try {
+      var defs = node.componentPropertyDefinitions;
+      if (defs && typeof defs === "object" && !isMixed(defs)) {
+        var vDefs = {};
+        var vCount = 0;
+        for (var dk in defs) {
+          var def = defs[dk];
+          if (def && def.type === "VARIANT") {
+            var copied = { type: "VARIANT" };
+            if (def.defaultValue !== undefined) copied.defaultValue = def.defaultValue;
+            if (Array.isArray(def.variantOptions)) copied.variantOptions = def.variantOptions.slice();
+            vDefs[dk] = copied;
+            vCount += 1;
+          }
+        }
+        if (vCount > 0) out.componentPropertyDefinitions = vDefs;
+      }
+    } catch (err) {
+    }
+  }
+
+  var evm = collectExplicitVariableModes(node);
+  if (evm) out.explicitVariableModes = evm;
+
+  var reactions = collectReactions(node);
+  if (reactions) out.reactions = reactions;
+
   var bound = collectBoundVariables(node);
   if (bound) out.boundVariables = bound;
 
@@ -564,13 +765,18 @@ function buildExport(groups, meta) {
       var node = collectNode(nodes[i], info.ctx);
       if (node) children.push(node);
     }
-    canvases.push({
+    var canvas = {
       id: group.id || "fish:" + (g + 1),
       name: group.name || "Page " + (g + 1),
       type: "CANVAS",
       backgroundColor: group.backgroundColor,
       children: children
-    });
+    };
+    if (Array.isArray(group.flowStartingPoints) && group.flowStartingPoints.length > 0) {
+      canvas.flowStartingPoints = group.flowStartingPoints;
+    }
+    if (group.prototypeBackground) canvas.prototypeBackground = group.prototypeBackground;
+    canvases.push(canvas);
   }
 
   var out = {
@@ -614,6 +820,7 @@ if (typeof module !== "undefined" && module.exports) {
     collectCornerRadii: collectCornerRadii,
     collectVectorPaths: collectVectorPaths,
     collectGridTrack: collectGridTrack,
+    collectLayoutGrids: collectLayoutGrids,
     collectAlias: collectAlias,
     collectBoundVariables: collectBoundVariables,
     collectStyleDef: collectStyleDef,
@@ -622,6 +829,8 @@ if (typeof module !== "undefined" && module.exports) {
     collectLineHeight: collectLineHeight,
     collectLetterSpacing: collectLetterSpacing,
     collectTextOverrides: collectTextOverrides,
+    collectReactions: collectReactions,
+    collectExplicitVariableModes: collectExplicitVariableModes,
     buildExport: buildExport
   };
 }

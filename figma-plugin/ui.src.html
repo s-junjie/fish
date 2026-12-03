@@ -241,7 +241,7 @@
         post({ type: "copy", scope, images: $("with-images").checked });
       });
 
-      // Selection updates arrive from the sandbox via figma.on("selectionchange").
+      const refresh = () => post({ type: "scopes" });
 
       window.onmessage = (event) => {
         const msg = event.data.pluginMessage;

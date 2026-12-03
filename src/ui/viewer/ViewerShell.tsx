@@ -34,13 +34,14 @@ export interface ViewerShellProps {
   doc: DesignDocument;
   docRef: { current: DesignDocument };
   readOnly?: boolean;
+  presentation?: boolean;
 }
 
 const DOUBLE_TAP_READ_ZOOM = 1;
 
 const EMPTY_SCROLLS: Record<string, { x: number; y: number }> = {};
 
-export function ViewerShell({ doc, docRef, readOnly = false }: ViewerShellProps) {
+export function ViewerShell({ doc, docRef, readOnly = false, presentation = false }: ViewerShellProps) {
   const pages = doc.pages;
   const [pageIndex, setPageIndex] = useState(() => {
     const index = pages.findIndex((p) => p.id === doc.activePageId);
@@ -114,7 +115,9 @@ export function ViewerShell({ doc, docRef, readOnly = false }: ViewerShellProps)
     },
     [pages, goToPage]
   );
-  const present = usePresentation(doc, null, () => {}, presentPage, handlePresentPageChange);
+  const present = usePresentation(doc, null, () => {}, presentPage, handlePresentPageChange, {
+    canExit: !presentation
+  });
 
   const canPresent = useMemo(
     () => (presentPage ? presentationFrames(doc, presentPage).length > 0 : false),
@@ -122,6 +125,13 @@ export function ViewerShell({ doc, docRef, readOnly = false }: ViewerShellProps)
   );
 
   const startPresent = useCallback(() => present.start(), [present]);
+
+  const presentedOnMountRef = useRef(false);
+  const autoplayHost = useRefEffect<HTMLDivElement>(() => {
+    if (!presentation || presentedOnMountRef.current) return;
+    presentedOnMountRef.current = true;
+    startPresent();
+  });
 
   const presentRef = useRef(present);
   presentRef.current = present;
@@ -255,7 +265,7 @@ export function ViewerShell({ doc, docRef, readOnly = false }: ViewerShellProps)
   if (!page) return null;
 
   return (
-    <div ref={deckKeysHost} className="fixed inset-0 overflow-hidden bg-paper select-none">
+    <div ref={mergeRefs(deckKeysHost, autoplayHost)} className="fixed inset-0 overflow-hidden bg-paper select-none">
       <ViewerStage
         hostRef={stageHost}
         page={page}
@@ -297,6 +307,7 @@ export function ViewerShell({ doc, docRef, readOnly = false }: ViewerShellProps)
           instanceVariants={present.instanceVariants}
           variantTransitions={present.variantTransitions}
           docRef={docRef}
+          canExit={!presentation}
           onExit={present.exit}
           onNext={present.keys.next}
           onPrev={present.keys.prev}

@@ -1,6 +1,9 @@
-import type { AutoLayout, AssetRef, DesignElement, ElementSizing, LayoutConstraints, LayoutGuide, Paint, Stroke } from "../dsl/types";
+import type { AutoLayout, AssetRef, ComponentElement, DesignElement, ElementSizing, LayoutConstraints, Paint, SlideFrameSpec, Stroke } from "../dsl/types";
+import { overflowFields } from "../dsl/overflow";
 import { mapFigmaGridChild, mapFigmaGridLayout } from "./figma-grid";
+import { mapFigmaLayoutGuides } from "./figma-guides";
 import { EFFECT_BLEND_MODES, figmaBlendMode, mapFigmaCornerRadius, mapFigmaEffects, mapFigmaPaint, mapFigmaStrokeAsFills, mapFigmaStrokes, type PaintPlacement } from "./figma-paint";
+import { type FigmaPrototypeContext } from "./figma-prototype";
 import { figmaFillIsTurned } from "./figma-image-fill";
 import { fillTextElement } from "./figma-text";
 import { figmaGeometry } from "./figma-geometry";
@@ -11,10 +14,12 @@ import type { FigmaTokens } from "./figma-tokens";
 import type { FigmaStyleIndex } from "./figma-styles";
 import { flattenLayout, toCssLine } from "../dsl/layout-flat";
 import { sanitizeElementId } from "../id";
+import { parseVariantName } from "../interactions/variant-naming";
 import {
   analyzeNodeTransform,
   carryRotation,
   figmaLineRotation,
+  normalizeDeg,
   placeNode,
   round2,
   type NodeTransform,
@@ -33,6 +38,7 @@ export interface NodeWalkState {
   images?: FigmaAssetStore;
   tokens?: FigmaTokens;
   styles?: FigmaStyleIndex;
+  prototype?: FigmaPrototypeContext;
 }
 
 function bindFigmaTokens(node: FigmaNode, out: Draft, state: NodeWalkState): void {
@@ -63,6 +69,10 @@ function bindFigmaTokens(node: FigmaNode, out: Draft, state: NodeWalkState): voi
   if (Object.keys(bindings).length > 0) {
     out.tokenBindings = { ...(out.tokenBindings as Record<string, string> | undefined), ...bindings };
   }
+
+  const modes = tokens.explicitModes(node);
+  if (modes.themeMode) out.themeMode = modes.themeMode;
+  if (modes.numberMode) out.numberMode = modes.numberMode;
 }
 
 function bindFigmaStyles(node: FigmaNode, out: Draft, state: NodeWalkState): void {
@@ -80,7 +90,12 @@ function bindFigmaStyles(node: FigmaNode, out: Draft, state: NodeWalkState): voi
     const text = index.link(channels.text);
     if (text) out.textStyleId = text;
   }
-  index.link(channels.grid);
+  if (out.type === "frame" || out.type === "component") {
+    const grid = index.link(channels.grid);
+    if (grid) out.layoutGuideStyleId = grid;
+  } else {
+    index.link(channels.grid);
+  }
 }
 
 const JUSTIFY: Record<string, AutoLayout["justify"]> = {
@@ -92,7 +107,12 @@ const JUSTIFY: Record<string, AutoLayout["justify"]> = {
   SPACE_EVENLY: "space-evenly"
 };
 
-const ALIGN: Record<string, AutoLayout["align"]> = { MIN: "start", CENTER: "center", MAX: "end" };
+const ALIGN: Record<string, AutoLayout["align"]> = {
+  MIN: "start",
+  CENTER: "center",
+  MAX: "end",
+  BASELINE: "baseline"
+};
 const ALIGN_SELF: Record<string, NonNullable<AutoLayout["align"]>> = {
   MIN: "start",
   CENTER: "center",
@@ -126,7 +146,12 @@ export function mapFigmaAutoLayout(node: FigmaNode, state?: NodeWalkState): Auto
     justify: JUSTIFY[node.primaryAxisAlignItems ?? ""] ?? "start",
     align: ALIGN[node.counterAxisAlignItems ?? ""] ?? "start"
   };
-  if (node.layoutWrap === "WRAP") layout.wrap = "wrap";
+  if (node.layoutWrap === "WRAP") {
+    layout.wrap = "wrap";
+    if (node.counterAxisAlignContent === "SPACE_BETWEEN") {
+      layout.alignContent = "space-between";
+    }
+  }
   const crossGap = node.counterAxisSpacing;
   if (crossGap !== undefined) {
     if (direction === "row") layout.rowGap = crossGap;
@@ -257,6 +282,8 @@ function base(node: FigmaNode, rect: Rect, parentX: number, parentY: number, xfo
   if (node.isMask) out.isMask = true;
   const maskMode = MASK_MODES[node.maskType ?? ""];
   if (maskMode) out.maskMode = maskMode;
+  if (node.scrollBehavior === "FIXED" || node.isFixed === true) out.scrollBehavior = "fixed";
+  else if (node.scrollBehavior === "STICKY_SCROLLS") out.scrollBehavior = "sticky";
   return out;
 }
 
@@ -417,81 +444,28 @@ function hasVisiblePaint(paints: FigmaPaint[] | undefined): boolean {
   return Array.isArray(paints) && paints.some((p) => !!p && p.visible !== false && !!p.type);
 }
 
-const FIGMA_GUIDE_ALIGN: Record<string, LayoutGuide["align"]> = {
-  MIN: "start",
-  CENTER: "center",
-  MAX: "end",
-  STRETCH: "stretch"
-};
-
-function guideColor(c: { r?: number; g?: number; b?: number; a?: number } | undefined): string | undefined {
-  if (!c) return undefined;
-  const byte = (n: number) => Math.max(0, Math.min(255, Math.round(n * 255))).toString(16).padStart(2, "0");
-  const alpha = c.a ?? 1;
-  const rgb = `#${byte(c.r ?? 0)}${byte(c.g ?? 0)}${byte(c.b ?? 0)}`;
-  return alpha >= 1 ? rgb : `${rgb}${byte(alpha)}`;
-}
-
-function mapFigmaLayoutGuides(node: FigmaNode, state: NodeWalkState): LayoutGuide[] {
-  const grids = node.layoutGrids;
-  if (!Array.isArray(grids)) return [];
-
-  const guides: LayoutGuide[] = [];
-  for (const grid of grids) {
-    const pattern = String(grid.pattern ?? "");
-    const hidden = grid.visible === false ? { visible: false } : {};
-    const color = guideColor(grid.color);
-    const colour = color ? { color } : {};
-
-    if (pattern === "GRID") {
-      const size = typeof grid.sectionSize === "number" ? grid.sectionSize : 0;
-      if (size <= 0) {
-        gap(state, node, "layoutGrid:grid without sectionSize", pattern);
-        continue;
-      }
-      guides.push({ kind: "grid", size, ...colour, ...hidden });
-      continue;
-    }
-
-    const kind = pattern === "COLUMNS" ? "columns" : pattern === "ROWS" ? "rows" : null;
-    if (!kind) {
-      gap(state, node, "layoutGrid:pattern", pattern);
-      continue;
-    }
-    const count = typeof grid.count === "number" ? grid.count : 0;
-    if (count < 1) {
-      gap(state, node, "layoutGrid:noCount", pattern);
-      continue;
-    }
-
-    const align = FIGMA_GUIDE_ALIGN[String(grid.alignment ?? "STRETCH")] ?? "stretch";
-    const guide: LayoutGuide = { kind, count, align };
-    if (align !== "stretch") {
-      const size = typeof grid.sectionSize === "number" ? grid.sectionSize : 0;
-      if (size <= 0) {
-        gap(state, node, "layoutGrid:fixed alignment without sectionSize", pattern);
-        continue;
-      }
-      if (kind === "columns") guide.width = size;
-      else guide.height = size;
-    }
-    if (typeof grid.gutterSize === "number" && grid.gutterSize > 0) guide.gutter = grid.gutterSize;
-    if (typeof grid.offset === "number" && grid.offset > 0) guide.margin = grid.offset;
-    guides.push({ ...guide, ...colour, ...hidden });
-  }
-  return guides;
-}
-
 function mapContainer(node: FigmaNode, rect: Rect, parentX: number, parentY: number, state: NodeWalkState, kind: "frame" | "component" | "componentSet", xform: NodeTransform): Draft {
   const out = base(node, rect, parentX, parentY, xform);
   out.type = kind;
   out.children = [];
-  if (node.clipsContent) out.overflow = "hidden";
+  if (kind !== "componentSet") {
+    if (node.overflowDirection === "BOTH") {
+      out.overflow = "auto";
+    } else if (node.overflowDirection === "HORIZONTAL") {
+      Object.assign(out, overflowFields({ x: "auto", y: node.clipsContent ? "hidden" : "visible" }));
+    } else if (node.overflowDirection === "VERTICAL") {
+      Object.assign(out, overflowFields({ x: node.clipsContent ? "hidden" : "visible", y: "auto" }));
+    } else if (node.clipsContent) {
+      out.overflow = "hidden";
+    }
+  } else if (node.clipsContent) {
+    out.overflow = "hidden";
+  }
   const radius = mapFigmaCornerRadius(node);
   if (radius !== undefined) out.borderRadius = radius;
   if (typeof node.cornerSmoothing === "number" && node.cornerSmoothing > 0) out.cornerSmoothing = node.cornerSmoothing;
   if (kind !== "componentSet") {
-    const guides = mapFigmaLayoutGuides(node, state);
+    const guides = mapFigmaLayoutGuides(node.layoutGrids, (prop, val) => gap(state, node, prop, val));
     if (guides.length > 0) out.layoutGuides = guides;
   }
   paintOf(node, out, state);
@@ -557,11 +531,22 @@ export function mapFigmaNode(
       out = mapContainer(node, rect, originX, originY, state, "frame", xform);
       const slide = mapFigmaSlideTransition(node.slideTransition);
       if (slide.spec) out.slide = slide.spec;
+      if (node.isSkippedSlide === true) {
+        out.slide = { ...((out.slide as SlideFrameSpec | undefined) ?? {}), skip: true };
+      }
       for (const note of slide.gaps) gap(state, node, note.property, note.value);
       break;
     }
     case "COMPONENT":
       out = mapContainer(node, rect, originX, originY, state, "component", xform);
+      if (parent?.componentSetId) {
+        out.setId = parent.componentSetId;
+        const vp =
+          node.variantProperties && Object.keys(node.variantProperties).length > 0
+            ? { ...node.variantProperties }
+            : parseVariantName(node.name ?? "");
+        if (Object.keys(vp).length > 0) out.variantProperties = vp;
+      }
       break;
     case "COMPONENT_SET":
       out = mapContainer(node, rect, originX, originY, state, "componentSet", xform);
@@ -577,6 +562,20 @@ export function mapFigmaNode(
     case "ELLIPSE": {
       const ellipse = base(node, rect, originX, originY, xform);
       ellipse.type = "ellipse";
+      if (node.arcData && typeof node.arcData === "object") {
+        const arc = node.arcData;
+        const sa = typeof arc.startingAngle === "number" && Number.isFinite(arc.startingAngle) ? arc.startingAngle : 0;
+        const ea = typeof arc.endingAngle === "number" && Number.isFinite(arc.endingAngle) ? arc.endingAngle : Math.PI * 2;
+        const ir = typeof arc.innerRadius === "number" && Number.isFinite(arc.innerRadius) ? arc.innerRadius : 0;
+        let rawSweep = ((ea - sa) * 180) / Math.PI;
+        if (rawSweep <= 0) rawSweep += 360;
+        const inner = Math.min(0.99, Math.max(0, ir));
+        if (inner > 0) ellipse.innerRadius = round2(inner);
+        if (rawSweep < 359.99) {
+          ellipse.sweep = round2(Math.min(360, rawSweep));
+          ellipse.startAngle = round2(normalizeDeg((sa * 180) / Math.PI + 90));
+        }
+      }
       paintOf(node, ellipse, state);
       out = ellipse;
       break;
@@ -644,9 +643,17 @@ export function mapFigmaNode(
   state.elementCount += 1;
   state.measured.set(out.id, rect);
   state.usedIds.add(out.id);
+  state.prototype?.figmaIdToFishId.set(node.id, out.id);
+  if ((Array.isArray(node.reactions) && node.reactions.length > 0) || node.hyperlink || node.style?.hyperlink) {
+    state.prototype?.pending.push({ element: out as unknown as DesignElement, node });
+  }
 
   if (node.type !== "BOOLEAN_OPERATION" && node.children && node.children.length > 0) {
-    const childParent: ParentContext = { rotated: placed.ownSpace, layoutMode: node.layoutMode };
+    const childParent: ParentContext = {
+      rotated: placed.ownSpace,
+      layoutMode: node.layoutMode,
+      ...(node.type === "COMPONENT_SET" ? { componentSetId: out.id } : {})
+    };
     const children: DesignElement[] = [];
     for (let i = 0; i < node.children.length; i++) {
       const mapped = mapFigmaNode(node.children[i], rect.x, rect.y, state, childParent);
@@ -655,12 +662,36 @@ export function mapFigmaNode(
     if (children.length > 0) {
       if (out.type === "frame" || out.type === "component" || out.type === "componentSet") {
         out.children = children;
+        if (node.type === "COMPONENT_SET") {
+          const groupProps = collectVariantGroupProperties(node, children);
+          if (groupProps) out.variantGroupProperties = groupProps;
+        }
       } else {
         gap(state, node, "node:mixedContent", node.type);
       }
     }
   }
   return out as unknown as DesignElement;
+}
+
+function collectVariantGroupProperties(
+  node: FigmaNode,
+  children: readonly DesignElement[]
+): Record<string, string[]> | undefined {
+  const result: Record<string, string[]> = {};
+  for (const [key, def] of Object.entries(node.componentPropertyDefinitions ?? {})) {
+    if (def?.type === "VARIANT" && Array.isArray(def.variantOptions) && def.variantOptions.length > 0) {
+      result[key] = [...def.variantOptions];
+    }
+  }
+  for (const child of children) {
+    if (child.type !== "component") continue;
+    for (const [k, v] of Object.entries((child as ComponentElement).variantProperties ?? {})) {
+      const list = result[k] ?? (result[k] = []);
+      if (!list.includes(v)) list.push(v);
+    }
+  }
+  return Object.keys(result).length > 0 ? result : undefined;
 }
 
 export type { Draft };

@@ -92,6 +92,22 @@ function remapReferences(
     loose.setId = idMap.get(loose.setId);
   }
 
+  if (Array.isArray(next.interactions) && next.interactions.length > 0) {
+    let changed = false;
+    const mapped = next.interactions.map((item) => {
+      const nextFrame = item.frame && idMap.has(item.frame) ? idMap.get(item.frame)! : item.frame;
+      const nextTarget = item.target && idMap.has(item.target) ? idMap.get(item.target)! : item.target;
+      if (nextFrame === item.frame && nextTarget === item.target) return item;
+      changed = true;
+      return {
+        ...item,
+        ...(nextFrame !== undefined ? { frame: nextFrame } : {}),
+        ...(nextTarget !== undefined ? { target: nextTarget } : {})
+      };
+    });
+    if (changed) next.interactions = mapped;
+  }
+
   for (const key of STYLE_BINDING_FIELDS) {
     const bound = loose[key];
     if (typeof bound === "string" && styleIdMap.has(bound)) {
@@ -125,10 +141,10 @@ function remapAssetRefs(el: DesignElement, assetIdMap: Map<string, string>): Des
     : next;
 }
 
-export function remintFragment(
+export function remintFragmentWithMap(
   doc: DesignDocument,
   payload: FishClipboardPayload
-): ClipboardFragment {
+): { fragment: ClipboardFragment; idMap: ReadonlyMap<string, string> } {
   const taken = new Set<string>();
   for (const page of doc.pages || []) {
     for (const el of flattenElements(page.children || [])) taken.add(el.id);
@@ -177,12 +193,22 @@ export function remintFragment(
     );
 
   return {
-    sources: remint(payload.elements || []),
-    masters: remint(payload.masters || []) as ComponentElement[],
-    assets: (payload.assets || []).map((a) => ({ ...a, id: assetIdMap.get(a.id) ?? a.id })),
-    styles: remintedStyles,
-    ...(remintedTokens.length > 0 ? { tokens: remintedTokens } : {})
+    fragment: {
+      sources: remint(payload.elements || []),
+      masters: remint(payload.masters || []) as ComponentElement[],
+      assets: (payload.assets || []).map((a) => ({ ...a, id: assetIdMap.get(a.id) ?? a.id })),
+      styles: remintedStyles,
+      ...(remintedTokens.length > 0 ? { tokens: remintedTokens } : {})
+    },
+    idMap
   };
+}
+
+export function remintFragment(
+  doc: DesignDocument,
+  payload: FishClipboardPayload
+): ClipboardFragment {
+  return remintFragmentWithMap(doc, payload).fragment;
 }
 
 export interface PasteFragmentOptions {

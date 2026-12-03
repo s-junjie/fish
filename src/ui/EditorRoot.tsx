@@ -512,7 +512,9 @@ const children = getActivePage(docRef.current).children;
           }
 
           if (isLineElement(item) && isLineElement(updated)) {
-            if (updated.width !== item.width || updated.height !== item.height) {
+            const boxChanged = updated.width !== item.width || updated.height !== item.height;
+            const deltaUnchanged = updated.dx === item.dx && updated.dy === item.dy;
+            if (boxChanged && deltaUnchanged) {
               updated = setLineSize(updated as any, updated.width, updated.height) as any;
             }
           }

@@ -83,6 +83,12 @@ fs.writeFileSync(
   withDoc.replace("</head>", '<meta name="fish:policy" content="read-only"></head>'),
   "utf8"
 );
+const presentationPath = path.join(workDir, "presentation.html");
+fs.writeFileSync(
+  presentationPath,
+  withDoc.replace("</head>", '<meta name="fish:policy" content="presentation"></head>'),
+  "utf8"
+);
 
 const browser = await chromium.launch();
 const errors = [];
@@ -165,6 +171,7 @@ await viewer.waitForTimeout(400);
 await viewer.click('[aria-label="Present"]');
 await viewer.waitForTimeout(700);
 check("the present button starts the deck", await viewer.locator("[data-present-stage]").count(), 1);
+check("and the deck offers its exit", await viewer.locator("[data-present-exit]").count(), 1);
 await viewer.keyboard.press("Escape");
 await viewer.waitForTimeout(400);
 check("escape leaves the deck", await viewer.locator("[data-present-stage]").count(), 0);
@@ -175,6 +182,28 @@ const readOnly = await open(readOnlyPath);
 check("a read-only file boots straight into the viewer", await readOnly.locator("[data-viewer-stage]").count(), 1);
 check("and says why it is not editable", await readOnly.locator("text=Read only").count(), 1);
 await readOnly.close();
+
+const presentation = await open(presentationPath);
+await presentation.waitForSelector('[data-present-stage="true"]');
+check(
+  "a presentation file boots into the deck, not the board",
+  await presentation.locator('[data-present-stage="true"]').count(),
+  1
+);
+check(
+  "and paints the first slide",
+  await presentation.locator('[data-present-stage="true"] [data-element-id="hero"]').count(),
+  1
+);
+check("but offers no way out of it", await presentation.locator("[data-present-exit]").count(), 0);
+await presentation.keyboard.press("Escape");
+await presentation.waitForTimeout(400);
+check(
+  "escape does not leave a presentation file",
+  await presentation.locator('[data-present-stage="true"]').count(),
+  1
+);
+await presentation.close();
 
 const canvasOnlyPage = await browser.newPage({ viewport: { width: 1200, height: 800 } });
 canvasOnlyPage.on("pageerror", (e) => errors.push(String(e)));

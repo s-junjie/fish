@@ -113,11 +113,12 @@ fish/
 | Shell | Entered by | What it adds |
 |---|---|---|
 | `EditorShell` | default | Layer panel, inspector, dock, selection, every editing overlay |
-| `ViewerShell` | `pointer: coarse` **and** width ≤ 820, or `?view=viewer` | Touch camera (pan / pinch / double-tap), page menu, zoom pill |
+| `ViewerShell` | `pointer: coarse` **and** width ≤ 820, `?view=viewer`, or a shell stamped `fish:policy` | Touch camera (pan / pinch / double-tap), page menu, zoom pill |
 | `CanvasOnlyView` | `?view=canvas` | Nothing — the artwork at 1:1, for screenshots and embeds |
 
 - **The mode is read once per load.** Both shells mount different hook trees, so swapping one for the other at runtime would change how many hooks run in one component instance; `?view=editor` is a reload, and it is the only way back from the reader.
 - **The reader is read-only by construction.** It never writes the document, and a page switch does not go through `usePageManagement` — that persists a viewport into page metadata and marks the file dirty, which would turn "just looking" into an autosave prompt. A page that was never laid out is reflowed into a memo instead.
+- **A policy stamp decides what "open" means, not a build flag.** `<meta name="fish:policy" content="read-only">` boots the reader; `content="presentation"` boots the same reader already playing, and it stays playing — no close button, and Esc only closes an overlay (`canExit` in `usePresentation`). `core/persistence/file-policy.ts` is the one reader; the serializer stamps it only when a copy is written, so an ordinary save clears it.
 - **The camera is pure** (`ui/viewer/viewer-camera.ts`): a fit never magnifies past 1:1, a pinch anchors the world point under its midpoint, and a pan cannot carry the board off screen.
 - **The backdrop rule still applies.** A page with both a backdrop blur and a blend mode takes the `<g>`-attribute transform (`stage-transform-mode.ts`), exactly as the editor does; only *where* the transform lands differs.
 

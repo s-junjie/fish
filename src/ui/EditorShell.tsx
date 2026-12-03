@@ -542,6 +542,7 @@ const hit = findElementAtPoint(page.children, worldX, worldY, { includeLocked: t
           onSave={file.triggerSave}
           onSaveAs={file.triggerSaveAs}
           onSaveReadOnly={file.triggerSaveAsReadOnly}
+          onSavePresentation={file.triggerSaveAsPresentation}
           onNewFile={file.triggerNewFile}
           onOpenHistory={file.openHistory}
           onExportJson={documentJson.exportJson}

@@ -12,7 +12,7 @@ import type {
   FigmaVariable,
   FigmaVariableCollection
 } from "../src/core/import/figma-types";
-import type { DesignToken, EffectStyle, PaintStyle, TextStyleDefinition } from "../src/core/dsl/types";
+import type { DesignToken, EffectStyle, LayoutGuideStyle, PaintStyle, TextStyleDefinition } from "../src/core/dsl/types";
 
 const solid = (r: number, g: number, b: number) => ({ type: "SOLID", color: { r, g, b, a: 1 } });
 
@@ -140,6 +140,25 @@ describe("the plugin's style collection", () => {
     expect(collected?.[0].fills).toHaveLength(1);
   });
 
+  it("carries a grid style's layoutGrids into the export", () => {
+    const collected = loadCollect().collectStyles([
+      {
+        id: "S:4",
+        name: "grid/cards",
+        type: "GRID",
+        layoutGrids: [
+          { pattern: "COLUMNS", count: 12, gutterSize: 16, offset: 24, alignment: "STRETCH", visible: true }
+        ]
+      }
+    ]);
+    expect(collected?.[0]).toMatchObject({
+      id: "S:4",
+      name: "grid/cards",
+      styleType: "GRID",
+      layoutGrids: [{ pattern: "COLUMNS", count: 12, gutterSize: 16, offset: 24, alignment: "STRETCH", visible: true }]
+    });
+  });
+
   it("drops a style whose kind it cannot name rather than shipping half of it", () => {
     expect(loadCollect().collectStyles([{ id: "S:9", type: "SOMETHING" }])).toBeUndefined();
     expect(loadCollect().collectStyles([])).toBeUndefined();
@@ -253,10 +272,31 @@ describe("createFigmaStyles", () => {
     expect(index.styles).toHaveLength(0);
   });
 
-  it("names a grid style as a gap instead of inventing one", () => {
-    const index = createFigmaStyles([{ id: "S:4", name: "grid/cards", styleType: "GRID" }], tokensFor());
-    expect(index.link("S:4")).toBeUndefined();
-    expect(index.unsupported).toEqual([{ id: "S:4", name: "grid/cards", styleType: "GRID" }]);
+  it("mints a layoutGuide style when a GRID style carries layoutGrids, and ignores value-less REST entries", () => {
+    const withGrids = createFigmaStyles(
+      [
+        {
+          id: "S:4",
+          name: "grid/cards",
+          styleType: "GRID",
+          layoutGrids: [{ pattern: "COLUMNS", count: 12, gutterSize: 16, offset: 24, alignment: "STRETCH", visible: true }]
+        }
+      ],
+      tokensFor()
+    );
+    const id = withGrids.link("S:4");
+    expect(id).toBe(withGrids.styles[0].id);
+    expect(withGrids.styles[0]).toMatchObject({
+      name: "grid/cards",
+      styleType: "layoutGuide",
+      guides: [{ kind: "columns", count: 12, align: "stretch", gutter: 16, margin: 24 }]
+    } satisfies Partial<LayoutGuideStyle>);
+    expect(withGrids.unsupported).toEqual([]);
+
+    const valueLess = createFigmaStyles([{ id: "S:4", name: "grid/cards", styleType: "GRID" }], tokensFor());
+    expect(valueLess.link("S:4")).toBeUndefined();
+    expect(valueLess.styles).toHaveLength(0);
+    expect(valueLess.unsupported).toEqual([]);
   });
 
   it("resolves a style by its REST key as well as by its id", () => {
@@ -331,13 +371,32 @@ describe("importFigmaFile with styles", () => {
     expect(frame.fillStyleId).toBe(style?.id);
   });
 
-  it("names a grid style in the gaps rather than dropping it", async () => {
-    const payload = {
-      ...file(frameWithStyles({ grid: "S:4" })),
-      styles: [{ id: "S:4", name: "grid/cards", styleType: "GRID" }]
-    } as unknown as FigmaFileResponse;
-    const result = await importFigmaFile(payload);
-    expect(result.report.unmapped.some((gap) => gap.property === "style:grid")).toBe(true);
+  it("links a layoutGuide style from a GRID style with layoutGrids onto the frame", async () => {
+    const buildExport = loadCollect().buildExport as unknown as (
+      groups: unknown[],
+      meta: Record<string, unknown>
+    ) => Record<string, unknown>;
+    const pluginNode = { ...frameWithStyles({}), gridStyleId: "S:4" } as unknown as FigmaNode;
+    const envelope = buildExport([{ id: "0:1", name: "Page", nodes: [pluginNode] }], {
+      styles: [
+        {
+          id: "S:4",
+          name: "grid/cards",
+          type: "GRID",
+          layoutGrids: [{ pattern: "COLUMNS", count: 6, gutterSize: 12, offset: 16, alignment: "STRETCH" }]
+        }
+      ]
+    });
+    const parsed = parseFigmaExport(envelope);
+    const result = await importFigmaFile({
+      document: parsed.document,
+      styles: parsed.styles
+    });
+    const frame = result.elements[0] as unknown as { layoutGuideStyleId?: string };
+    const style = result.tokens?.styles.find((s) => s.styleType === "layoutGuide") as LayoutGuideStyle | undefined;
+    expect(style).toBeTruthy();
+    expect(style?.guides).toEqual([{ kind: "columns", count: 6, align: "stretch", gutter: 12, margin: 16 }]);
+    expect(frame.layoutGuideStyleId).toBe(style?.id);
   });
 
   /**

@@ -18,6 +18,7 @@ import { documentTitleFor } from "../document-title";
 import { writeBytesAtomically } from "./atomic-write";
 import { rebindSlices } from "./save-in-place";
 import { DEV_SHELL_MISSING, isDevPage, standaloneShell } from "./standalone-shell";
+import type { FilePolicy } from "./file-policy";
 import { setFileStamp } from "./file-stamp";
 import { IdbBackend, MemoryBackend, hasIndexedDb } from "./backend";
 import { createHandleStore, type HandleStore, type FileSystemFileHandleLike } from "./handles";
@@ -188,11 +189,15 @@ export function readOnlyCopyName(currentName: string): string {
   return withCopySuffix(currentName, "-read-only.fish.html");
 }
 
+export function presentationCopyName(currentName: string): string {
+  return withCopySuffix(currentName, "-presentation.fish.html");
+}
+
 export async function saveDocAsNewFile(
   doc: DesignDocument,
   filename: string,
   templateHtml?: string,
-  opts?: { freshFileId?: boolean; readOnly?: boolean }
+  opts?: { freshFileId?: boolean; policy?: FilePolicy | null }
 ): Promise<WritebackResult> {
   const shell = templateHtml ?? (await standaloneShell());
   if (!shell && isDevPage()) return { ok: false, reason: DEV_SHELL_MISSING };
@@ -244,7 +249,7 @@ export async function saveDocAsNewFile(
       return { ok: false, reason: "no-writable" };
     }
     await writeBytesAtomically(handle, parts.blob);
-    if (!opts?.readOnly) await rebindSlices(handle, doc);
+    if (!opts?.policy) await rebindSlices(handle, doc);
     return {
       ok: true,
       handle,

@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { resizeSelectedMember } from "../src/ui/inspector/SizeFields";
 import { withAspectLock, isAspectLocked } from "../src/core/geometry/aspect-lock";
-import { RectElement } from "../src/core/dsl/types";
+import { LineElement, RectElement } from "../src/core/dsl/types";
 
 describe("multi-selection inspector resize respects per-element aspect lock", () => {
   const wide: RectElement = { id: "wide", type: "rect", x: 0, y: 0, width: 200, height: 100 };
@@ -49,5 +49,28 @@ describe("multi-selection inspector resize respects per-element aspect lock", ()
     const next = resizeSelectedMember(lockedWide, "width", 1);
     expect(next.width).toBeGreaterThanOrEqual(1);
     expect(next.height).toBeGreaterThanOrEqual(1);
+  });
+
+  it("resizes line width by length and ignores height edits even when aspect lock is set", () => {
+    const seg = withAspectLock(
+      {
+        id: "l1",
+        type: "line",
+        x: 0,
+        y: 0,
+        dx: 100,
+        dy: 0,
+        width: 100,
+        height: 0,
+        rotation: 30,
+        strokes: [{ color: "#000", width: 2 }]
+      } as LineElement,
+      true
+    );
+    const resizedW = resizeSelectedMember(seg, "width", 160) as LineElement;
+    expect(resizedW).toMatchObject({ dx: 160, dy: 0, width: 160, height: 0, rotation: 30 });
+
+    const resizedH = resizeSelectedMember(seg, "height", 50) as LineElement;
+    expect(resizedH).toBe(seg);
   });
 });

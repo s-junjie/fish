@@ -2,9 +2,10 @@
 import type { AssetRef, DesignElement, Page } from "../dsl/types";
 import { bindStylesByValue } from "./style-binding";
 import { verifyImport, type Downgrade } from "./html-verify";
-import { buildFigmaPages, promoteFigmaInstances } from "./figma-document";
+import { buildFigmaPages, extractFigmaRoot, promoteFigmaInstances } from "./figma-document";
 import { createFigmaTokens } from "./figma-tokens";
 import { createFigmaStyles, type FigmaStyleIndex } from "./figma-styles";
+import { buildFigmaPrototypeContext, resolveFigmaInteractions } from "./figma-prototype";
 import type { NodeWalkState } from "./figma-node";
 import { importedDesignSystem } from "./imported-tokens";
 import {
@@ -43,6 +44,8 @@ export async function importFigmaFile(
     resolve: (ref) => images.idFor(ref)
   });
 
+  const prototype = buildFigmaPrototypeContext(extractFigmaRoot(json));
+
   const state: NodeWalkState = {
     measured: new Map(),
     gaps: [],
@@ -52,11 +55,14 @@ export async function importFigmaFile(
     usedIds: new Set(),
     images,
     tokens,
-    styles
+    styles,
+    prototype
   };
 
   const built = buildFigmaPages(json, state, maxElements);
   if (built.pages.length === 0) throw new Error("That Figma file has no pages");
+
+  resolveFigmaInteractions(state.prototype, state.gaps);
 
   const downgraded: Downgrade[] = [];
   let maxDelta = 0;

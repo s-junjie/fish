@@ -17,6 +17,7 @@ import {
   removeElementFromTree
 } from "../../../core/geometry/tree-ops";
 import { elementAABB } from "../../../core/geometry/element-bounds";
+import { setLineEndpoints } from "../../../core/interactions/line-ops";
 import { newSectionFill, newTextInkAt } from "../../../core/geometry/ink-on";
 import { ShapeDraftGeometry } from "../../../core/geometry/shape-creation";
 import { applyAutoLayout } from "../../../core/layout/auto-layout";
@@ -143,41 +144,32 @@ export function commitCreatedShape({
       } as TextElement;
     }
   } else {
-    if (finalGeom.tool === "line") {
-      created = {
-        id: createId("line"),
-        type: "line",
-        name: "Line",
-        x: finalGeom.x,
-        y: finalGeom.y,
-        dx: finalGeom.x2 - finalGeom.x,
-        dy: finalGeom.y2 - finalGeom.y,
-        width: finalGeom.width,
-        height: finalGeom.height,
-        strokes: [{ color: DEFAULT_STROKE_COLOR, width: 2 }]
-      } as LineElement;
-    } else if (finalGeom.tool === "arrow") {
-      created = {
-        id: createId("arrow"),
-        type: "arrow",
-        name: "Arrow",
-        x: finalGeom.x,
-        y: finalGeom.y,
-        dx: finalGeom.x2 - finalGeom.x,
-        dy: finalGeom.y2 - finalGeom.y,
-        width: finalGeom.width,
-        height: finalGeom.height,
-        strokes: [{ color: DEFAULT_STROKE_COLOR, width: 2 }]
-      } as any;
-    }
+    const isArrow = finalGeom.tool === "arrow";
+    const baseLine = {
+      id: createId(finalGeom.tool),
+      type: finalGeom.tool,
+      name: isArrow ? "Arrow" : "Line",
+      x: finalGeom.x,
+      y: finalGeom.y,
+      dx: 0,
+      dy: 0,
+      width: 0,
+      height: 0,
+      strokes: [{ color: DEFAULT_STROKE_COLOR, width: 2 }]
+    } as LineElement;
+    created = setLineEndpoints(
+      baseLine,
+      { x: finalGeom.x, y: finalGeom.y },
+      { x: finalGeom.x2, y: finalGeom.y2 }
+    ) as DesignElement;
   }
 
   if (created) {
-    const centerX = created.type === "line" || created.type === "arrow"
-      ? (created as LineElement).x + (created as LineElement).dx / 2
+    const centerX = finalGeom.kind === "line"
+      ? (finalGeom.x + finalGeom.x2) / 2
       : created.x + created.width / 2;
-    const centerY = created.type === "line" || created.type === "arrow"
-      ? (created as LineElement).y + (created as LineElement).dy / 2
+    const centerY = finalGeom.kind === "line"
+      ? (finalGeom.y + finalGeom.y2) / 2
       : created.y + created.height / 2;
 
     const sectionOnPage = created.type === "frame" && Boolean(created.section);

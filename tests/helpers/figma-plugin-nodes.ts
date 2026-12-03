@@ -131,6 +131,16 @@ function runsFromOverrides(characters: string, overrides: number[], table: Recor
   return runs;
 }
 
+function toPluginHyperlink(raw: unknown): Any | undefined {
+  if (!isObject(raw)) return undefined;
+  if (typeof raw.type === "string" && typeof raw.value === "string") {
+    return { type: raw.type, value: raw.value };
+  }
+  if (typeof raw.url === "string") return { type: "URL", value: raw.url };
+  if (typeof raw.nodeID === "string") return { type: "NODE", value: raw.nodeID };
+  return undefined;
+}
+
 function toPluginText(node: Any): Any {
   const style = isObject(node.style) ? node.style : {};
   const base = toPluginTextProps(style);
@@ -140,6 +150,7 @@ function toPluginText(node: Any): Any {
 
   const segments =
     overrides.length > 0 && Object.keys(table).length > 0 ? runsFromOverrides(characters, overrides, table, base) : [{ characters, start: 0, end: characters.length, ...base }];
+  const hyperlink = toPluginHyperlink(node.hyperlink ?? style.hyperlink);
 
   return {
     ...base,
@@ -152,6 +163,7 @@ function toPluginText(node: Any): Any {
     // two doors then agreed about a truncated label by agreeing on nothing.
     textTruncation: style.textTruncation,
     maxLines: style.maxLines,
+    ...(hyperlink ? { hyperlink } : {}),
     getStyledTextSegments: () => segments
   };
 }
@@ -192,6 +204,28 @@ export function toPluginNode(node: Any): Any {
   out.isMask = node.isMask;
   out.maskType = node.maskType;
   out.clipsContent = node.clipsContent;
+  out.overflowDirection = node.overflowDirection ?? "NONE";
+  out.scrollBehavior = node.scrollBehavior ?? (node.isFixed === true ? "FIXED" : "SCROLLS");
+  out.overlayPositionType = node.overlayPositionType ?? "CENTER";
+  out.overlayBackground = node.overlayBackground ?? { type: "NONE" };
+  out.overlayBackgroundInteraction = node.overlayBackgroundInteraction ?? "NONE";
+  if (node.isSkippedSlide !== undefined) out.isSkippedSlide = node.isSkippedSlide;
+  if (Array.isArray(node.layoutGrids)) out.layoutGrids = node.layoutGrids;
+  if (Array.isArray(node.reactions)) out.reactions = node.reactions;
+  if (node.type === "ELLIPSE") {
+    out.arcData = isObject(node.arcData)
+      ? node.arcData
+      : { startingAngle: 0, endingAngle: Math.PI * 2, innerRadius: 0 };
+  }
+  if (node.type === "COMPONENT" && isObject(node.variantProperties)) {
+    out.variantProperties = node.variantProperties;
+  }
+  if (node.type === "COMPONENT_SET" && isObject(node.componentPropertyDefinitions)) {
+    out.componentPropertyDefinitions = node.componentPropertyDefinitions;
+  }
+  if (isObject(node.explicitVariableModes)) {
+    out.explicitVariableModes = node.explicitVariableModes;
+  }
 
   const fills = toPluginPaints(node.fills);
   if (fills) out.fills = fills;
@@ -249,6 +283,7 @@ export function toPluginNode(node: Any): Any {
     "primaryAxisAlignItems",
     "counterAxisAlignItems",
     "primaryAxisAlignContent",
+    "counterAxisAlignContent",
     "primaryAxisSizingMode",
     "counterAxisSizingMode",
     "layoutWrap",
@@ -340,14 +375,34 @@ function tracksFromCss(raw: unknown): Any[] | undefined {
  */
 export function toPluginGroups(response: Any): { groups: Any[]; meta: Any } {
   const document = response.document as Any;
-  const groups = (document.children as Any[]).map((canvas) => ({
-    id: canvas.id,
-    name: canvas.name,
-    backgroundColor: canvas.backgroundColor,
-    nodes: (canvas.children ?? []).map(toPluginNode)
-  }));
+  const componentIds: Record<string, string> = {};
+  const collectInstanceIds = (list: unknown) => {
+    if (!Array.isArray(list)) return;
+    for (const n of list) {
+      if (!isObject(n)) continue;
+      if (n.type === "INSTANCE" && typeof n.id === "string" && typeof n.componentId === "string") {
+        componentIds[n.id] = n.componentId;
+      }
+      collectInstanceIds(n.children);
+    }
+  };
+  const groups = (document.children as Any[]).map((canvas) => {
+    collectInstanceIds(canvas.children);
+    return {
+      id: canvas.id,
+      name: canvas.name,
+      backgroundColor: canvas.backgroundColor,
+      ...(Array.isArray(canvas.flowStartingPoints) ? { flowStartingPoints: canvas.flowStartingPoints } : {}),
+      ...(canvas.prototypeBackground ? { prototypeBackground: canvas.prototypeBackground } : {}),
+      nodes: (canvas.children ?? []).map(toPluginNode)
+    };
+  });
   return {
     groups,
-    meta: { documentId: document.id, documentName: document.name }
+    meta: {
+      documentId: document.id,
+      documentName: document.name,
+      ...(Object.keys(componentIds).length > 0 ? { ctx: { componentIds } } : {})
+    }
   };
 }

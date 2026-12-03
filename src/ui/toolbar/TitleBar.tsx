@@ -28,6 +28,7 @@ interface TitleBarProps {
   onSave: () => void | Promise<unknown>;
   onSaveAs: () => void | Promise<unknown>;
   onSaveReadOnly: () => void | Promise<unknown>;
+  onSavePresentation: () => void | Promise<unknown>;
   onNewFile: () => void;
   onOpenHistory: () => void;
   onExportJson: () => Promise<boolean>;
@@ -61,6 +62,7 @@ export const TitleBar = memo(function TitleBar({
   onSave,
   onSaveAs,
   onSaveReadOnly,
+  onSavePresentation,
   onNewFile,
   onOpenHistory,
   onExportJson,
@@ -114,6 +116,7 @@ export const TitleBar = memo(function TitleBar({
             onSave={onSave}
             onSaveAs={onSaveAs}
             onSaveReadOnly={onSaveReadOnly}
+            onSavePresentation={onSavePresentation}
             onNewFile={onNewFile}
             onOpenHistory={onOpenHistory}
             onExportJson={onExportJson}
