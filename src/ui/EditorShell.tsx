@@ -151,6 +151,7 @@ export interface EditorPageCommands {
   handleRenamePage: ReturnType<typeof usePageManagement>["renamePage"];
   handleDeletePage: ReturnType<typeof usePageManagement>["deletePage"];
   handleDuplicatePage: ReturnType<typeof usePageManagement>["duplicatePage"];
+  handleReorderPage: ReturnType<typeof usePageManagement>["reorderPage"];
   renamingPageId: string | null;
   handleCancelRenamePage: () => void;
 }
@@ -462,6 +463,7 @@ const hit = findElementAtPoint(page.children, worldX, worldY, { includeLocked: t
     handleRenamePage,
     handleDeletePage,
     handleDuplicatePage,
+    handleReorderPage,
     renamingPageId,
     handleCancelRenamePage
   } = p.pages;
@@ -657,6 +659,7 @@ onRestore={(id) =>
           onRenamePage={handleRenamePage}
           onDeletePage={handleDeletePage}
           onDuplicatePage={handleDuplicatePage}
+          onReorderPage={handleReorderPage}
           onPageContextMenu={openPageContextMenu}
           renamingPageId={renamingPageId}
           onCancelRenamePage={handleCancelRenamePage}

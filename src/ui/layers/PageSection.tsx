@@ -6,6 +6,8 @@ import { Plus, File } from "lucide-react";
 import { RailSectionHeader } from "./RailSectionHeader";
 import { Button } from "../Button";
 import { INLINE_RENAME_INPUT_CLASS } from "../rename-style";
+import { DARK_RING_CLASS } from "../ring-style";
+import { PAGE_DRAG_MIME, PageDropSlot, pageDragActive, readPageDragId } from "./page-drag";
 
 interface PageSectionProps {
   pages: Page[];
@@ -16,6 +18,7 @@ interface PageSectionProps {
   onRenamePage?: (pageId: string, newName: string) => void;
   onDeletePage?: (pageId: string) => void;
   onDuplicatePage?: (pageId: string) => void;
+  onReorderPage?: (sourceId: string, targetId: string, position: "before" | "after") => void;
   onPageContextMenu?: (e: MouseEvent, page: Page) => void;
   renamingPageId?: string | null;
   onCancelRenamePage?: () => void;
@@ -30,11 +33,15 @@ export function PageSection({
   onRenamePage,
   onDeletePage,
   onDuplicatePage,
+  onReorderPage,
   onPageContextMenu,
   renamingPageId,
   onCancelRenamePage
 }: PageSectionProps) {
   const [isPagesCollapsed, setIsPagesCollapsed] = useState(false);
+  const [dropSlot, setDropSlot] = useState<{ id: string; position: PageDropSlot } | null>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const dragPageIdRef = useRef<string | null>(null);
   const renameSettledRef = useRef(false);
   const [renameDraft, setRenameDraft] = useState<{ id: string | null; text: string } | null>(null);
   const renameSeeded = useRef<string | null>(null);
@@ -65,6 +72,14 @@ export function PageSection({
     onCancelRenamePage?.();
   };
 
+  const markSlot = (id: string, position: PageDropSlot) =>
+    setDropSlot((cur) => (cur && cur.id === id && cur.position === position ? cur : { id, position }));
+
+  const clearDrag = () => {
+    dragPageIdRef.current = null;
+    setDropSlot(null);
+  };
+
   return (
     <div data-pages-section="true" className="shrink-0">
       <RailSectionHeader
@@ -86,15 +101,54 @@ export function PageSection({
       />
 
       {!isPagesCollapsed && (
-        <div className="px-2 pb-2 space-y-0.5 max-h-48 overflow-y-auto">
+        <div
+          ref={listRef}
+          onDragLeave={(e) => {
+            const next = e.relatedTarget as Node | null;
+            if (!next || !listRef.current?.contains(next)) setDropSlot(null);
+          }}
+          className="px-2 pb-2 space-y-0.5 max-h-48 overflow-y-auto"
+        >
           {pages.map((page) => {
             const isActive = page.id === activePageId;
             const isRenamingThis = renamingPageId === page.id;
+            const canDrag = Boolean(onReorderPage) && !isRenamingThis;
+            const slot = dropSlot?.id === page.id ? dropSlot.position : null;
 
             return (
               <div
                 key={page.id}
                 data-page-id={page.id}
+                draggable={canDrag}
+                onDragStart={(e) => {
+                  if (!canDrag) return;
+                  dragPageIdRef.current = page.id;
+                  e.dataTransfer?.setData(PAGE_DRAG_MIME, page.id);
+                  if (e.dataTransfer) {
+                    e.dataTransfer.effectAllowed = "move";
+                    e.dataTransfer.setDragImage(e.currentTarget as HTMLElement, 12, 13);
+                  }
+                }}
+                onDragOver={(e) => {
+                  if (!pageDragActive(e.dataTransfer)) return;
+                  e.preventDefault();
+                  if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+                  if (dragPageIdRef.current === page.id) {
+                    setDropSlot(null);
+                    return;
+                  }
+                  const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+                  markSlot(page.id, e.clientY - rect.top < rect.height / 2 ? "above" : "below");
+                }}
+                onDrop={(e) => {
+                  const sourceId = readPageDragId(e.dataTransfer) ?? dragPageIdRef.current;
+                  const position = slot;
+                  clearDrag();
+                  if (!sourceId || sourceId === page.id || !position) return;
+                  e.preventDefault();
+                  onReorderPage?.(sourceId, page.id, position === "above" ? "before" : "after");
+                }}
+                onDragEnd={clearDrag}
                 onClick={() => {
                   if (!isRenamingThis && onSelectPage) {
                     onSelectPage(page.id);
@@ -112,6 +166,16 @@ export function PageSection({
                 }`}
                 style={{ paddingLeft: "22px", paddingRight: "10px" }}
               >
+                {slot && (
+                  <div
+                    data-testid="page-drop-indicator"
+                    className={`absolute left-1 right-1 h-[2px] bg-brand z-30 pointer-events-none rounded-full flex items-center ${DARK_RING_CLASS} ${
+                      slot === "above" ? "-top-[1.5px]" : "-bottom-[1.5px]"
+                    }`}
+                  >
+                    <div className="absolute -left-1 top-1/2 -translate-y-1/2 w-2 h-2 rounded-full bg-brand border border-surface" />
+                  </div>
+                )}
                 {isActive && (
                   <span
                     aria-hidden="true"

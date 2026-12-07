@@ -558,7 +558,8 @@ const children = getActivePage(docRef.current).children;
     addPage: handleAddPage,
     renamePage: handleRenamePage,
     deletePage: handleDeletePage,
-    duplicatePage: handleDuplicatePage
+    duplicatePage: handleDuplicatePage,
+    reorderPage: handleReorderPage
   } = usePageManagement({
     docRef,
     setDoc,
@@ -802,6 +803,7 @@ const handleRecover = useCallback(() => {
         handleRenamePage,
         handleDeletePage,
         handleDuplicatePage,
+        handleReorderPage,
         renamingPageId,
         handleCancelRenamePage
       }}

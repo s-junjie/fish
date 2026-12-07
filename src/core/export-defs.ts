@@ -1,5 +1,10 @@
 
-import { DesignDocument, FontSpec } from "./dsl/types";
+import { DesignDocument, DesignElement, FontSpec, TextElement, TextStyleDefinition } from "./dsl/types";
+import { getActivePage } from "./dsl/document-ops";
+import { flattenElements } from "./geometry/tree-ops";
+import { firstNamedFamily } from "./font-stack";
+import { canonicalWebFamily } from "./fonts/google-catalog";
+import { webFontCssUrl } from "./fonts/google-css";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -54,15 +59,63 @@ function collectReferencedIds(clone: SVGSVGElement): Set<string> {
   return ids;
 }
 
+interface WebUse {
+  family: string;
+  weights: number[];
+}
+
+function webFamiliesUsed(doc: DesignDocument): WebUse[] {
+  const found = new Map<string, WebUse>();
+
+  const note = (stack: string | undefined, weight: number | "normal" | "bold" | undefined) => {
+    const named = firstNamedFamily(stack);
+    if (!named || !canonicalWebFamily(named)) return;
+    const key = named.toLowerCase();
+    const entry = found.get(key) ?? { family: named, weights: [] };
+    const numeric = typeof weight === "number" ? weight : weight === "bold" ? 700 : 400;
+    if (!entry.weights.includes(numeric)) entry.weights.push(numeric);
+    found.set(key, entry);
+  };
+
+  const roots: DesignElement[] = doc.pages?.length
+    ? doc.pages.flatMap((page) => page.children ?? [])
+    : getActivePage(doc).children ?? [];
+
+  for (const el of flattenElements(roots)) {
+    if (el.type !== "text") continue;
+    const text = el as TextElement;
+    note(text.style?.fontFamily, text.style?.fontWeight);
+    for (const span of text.spans ?? []) note(span.style?.fontFamily, span.style?.fontWeight);
+  }
+  for (const style of doc.styles ?? []) {
+    if (style.styleType !== "text") continue;
+    const textStyle = style as TextStyleDefinition;
+    note(textStyle.style?.fontFamily, textStyle.style?.fontWeight);
+  }
+  return [...found.values()];
+}
+
+export function webFontImports(doc: DesignDocument): string[] {
+  const declared = new Set(
+    (doc.fonts ?? [])
+      .filter((font) => font && font.src && font.family)
+      .map((font) => firstNamedFamily(font.family).toLowerCase())
+  );
+  return webFamiliesUsed(doc)
+    .filter((entry) => !declared.has(entry.family.toLowerCase()))
+    .map((entry) => `@import url("${webFontCssUrl(entry.family, entry.weights)}");`);
+}
+
 export function injectFontFaces(clone: SVGSVGElement, doc: DesignDocument): void {
   const fonts = (doc.fonts ?? []).filter((f) => f && f.src && f.family);
-  if (fonts.length === 0) return;
+  const imports = webFontImports(doc);
+  if (fonts.length === 0 && imports.length === 0) return;
   if (clone.querySelector("style[data-export-fonts]")) return;
 
   const style = clone.ownerDocument.createElementNS(SVG_NS, "style");
   style.setAttribute("data-export-fonts", "true");
   style.setAttribute("type", "text/css");
-  style.textContent = fonts.map(fontFaceRule).join("\n");
+  style.textContent = [...imports, ...fonts.map(fontFaceRule)].join("\n");
 
   const defs = clone.querySelector("defs");
   if (defs) defs.appendChild(style);

@@ -1119,7 +1119,10 @@ export const en = {
     searchFonts: "Search fonts",
     loadingFonts: "Loading system fonts…",
     presetsOnly: "System font list unavailable — preset list shown",
-    noMatch: "No matching font"
+    noMatch: "No matching font",
+    webFonts: "Google Fonts",
+    localFonts: "Local fonts",
+    googleFontHint: "Google Fonts family · loaded online on machines without it installed"
   },
   component: {
     instance: "Instance",
@@ -1398,7 +1401,8 @@ export const en = {
     scopeSelectionHint: "Only the selected layers. A layer bound to a text style is detached from it.",
     scopeSelectionEmpty: "Nothing selected uses a missing family",
     replaceWith: "Select font…",
-    replaceAction: "Replace fonts"
+    replaceAction: "Replace fonts",
+    retryAction: "Retry"
   },
   resources: {
     searchPlaceholder: "Search plugins...",

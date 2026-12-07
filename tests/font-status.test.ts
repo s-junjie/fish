@@ -123,6 +123,17 @@ describe("fontStatusOf", () => {
     noteWebFontFamily("Ghost", "absent");
     expect(fontStatusOf("Ghost")).toBe("missing");
   });
+
+  it("treats a catalogue family this machine lacks as remote, so the file re-reads it online", () => {
+    setFontWidthProbe(fakeProbe({}).probe);
+    expect(fontStatusOf("Inter")).toBe("remote");
+    expect(fontStatusOf("Poppins")).toBe("remote");
+  });
+
+  it("prefers the machine's own copy over the catalogue answer", () => {
+    setFontWidthProbe(fakeProbe({ Inter: 71.3 }).probe);
+    expect(fontStatusOf("Inter")).toBe("installed");
+  });
 });
 
 describe("the document's families", () => {
@@ -158,6 +169,19 @@ describe("the document's families", () => {
       doc([text("a", { fontFamily: "Carried" })], [{ family: "Carried", src: "data:font/woff2;base64,AA" }])
     );
     expect(fontStatusSnapshot()[0].status).toBe("installed");
+  });
+
+  it("keeps a stylesheet address remote until the faces arrive", () => {
+    setFontWidthProbe(fakeProbe({}).probe);
+    refreshFontStatus(
+      doc([text("a", { fontFamily: "Poppins" })], [
+        {
+          family: "Poppins",
+          src: "https://fonts.googleapis.com/css2?family=Poppins:wght@400;700&display=swap"
+        }
+      ])
+    );
+    expect(fontStatusSnapshot()[0].status).toBe("remote");
   });
 
   it("tells subscribers only when an answer moved", () => {

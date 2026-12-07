@@ -1,6 +1,7 @@
 import { useState, useRef, useMemo } from "preact/hooks";
+import { Fragment } from "preact";
 import { createPortal } from "preact/compat";
-import { ChevronDown, Check, Search, Loader2, AlertCircle } from "lucide-react";
+import { ChevronDown, Check, Search, Loader2, AlertCircle, Globe } from "lucide-react";
 import { t } from "../../i18n";
 import { useAnchoredPosition, placementStyle } from "../hooks/useAnchoredPosition";
 import { useDismiss } from "../hooks/useDismiss";
@@ -9,6 +10,9 @@ import { usePickerFocus } from "../hooks/picker-focus";
 import { focusOnMount } from "../hooks/lifecycle";
 import { POPOVER_SURFACE_CLASS } from "../menu-style";
 import { readLocalFonts, supportsLocalFonts } from "../../core/fonts/local-font-access";
+import { WEB_FAMILIES, canonicalWebFamily } from "../../core/fonts/google-catalog";
+import { isWebFontReady, prepareWebFamily } from "../../core/fonts/font-status";
+import { ensurePreviewFamily, previewFamilySync } from "../../core/fonts/preview";
 import { FontOption, buildFontOptions, currentLabel, firstFamily } from "./fonts";
 import { TEXT_FIELD_CLASS } from "../ScrubInput";
 import { MIXED_LABEL } from "./mixed";
@@ -24,9 +28,18 @@ const PANEL_WIDTH = 252;
 const LIST_MAX_HEIGHT = 280;
 const VIEWPORT_MARGIN = 8;
 const ANCHOR_GAP = 6;
+const ROW_LIMIT = 80;
+const PREVIEW_LIMIT = 18;
 
-function fontPreview(label: string): string {
-  return /^[\w\- ]+$/.test(label) ? `"${label}", system-ui, sans-serif` : `${label}, system-ui, sans-serif`;
+function fontPreview(label: string, preview?: string | null): string {
+  const head = preview ? `"${preview}"` : /^[\w\- ]+$/.test(label) ? `"${label}"` : label;
+  return `${head}, system-ui, sans-serif`;
+}
+
+export function listFontOptions(options: FontOption[], query: string): FontOption[] {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return options;
+  return options.filter((option) => option.label.toLowerCase().includes(needle)).slice(0, ROW_LIMIT);
 }
 
 export function FontFamilyPicker({ value, onChange, mixed = false, label }: FontFamilyPickerProps) {
@@ -35,9 +48,12 @@ export function FontFamilyPicker({ value, onChange, mixed = false, label }: Font
   const [highlight, setHighlight] = useState(0);
   const [localFamilies, setLocalFamilies] = useState<string[] | null>(null);
   const [noList, setNoList] = useState(false);
+  const [previews, setPreviews] = useState<Record<string, string>>({});
+  const [applying, setApplying] = useState<string | null>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const knocked = useRef("");
   const closeRef = useRef<() => void>(() => {});
   closeRef.current = () => {
     setOpen(false);
@@ -57,6 +73,7 @@ const loadLocalFamilies = () => {
 
   const openList = () => {
     setOpen(true);
+    knock(options);
     if (localFamilies === null && !noList) loadLocalFamilies();
   };
 
@@ -85,24 +102,66 @@ const loadLocalFamilies = () => {
 const panelHost = useDismiss(() => closeRef.current(), panelRef, triggerRef);
   const pickerHost = usePickerFocus();
 
-  const options = useMemo(() => buildFontOptions(value, localFamilies), [value, localFamilies]);
+  const options = useMemo(
+    () => buildFontOptions(value, localFamilies, WEB_FAMILIES),
+    [value, localFamilies]
+  );
   const triggerLabel = label ?? currentLabel(options, value);
 
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return options;
-    return options.filter((o) => o.label.toLowerCase().includes(q));
-  }, [options, query]);
+  const filtered = useMemo(() => listFontOptions(options, query), [options, query]);
+  const fromWeb = !mixed && canonicalWebFamily(firstFamily(value)) !== null;
+
+  const previewLabels = (labels: string[]) => {
+    for (const label of labels) {
+      if (!canonicalWebFamily(label)) continue;
+      const ready = previewFamilySync(label);
+      if (ready) {
+        setPreviews((prev) => (prev[label] === ready ? prev : { ...prev, [label]: ready }));
+        continue;
+      }
+      void ensurePreviewFamily(label).then((name) => {
+        if (name) setPreviews((prev) => (prev[label] ? prev : { ...prev, [label]: name }));
+      });
+    }
+  };
+
+  const knock = (list: FontOption[]) => {
+    previewLabels(list.slice(0, PREVIEW_LIMIT).filter((option) => option.group === "web").map((option) => option.label));
+  };
+
+  const knockVisible = () => {
+    const host = listRef.current;
+    if (!host) return;
+    const box = host.getBoundingClientRect();
+    const labels: string[] = [];
+    for (const row of host.querySelectorAll<HTMLElement>("[data-font-family]")) {
+      const rect = row.getBoundingClientRect();
+      if (rect.bottom < box.top || rect.top > box.bottom) continue;
+      labels.push(row.dataset.fontFamily ?? "");
+      if (labels.length >= PREVIEW_LIMIT) break;
+    }
+    const key = labels.join("|");
+    if (key === knocked.current) return;
+    knocked.current = key;
+    previewLabels(labels);
+  };
 
   const active = Math.min(highlight, Math.max(0, filtered.length - 1));
 
   const moveHighlight = (next: number) => {
     setHighlight(next);
-    const row = listRef.current?.children[next] as HTMLElement | undefined;
+    const row = listRef.current?.querySelectorAll("[data-font-row]")[next] as HTMLElement | undefined;
     row?.scrollIntoView({ block: "nearest" });
   };
 
-  const commit = (id: string) => {
+  const commit = async (id: string) => {
+    const named = firstFamily(id);
+    const web = canonicalWebFamily(named);
+    if (web && !isWebFontReady(named)) {
+      setApplying(id);
+      await prepareWebFamily(named);
+      setApplying(null);
+    }
     onChange(id);
     closeRef.current();
   };
@@ -122,7 +181,7 @@ const panelHost = useDismiss(() => closeRef.current(), panelRef, triggerRef);
     } else if (e.key === "Enter") {
       e.preventDefault();
       const opt = filtered[active];
-      if (opt) commit(opt.id);
+      if (opt) void commit(opt.id);
     }
   };
 
@@ -132,12 +191,16 @@ const panelHost = useDismiss(() => closeRef.current(), panelRef, triggerRef);
         ref={triggerRef}
         type="button"
         data-font-trigger="1"
+        title={fromWeb ? t("typography.googleFontHint") : undefined}
         onClick={() => (open ? closeRef.current() : openList())}
         onDblClick={(e) => e.stopPropagation()}
-        style={label ? undefined : { fontFamily: fontPreview(triggerLabel) }}
+        style={label ? undefined : { fontFamily: fontPreview(triggerLabel, previews[triggerLabel]) }}
         className={`${TEXT_FIELD_CLASS} flex items-center justify-between gap-2 cursor-default`}
       >
-        <span className={`truncate${mixed ? " text-ink-muted" : ""}`}>{mixed ? MIXED_LABEL : triggerLabel}</span>
+        <span className="flex items-center gap-1.5 min-w-0">
+          <span className={`truncate${mixed ? " text-ink-muted" : ""}`}>{mixed ? MIXED_LABEL : triggerLabel}</span>
+          {fromWeb && <Globe size={11} className="shrink-0 text-ink-dim" />}
+        </span>
         <ChevronDown size={12} className={`shrink-0 ${open ? "text-ink" : "text-ink-dim"}`} />
       </button>
 
@@ -157,30 +220,60 @@ const panelHost = useDismiss(() => closeRef.current(), panelRef, triggerRef);
                 name="font-search"
                 value={query}
                 placeholder={t("typography.searchFonts")}
-                onChange={(e) => setQuery((e.target as HTMLInputElement).value)}
+                onChange={(e) => {
+                  const next = (e.target as HTMLInputElement).value;
+                  setQuery(next);
+                  setHighlight(0);
+                  knock(listFontOptions(options, next));
+                }}
                 onKeyDown={handleKeyDown}
                 onPointerDown={(e) => e.stopPropagation()}
                 className="w-full bg-transparent outline-none text-ui text-ink placeholder:text-ink-muted"
               />
             </div>
-            <div ref={listRef} className="overflow-y-auto py-1" style={{ maxHeight: LIST_MAX_HEIGHT }}>
-              {filtered.map((opt, i) => (
-                <button
-                  type="button"
-                  key={opt.id}
-                  onClick={() => commit(opt.id)}
-                  onMouseMove={() => setHighlight(i)}
-                  style={{ fontFamily: fontPreview(opt.label) }}
-                  className={`w-full flex items-center justify-between gap-2 px-3 py-1 text-row text-left truncate ${
-                    i === active
-                      ? "bg-raised text-ink"
-                      : "text-ink-dim hover:bg-raised hover:text-ink"
-                  }`}
-                >
-                  <span className="truncate">{opt.label}</span>
-                  {isCurrentOption(opt) && <Check size={12} className="text-brand shrink-0" />}
-                </button>
-              ))}
+            <div
+              ref={listRef}
+              onScroll={knockVisible}
+              className="overflow-y-auto pb-1"
+              style={{ maxHeight: LIST_MAX_HEIGHT }}
+            >
+              {filtered.map((opt, i) => {
+                const sectionStart = i === 0 || filtered[i - 1].group !== opt.group;
+                const catalogued = opt.group === "local" && canonicalWebFamily(opt.label) !== null;
+                return (
+                  <Fragment key={opt.id}>
+                    {sectionStart && (
+                      <div className="sticky top-0 bg-panel px-3 py-1.5 text-micro uppercase text-ink-dim border-b border-rule">
+                        {opt.group === "web" ? t("typography.webFonts") : t("typography.localFonts")}
+                      </div>
+                    )}
+                    <button
+                      type="button"
+                      data-font-row={opt.id}
+                      data-font-family={opt.label}
+                      onClick={() => void commit(opt.id)}
+                      onMouseMove={() => setHighlight(i)}
+                      title={catalogued ? t("typography.googleFontHint") : undefined}
+                      style={{ fontFamily: fontPreview(opt.label, previews[opt.label]) }}
+                      className={`w-full flex items-center justify-between gap-2 px-3 py-1 text-row text-left truncate ${
+                        i === active
+                          ? "bg-raised text-ink"
+                          : "text-ink-dim hover:bg-raised hover:text-ink"
+                      }`}
+                    >
+                      <span className="truncate">{opt.label}</span>
+                      <span className="flex items-center gap-1 shrink-0">
+                        {catalogued && <Globe size={11} className="text-ink-dim" />}
+                        {applying === opt.id ? (
+                          <Loader2 size={12} className="animate-spin text-ink-dim" />
+                        ) : (
+                          isCurrentOption(opt) && <Check size={12} className="text-brand" />
+                        )}
+                      </span>
+                    </button>
+                  </Fragment>
+                );
+              })}
               {filtered.length === 0 && (
                 <div className="px-3 py-2 text-ui text-ink-muted">{t("typography.noMatch")}</div>
               )}

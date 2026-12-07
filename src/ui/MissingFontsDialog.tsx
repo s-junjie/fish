@@ -3,7 +3,8 @@ import { AlertTriangle, X } from "lucide-react";
 import { t } from "../i18n";
 import type { DesignDocument, DesignElement } from "../core/dsl/types";
 import { getActivePage } from "../core/dsl/document-ops";
-import { fontStatusRevision, fontStatusSnapshot, textFontStatus, refreshFontStatus } from "../core/fonts/font-status";
+import { fontStatusRevision, fontStatusSnapshot, textFontStatus, refreshFontStatus, retryWebFont } from "../core/fonts/font-status";
+import { canonicalWebFamily } from "../core/fonts/google-catalog";
 import type { FontUsage } from "../core/fonts/font-status";
 import { replaceFontFamily } from "../core/interactions/font-replace";
 import { flattenElements } from "../core/geometry/tree-ops";
@@ -185,7 +186,7 @@ export function MissingFontsDialog({ doc, commitSnapshot, selectedIds }: Missing
                           {usageLine(entry)}
                         </span>
                       </div>
-                      <div className="w-52 shrink-0">
+                      <div className="w-52 shrink-0 flex items-center gap-2">
                         <FontFamilyPicker
                           value={currentReplacement ?? ""}
                           label={currentReplacement || t("fonts.replaceWith")}
@@ -196,6 +197,19 @@ export function MissingFontsDialog({ doc, commitSnapshot, selectedIds }: Missing
                             }));
                           }}
                         />
+                        {canonicalWebFamily(entry.family) && (
+                          <button
+                            type="button"
+                            data-retry-font={entry.family}
+                            onClick={() => {
+                              retryWebFont(entry.family);
+                              refreshFontStatus(doc);
+                            }}
+                            className="shrink-0 text-meta text-brand cursor-pointer hover:opacity-80"
+                          >
+                            {t("fonts.retryAction")}
+                          </button>
+                        )}
                       </div>
                     </div>
                   );

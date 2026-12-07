@@ -13,7 +13,7 @@ import type { TextEditRange } from "../../core/interactions/text-spans";
 import { resolveTextSizing } from "../../core/layout/text-sizing";
 import { isTextInAutoLayout, resolveTextEditBox } from "../../core/layout/text-edit-box";
 import { resolveAxis } from "../../core/geometry/resolve-axis";
-import { textFontStatus } from "../../core/fonts/font-status";
+import { textFontStatus, isWebFontReady, prepareWebFamily } from "../../core/fonts/font-status";
 import { openMissingFonts } from "../missing-fonts";
 
 function textBoxCouldMove(el: TextElement, updated: TextElement): boolean {
@@ -135,17 +135,7 @@ export function useInlineEditing(deps: InlineEditingDeps) {
     setSelectedIds((prev) => (prev.size === 1 && prev.has(id) ? new Set<string>() : prev));
   };
 
-  const startCanvasTextEdit = (el: TextElement) => {
-    const problem = textFontStatus(el);
-    if (problem?.status === "missing") {
-      setSelectedIds(new Set([el.id]));
-      openMissingFonts({
-        elementId: el.id,
-        name: el.name || el.content || "",
-        family: problem.family
-      });
-      return;
-    }
+  const beginCanvasTextEdit = (el: TextElement) => {
     isTextEditCancelledRef.current = false;
     setEditingCanvasTextId(el.id);
     setSelectedIds(new Set([el.id]));
@@ -168,6 +158,30 @@ export function useInlineEditing(deps: InlineEditingDeps) {
         } catch {}
       }
     });
+  };
+
+  const startCanvasTextEdit = (el: TextElement) => {
+    const problem = textFontStatus(el);
+    if (problem?.status === "missing") {
+      setSelectedIds(new Set([el.id]));
+      openMissingFonts({
+        elementId: el.id,
+        name: el.name || el.content || "",
+        family: problem.family
+      });
+      return;
+    }
+    if (problem?.status === "remote" && !isWebFontReady(problem.family)) {
+      setSelectedIds(new Set([el.id]));
+      void Promise.race([
+        prepareWebFamily(problem.family),
+        new Promise((resolve) => setTimeout(resolve, 1500))
+      ]).then(() => {
+        if (findElementById(getActivePage(docRef.current).children, el.id)) beginCanvasTextEdit(el);
+      });
+      return;
+    }
+    beginCanvasTextEdit(el);
   };
 
   const clearEditorDomSelection = () => {

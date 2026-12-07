@@ -81,6 +81,27 @@ describe("buildFontOptions", () => {
       expect(options.some((o) => o.label === p.label)).toBe(true);
     }
   });
+
+  it("files a preset that only Google serves under the web group, once", () => {
+    const options = buildFontOptions("Inter", ["Arial"], ["Inter", "Poppins"]);
+    const inter = options.filter((o) => o.label === "Inter");
+    expect(inter.length).toBe(1);
+    expect(inter[0].group).toBe("web");
+  });
+
+  it("keeps a preset the machine owns out of the web group", () => {
+    const options = buildFontOptions("Inter", ["Inter", "Arial"], ["Inter", "Poppins"]);
+    const inter = options.filter((o) => o.label === "Inter");
+    expect(inter.length).toBe(1);
+    expect(inter[0].group).toBe("local");
+  });
+
+  it("orders every web entry after every local one, so one header marks the boundary", () => {
+    const options = buildFontOptions("Arial", ["Arial", "Georgia"], ["Poppins", "Inter"]);
+    const firstWeb = options.findIndex((o) => o.group === "web");
+    expect(firstWeb).toBeGreaterThan(0);
+    expect(options.slice(firstWeb).every((o) => o.group === "web")).toBe(true);
+  });
 });
 
 describe("localFamilyOption", () => {

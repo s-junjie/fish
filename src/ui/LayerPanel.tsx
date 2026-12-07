@@ -51,6 +51,7 @@ export interface LayerPanelProps {
   onRenamePage?: (pageId: string, newName: string) => void;
   onDeletePage?: (pageId: string) => void;
   onDuplicatePage?: (pageId: string) => void;
+  onReorderPage?: (sourceId: string, targetId: string, position: "before" | "after") => void;
   onPageContextMenu?: (e: MouseEvent, page: Page) => void;
   renamingPageId?: string | null;
   onCancelRenamePage?: () => void;
@@ -89,6 +90,7 @@ function LayerPanelBase({
   onRenamePage,
   onDeletePage,
   onDuplicatePage,
+  onReorderPage,
   onPageContextMenu,
   renamingPageId,
   onCancelRenamePage,
@@ -271,6 +273,7 @@ setCollapsedIds(new Set(collapsibleIds));
                 onRenamePage={onRenamePage}
                 onDeletePage={onDeletePage}
                 onDuplicatePage={onDuplicatePage}
+                onReorderPage={onReorderPage}
                 onPageContextMenu={onPageContextMenu}
                 renamingPageId={renamingPageId}
                 onCancelRenamePage={onCancelRenamePage}

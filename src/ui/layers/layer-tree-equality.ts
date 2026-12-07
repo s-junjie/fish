@@ -24,6 +24,7 @@ export interface LayerPanelBaseProps {
   onRenamePage?: (pageId: string, newName: string) => void;
   onDeletePage?: (pageId: string) => void;
   onDuplicatePage?: (pageId: string) => void;
+  onReorderPage?: (sourceId: string, targetId: string, position: "before" | "after") => void;
   onPageContextMenu?: (e: any, page: any) => void;
   renamingPageId?: string | null;
   onCancelRenamePage?: () => void;
@@ -109,6 +110,7 @@ export function layerPanelPropsEqual(prev: LayerPanelBaseProps, next: LayerPanel
     prev.onRenamePage !== next.onRenamePage ||
     prev.onDeletePage !== next.onDeletePage ||
     prev.onDuplicatePage !== next.onDuplicatePage ||
+    prev.onReorderPage !== next.onReorderPage ||
     prev.onPageContextMenu !== next.onPageContextMenu ||
     prev.renamingPageId !== next.renamingPageId ||
     prev.onCancelRenamePage !== next.onCancelRenamePage ||

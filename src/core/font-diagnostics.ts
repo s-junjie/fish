@@ -4,6 +4,7 @@ import type { DesignDocument, DesignElement, TextElement } from "./dsl/types";
 import { getActivePage } from "./dsl/document-ops";
 import { flattenElements } from "./geometry/tree-ops";
 import { DEFAULT_FONT_FAMILY, declaresFallback, splitFontStack } from "./font-stack";
+import { canonicalWebFamily } from "./fonts/google-catalog";
 
 const carriedFamilies = (doc: DesignDocument): Set<string> => {
   const carried = new Set<string>();
@@ -86,14 +87,20 @@ export function fontDiagnostics(
 
   return [
     ...out,
-    ...[...missing.values()].map((entry) => ({
-      level: strict ? ("warning" as const) : ("info" as const),
-      elementId: entry.firstId,
-      message:
-        `Font "${entry.family}" is used by ${entry.count} text(s) but no fonts[] entry carries it with a "src" — ` +
-        `the canvas resolves it from this machine, so elsewhere every line re-wraps and the export embeds no @font-face. ` +
-        `Fix: add fonts: [{ family: "${entry.family}", src: "data:font/woff2;base64,…" }], or name a fallback ` +
-        `("${entry.family}, sans-serif") to say the substitution is intended.`
-    }))
+    ...[...missing.values()].map((entry) => {
+      const served = canonicalWebFamily(splitFontStack(entry.family)[0] ?? "") !== null;
+      const message = served
+        ? `Font "${entry.family}" is used by ${entry.count} text(s) but no fonts[] entry carries it with a "src" — ` +
+          `Google Fonts serves this family, so the canvas reads it online when the file opens; the export embeds no bytes.`
+        : `Font "${entry.family}" is used by ${entry.count} text(s) but no fonts[] entry carries it with a "src" — ` +
+          `the canvas resolves it from this machine, so elsewhere every line re-wraps and the export embeds no @font-face. ` +
+          `Fix: add fonts: [{ family: "${entry.family}", src: "data:font/woff2;base64,…" }], or name a fallback ` +
+          `("${entry.family}, sans-serif") to say the substitution is intended.`;
+      return {
+        level: strict ? ("warning" as const) : ("info" as const),
+        elementId: entry.firstId,
+        message
+      };
+    })
   ];
 }
