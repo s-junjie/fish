@@ -1,4 +1,5 @@
-import type { AutoLayout, AssetRef, ComponentElement, DesignElement, ElementSizing, LayoutConstraints, Paint, SlideFrameSpec, Stroke } from "../dsl/types";
+import type { AutoLayout, AssetRef, BooleanElement, BooleanOp, ComponentElement, DesignElement, ElementSizing, LayoutConstraints, Paint, SlideFrameSpec, Stroke } from "../dsl/types";
+import { syncBooleanBounds } from "../geometry/boolean-ops";
 import { overflowFields } from "../dsl/overflow";
 import { mapFigmaGridChild, mapFigmaGridLayout } from "./figma-grid";
 import { mapFigmaLayoutGuides } from "./figma-guides";
@@ -6,7 +7,7 @@ import { EFFECT_BLEND_MODES, figmaBlendMode, mapFigmaCornerRadius, mapFigmaEffec
 import { type FigmaPrototypeContext } from "./figma-prototype";
 import { figmaFillIsTurned } from "./figma-image-fill";
 import { fillTextElement } from "./figma-text";
-import { figmaGeometry } from "./figma-geometry";
+import { figmaGeometry, figmaMixedRegionsToNetwork, figmaVectorNetworkToDsl } from "./figma-geometry";
 import { mapFigmaSlideTransition } from "./figma-slide";
 import type { FigmaAssetStore } from "./figma-assets";
 import type { FigmaGap, FigmaNode, FigmaPaint, Rect } from "./figma-types";
@@ -409,30 +410,135 @@ function mapLine(node: FigmaNode, rect: Rect, parentX: number, parentY: number, 
   return out;
 }
 
+const FIGMA_BOOLEAN_OPS: Record<string, BooleanOp> = {
+  UNION: "union",
+  SUBTRACT: "subtract",
+  INTERSECT: "intersect",
+  EXCLUDE: "exclude"
+};
+
+function isBooleanCompatibleOperand(el: DesignElement): boolean {
+  if (el.type === "rect" || el.type === "ellipse" || el.type === "polygon" || el.type === "star" || el.type === "path" || el.type === "boolean") {
+    return true;
+  }
+  return el.type === "text" && typeof el.outline?.d === "string" && el.outline.d.length > 0;
+}
+
+function rewindWalkState(
+  state: NodeWalkState,
+  prevCount: number,
+  prevGaps: number,
+  prevImageRefs: number,
+  prevPending: number,
+  usedBefore: Set<string>,
+  measuredBefore: Set<string>,
+  protoBefore: Set<string>
+): void {
+  state.elementCount = prevCount;
+  state.gaps.length = prevGaps;
+  state.imageRefs.length = prevImageRefs;
+  if (state.prototype) state.prototype.pending.length = prevPending;
+  for (const id of [...state.usedIds]) {
+    if (!usedBefore.has(id)) state.usedIds.delete(id);
+  }
+  for (const id of [...state.measured.keys()]) {
+    if (!measuredBefore.has(id)) state.measured.delete(id);
+  }
+  if (state.prototype) {
+    for (const k of [...state.prototype.figmaIdToFishId.keys()]) {
+      if (!protoBefore.has(k)) state.prototype.figmaIdToFishId.delete(k);
+    }
+  }
+}
+
+function mapBooleanOperation(
+  node: FigmaNode,
+  rect: Rect,
+  originX: number,
+  originY: number,
+  state: NodeWalkState,
+  xform: NodeTransform,
+  ownSpace: boolean
+): Draft {
+  const mappedOp = typeof node.booleanOperation === "string" ? FIGMA_BOOLEAN_OPS[node.booleanOperation.toUpperCase()] : undefined;
+  if (!mappedOp || !Array.isArray(node.children) || node.children.length < 2) {
+    return mapVector(node, rect, originX, originY, state, xform);
+  }
+
+  const prevCount = state.elementCount;
+  const prevGaps = state.gaps.length;
+  const prevImageRefs = state.imageRefs.length;
+  const prevPending = state.prototype?.pending.length ?? 0;
+  const usedBefore = new Set(state.usedIds);
+  const measuredBefore = new Set(state.measured.keys());
+  const protoBefore = new Set(state.prototype ? state.prototype.figmaIdToFishId.keys() : []);
+
+  const parentId = sanitizeElementId(node.id);
+  const addedPlaceholder = !state.usedIds.has(parentId);
+  state.usedIds.add(parentId);
+
+  const childParent: ParentContext = { rotated: ownSpace };
+  const children: DesignElement[] = [];
+  for (let i = 0; i < node.children.length; i++) {
+    const mapped = mapFigmaNode(node.children[i], rect.x, rect.y, state, childParent);
+    if (mapped !== null) children.push(mapped);
+  }
+
+  if (addedPlaceholder) state.usedIds.delete(parentId);
+
+  if (children.length < 2 || !children.every(isBooleanCompatibleOperand)) {
+    rewindWalkState(state, prevCount, prevGaps, prevImageRefs, prevPending, usedBefore, measuredBefore, protoBefore);
+    return mapVector(node, rect, originX, originY, state, xform);
+  }
+
+  const out = base(node, rect, originX, originY, xform);
+  out.type = "boolean";
+  out.booleanOp = mappedOp;
+  out.children = children;
+  if (typeof node.cornerRadius === "number" && node.cornerRadius > 0) {
+    out.borderRadius = round2(node.cornerRadius);
+  }
+  paintOf(node, out, state);
+  return out;
+}
+
 function mapVector(node: FigmaNode, rect: Rect, parentX: number, parentY: number, state: NodeWalkState, xform: NodeTransform): Draft {
   const out = base(node, rect, parentX, parentY, xform);
   out.type = "path";
   const strokeOnly = !hasVisiblePaint(node.fills) && hasVisiblePaint(node.strokes);
-  const geometry = figmaGeometry(
-    (strokeOnly ? node.strokeGeometry : node.fillGeometry) ?? node.strokeGeometry ?? node.fillGeometry
-  );
-  if (geometry) {
-    out.d = geometry.d;
-    if (geometry.fillRule) out.fillRule = geometry.fillRule;
-    if (geometry.mixedWinding) {
-      gap(
-        state,
-        node,
-        "path:geometry:mixedWinding",
-        "this vector's regions carry different winding rules and an element has one, so `evenodd` is used for all of them — regions that overlap will punch each other out"
-      );
-    }
+  const hasVectorNetwork = Boolean(node.vectorNetwork && node.vectorNetwork.vertices?.length > 0);
+  if (hasVectorNetwork) {
+    out.network = figmaVectorNetworkToDsl(node.vectorNetwork!);
   } else {
-    gap(state, node, "path:geometry", "the export carries no vector geometry for this layer");
-    out.d = "";
+    const geometryPaths =
+      (strokeOnly ? node.strokeGeometry : node.fillGeometry) ?? node.strokeGeometry ?? node.fillGeometry;
+    const geometry = figmaGeometry(geometryPaths);
+    if (geometry) {
+      const mixedNetwork =
+        !strokeOnly && geometry.mixedWinding && geometryPaths
+          ? figmaMixedRegionsToNetwork(geometryPaths)
+          : undefined;
+      if (mixedNetwork) {
+        out.network = mixedNetwork;
+      } else {
+        out.d = geometry.d;
+        if (geometry.fillRule) out.fillRule = geometry.fillRule;
+        if (geometry.mixedWinding) {
+          gap(
+            state,
+            node,
+            "path:geometry:mixedWinding",
+            "this vector's regions carry different winding rules and an element has one, so `evenodd` is used for all of them — regions that overlap will punch each other out"
+          );
+        }
+      }
+    } else {
+      gap(state, node, "path:geometry", "the export carries no vector geometry for this layer");
+      out.d = "";
+    }
   }
   paintOf(node, out, state);
-  if (strokeOnly) {
+  if (strokeOnly && !hasVectorNetwork) {
     delete out.strokes;
     const asFills = mapFigmaStrokeAsFills(node, { width: rect.width, height: rect.height });
     if (asFills) out.fills = asFills;
@@ -583,8 +689,10 @@ export function mapFigmaNode(
     case "LINE":
       out = mapLine(node, rect, originX, originY, state, placed.ownSpace, xform);
       break;
-    case "VECTOR":
     case "BOOLEAN_OPERATION":
+      out = mapBooleanOperation(node, rect, originX, originY, state, xform, placed.ownSpace);
+      break;
+    case "VECTOR":
     case "STAR":
     case "REGULAR_POLYGON":
     case "STAR_POLYGON":
@@ -670,6 +778,10 @@ export function mapFigmaNode(
         gap(state, node, "node:mixedContent", node.type);
       }
     }
+  }
+  if (out.type === "boolean") {
+    const synced = syncBooleanBounds(out as unknown as BooleanElement);
+    return synced;
   }
   return out as unknown as DesignElement;
 }

@@ -1,4 +1,4 @@
-import { DesignDocument, DesignElement, ComponentElement, InstanceElement, PaintStack, AssetRef, DesignStyle, DesignToken, TextElement, RectElement } from "../../core/dsl/types";
+import { DesignDocument, DesignElement, ComponentElement, InstanceElement, PaintStack, AssetRef, DesignStyle, DesignToken, TextElement, RectElement, PathElement } from "../../core/dsl/types";
 import { getActivePage } from "../../core/dsl/document-ops";
 import { clipsContent, clipsAxes, resolveOverflow } from "../../core/dsl/overflow";
 import { getShapeLocalPath, isGradientPaint } from "../../core/geometry/gradient-utils";
@@ -38,6 +38,7 @@ import { paintAdjustRegion } from "./filter-region";
 import { renderEffectFilterDef } from "./effect-filter-def";
 import { renderLiquidGlassDef } from "./liquid-glass-def";
 import { boxSize, elementStrokes, rawBoxSize } from "./def-geometry";
+import { regionHasDefs, renderRegionPaintDefs } from "./region-defs";
 
 export {
   computeFilterRegion,
@@ -154,7 +155,7 @@ export function CanvasDefs({ allElements, viewportBox, selectedIds, viewScale = 
           const { theme, numberMode } = modesOf(el, inherited, inheritedNumber);
           themeMap.set(el.id, theme);
           numberModeMap.set(el.id, numberMode);
-          if (isContainer(el)) collectThemes(el.children || [], theme, numberMode);
+          if (isContainer(el) && el.type !== "boolean") collectThemes(el.children || [], theme, numberMode);
         }
       };
       const pages = docSnapshot.pages?.length ? docSnapshot.pages : [getActivePage(docSnapshot)];
@@ -212,7 +213,7 @@ export function CanvasDefs({ allElements, viewportBox, selectedIds, viewScale = 
           }
           continue;
         }
-        if (isContainer(el)) addClones(el.children || [], theme, numberMode);
+        if (isContainer(el) && el.type !== "boolean") addClones(el.children || [], theme, numberMode);
       }
     };
     for (const el of visible) {
@@ -285,9 +286,26 @@ export function CanvasDefs({ allElements, viewportBox, selectedIds, viewScale = 
           markerHeight="7"
           refX="10"
           refY="3.5"
-          orient="auto"
+          orient="auto-start-reverse"
         >
           <polygon points="0 0, 10 3.5, 0 7" fill="context-stroke" />
+        </marker>
+        <marker
+          id={scopedDefId(defsPrefix, "arrow-lines")}
+          markerWidth="10"
+          markerHeight="10"
+          refX="8"
+          refY="5"
+          orient="auto-start-reverse"
+        >
+          <polyline
+            points="2 1.5, 8 5, 2 8.5"
+            fill="none"
+            stroke="context-stroke"
+            strokeWidth="1.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
         </marker>
 
         {defElements.filter(emitsDefs).map((el) => (
@@ -345,9 +363,10 @@ function useRenderUriRevision(): [number, (el: SVGDefsElement | null) => void] {
 
 function emitsDefs(el: DesignElement): boolean {
   if (el.isMask) return true;
-  if (isContainer(el) && clipsContent(el)) return true;
+  if (isContainer(el) && el.type !== "boolean" && clipsContent(el)) return true;
   if (el.type === "instance") return true;
   if (el.type === "text" && (el as TextElement).onPath?.pathId) return true;
+  if (el.type === "path" && (el as PathElement).network && regionHasDefs(el as PathElement)) return true;
   for (const effect of el.effects ?? []) if (effect.enabled !== false) return true;
   for (const fill of (el.fills ?? []) as any[]) {
     if (!fill) continue;
@@ -393,7 +412,7 @@ export function renderElementDefs(props: ElementDefsProps) {
   let clip = false;
   let clipPathD = "";
   if (isContainer(el)) {
-    clip = clipsContent(el);
+    clip = el.type !== "boolean" && clipsContent(el);
     if (clip) clipPathD = getShapeLocalPath(el);
   } else if (el.type === "instance") {
     clip = clipsAxes(resolveOverflow(el, box ?? null));
@@ -572,14 +591,16 @@ export function renderElementDefs(props: ElementDefsProps) {
       const my = -pad;
       const mw = Math.ceil(w + pad * 2);
       const mh = Math.ceil(h + pad * 2);
+      const strokeFillRule =
+        el.type === "boolean" || (el as PathElement).fillRule === "evenodd" ? "evenodd" : undefined;
       outline = (
         <Fragment key={`stroke_outline_${el.id}`}>
           <clipPath id={scopedDefId(defsPrefix, `clip_stroke_in_${el.id}`)}>
-            <path d={pathD} />
+            <path d={pathD} clipRule={strokeFillRule} />
           </clipPath>
           <mask id={scopedDefId(defsPrefix, `mask_stroke_out_${el.id}`)} maskUnits="userSpaceOnUse" x={mx} y={my} width={mw} height={mh}>
             <rect x={mx} y={my} width={mw} height={mh} fill={CANVAS_MASK_KEEP} />
-            <path d={pathD} fill={CANVAS_MASK_CUT} />
+            <path d={pathD} fill={CANVAS_MASK_CUT} fillRule={strokeFillRule} />
           </mask>
         </Fragment>
       );
@@ -628,6 +649,20 @@ export function renderElementDefs(props: ElementDefsProps) {
           {paintFilters}
         </Fragment>
       ) : null}
+
+      {el.type === "path" && (el as PathElement).network
+        ? renderRegionPaintDefs(
+            el as PathElement,
+            w,
+            h,
+            viewScale,
+            imageScale,
+            needsUserSpace,
+            defsPrefix,
+            (id) => assetById(assets, id),
+            shared.authoredBoxOf(el)
+          )
+        : null}
 
       {strokeTiles.length > 0 || strokeGradients.length > 0 || outline ? (
         <Fragment key={`stroke_defs_${el.id}`}>

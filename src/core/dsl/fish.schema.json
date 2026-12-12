@@ -221,6 +221,148 @@
     }
   },
   "definitions": {
+    "VectorPt": {
+      "type": "object",
+      "required": [
+        "x",
+        "y"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "x": {
+          "type": "number"
+        },
+        "y": {
+          "type": "number"
+        }
+      }
+    },
+    "VectorVertex": {
+      "type": "object",
+      "required": [
+        "x",
+        "y"
+      ],
+      "properties": {
+        "x": {
+          "type": "number"
+        },
+        "y": {
+          "type": "number"
+        },
+        "mirror": {
+          "type": "string",
+          "enum": [
+            "none",
+            "angle",
+            "all"
+          ]
+        },
+        "cornerRadius": {
+          "type": "number",
+          "minimum": 0
+        },
+        "strokeCap": {
+          "type": "string",
+          "enum": [
+            "butt",
+            "round",
+            "square",
+            "arrow-lines",
+            "arrow-triangle"
+          ]
+        },
+        "strokeJoin": {
+          "type": "string",
+          "enum": [
+            "miter",
+            "round",
+            "bevel"
+          ]
+        }
+      }
+    },
+    "VectorSegment": {
+      "type": "object",
+      "required": [
+        "start",
+        "end"
+      ],
+      "properties": {
+        "start": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "end": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "tangentStart": {
+          "$ref": "#/definitions/VectorPt"
+        },
+        "tangentEnd": {
+          "$ref": "#/definitions/VectorPt"
+        }
+      }
+    },
+    "VectorRegion": {
+      "type": "object",
+      "required": [
+        "loops"
+      ],
+      "properties": {
+        "windingRule": {
+          "type": "string",
+          "enum": [
+            "nonzero",
+            "evenodd"
+          ]
+        },
+        "loops": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "fills": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Paint"
+          }
+        }
+      }
+    },
+    "VectorNetwork": {
+      "type": "object",
+      "required": [
+        "vertices",
+        "segments"
+      ],
+      "properties": {
+        "vertices": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/VectorVertex"
+          }
+        },
+        "segments": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/VectorSegment"
+          }
+        },
+        "regions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/VectorRegion"
+          }
+        }
+      }
+    },
     "Page": {
       "type": "object",
       "required": [
@@ -308,6 +450,16 @@
       "enum": [
         "alpha",
         "luminance"
+      ]
+    },
+    "BooleanOp": {
+      "description": "How a non-destructive boolean group combines its children: `union` adds all visible shapes, `subtract` subtracts upper shapes from the bottom-most visible child, `intersect` keeps their common overlap, and `exclude` keeps areas covered by an odd number of shapes.",
+      "type": "string",
+      "enum": [
+        "union",
+        "subtract",
+        "intersect",
+        "exclude"
       ]
     },
     "EdgeSide": {
@@ -2297,6 +2449,7 @@
             "frame",
             "component",
             "componentSet",
+            "boolean",
             "instance",
             "text",
             "rect",
@@ -2840,6 +2993,10 @@
           "type": "boolean",
           "description": "frame only: this frame is a SECTION \u2014 a named region of the page, as in Figma. Same box and children in the same coordinates; the name is painted inside the top-left corner instead of above the box, and `display`, `overflow`, `scrollX`, `scrollY` and `slide` transition keys are dropped with a repair, because a section groups hand-placed layers rather than placing or clipping them. `slide.skip: true` is kept and propagates to top-level frames inside the section."
         },
+        "booleanOp": {
+          "$ref": "#/definitions/BooleanOp",
+          "description": "Boolean only: operation combining its children (`union`, `subtract`, `intersect`, `exclude`)."
+        },
         "content": {
           "type": "string",
           "description": "Text only; `text` is an alias."
@@ -2902,7 +3059,11 @@
         },
         "d": {
           "type": "string",
-          "description": "Path only: SVG path data in the element's LOCAL box, ideally within 0..width x 0..height."
+          "description": "Path only: SVG path data in the element's LOCAL box, ideally within 0..width x 0..height. Omit when using network."
+        },
+        "network": {
+          "$ref": "#/definitions/VectorNetwork",
+          "description": "Path only: vector network graph (vertices, segments, regions) in local coordinates. Single source of truth when present."
         },
         "sides": {
           "type": "number",

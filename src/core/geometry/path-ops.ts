@@ -7,8 +7,16 @@ import {
   removeAnchor,
   serializePathData
 } from "./path-data";
-import { DesignElement, PathElement } from "../dsl/types";
+import { DesignElement, PathElement, VectorNetwork, VectorSegment } from "../dsl/types";
 import { convertShapeToPathElement, isConvertibleToPath } from "./path-convert";
+import { flattenBooleanElement } from "./boolean-compile";
+import {
+  evalCubic,
+  isNonZeroVec,
+  normalizeNetworkOrigin,
+  round2 as round2Net,
+  segmentCubic
+} from "./vector-network";
 
 
 export function cubicAt(p0: Pt, ca: Pt, cb: Pt, p1: Pt, t: number): Pt {
@@ -229,11 +237,87 @@ export function flattenPathString(d: string, maxSegmentLength?: number): string 
   return serializePathData(flattenPathData(path, maxSegmentLength)) || null;
 }
 
+function flattenVectorNetwork(net: VectorNetwork, maxSegmentLength = 6): VectorNetwork {
+  if (!net.segments.some((s) => isNonZeroVec(s.tangentStart) || isNonZeroVec(s.tangentEnd))) {
+    return net;
+  }
+  const vertices = net.vertices.map((v) => ({ ...v }));
+  const segments: VectorSegment[] = [];
+  const segSubList: number[][] = [];
+
+  for (let i = 0; i < net.segments.length; i++) {
+    const seg = net.segments[i];
+    const cub = segmentCubic(net, i, false);
+    if (!cub || cub.isLine) {
+      const idx = segments.length;
+      segments.push({ start: seg.start, end: seg.end });
+      segSubList.push([idx]);
+      continue;
+    }
+    const n = samplesFor(controlPolygonLength(cub.p0, cub.c1, cub.c2, cub.p1), maxSegmentLength);
+    const sub: number[] = [];
+    let prevV = seg.start;
+    for (let step = 1; step <= n; step++) {
+      let nextV: number;
+      if (step === n) {
+        nextV = seg.end;
+      } else {
+        const pt = evalCubic(cub.p0, cub.c1, cub.c2, cub.p1, step / n);
+        nextV = vertices.length;
+        vertices.push({ x: round2Net(pt.x), y: round2Net(pt.y) });
+      }
+      const idx = segments.length;
+      segments.push({ start: prevV, end: nextV });
+      sub.push(idx);
+      prevV = nextV;
+    }
+    segSubList.push(sub);
+  }
+
+  const regions = net.regions?.map((region) => ({
+    ...region,
+    loops: region.loops.map((loop) => {
+      if (loop.length < 2) return loop;
+      const s0 = net.segments[loop[0]];
+      const s1 = net.segments[loop[1]];
+      if (!s0 || !s1) return loop;
+      const startFwd = s1.start === s0.end || s1.end === s0.end;
+      let currV = startFwd ? s0.start : s0.end;
+      const expanded: number[] = [];
+      for (const sIdx of loop) {
+        const orig = net.segments[sIdx];
+        if (!orig) continue;
+        const fwd = orig.start === currV;
+        currV = fwd ? orig.end : orig.start;
+        const pieces = segSubList[sIdx] ?? [];
+        expanded.push(...(fwd ? pieces : [...pieces].reverse()));
+      }
+      return expanded;
+    })
+  }));
+
+  return { vertices, segments, ...(regions ? { regions } : {}) };
+}
+
 export function flattenElement(el: DesignElement): DesignElement {
+  if (el.type === "boolean") return flattenBooleanElement(el);
   if (el.type !== "path" && !isConvertibleToPath(el)) return el;
   const asPath = el.type === "path" ? (el as PathElement) : convertShapeToPathElement(el);
   if (!asPath) return el;
-  const model = parsePathData(asPath.d);
+  if (asPath.network) {
+    const flatNet = flattenVectorNetwork(asPath.network);
+    if (flatNet === asPath.network) return asPath;
+    const { normalized, offsetX, offsetY, width, height } = normalizeNetworkOrigin(flatNet);
+    return {
+      ...asPath,
+      x: round2(asPath.x + offsetX),
+      y: round2(asPath.y + offsetY),
+      width,
+      height,
+      network: normalized
+    };
+  }
+  const model = parsePathData(asPath.d ?? "");
   if (!model || model.anchors.length === 0) return el;
   if (model.segments.every((s) => s.kind === "line")) return asPath;
   const flat = flattenPathData(model);

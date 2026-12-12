@@ -38,6 +38,7 @@ export class EditorStore {
   private gestureInitialDoc: DesignDocument | null = null;
   private listeners = new Set<(doc: DesignDocument) => void>();
   readonly revision = signal(0);
+  readonly gestureActive = signal(false);
   private historyListeners = new Set<(doc: DesignDocument) => void>();
   private gestureListeners = new Set<() => void>();
 private viewDoc: DesignDocument | null = null;
@@ -155,6 +156,7 @@ startGesture() {
     if (this.writesRefused()) return;
     if (!this.gestureInitialDoc) {
       this.gestureInitialDoc = this.doc;
+      this.gestureActive.value = true;
       this.notifyGesture();
     }
   }
@@ -163,12 +165,14 @@ endGesture() {
     if (this.writesRefused()) {
       const had = this.gestureInitialDoc !== null;
       this.gestureInitialDoc = null;
+      this.gestureActive.value = false;
       if (had) this.notifyGesture();
       return;
     }
     const initial = this.gestureInitialDoc;
     if (!initial) return;
     this.gestureInitialDoc = null;
+    this.gestureActive.value = false;
     this.notifyGesture();
     if (!deepEqual(initial, this.doc)) {
       this.past.push(initial);
@@ -182,11 +186,13 @@ cancelGesture() {
     if (this.writesRefused()) {
       const had = this.gestureInitialDoc !== null;
       this.gestureInitialDoc = null;
+      this.gestureActive.value = false;
       if (had) this.notifyGesture();
       return;
     }
     const initial = this.gestureInitialDoc;
     this.gestureInitialDoc = null;
+    this.gestureActive.value = false;
     if (initial) {
       this.doc = initial;
       this.publishChildSizeResolver();

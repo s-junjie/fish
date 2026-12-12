@@ -359,7 +359,7 @@ describe("applyOps", () => {
     expect(outcomes[0].ok).toBe(false);
   });
 
-  it("unions top-level shapes into one path, replacing the operands", () => {
+  it("unions top-level shapes into one non-destructive boolean group, wrapping the operands", () => {
     const start = doc([rect("a", 0, 0), rect("b", 50, 0)]);
     const { doc: next, outcomes } = applyOps(start, [
       { op: "boolean", intent: "union", targetIds: ["a", "b"] }
@@ -367,8 +367,11 @@ describe("applyOps", () => {
     expect(outcomes[0].ok).toBe(true);
     const id = outcomes[0].id as string;
     expect(getActivePage(next).children).toHaveLength(1);
-    expect(getActivePage(next).children[0].id).toBe(id);
-    expect(getActivePage(next).children[0].type).toBe("path");
+    const created = getActivePage(next).children[0] as any;
+    expect(created.id).toBe(id);
+    expect(created.type).toBe("boolean");
+    expect(created.booleanOp).toBe("union");
+    expect(created.children).toHaveLength(2);
   });
 
   it("unions shapes nested in the same frame, keeping the result inside it", () => {
@@ -381,7 +384,9 @@ describe("applyOps", () => {
     const f = getActivePage(next).children.find((el) => el.id === "f") as any;
     expect(f.children).toHaveLength(1);
     expect(f.children[0].id).toBe(id);
-    expect(f.children[0].type).toBe("path");
+    expect(f.children[0].type).toBe("boolean");
+    expect(f.children[0].booleanOp).toBe("union");
+    expect(f.children[0].children).toHaveLength(2);
     expect(getActivePage(next).children).toHaveLength(1);
   });
 

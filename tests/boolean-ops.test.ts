@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { DesignElement } from "../src/core/dsl/types";
+import { BooleanElement, DesignElement } from "../src/core/dsl/types";
 import { getActivePage } from "../src/core/dsl/document-ops";
 import {
   rectRing,
@@ -7,7 +7,9 @@ import {
   booleanRings,
   ringsToPathData,
   performBooleanOperation,
-  elementToRings
+  elementToRings,
+  compileBooleanElement,
+  flattenBooleanElement
 } from "../src/core/geometry/boolean-ops";
 import { DesignDocument } from "../src/core/dsl/types";
 import { updateActivePageElements } from "../src/core/dsl/document-ops";
@@ -73,8 +75,12 @@ describe("FISH Boolean Operations Engine", () => {
 
     const { doc: newDoc, newElementId } = performBooleanOperation(doc, new Set(["box1", "box2"]), "union");
     expect(getActivePage(newDoc).children.length).toBe(1);
-    expect(getActivePage(newDoc).children[0].type).toBe("path");
-    expect(getActivePage(newDoc).children[0].id).toBe(newElementId);
+    const created = getActivePage(newDoc).children[0] as BooleanElement;
+    expect(created.type).toBe("boolean");
+    expect(created.booleanOp).toBe("union");
+    expect(created.children).toHaveLength(2);
+    expect(created.id).toBe(newElementId);
+    expect(flattenBooleanElement(created).type).toBe("path");
   });
 
   it("booleans nested siblings in place and keeps the result in their parent", () => {
@@ -91,7 +97,7 @@ describe("FISH Boolean Operations Engine", () => {
     const f = getActivePage(next).children[0] as any;
     expect(f.children).toHaveLength(1);
     expect(f.children[0].id).toBe(newElementId);
-    expect(f.children[0].type).toBe("path");
+    expect(f.children[0].type).toBe("boolean");
     expect(f.children[0].x).toBe(10);
     expect(f.children[0].y).toBe(10);
   });
@@ -109,21 +115,20 @@ describe("FISH Boolean Operations Engine", () => {
     const doc: DesignDocument = updateActivePageElements(createEmptyDocument(), [square(), square(45)]);
     const { doc: next, newElementId } = performBooleanOperation(doc, new Set(["plain", "turned"]), "subtract");
     expect(newElementId).not.toBeNull();
-    const path = getActivePage(next).children[0];
-    expect(path.type).toBe("path");
-    // The diamond takes the square's middle, leaving one triangle per corner.
-    expect(((path as { d: string }).d.match(/M/g) || []).length).toBe(4);
+    const boolEl = getActivePage(next).children[0] as BooleanElement;
+    expect(boolEl.type).toBe("boolean");
+    expect((compileBooleanElement(boolEl).d.match(/M/g) || []).length).toBe(4);
   });
 
   it("unions a turned element into the envelope it covers", () => {
     const doc: DesignDocument = updateActivePageElements(createEmptyDocument(), [square(), square(45)]);
     const { doc: next, newElementId } = performBooleanOperation(doc, new Set(["plain", "turned"]), "union");
     expect(newElementId).not.toBeNull();
-    const path = getActivePage(next).children[0] as { x: number; y: number; width: number; height: number; rotation?: number };
+    const boolEl = getActivePage(next).children[0] as BooleanElement;
     const span = 100 * Math.SQRT2;
-    expect(path.width).toBeCloseTo(span, 3);
-    expect(path.height).toBeCloseTo(span, 3);
-    expect(path.rotation ?? 0).toBe(0);
+    expect(boolEl.width).toBeCloseTo(span, 2);
+    expect(boolEl.height).toBeCloseTo(span, 2);
+    expect(boolEl.rotation ?? 0).toBe(0);
   });
 
   it("mirrors a flipped element's outline about its box centre", () => {

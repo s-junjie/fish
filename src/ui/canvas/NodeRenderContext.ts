@@ -41,6 +41,7 @@ export interface NodeRenderContext {
   onRedoCanvasText?: () => string | null;
   onOnPathTextBounds?: (id: string, box: { x: number; y: number; width: number; height: number }) => void;
   editingPathId?: string | null;
+  booleanPreview?: boolean;
   applyRuntimeStates?: (els: DesignElement[]) => DesignElement[];
 
   frameTitles?: boolean;

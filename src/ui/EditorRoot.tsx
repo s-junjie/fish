@@ -46,7 +46,6 @@ import { editorHostRef, useHostLifecycle } from "./hooks/lifecycle";
 import { installFrameResizeModifier } from "./hooks/useFrameResizeModifier";
 import { getImageCropTarget, setImageCropTarget } from "./hooks/image-crop-edit";
 import { useReadOnlyLock } from "./hooks/useReadOnlyLock";
-import { usePenEditing } from "./hooks/usePenEditing";
 import { useTestBridge } from "./hooks/useTestBridge";
 import { useStructuralCommands } from "./hooks/useStructuralCommands";
 import { useComponentCommands } from "./hooks/useComponentCommands";
@@ -106,6 +105,7 @@ export function EditorRoot({ readOnly }: EditorRootProps) {
     commitSnapshot,
     startDragGesture,
     endDragGesture,
+    gestureActive,
     undo: handleUndo,
     redo: handleRedo
   } = useEditorStore((v) => {
@@ -179,16 +179,6 @@ const activePage = getActivePage(doc);
     () => [...realSelected, ...virtualSelections.map((s) => s.node)],
     [realSelected, virtualSelections]
   );
-  const inline = useInlineEditing({
-    store,
-    docRef,
-    setDoc,
-    commitSnapshot,
-    startDragGesture,
-    endDragGesture,
-    setSelectedIds,
-    selectedIds
-  });
   const leaveComments = useCallback(
     (next: ToolType) => {
       if (next === "comment") return;
@@ -198,6 +188,17 @@ const activePage = getActivePage(doc);
     [comments.setActiveThreadId, comments.setDraftTarget]
   );
   const tool = useToolState(docRef, selectedIds, leaveComments);
+  const inline = useInlineEditing({
+    store,
+    docRef,
+    setDoc,
+    commitSnapshot,
+    startDragGesture,
+    endDragGesture,
+    setSelectedIds,
+    selectedIds,
+    setActiveTool: tool.setActiveTool
+  });
   const primarySelected = selectedElements[0] as DesignElement | undefined;
 
   const handleOnPathTextBounds = useCallback(
@@ -206,18 +207,6 @@ const activePage = getActivePage(doc);
     },
     [store]
   );
-
-  const pen = usePenEditing({
-    docRef,
-    doc,
-    activePage,
-    commitSnapshot,
-    setSelectedIds,
-    setEditingPathId: inline.setEditingPathId,
-    setSelectedAnchorIdxs: inline.setSelectedAnchorIdxs,
-    setActiveTool: tool.setActiveTool,
-    showHint: hint.showHint
-  });
 
 const {
     importHtmlFile: handleImportHtmlFile,
@@ -315,8 +304,7 @@ const handleZoomFit = useCallback(() => {
   }, [selectedElements, handleZoomToSelection, handleZoomToFit]);
 
 useShortcuts({
-    onCyclePenMode: pen.cycleMode,
-    penActive: tool.activeTool === "path",
+    onSetVectorTool: inline.setVectorTool,
     selectedIds,
     onSetScaleTool: tool.scaleTool.toggle,
     isScaleToolActive: tool.isScaleTool,
@@ -402,6 +390,7 @@ const gestures = useCanvasGestures({
     commitSnapshot,
     setHintMessage: hint.showHint,
     startCanvasTextEdit: inline.startCanvasTextEdit,
+    startPathEdit: inline.startPathEdit,
     editingPathId: inline.editingPathId,
     onAnchorMarquee: inline.handleAnchorMarquee,
     onCommentAtElement: comments.handleCommentAtElement,
@@ -751,6 +740,7 @@ const handleRecover = useCallback(() => {
         commitSnapshot,
         startDragGesture,
         endDragGesture,
+        gestureActive,
         editingPathElement
       }}
       selection={{ selectedIds, setSelectedIds, selectedElements, primarySelected: primarySelected || null, multiBounds }}
@@ -759,7 +749,6 @@ const handleRecover = useCallback(() => {
       smart={{ ...smartSelectionGesture, smartSelection }}
       inline={inline}
       tool={tool}
-      pen={pen}
       present={present}
       commands={{
         handleZoomIn,

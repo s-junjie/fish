@@ -6,10 +6,12 @@ import {
   StarElement,
   LineElement,
   ArrowElement,
-  PathElement
+  PathElement,
+  VectorNetwork
 } from "../dsl/types";
 import { parseCornerRadii } from "./rounded-box";
 import { ellipseToPathData, polygonToPathData, starToPathData } from "../compile";
+import { pathDataToNetwork } from "./vector-network";
 
 const KAPPA = 0.5522847498307935;
 const r2 = (n: number) => Math.round(n * 100) / 100;
@@ -128,7 +130,15 @@ export function isVectorEditable(el: DesignElement): boolean {
   );
 }
 
-export function convertShapeToPathElement(el: DesignElement): PathElement | null {
+export function ensurePathNetwork(el: PathElement): VectorNetwork {
+  if (el.network) return el.network;
+  return pathDataToNetwork(el.d ?? "", el.fillRule);
+}
+
+export function convertShapeToPathElement(
+  el: DesignElement,
+  options?: { asNetwork?: boolean }
+): PathElement | null {
   if (el.type === "path") return el as PathElement;
   if (!isConvertibleToPath(el)) return null;
 
@@ -157,7 +167,7 @@ export function convertShapeToPathElement(el: DesignElement): PathElement | null
 
   if (!d) return null;
 
-  return {
+  const basePath: PathElement = {
     id: el.id,
     type: "path",
     name: el.name ? `${el.name}` : "Vector",
@@ -175,7 +185,14 @@ export function convertShapeToPathElement(el: DesignElement): PathElement | null
     strokes: el.strokes,
     isMask: el.isMask,
     effects: el.effects,
-    adjust: el.adjust,
-    d
+    adjust: el.adjust
   };
+
+  if (options?.asNetwork) {
+    return {
+      ...basePath,
+      network: pathDataToNetwork(d)
+    };
+  }
+  return { ...basePath, d };
 }

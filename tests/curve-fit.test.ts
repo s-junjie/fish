@@ -7,8 +7,11 @@ import {
   booleanRings,
   ringsToPathData,
   elementToRings,
-  performBooleanOperation
+  performBooleanOperation,
+  compileBooleanElement,
+  flattenBooleanElement
 } from "../src/core/geometry/boolean-ops";
+import type { BooleanElement } from "../src/core/dsl/types";
 import { parsePathData, scalePathData, serializePathData } from "../src/core/geometry/path-data";
 import { cubicAt, quadAt } from "../src/core/geometry/path-ops";
 import { DesignDocument } from "../src/core/dsl/types";
@@ -157,6 +160,8 @@ describe("curve fitting recovers Béziers from boolean polygons", () => {
       { id: "b", type: "ellipse", x: 20, y: 20, width: 60, height: 60 }
     ]);
     const { doc: next } = performBooleanOperation(doc, new Set(["a", "b"]), "subtract");
-    expect((getActivePage(next).children[0] as any).fillRule).toBe("evenodd");
+    const boolEl = getActivePage(next).children[0] as BooleanElement;
+    expect(compileBooleanElement(boolEl).fillRule).toBe("evenodd");
+    expect(flattenBooleanElement(boolEl).fillRule).toBe("evenodd");
   });
 });

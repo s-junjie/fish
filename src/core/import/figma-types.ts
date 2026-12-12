@@ -65,6 +65,33 @@ export interface FigmaVectorPath {
   windingRule?: string;
 }
 
+export interface FigmaVectorVertex {
+  x: number;
+  y: number;
+  strokeCap?: string;
+  strokeJoin?: string;
+  cornerRadius?: number;
+  handleMirroring?: string;
+}
+
+export interface FigmaVectorSegment {
+  start: number;
+  end: number;
+  tangentStart?: { x: number; y: number };
+  tangentEnd?: { x: number; y: number };
+}
+
+export interface FigmaVectorRegion {
+  windingRule?: string;
+  loops?: number[][];
+}
+
+export interface FigmaVectorNetwork {
+  vertices: FigmaVectorVertex[];
+  segments: FigmaVectorSegment[];
+  regions?: FigmaVectorRegion[];
+}
+
 export interface FigmaGridTrack {
   type: "FLEX" | "FIXED" | "HUG";
   value?: number;
@@ -177,6 +204,7 @@ export interface FigmaNode {
 
   fillGeometry?: FigmaVectorPath[];
   strokeGeometry?: FigmaVectorPath[];
+  vectorNetwork?: FigmaVectorNetwork;
   fillWeight?: number;
 
   characters?: string;
@@ -232,6 +260,7 @@ export interface FigmaNode {
 
   relativeTransform?: number[][];
   rotation?: number;
+  booleanOperation?: string;
 
   slideTransition?: { style?: string; duration?: number; curve?: string; timing?: { type?: string; delay?: number } };
   isSkippedSlide?: boolean;

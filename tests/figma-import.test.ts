@@ -660,11 +660,7 @@ describe("vector geometry", () => {
     expect(state.gaps.map((g) => g.property)).not.toContain("path:geometry");
   });
 
-  it("takes one rule for all regions, and names the pick when they disagree", () => {
-    // `evenodd` wins because a hole is only expressible that way; a `nonzero`
-    // pick would fill a donut in. Regions that do not overlap render the same
-    // either way, which is every case seen — so the conflict is reported, not
-    // refused.
+  it("preserves mixed winding rules as multi-region VectorNetwork without lossy gap", () => {
     const { el, state } = walkOne({
       id: "1:2",
       type: "VECTOR",
@@ -674,9 +670,38 @@ describe("vector geometry", () => {
         { path: "M10 10 h5 v5 h-5 Z", windingRule: "NONZERO" }
       ]
     });
-    expect((el as { fillRule?: string }).fillRule).toBe("evenodd");
-    const gap = state.gaps.find((g) => g.property === "path:geometry:mixedWinding");
-    expect(gap?.value).toContain("winding rules");
+    const net = (el as { network?: { regions?: Array<{ windingRule?: string }> } }).network;
+    expect(net).toBeDefined();
+    expect(net?.regions?.map((r) => r.windingRule)).toEqual(["evenodd", "nonzero"]);
+    expect(state.gaps.map((g) => g.property)).not.toContain("path:geometry:mixedWinding");
+  });
+
+  it("maps Figma vectorNetwork losslessly including cornerRadius, mirror, caps, and regions", () => {
+    const { el } = walkOne({
+      id: "1:3",
+      type: "VECTOR",
+      absoluteBoundingBox: { x: 0, y: 0, width: 100, height: 100 },
+      vectorNetwork: {
+        vertices: [
+          { x: 0, y: 0, strokeCap: "ARROW_LINES" },
+          { x: 50, y: 0, cornerRadius: 8, handleMirroring: "ANGLE_AND_LENGTH" },
+          { x: 50, y: 50, strokeCap: "ROUND" }
+        ],
+        segments: [
+          { start: 0, end: 1, tangentStart: { x: 10, y: -10 } },
+          { start: 1, end: 2 }
+        ],
+        regions: [{ windingRule: "EVENODD", loops: [[0, 1]] }]
+      }
+    });
+    const net = (el as { network?: any }).network;
+    expect(net).toBeDefined();
+    expect(net.vertices[0].strokeCap).toBe("arrow-lines");
+    expect(net.vertices[1].cornerRadius).toBe(8);
+    expect(net.vertices[1].mirror).toBe("all");
+    expect(net.vertices[2].strokeCap).toBe("round");
+    expect(net.segments[0].tangentStart).toEqual({ x: 10, y: -10 });
+    expect(net.regions[0].windingRule).toBe("evenodd");
   });
 
   it("keeps a unanimous `evenodd` region set evenodd", () => {
@@ -2622,5 +2647,122 @@ describe("a Figma section", () => {
   it("leaves a plain frame without the flag", () => {
     const { el } = walkOne(frame("plain"));
     expect((el as any).section).toBeUndefined();
+  });
+
+  it("preserves editable vectorNetwork and strokes on stroke-only Figma VECTOR nodes", () => {
+    const { el } = walkOne({
+      id: "1:99",
+      type: "VECTOR",
+      absoluteBoundingBox: { x: 0, y: 0, width: 100, height: 50 },
+      strokes: [{ type: "SOLID", color: rgb(0, 0, 0) }],
+      strokeWeight: 2,
+      vectorNetwork: {
+        vertices: [
+          { x: 0, y: 25, strokeCap: "ROUND" },
+          { x: 100, y: 25, strokeCap: "ARROW_EQUILATERAL" }
+        ],
+        segments: [{ start: 0, end: 1 }]
+      }
+    } as FigmaNode);
+    expect(el?.type).toBe("path");
+    expect((el as any).network?.vertices[0].strokeCap).toBe("round");
+    expect((el as any).network?.vertices[1].strokeCap).toBe("arrow-triangle");
+    expect((el as any).strokes?.[0]).toMatchObject({ width: 2 });
+    expect((el as any).fills).toBeUndefined();
+  });
+});
+
+describe("Figma BOOLEAN_OPERATION import", () => {
+  const figmaRect = (id: string, x: number, y: number, w: number, h: number): FigmaNode => ({
+    id,
+    name: id,
+    type: "RECTANGLE",
+    absoluteBoundingBox: { x, y, width: w, height: h },
+    fills: [{ type: "SOLID", color: rgb(0, 0, 0) }]
+  });
+
+  it("imports UNION, SUBTRACT, INTERSECT, EXCLUDE as non-destructive BooleanElement with synced bounds", () => {
+    const ops: Array<[string, "union" | "subtract" | "intersect" | "exclude", { x: number; y: number; width: number; height: number }]> = [
+      ["UNION", "union", { x: 100, y: 100, width: 150, height: 100 }],
+      ["SUBTRACT", "subtract", { x: 100, y: 100, width: 50, height: 100 }],
+      ["INTERSECT", "intersect", { x: 150, y: 100, width: 50, height: 100 }],
+      ["EXCLUDE", "exclude", { x: 100, y: 100, width: 150, height: 100 }]
+    ];
+
+    for (const [figmaOp, expectedOp, expectedBox] of ops) {
+      const { el } = walkOne({
+        id: `bool-${figmaOp}`,
+        name: `Bool ${figmaOp}`,
+        type: "BOOLEAN_OPERATION",
+        booleanOperation: figmaOp,
+        cornerRadius: 6,
+        absoluteBoundingBox: { ...expectedBox },
+        fills: [{ type: "SOLID", color: rgb(0.2, 0.4, 0.8) }],
+        children: [figmaRect(`${figmaOp}-a`, 100, 100, 100, 100), figmaRect(`${figmaOp}-b`, 150, 100, 100, 100)]
+      });
+      expect(el?.type).toBe("boolean");
+      const boolEl = el as any;
+      expect(boolEl.booleanOp).toBe(expectedOp);
+      expect(boolEl.borderRadius).toBe(6);
+      expect(boolEl.children).toHaveLength(2);
+      expect(boolEl.x).toBeCloseTo(expectedBox.x, 3);
+      expect(boolEl.y).toBeCloseTo(expectedBox.y, 3);
+      expect(boolEl.width).toBeCloseTo(expectedBox.width, 3);
+      expect(boolEl.height).toBeCloseTo(expectedBox.height, 3);
+    }
+  });
+
+  it("supports nested BOOLEAN_OPERATION children cleanly", () => {
+    const inner: FigmaNode = {
+      id: "inner",
+      type: "BOOLEAN_OPERATION",
+      booleanOperation: "UNION",
+      absoluteBoundingBox: { x: 10, y: 10, width: 120, height: 80 },
+      children: [figmaRect("r1", 10, 10, 80, 80), figmaRect("r2", 50, 10, 80, 80)]
+    };
+    const outer: FigmaNode = {
+      id: "outer",
+      type: "BOOLEAN_OPERATION",
+      booleanOperation: "SUBTRACT",
+      absoluteBoundingBox: { x: 10, y: 10, width: 120, height: 80 },
+      fills: [{ type: "SOLID", color: rgb(1, 0, 0) }],
+      children: [inner, figmaRect("r3", 80, 30, 50, 40)]
+    };
+    const { el } = walkOne(outer);
+    expect(el?.type).toBe("boolean");
+    const outerBool = el as any;
+    expect(outerBool.booleanOp).toBe("subtract");
+    expect(outerBool.children).toHaveLength(2);
+    expect(outerBool.children[0].type).toBe("boolean");
+    expect(outerBool.children[0].booleanOp).toBe("union");
+  });
+
+  it("falls back to vector path when children are absent or incompatible without leaking IDs or gaps", () => {
+    const noChildren = walkOne({
+      id: "bool-no-kids",
+      type: "BOOLEAN_OPERATION",
+      booleanOperation: "UNION",
+      absoluteBoundingBox: { x: 0, y: 0, width: 40, height: 40 },
+      fills: [{ type: "SOLID", color: rgb(0, 0, 0) }],
+      fillGeometry: [{ path: "M0 0H40V40H0Z", windingRule: "NONZERO" }]
+    });
+    expect(noChildren.el?.type).toBe("path");
+
+    const incompatible = walkOne({
+      id: "bool-bad-kids",
+      type: "BOOLEAN_OPERATION",
+      booleanOperation: "UNION",
+      absoluteBoundingBox: { x: 0, y: 0, width: 100, height: 100 },
+      fills: [{ type: "SOLID", color: rgb(0, 0, 0) }],
+      fillGeometry: [{ path: "M0 0H100V100H0Z", windingRule: "NONZERO" }],
+      children: [
+        figmaRect("good-rect", 0, 0, 50, 50),
+        { id: "bad-frame", type: "FRAME", absoluteBoundingBox: { x: 20, y: 20, width: 40, height: 40 }, children: [] }
+      ]
+    });
+    expect(incompatible.el?.type).toBe("path");
+    expect(incompatible.state.usedIds.has("good-rect")).toBe(false);
+    expect(incompatible.state.usedIds.has("bad-frame")).toBe(false);
+    expect(incompatible.state.elementCount).toBe(1);
   });
 });

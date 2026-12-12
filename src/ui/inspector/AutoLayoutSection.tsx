@@ -163,7 +163,8 @@ export function AutoLayoutSection({
         ? "2"
         : "4");
 
-  const frame = isContainerEl && !sectionSelected ? (primarySelected as FrameElement) : undefined;
+  const booleanSelected = primarySelected.type === "boolean";
+  const frame = isContainerEl && !sectionSelected && !booleanSelected ? (primarySelected as FrameElement) : undefined;
   const frameLayout = frame ? layoutOf(frame) : undefined;
   const pad: PadTuple = (() => {
     const p = frameLayout?.padding;
@@ -297,7 +298,10 @@ export function AutoLayoutSection({
   if (!isContainerEl && !parent && !isPolygon && !showSize) return null;
 
   const childPlacement = Boolean(parentLayout);
-  const fitTarget = showSize && !multiBounds && primarySelected && isContainer(primarySelected) ? primarySelected : null;
+  const fitTarget =
+    showSize && !multiBounds && primarySelected && !booleanSelected && isContainer(primarySelected)
+      ? primarySelected
+      : null;
   const fitRefusal = frameFitRefusal(fitTarget);
 
   const ALIGN_SELF_OPTIONS = [

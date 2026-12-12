@@ -173,13 +173,14 @@ All scene nodes belong to one of these types:
 | `frame` | `children`, auto-layout keys, `overflow`, `border-radius`, `cornerSmoothing`, `section`, `fills`, `strokes` | Sole structural container. `section: true` makes it a named page region rather than a screen — see below. |
 | `component` | as `frame` + `setId`, `variantProperties` | Reusable master component or set variant. |
 | `componentSet` | `children`, `name`, `variantGroupProperties`, auto-layout keys | Container for component variants. Holds `component` children only; opt into Auto-Layout (`display: flex` / `grid`) or omit `display` for free-form positioning. |
+| `boolean` | `booleanOp`, `children`, `fills`, `strokes`, `border-radius` | Non-destructive boolean container (`union`, `subtract`, `intersect`, `exclude`). Evaluates visible `children` bottom-up (`children[0]` is the base for `subtract`) and paints only the compiled silhouette with `evenodd` fill rule — never draws children individually. Rejects `display`, `overflow`, `scroll-x`/`scroll-y`, `layoutGuides`, and `slide`. |
 | `instance` | `componentId`, `width`, `height`, `sizeOverride`, `overrides` (+ base element keys) | Renders master subtree; carries no `children`. As a canvas element, the instance itself supports all standard transforms (`rotate`, `scale`), coordinates, opacity, and paint. `componentId` must point at a `type:"component"` node — a `frame` is not a master and renders as a dashed empty box. An omitted width/height is copied from the master. |
 | `text` | `content`, `style`, `spans`, `onPath` | Text element. Glyphs paint via `fills` (default black). |
 | `rect` | `fills`, `strokes`, `border-radius`, `cornerSmoothing` | Rectangle / card shape. |
 | `ellipse` | `fills`, `strokes`, `sweep`, `startAngle`, `innerRadius`, `gap` | Ellipse, pie slice, donut, gauge. |
 | `polygon` | `sides` (3..24), `border-radius`, `cornerSmoothing`, `fills`, `strokes` | Regular polygon. |
 | `star` | `points` (3..24), `innerRadius` (0..0.99), `border-radius`, `cornerSmoothing`, `fills`, `strokes` | Regular star. `points` counts spikes. |
-| `path` | `d`, `fills`, `strokes`, `fill-rule` | Freeform vector path. |
+| `path` | `d` or `network`, `fills`, `strokes`, `fill-rule` | Freeform vector path or multi-curve vector network. |
 | `line` | `dx`, `dy`, `strokes` | Line segment from `(x, y)` to `(x+dx, y+dy)`. |
 | `arrow` | `dx`, `dy`, `strokes` | Vector arrow with head at `(x+dx, y+dy)`. |
 | `video` | `assetId`, `autoplay`, `loop`, `muted`, `controls`, `border-radius` | Embedded or external video player. |
@@ -191,6 +192,29 @@ All scene nodes belong to one of these types:
 - It lives at the **top level of the page**; the editor never places one inside another frame.
 - Its `name` paints as an opaque pill just **above** the box while editing — chrome, like every frame title, never in an export or `?view=canvas`.
 - Its plate is ordinary `fills` (`#1E1E1E` on the default dark page, `#FFFFFF` on a light one) and `border-radius` is ordinary too, so an export carries exactly what the canvas shows.
+
+**Non-destructive boolean groups.** `{ "type": "boolean", "booleanOp": "subtract", "children": [...] }` combines its visible shape `children` live without baking them into a static path:
+
+- `booleanOp` is `"union" | "subtract" | "intersect" | "exclude"`. `children[]` is ordered bottom-up (`children[0]` is the bottom-most layer, so `subtract` subtracts `children[1..]` from `children[0]`). Hidden children (`visible: false`) are skipped without deleting them, and nested `boolean` containers compose recursively.
+- Only the compiled silhouette is painted (`fill-rule: evenodd`) using the boolean group's own `fills`, `strokes`, `effects`, and uniform `border-radius`; children are never drawn separately.
+- `display`, `autoLayout`, `overflow`, `scroll-x`/`scroll-y`, `layoutGuides`, and `slide` are dropped with a repair.
+
+```jsonc
+{
+  "type": "boolean",
+  "booleanOp": "subtract",
+  "name": "Badge Cutout",
+  "x": 40,
+  "y": 40,
+  "width": 120,
+  "height": 120,
+  "fills": [{ "type": "solid", "color": "#E8A33D" }],
+  "children": [
+    { "type": "rect", "x": 0, "y": 0, "width": 120, "height": 120 },
+    { "type": "ellipse", "x": 30, "y": 30, "width": 60, "height": 60 }
+  ]
+}
+```
 
 ## CSS-Diff (How FISH Differs From Standard CSS)
 
@@ -257,6 +281,17 @@ A CSS spelling can be accepted, ignored, or stored differently:
 - **`scale` is a mirror, not a size.** `"-1 1"` / `"1 -1"` flip an axis; any magnitude other than `1` is refused and reported, because a bigger box is `width` / `height`, not a transform.
 - **`line-height` numbers are unitless multipliers, not px.** `lineHeight: 1.4` means `1.4 * fontSize`. A bare number `27` on a 23px font resolves to `23 * 27 = 621px` and fails height check; a hug-height text hides that overflow, so `check` reports any bare number above `4` by name. Write `"27px"` for absolute pixels.
 - **`path` commands (`d`) are stored as written.** `width` / `height` are its box, not a scale, so a `d` authored for 24×24 inside a 48px box draws in the top-left quarter. Write `viewBox: "0 0 24 24"` and normalize bakes the scale into `d` once — the key itself is not stored, so `d` is still the raw geometry afterwards. Without it, author `d` in the target size (or generate via `./tools/fish assets icon <file.svg> --size N` / `--source lucide --size N`). Scaling a 24×24 outline icon down to `12`–`16px` keeps visual Lucide proportion only when `strokes[].width` scales proportionally (`strokeWidth * (size / 24)`), because `viewBox` baking scales geometry without mutating strokes. Resizing the LAYER — a canvas drag, the Scale tool, or `apply` patching `width`/`height` — bakes the factor into `d` as well, so patch a path's box instead of hand-transforming its commands. A `d` that covers under a third of its box is reported as an `info`, because an outline left behind by a box edit is otherwise invisible.
+- **Use `d` for simple paths/icons and `network` for branching graphs or multi-region fills.** A `path` element may supply `network: { vertices, segments, regions? }` instead of `d` (when both are given, `network` wins and `d` is dropped; `viewBox` bakes into `network` just like `d`). `vertices[]` hold local `{ x, y, mirror?: "none"|"angle"|"all", cornerRadius?, strokeCap?: "butt"|"round"|"square"|"arrow-lines"|"arrow-triangle", strokeJoin?: "miter"|"round"|"bevel" }`; `segments[]` hold `{ start, end, tangentStart?, tangentEnd? }` with tangents as relative offsets from the endpoint; `regions[]` (optional; omit for open/stroke-only graphs) hold `{ windingRule?: "nonzero"|"evenodd", loops: number[][], fills? }` where each loop is an ordered closed cycle of `segments` indices:
+  ```jsonc
+  {
+    "type": "path", "width": 100, "height": 100,
+    "network": {
+      "vertices": [{ "x": 0, "y": 50 }, { "x": 100, "y": 50 }, { "x": 50, "y": 0 }, { "x": 50, "y": 100 }],
+      "segments": [{ "start": 0, "end": 1 }, { "start": 2, "end": 3 }, { "start": 0, "end": 2 }, { "start": 2, "end": 1 }, { "start": 1, "end": 3 }, { "start": 3, "end": 0 }],
+      "regions": [{ "loops": [[2, 3, 0]], "fills": [{ "type": "solid", "color": "#E8A33D" }] }]
+    }
+  }
+  ```
 - **A top-level frame's name is editor chrome, not artwork.** The canvas paints it above the frame while you edit; no export and no `?view=canvas` render carries it. Wrapping a design in an extra artboard frame to hide the name changes nothing — and the name is still editable in the Layers panel.
 
 ## Layout Guides

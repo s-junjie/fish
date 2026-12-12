@@ -7,6 +7,8 @@ import {
   RectElement
 } from "../../core/dsl/types";
 import { getGradientStops, getShapeLocalPath, isGradientPaint } from "../../core/geometry/gradient-utils";
+import { compileVectorNetwork } from "../../core/geometry/vector-network";
+import { compileBooleanElement } from "../../core/geometry/boolean-compile";
 import { rectToPathData } from "../../core/compile";
 import { paintLayerIndex, topPaint } from "../../core/dsl/paint-stack";
 import { elementPivot, elementTransformMatrix } from "../../core/geometry/transforms";
@@ -111,6 +113,19 @@ function instanceBoxPath(el: DesignElement, box: InstanceBox | null): string | n
 }
 
 function ownGeometry(el: DesignElement, box: InstanceBox | null): MaskShape[] | null {
+  if (el.type === "boolean") {
+    const compiled = compileBooleanElement(el);
+    return compiled.d ? [{ d: compiled.d, m: identityMatrix(), clipRule: "evenodd" }] : null;
+  }
+  if (!box && el.type === "path" && (el as PathElement).network) {
+    const compiled = compileVectorNetwork((el as PathElement).network!);
+    if (compiled.fillRegions.length > 0) {
+      return compiled.fillRegions.map((r) => ({ d: r.d, m: identityMatrix(), clipRule: r.fillRule }));
+    }
+    return compiled.outlineD
+      ? [{ d: compiled.outlineD, m: identityMatrix(), clipRule: (el as PathElement).fillRule }]
+      : null;
+  }
   const d = instanceBoxPath(el, box) ?? getShapeLocalPath(el);
   if (!d) return null;
   return [{ d, m: identityMatrix(), clipRule: el.type === "path" ? (el as PathElement).fillRule : undefined }];
@@ -138,7 +153,7 @@ function shapeGeometry(el: DesignElement, box: InstanceBox | null): MaskShape[] 
     return outline?.d ? [{ d: outline.d, m: identityMatrix(), clipRule: outline.fillRule }] : null;
   }
   if (el.type === "html" || el.type === "video") return null;
-  if ((el as { children?: DesignElement[] }).children?.length) {
+  if (el.type !== "boolean" && (el as { children?: DesignElement[] }).children?.length) {
     const inner = contentsGeometry(el, null);
     if (inner) return inner;
   }
@@ -299,7 +314,7 @@ function maskContent(
     return geo ? (
       <>
         {geo.map((s, i) => (
-          <path key={i} d={s.d} fill={CANVAS_MASK_KEEP} transform={matrixToSvg(s.m)} clipRule={s.clipRule} />
+          <path key={i} d={s.d} fill={CANVAS_MASK_KEEP} transform={matrixToSvg(s.m)} clipRule={s.clipRule} fillRule={s.clipRule} />
         ))}
       </>
     ) : (
@@ -329,7 +344,7 @@ function maskContent(
             d={shapeLocalD}
             fill={fillVal}
             fillOpacity={folded ? 1 : typeof f.opacity === "number" ? f.opacity : 1}
-            fillRule={el.type === "path" ? (el as PathElement).fillRule : undefined}
+            fillRule={el.type === "boolean" ? "evenodd" : el.type === "path" ? (el as PathElement).fillRule : undefined}
           />
         );
       })}

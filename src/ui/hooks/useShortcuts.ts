@@ -27,8 +27,7 @@ export function useShortcuts(options: UseShortcutsOptions) {
     startRenaming,
     startCanvasTextEdit,
     onSetScaleTool,
-    onCyclePenMode,
-    penActive = false,
+    onSetVectorTool,
     isScaleToolActive = false,
     onLeaveScaleTool,
     isSpacePressed,
@@ -70,9 +69,6 @@ export function useShortcuts(options: UseShortcutsOptions) {
     onImportHtmlClip
   });
 
-  const penActiveRef = useRef(penActive);
-  penActiveRef.current = penActive;
-
   const zoomRef = useRef<ZoomCommands>({ onZoomIn, onZoomOut, onZoomToActualSize, onZoomToFit, onZoomToSelection });
   zoomRef.current = { onZoomIn, onZoomOut, onZoomToActualSize, onZoomToFit, onZoomToSelection };
 
@@ -89,7 +85,7 @@ export function useShortcuts(options: UseShortcutsOptions) {
       startRenaming,
       startCanvasTextEdit,
       onSetScaleTool,
-      onCyclePenMode,
+      onSetVectorTool,
       isScaleToolActive,
       onLeaveScaleTool,
       isSpacePressed,
@@ -107,8 +103,7 @@ export function useShortcuts(options: UseShortcutsOptions) {
       presentation,
       onTogglePresent,
       activeEls: () => getActivePage(docRef.current).children,
-      zoom: () => zoomRef.current,
-      penActive: () => penActiveRef.current
+      zoom: () => zoomRef.current
   };
   const shortcutCtxRef = useRef(shortcutCtx);
   shortcutCtxRef.current = shortcutCtx;

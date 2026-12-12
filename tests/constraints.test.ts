@@ -44,7 +44,7 @@ const tri = (props: Partial<PathElement> = {}): PathElement => ({
 
 /** The path's own extents, read back from the data rather than from the box. */
 const drawn = (el: DesignElement): { minX: number; minY: number; maxX: number; maxY: number } => {
-  const parsed = parsePathData((el as PathElement).d);
+  const parsed = parsePathData((el as PathElement).d ?? "");
   if (!parsed) throw new Error("unparseable d");
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
   for (const a of parsed.anchors) {

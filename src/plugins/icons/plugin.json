@@ -1,7 +1,7 @@
 {
   "id": "fish.icons",
   "name": "Icon Explorer",
-  "description": "Search & insert 24×24 Lucide and Remix vector icons",
+  "description": "Search & insert vector icons from Lucide and Remix",
   "category": "asset",
   "icon": "icons",
   "version": "1.1.0",
@@ -11,7 +11,13 @@
   "minHeight": 280,
   "resize": "vertical",
   "attribution": [
-    { "name": "Lucide", "url": "https://lucide.dev" },
-    { "name": "Remix Icon", "url": "https://remixicon.com" }
+    {
+      "name": "Lucide",
+      "url": "https://lucide.dev"
+    },
+    {
+      "name": "Remix Icon",
+      "url": "https://remixicon.com"
+    }
   ]
 }

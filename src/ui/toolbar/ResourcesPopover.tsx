@@ -1,6 +1,7 @@
+import type { ComponentChildren } from "preact";
 import { useState, useRef } from "preact/hooks";
 import { createPortal } from "preact/compat";
-import { Search, Scissors, Sparkles, Image, Package, Upload, Aperture, Film, Download, Check } from "lucide-react";
+import { Search, Scissors, Sparkles, Image, Package, Upload, Aperture, Film, Download } from "lucide-react";
 import { t } from "../../i18n";
 import { installPluginFile, installPluginOnline, pluginList as pluginListSignal, removePlugin } from "../../core/plugins/store";
 import { fetchPluginCatalog } from "../../core/plugins/catalog";
@@ -42,6 +43,72 @@ function isNewerVersion(remote: string, installed: string): boolean {
 }
 
 const MENU_INSIDE = "[data-plugin-menu]";
+
+interface PluginRowProps {
+  item: Row;
+  iconNode: ComponentChildren;
+  installingId: string | null;
+  onActivate?: (row: Row) => void;
+  onContextMenu?: (e: MouseEvent) => void;
+  onOnlineInstall: (e: Event, manifest: PluginManifest) => void;
+}
+
+function PluginRow({ item, iconNode, installingId, onActivate, onContextMenu, onOnlineInstall }: PluginRowProps) {
+  const isRowInstalling = installingId === item.id;
+  const actionManifest = item.installed ? item.updateAvailable : item.manifest;
+  const actionLabel = item.installed
+    ? isRowInstalling
+      ? t("plugins.updating")
+      : t("plugins.update")
+    : isRowInstalling
+      ? t("plugins.installing")
+      : t("plugins.install");
+
+  return (
+    <div
+      onClick={onActivate ? () => onActivate(item) : undefined}
+      onContextMenu={onContextMenu}
+      className={`flex items-center gap-2.5 px-2 py-2 rounded-ctl hover:bg-surface text-left transition-colors group font-sans ${
+        item.installed ? "cursor-pointer" : ""
+      }`}
+    >
+      <div className="w-7 h-7 rounded-ctl bg-raised border border-rule flex items-center justify-center flex-none group-hover:border-rule-strong">
+        {iconNode}
+      </div>
+      <div className="flex-1 min-w-0">
+        <div className="flex items-center gap-1.5">
+          <span className="text-ui font-medium text-ink truncate font-sans">
+            {item.name}
+          </span>
+          {item.installed && (
+            <span className="text-micro text-ink-muted/60 font-sans">
+              v{item.manifest.version}
+            </span>
+          )}
+        </div>
+        <div className="text-row leading-snug text-ink-muted break-words font-sans">
+          {item.description}
+        </div>
+      </div>
+      {actionManifest && (
+        <Button
+          variant="boxed"
+          size="text"
+          disabled={isRowInstalling}
+          onClick={(e) => {
+            e.stopPropagation();
+            void onOnlineInstall(e, actionManifest);
+          }}
+          className={`flex items-center gap-1 shrink-0 ${item.installed ? "text-brand" : ""}`}
+          title={item.updateAvailable ? `v${item.manifest.version} → v${item.updateAvailable.version}` : undefined}
+        >
+          <Download size={12} className="flex-none" />
+          <span>{actionLabel}</span>
+        </Button>
+      )}
+    </div>
+  );
+}
 
 export function ResourcesPopover({ onClose, onOpenPlugin, anchorRef }: ResourcesPopoverProps) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -182,7 +249,7 @@ export function ResourcesPopover({ onClose, onOpenPlugin, anchorRef }: Resources
       />
       <div
         ref={mergeRefs(containerHost, catalogHost, pickerHost)}
-        className="w-80 bg-panel border border-rule-strong shadow-popover rounded-panel overflow-hidden flex flex-col font-sans select-none animate-pop-in"
+        className="w-96 bg-panel border border-rule-strong shadow-popover rounded-panel overflow-hidden flex flex-col font-sans select-none animate-pop-in"
       >
         {}
         <div className="p-2 border-b border-rule">
@@ -204,7 +271,7 @@ export function ResourcesPopover({ onClose, onOpenPlugin, anchorRef }: Resources
           </div>
         </div>
 
-        <div className="p-1.5 max-h-80 overflow-y-auto flex flex-col gap-0.5 font-sans">
+        <div className="p-1.5 max-h-96 overflow-y-auto flex flex-col gap-0.5 font-sans">
           {filteredInstalled.length === 0 && filteredAvailable.length === 0 ? (
             <div className="py-6 text-center text-ui text-ink-muted font-sans">
               {query.trim() ? t("resources.noResults") : t("plugins.empty")}
@@ -217,48 +284,18 @@ export function ResourcesPopover({ onClose, onOpenPlugin, anchorRef }: Resources
                     <div className={`px-2 py-1 ${SUB_LABEL_CLASS}`}>{t("plugins.installed")}</div>
                   )}
                   {filteredInstalled.map((item) => (
-                    <div
+                    <PluginRow
                       key={item.id}
-                      onClick={() => activate(item)}
+                      item={item}
+                      iconNode={renderPluginIcon(item.icon)}
+                      installingId={installingId}
+                      onActivate={activate}
                       onContextMenu={(e) => {
                         e.preventDefault();
                         setMenu({ x: e.clientX, y: e.clientY, id: item.id });
                       }}
-                      className="flex items-center gap-2.5 px-2 py-2 rounded-ctl hover:bg-surface text-left transition-colors group font-sans cursor-pointer"
-                    >
-                      <div className="w-7 h-7 rounded-ctl bg-raised border border-rule flex items-center justify-center flex-none group-hover:border-rule-strong">
-                        {renderPluginIcon(item.icon)}
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <div className="flex items-center gap-1.5">
-                          <span className="text-ui font-medium text-ink truncate font-sans">
-                            {item.name}
-                          </span>
-                          <span className="text-micro text-ink-muted/60 font-sans">
-                            v{item.manifest.version}
-                          </span>
-                        </div>
-                        <div className="text-ui text-ink-muted truncate font-sans opacity-80">
-                          {item.description}
-                        </div>
-                      </div>
-                      {item.updateAvailable && (
-                        <Button
-                          variant="boxed"
-                          size="text"
-                          disabled={installingId === item.id}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            void handleOnlineInstall(e, item.updateAvailable!);
-                          }}
-                          className="flex items-center gap-1 shrink-0 text-brand"
-                          title={`v${item.manifest.version} → v${item.updateAvailable.version}`}
-                        >
-                          <Download size={12} className="flex-none" />
-                          <span>{installingId === item.id ? t("plugins.updating") : t("plugins.update")}</span>
-                        </Button>
-                      )}
-                    </div>
+                      onOnlineInstall={handleOnlineInstall}
+                    />
                   ))}
                 </div>
               )}
@@ -266,37 +303,15 @@ export function ResourcesPopover({ onClose, onOpenPlugin, anchorRef }: Resources
               {filteredAvailable.length > 0 && (
                 <div className="flex flex-col gap-0.5 mt-1 border-t border-rule pt-1">
                   <div className={`px-2 py-1 ${SUB_LABEL_CLASS}`}>{t("plugins.available")}</div>
-                  {filteredAvailable.map((item) => {
-                    const isRowInstalling = installingId === item.id;
-                    return (
-                      <div
-                        key={item.id}
-                        className="flex items-center gap-2.5 px-2 py-2 rounded-ctl hover:bg-surface text-left transition-colors group font-sans"
-                      >
-                        <div className="w-7 h-7 rounded-ctl bg-raised border border-rule flex items-center justify-center flex-none group-hover:border-rule-strong">
-                          {renderPluginIcon(item.icon)}
-                        </div>
-                        <div className="flex-1 min-w-0">
-                          <div className="text-ui font-medium text-ink truncate font-sans">
-                            {item.name}
-                          </div>
-                          <div className="text-ui text-ink-muted truncate font-sans opacity-80">
-                            {item.description}
-                          </div>
-                        </div>
-                        <Button
-                          variant="boxed"
-                          size="text"
-                          disabled={isRowInstalling}
-                          onClick={(e) => void handleOnlineInstall(e, item.manifest)}
-                          className="flex items-center gap-1 shrink-0"
-                        >
-                          <Download size={12} className="flex-none" />
-                          <span>{isRowInstalling ? t("plugins.installing") : t("plugins.install")}</span>
-                        </Button>
-                      </div>
-                    );
-                  })}
+                  {filteredAvailable.map((item) => (
+                    <PluginRow
+                      key={item.id}
+                      item={item}
+                      iconNode={renderPluginIcon(item.icon)}
+                      installingId={installingId}
+                      onOnlineInstall={handleOnlineInstall}
+                    />
+                  ))}
                 </div>
               )}
             </>

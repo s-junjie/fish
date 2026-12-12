@@ -90,6 +90,7 @@ export function planScrollTo(request: ScrollToRequest): ScrollToPlan | null {
 
   for (let i = chain.length - 2; i >= 0; i--) {
     const ancestor = chain[i];
+    if (ancestor.type === "boolean") continue;
     if (!("children" in ancestor) && ancestor.type !== "instance") continue;
     if (!hasScrollableOverflow(ancestor, request.doc)) continue;
     let relX = 0;

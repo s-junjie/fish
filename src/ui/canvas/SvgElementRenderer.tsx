@@ -55,6 +55,7 @@ export interface SvgElementRendererProps {
   onRedoCanvasText?: () => string | null;
   onOnPathTextBounds?: (id: string, box: { x: number; y: number; width: number; height: number }) => void;
   editingPathId?: string | null;
+  booleanPreview?: boolean;
   applyRuntimeStates?: (els: DesignElement[]) => DesignElement[];
   frameTitles?: boolean;
   presentMode?: boolean;
@@ -84,6 +85,7 @@ export function SvgElementRenderer(props: SvgElementRendererProps) {
     worldBounds,
     rasterScale,
     selectionChangedIds,
+    booleanPreview: props.booleanPreview,
     defsPrefix: props.defsPrefix ?? ""
   };
 

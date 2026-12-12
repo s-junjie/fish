@@ -23,6 +23,7 @@ export function useEditorStore(restoreViewport?: (v: ViewportSnapshot) => void) 
   }
   const store = storeRef.current;
   useSignalValue(store.revision);
+  const gestureActive = useSignalValue(store.gestureActive);
   const doc = store.getViewDoc();
   const readOnly = store.isReadOnly();
   const docRef = useRef<DesignDocument>(doc);
@@ -98,6 +99,7 @@ readOnly,
     commitSnapshot,
     startDragGesture,
     endDragGesture,
+    gestureActive,
     undo,
     redo
   };

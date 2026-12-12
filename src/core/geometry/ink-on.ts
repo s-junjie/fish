@@ -61,6 +61,8 @@ export function newTextInkAt(doc: DesignDocument, point: { x: number; y: number 
   return inkForBackground(backgroundAt(page?.children ?? [], point) ?? pageBackground);
 }
 
+export const newStrokeInkAt = newTextInkAt;
+
 export function newSectionFill(doc: DesignDocument): string {
   const canvas = getActivePage(doc)?.canvas ?? doc.canvas;
   const background =

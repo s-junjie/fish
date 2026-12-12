@@ -4,8 +4,8 @@ import { setPickerOpen } from "../hooks/picker-focus";
 import { useDismiss } from "../hooks/useDismiss";
 import { memo } from "../memo";
 import { tabClass } from "../panel-tabs-style";
-import { AutoLayoutFields, BaseElement, DesignElement, DesignDocument, ElementType, InstanceElement, TextElement } from "../../core/dsl/types";
-import { updateActivePageElements } from "../../core/dsl/document-ops";
+import { AutoLayoutFields, BaseElement, DesignElement, DesignDocument, ElementType, HandleMirroring, InstanceElement, Paint, TextElement, VectorNetwork } from "../../core/dsl/types";
+import { getActivePage, updateActivePageElements } from "../../core/dsl/document-ops";
 import { layoutOf } from "../../core/dsl/layout-flat";
 import { findMasterComponent } from "../../core/interactions/component-inventory";
 import {
@@ -24,10 +24,13 @@ import { ElementStateBar } from "./ElementStateBar";
 import { ElementStateControl } from "./ElementStateControl";
 import { NO_STATE_OVERRIDES, hasStateOverride, masterOf, stateOverrideKeys } from "./state-overrides";
 import { BooleanOp } from "../../core/geometry/boolean-ops";
-import type { PenMode } from "../../core/tools";
+import type { VectorEditTool } from "../../core/tools";
 import type { FramePreset } from "../../core/frame-presets";
 import { AlignmentType } from "../../core/interactions/alignment";
-import { childrenOf, isContainer, isSectionElement } from "../../core/geometry/tree-ops";
+import { childrenOf, isContainer, isSectionElement, mapElements } from "../../core/geometry/tree-ops";
+import { editableIds } from "../../core/geometry/lock";
+import { flattenElement } from "../../core/geometry/path-ops";
+import { relayoutDocumentTree } from "../../core/compile";
 import {
   DEFAULT_THEME,
   getDocumentModes,
@@ -69,6 +72,7 @@ import { SlideSection } from "./SlideSection";
 import { FramePresetList } from "./FramePresetList";
 import { VideoSection } from "./VideoSection";
 import { HtmlEmbedSection } from "./HtmlEmbedSection";
+import { BooleanSection } from "./BooleanSection";
 import { ScaleAnchor, DEFAULT_SCALE_ANCHOR } from "../../core/interactions/scale-ops";
 import { t } from "../../i18n";
 import { TITLE_BAR_HEIGHT } from "../toolbar/titlebar-layout";
@@ -124,13 +128,15 @@ onHint?: (message: string) => void;
   onDragEnd: () => void;
   canvasContainerRef: { current: HTMLDivElement | null };
   editingPathElement?: PathElement | null;
-  selectedAnchorIdxs?: Set<number>;
-  onSelectOnlyAnchor?: (idx: number) => void;
-  penMode?: PenMode;
-  onPenModeChange?: (mode: PenMode) => void;
-  onCommitPathEdit?: (newD: string) => void;
-onCommitPathTransient?: (newD: string) => void;
-  onExitPathEdit?: () => void;
+  selectedVertexIds?: Set<number>;
+  selectedRegionIdxs?: Set<number>;
+  onSelectOnlyVertex?: (idx: number) => void;
+  vectorTool?: VectorEditTool;
+  onVectorToolChange?: (tool: VectorEditTool) => void;
+  onCommitNetwork?: (net: VectorNetwork, transient?: boolean) => void;
+  onJoinSelection?: () => void;
+  onSetMirrorMode?: (vIdx: number, mode: HandleMirroring) => void;
+  onExitPathEdit?: (forceExit?: boolean) => void;
 activeTextSelection?: ActiveTextRange | null;
   editingState?: ElementEditState;
   onChangeEditingState?: (state: ElementEditState) => void;
@@ -170,12 +176,14 @@ function InspectorPanelBase({
   onDragEnd,
   canvasContainerRef,
   editingPathElement,
-  selectedAnchorIdxs,
-  onSelectOnlyAnchor,
-  penMode = "draw",
-  onPenModeChange = noop,
-  onCommitPathEdit,
-  onCommitPathTransient,
+  selectedVertexIds,
+  selectedRegionIdxs,
+  onSelectOnlyVertex,
+  vectorTool = "move",
+  onVectorToolChange = noop,
+  onCommitNetwork,
+  onJoinSelection,
+  onSetMirrorMode,
   onExitPathEdit,
   activeTextSelection,
   editingState = "default",
@@ -675,15 +683,36 @@ const colorModeSummary = currentThemeModeName || t("tokens.inheritedTheme", { na
               {editingPathElement && (
                 <VectorSection
                   pathElement={editingPathElement}
-                  selectedAnchorIdxs={selectedAnchorIdxs ?? NO_ANCHORS}
-                  onSelectOnlyAnchor={onSelectOnlyAnchor ?? noop}
-                  penMode={penMode}
-                  onPenModeChange={onPenModeChange}
+                  selectedVertexIds={selectedVertexIds ?? NO_ANCHORS}
+                  onSelectOnlyVertex={onSelectOnlyVertex ?? noop}
+                  vectorTool={vectorTool}
+                  onVectorToolChange={onVectorToolChange}
                   onDragStart={onDragStart}
                   onDragEnd={onDragEnd}
-                  onCommitPathTransient={onCommitPathTransient}
-                  onCommitPath={onCommitPathEdit ?? noop}
+                  onCommitNetwork={onCommitNetwork ?? noop}
+                  onJoinSelection={onJoinSelection ?? noop}
+                  onSetMirrorMode={onSetMirrorMode ?? noop}
+                  onSetFillRule={(rule) => {
+                    onMutate((el) => {
+                      if (el.type !== "path") return el;
+                      const p = el as PathElement;
+                      const regions = p.network?.regions?.map((r) => ({ ...r, windingRule: rule }));
+                      return {
+                        ...p,
+                        fillRule: rule,
+                        ...(p.network ? { network: { ...p.network, ...(regions ? { regions } : {}) } } : {})
+                      };
+                    }, true);
+                  }}
                   onExitPathEdit={onExitPathEdit ?? noop}
+                />
+              )}
+
+              {!editingPathElement && activeState === "default" && (
+                <BooleanSection
+                  elements={selectedElements}
+                  docRef={docRef}
+                  onCommitSnapshot={onCommitSnapshot}
                 />
               )}
 
@@ -753,22 +782,53 @@ const colorModeSummary = currentThemeModeName || t("tokens.inheritedTheme", { na
                 />
               )}
 
-              {!isComponentSet && (
-                <FillSection
-                  key={`fill:${displaySelected?.id ?? ""}`}
-                  elements={stateDisplayElements}
-                  primarySelected={displaySelected}
-                  activeSelection={activeTextSelection}
-                  docRef={docRef}
-                  onMutate={stateMutate}
-                  onCommitSnapshot={onCommitSnapshot}
-                  onDragStart={onDragStart}
-                  onDragEnd={onDragEnd}
-                  onHint={onHint}
-                  stateModified={hasStateOverride(overriddenKeys, "fills")}
-                  editingState={activeState}
-                />
-              )}
+              {!isComponentSet && (() => {
+                const regions = editingPathElement?.network?.regions;
+                const regionIdxs =
+                  editingPathElement && regions && selectedRegionIdxs && selectedRegionIdxs.size > 0
+                    ? [...selectedRegionIdxs].filter((idx) => idx >= 0 && idx < regions.length)
+                    : [];
+                const editingRegion = regionIdxs.length > 0 && editingPathElement && regions;
+                const fillElements = editingRegion
+                  ? regionIdxs.map((idx) => ({
+                      ...editingPathElement,
+                      fills: regions[idx].fills ?? editingPathElement.fills ?? []
+                    }))
+                  : stateDisplayElements;
+                const fillPrimary = editingRegion ? fillElements[0] : displaySelected;
+                const fillMutate = editingRegion
+                  ? (updater: (el: DesignElement) => DesignElement, commitImmediately?: boolean) => {
+                      const net = editingPathElement!.network!;
+                      const idSet = new Set(regionIdxs);
+                      const nextRegions = (net.regions ?? []).map((r, idx) => {
+                        if (!idSet.has(idx)) return r;
+                        const proxy = {
+                          ...editingPathElement!,
+                          fills: r.fills ?? editingPathElement!.fills ?? []
+                        };
+                        const updated = updater(proxy) as PathElement;
+                        return { ...r, fills: (updated.fills ?? []) as Paint[] };
+                      });
+                      onCommitNetwork?.({ ...net, regions: nextRegions }, !commitImmediately);
+                    }
+                  : stateMutate;
+                return (
+                  <FillSection
+                    key={`fill:${displaySelected?.id ?? ""}:${editingRegion ? regionIdxs.join(",") : ""}`}
+                    elements={fillElements}
+                    primarySelected={fillPrimary}
+                    activeSelection={activeTextSelection}
+                    docRef={docRef}
+                    onMutate={fillMutate}
+                    onCommitSnapshot={onCommitSnapshot}
+                    onDragStart={onDragStart}
+                    onDragEnd={onDragEnd}
+                    onHint={onHint}
+                    stateModified={hasStateOverride(overriddenKeys, "fills")}
+                    editingState={activeState}
+                  />
+                );
+              })()}
 
               {!isComponentSet && (
                 <StrokeSection
@@ -904,9 +964,10 @@ export function inspectorPanelPropsEqual(
     prev.onCreateFramePreset === next.onCreateFramePreset &&
     prev.scaleAnchor === next.scaleAnchor &&
     prev.scaleReference === next.scaleReference &&
-    prev.penMode === next.penMode &&
+    prev.vectorTool === next.vectorTool &&
     prev.editingPathElement === next.editingPathElement &&
-    prev.selectedAnchorIdxs === next.selectedAnchorIdxs &&
+    prev.selectedVertexIds === next.selectedVertexIds &&
+    prev.selectedRegionIdxs === next.selectedRegionIdxs &&
     prev.activeTextSelection === next.activeTextSelection &&
     prev.editingState === next.editingState
   );

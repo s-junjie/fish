@@ -32,6 +32,7 @@ import { modifierResizesOwnBox, resolveAxis } from "../../core/geometry/resolve-
 import { scalableAxes } from "../../core/interactions/scale-ops";
 import { SmartSelectionInfo } from "../../core/geometry/smart-selection";
 import { SmartSelectionOverlay } from "./SmartSelectionOverlay";
+import { BooleanChildOverlay } from "./BooleanOverlay";
 import { isSelectingTool } from "../../core/geometry/shape-creation";
 import { runEditorCommand } from "../commands/editor-commands";
 import type { ToolType } from "../../core/tools";
@@ -166,6 +167,9 @@ const handleStroke = 1.5 / zoom;
   const frameResizeKey = frameResizeKeyProp ?? modifierHeld;
   return (
     <>
+      {!isEditingPath && !isEditingText && visibleSelected.length > 0 && isSelectingTool(activeTool as ToolType) && (
+        <BooleanChildOverlay doc={doc} elements={visibleSelected} zoom={zoom} />
+      )}
       {primarySelected && primarySelected.visible !== false && selectedElements.length === 1 && isSelectingTool(activeTool as ToolType) && !isEditingPath && (() => {
         const el = primarySelected;
 const worldM = worldMatrixOf(doc, el);

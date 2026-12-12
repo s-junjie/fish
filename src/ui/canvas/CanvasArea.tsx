@@ -1,7 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { useRefEffect } from "../hooks/lifecycle";
 import { useSettledValue } from "../hooks/useSettledValue";
-import { DesignDocument, DesignElement, TextElement, PathElement } from "../../core/dsl/types";
+import { DesignDocument, DesignElement, TextElement, PathElement, VectorNetwork, VectorPt } from "../../core/dsl/types";
 import { getActivePage } from "../../core/dsl/document-ops";
 import { GuideLine } from "../../core/geometry/snap-guides";
 import type { TextEditRange } from "../../core/interactions/text-spans";
@@ -23,18 +23,19 @@ import { GridCellOverlay } from "./GridCellOverlay";
 import { LayoutGuideLayer } from "./LayoutGuideLayer";
 import { SpacingOverlay } from "./SpacingOverlay";
 import { SmartSelectionInfo } from "../../core/geometry/smart-selection";
-import { PathEditOverlay } from "./PathEditOverlay";
-import { PenDrawOverlay } from "./PenDrawOverlay";
-import { PenNodeOverlay, PenTarget } from "./PenNodeOverlay";
+import { VectorEditOverlay } from "./vector-edit/VectorEditOverlay";
+import { vectorBendModSignal, vectorModeCursor } from "./vector-edit/vector-cursors";
 import { ViewportBox } from "../../core/geometry/cull";
 import { ShapeDraftGeometry, isSelectingTool } from "../../core/geometry/shape-creation";
-import type { PenMode, ToolType } from "../../core/tools";
+import type { ToolType, VectorEditTool } from "../../core/tools";
 import { ShapeDrawOverlay } from "./ShapeDrawOverlay";
+import { BooleanChildOverlay } from "./BooleanOverlay";
+import { findBooleanAncestors } from "../../core/geometry/boolean-hit";
 import { elementAABB, isLineElement } from "../../core/geometry/element-bounds";
 import { findElementById, computeParentWorldMatrix, isContainer } from "../../core/geometry/tree-ops";
 import { elementTransformMatrix } from "../../core/geometry/transforms";
 import { tiltOutlinePoints } from "../../core/geometry/projection";
-import { matrixToSvg, multiply } from "../../core/geometry/matrix";
+import { identityMatrix, matrixToSvg, multiply } from "../../core/geometry/matrix";
 import { transformBoundsToAABB } from "../../core/geometry/bounds";
 import { worldMatrixOf, worldShapeMatrixOf } from "../../core/interactions/component-swap";
 import { openLinkFromEvent } from "../link-activation";
@@ -94,17 +95,27 @@ morphHighlightId?: string | null;
   onTidySpacing?: (axis: "x" | "y") => void;
   onDotDragStart?: (e: any, dot: any) => void;
   editingPathElement?: PathElement | null;
-  selectedAnchorIdxs?: Set<number>;
-  onSelectOnlyAnchor?: (idx: number) => void;
-  onToggleAnchor?: (idx: number) => void;
-  penMode?: PenMode;
-  penTargets?: PenTarget[];
-  onEditPenPath?: (id: string, newD: string) => void;
-  onExitPen?: () => void;
-  onCommitPathEdit?: (newD: string) => void;
-  onExitPathEdit?: () => void;
-  onFinishPenDraft?: (data: { x: number; y: number; width: number; height: number; d: string }) => void;
-  onCancelPenDraft?: () => void;
+  vectorTool?: VectorEditTool;
+  activeVertexId?: number | null;
+  activeOutTangent?: VectorPt | null;
+  selectedVertexIds?: Set<number>;
+  selectedSegmentIds?: Set<number>;
+  selectedRegionIdxs?: Set<number>;
+  onSelectOnlyVertex?: (idx: number) => void;
+  onToggleVertex?: (idx: number) => void;
+  onSelectOnlySegment?: (idx: number) => void;
+  onToggleSegment?: (idx: number) => void;
+  onSelectOnlyRegion?: (idx: number) => void;
+  onToggleRegion?: (idx: number) => void;
+  onSetActiveVertex?: (vIdx: number | null, outTan?: VectorPt | null) => void;
+  onStartPenAt?: (worldPt: VectorPt) => PathElement;
+  onCommitNetwork?: (net: VectorNetwork, transient?: boolean, extraPatch?: Partial<PathElement>) => void;
+  onCommitNetworkById?: (id: string, net: VectorNetwork, transient?: boolean, extraPatch?: Partial<PathElement>) => void;
+  onDeleteSelection?: () => void;
+  onHealDeleteSelection?: () => void;
+  onJoinSelection?: () => void;
+  onNudgeSelection?: (dx: number, dy: number) => void;
+  onExitPathEdit?: (forceExit?: boolean) => void;
   dragOverFrameId: string | null;
 hoverSelectId: string | null;
 dropSlot?: { parentId?: string; x: number; y: number; width: number; height: number } | null;
@@ -166,7 +177,6 @@ onCropMovePointerDown?: (e: any, el: DesignElement, paintIndex: number) => void;
 onAssetDrop?: (payloadJson: string, worldX: number, worldY: number, swap?: boolean) => void;
 onImportFiles?: (files: File[]) => void;
   onPathDragStart?: () => void;
-  onPathDragChange?: (newD: string) => void;
   onPathDragEnd?: () => void;
   onCustomOverlayDragStart?: () => void;
   onCustomOverlayDragEnd?: () => void;
@@ -186,12 +196,12 @@ frameResizeKey?: boolean;
   onContextMenu?: (e: any) => void;
   commentsOverlayProps?: CommentsOverlayProps | null;
   editingElementState?: ElementEditState;
+  booleanPreview?: boolean;
 }
 
 const NO_SELECTION: Set<string> = new Set();
 const noop = () => {};
 const EMPTY_ANCHOR_SELECTION = new Set<number>();
-const EMPTY_PEN_TARGETS: PenTarget[] = [];
 
 function SelectionOverlayGate(props: {
   suppressed?: boolean;
@@ -241,17 +251,27 @@ export function CanvasArea({
   onTidySpacing,
   onDotDragStart,
   editingPathElement,
-  selectedAnchorIdxs,
-  onSelectOnlyAnchor,
-  onToggleAnchor,
-  penMode = "draw",
-  penTargets = EMPTY_PEN_TARGETS,
-  onEditPenPath,
-  onExitPen,
-  onCommitPathEdit,
+  vectorTool = "move",
+  activeVertexId = null,
+  activeOutTangent = null,
+  selectedVertexIds,
+  selectedSegmentIds,
+  selectedRegionIdxs,
+  onSelectOnlyVertex,
+  onToggleVertex,
+  onSelectOnlySegment,
+  onToggleSegment,
+  onSelectOnlyRegion,
+  onToggleRegion,
+  onSetActiveVertex,
+  onStartPenAt,
+  onCommitNetwork,
+  onCommitNetworkById,
+  onDeleteSelection,
+  onHealDeleteSelection,
+  onJoinSelection,
+  onNudgeSelection,
   onExitPathEdit,
-  onFinishPenDraft,
-  onCancelPenDraft,
   dragOverFrameId,
   hoverSelectId,
   dropSlot,
@@ -290,13 +310,13 @@ export function CanvasArea({
   onAssetDrop,
   onImportFiles,
   onPathDragStart,
-  onPathDragChange,
   onPathDragEnd,
   onCustomOverlayDragStart,
   onCustomOverlayDragEnd,
   onCustomOverlayOffsetChange,
   onCustomOverlayResize,
   prototypeMode = false,
+  booleanPreview = false,
   onFlowConnect,
   onFlowEdgeSelect,
   frameResizeKey,
@@ -355,6 +375,17 @@ const transformLocked = Boolean(
 
 const cropTarget = useSignalValue(imageCropTarget);
   const cropElement = cropTarget ? findElementById(getActivePage(doc).children, cropTarget.elId) ?? null : null;
+  const isVectorBendMod = useSignalValue(vectorBendModSignal);
+  const canvasVectorCursor =
+    !isCanvasOnlyView && !isCanvasPanning && !isPanMode && (editingPathElement || activeTool === "path")
+      ? vectorModeCursor(
+          editingPathElement
+            ? (vectorTool === "move" || vectorTool === "pen") && isVectorBendMod
+              ? "bend"
+              : vectorTool
+            : "pen"
+        )
+      : undefined;
 
   const gridOverlayIds = new Set<string>();
   if (
@@ -544,7 +575,8 @@ isCanvasOnlyView ? (e: any) => void openLinkFromEvent(e) : onCanvasClick
             : {
                 backgroundColor: canvasBgColor,
                 contain: "layout paint",
-                isolation: "isolate"
+                isolation: "isolate",
+                ...(canvasVectorCursor ? { cursor: canvasVectorCursor } : {})
               }
       }
       className={
@@ -555,8 +587,9 @@ isCanvasOnlyView ? (e: any) => void openLinkFromEvent(e) : onCanvasClick
                 ? "cursor-grabbing"
                 : isPanMode
                 ? "cursor-grab"
+                : canvasVectorCursor
+                ? ""
                 : activeTool === "text-on-path" ||
-                  activeTool === "path" ||
                   activeTool === "rect" ||
                   activeTool === "ellipse" ||
                   activeTool === "line" ||
@@ -632,53 +665,45 @@ isCanvasOnlyView ? (e: any) => void openLinkFromEvent(e) : onCanvasClick
               onRedoCanvasText={onRedoCanvasText}
               onOnPathTextBounds={isCanvasOnlyView ? undefined : onOnPathTextBounds}
               editingPathId={editingPathElement ? editingPathElement.id : null}
+              booleanPreview={booleanPreview}
             />
           )}
 
           {!isCanvasOnlyView && (
             <>
-              {activeTool === "path" && onFinishPenDraft && onCancelPenDraft && (
-                <g data-overlay="true" data-pen-mode={penMode}>
-                  {penMode === "draw" || !onEditPenPath ? (
-                    <PenDrawOverlay
-                      zoom={zoom}
-                      pan={pan}
-                      containerRef={canvasContainerRef}
-                      onFinishDraft={onFinishPenDraft}
-                      onCancelDraft={onCancelPenDraft}
-                    />
-                  ) : (
-                    <PenNodeOverlay
-                      mode={penMode}
-                      zoom={zoom}
-                      pan={pan}
-                      containerRef={canvasContainerRef}
-                      targets={penTargets}
-                      onEditPath={onEditPenPath}
-                      onExit={onExitPen ?? onCancelPenDraft}
-                    />
-                  )}
-                </g>
-              )}
-
-              {editingPathElement && editingPathShapeMatrix && onCommitPathEdit && onExitPathEdit && (
-                <g data-overlay="true" data-pen-mode={penMode}>
-                  <PathEditOverlay
-                    pathElement={editingPathElement}
+              {((editingPathElement && editingPathShapeMatrix) || activeTool === "path") && (
+                <g data-overlay="true" data-vector-tool={editingPathElement ? vectorTool : "pen"}>
+                  <VectorEditOverlay
+                    pathElement={editingPathElement ?? null}
                     zoom={zoom}
                     pan={pan}
-                    shapeMatrix={editingPathShapeMatrix}
+                    shapeMatrix={editingPathShapeMatrix ?? identityMatrix()}
                     docRef={docRef}
                     containerRef={canvasContainerRef}
-                    penMode={penMode}
-                    selectedAnchorIdxs={selectedAnchorIdxs ?? EMPTY_ANCHOR_SELECTION}
-                    onSelectOnlyAnchor={onSelectOnlyAnchor ?? noop}
-                    onToggleAnchor={onToggleAnchor ?? noop}
-                    onCommitPath={onCommitPathEdit}
+                    vectorTool={editingPathElement ? vectorTool : "pen"}
+                    isPanMode={isPanMode}
+                    activeVertexId={activeVertexId}
+                    activeOutTangent={activeOutTangent}
+                    selectedVertexIds={selectedVertexIds ?? EMPTY_ANCHOR_SELECTION}
+                    selectedSegmentIds={selectedSegmentIds ?? EMPTY_ANCHOR_SELECTION}
+                    selectedRegionIdxs={selectedRegionIdxs ?? EMPTY_ANCHOR_SELECTION}
+                    onSelectOnlyVertex={onSelectOnlyVertex ?? noop}
+                    onToggleVertex={onToggleVertex ?? noop}
+                    onSelectOnlySegment={onSelectOnlySegment ?? noop}
+                    onToggleSegment={onToggleSegment ?? noop}
+                    onSelectOnlyRegion={onSelectOnlyRegion ?? noop}
+                    onToggleRegion={onToggleRegion ?? noop}
+                    onSetActiveVertex={onSetActiveVertex ?? noop}
+                    onStartPenAt={onStartPenAt}
+                    onCommitNetwork={onCommitNetwork ?? noop}
+                    onCommitNetworkById={onCommitNetworkById}
+                    onDeleteSelection={onDeleteSelection ?? noop}
+                    onHealDeleteSelection={onHealDeleteSelection ?? noop}
+                    onJoinSelection={onJoinSelection ?? noop}
+                    onNudgeSelection={onNudgeSelection ?? noop}
                     onDragStart={onPathDragStart}
-                    onDragChange={onPathDragChange}
                     onDragEnd={onPathDragEnd}
-                    onExit={onExitPathEdit}
+                    onExit={onExitPathEdit ?? noop}
                   />
                 </g>
               )}
@@ -780,6 +805,9 @@ isCanvasOnlyView ? (e: any) => void openLinkFromEvent(e) : onCanvasClick
               {hoverSelectId && isSelectingTool(activeTool as ToolType) && (() => {
                 const hel = findElementById(allElements, hoverSelectId);
                 if (!hel || hel.visible === false || selectedIds.has(hel.id)) return null;
+                if (findBooleanAncestors(allElements, hel.id).length > 0) {
+                  return <BooleanChildOverlay doc={doc} elements={[hel]} zoom={zoom} hover />;
+                }
                 const sw = 1.5 / zoom;
                 const outlineProps = {
                   fill: "none",

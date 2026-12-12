@@ -24,7 +24,8 @@ const html = path.resolve(process.cwd(), process.argv[2] ?? "dist/index.html");
 
 /** The single source is `src/core/dsl/defaults.ts`; these are what it must stay. */
 const NEUTRAL = "#D9D9D9";
-const INK = "#000000";
+const INK_ON_DARK = "#FFFFFF";
+const INK_ON_LIGHT = "#000000";
 
 const results = [];
 const pageErrors = [];
@@ -111,14 +112,14 @@ check(
   JSON.stringify(polygon?.fills)
 );
 
-// ---- 2. line drawings: black ------------------------------------------------
+// ---- 2. line drawings: contrast ink matching backdrop -----------------------
 const line = await drawWith("l", at(400, 370), at(560, 370));
-check("a line is ink, not grey", line?.strokes?.[0]?.color === INK, JSON.stringify(line?.strokes));
+check("a line on dark canvas is white ink, not grey", line?.strokes?.[0]?.color === INK_ON_DARK, JSON.stringify(line?.strokes));
 
 const arrow = await drawFromMenu("arrow", at(620, 370), at(780, 370));
 check(
   "an arrow too",
-  arrow?.type === "arrow" && arrow?.strokes?.[0]?.color === INK,
+  arrow?.type === "arrow" && arrow?.strokes?.[0]?.color === INK_ON_DARK,
   JSON.stringify(arrow?.strokes)
 );
 
@@ -132,8 +133,21 @@ const pen = await createdBy(async () => {
   await page.keyboard.press("Enter");
   await page.waitForTimeout(300);
 });
-check("a pen path is ink too", pen?.type === "path" && pen?.strokes?.[0]?.color === INK, JSON.stringify(pen?.strokes));
-check("and the pen actually produced a path", (pen?.d ?? "").length > 0, `${(pen?.d ?? "").length} chars`);
+check("a pen path is white ink on dark canvas too", pen?.type === "path" && pen?.strokes?.[0]?.color === INK_ON_DARK, JSON.stringify(pen?.strokes));
+const penSize = (pen?.d ?? "").length || (pen?.network?.segments?.length ?? 0);
+check("and the pen actually produced a path", penSize > 0, `${penSize} chars/segments`);
+
+await page.evaluate((bg) => {
+  const bridge = window.__FISH_BRIDGE__;
+  const base = bridge.getDoc();
+  const pages = base.pages.map((p) =>
+    p.id === base.activePageId ? { ...p, canvas: { ...p.canvas, background: { type: "solid", color: bg } } } : p
+  );
+  bridge.setElements([], { pages });
+}, "#FFFFFF");
+await page.waitForTimeout(250);
+const lightLine = await drawWith("l", at(400, 370), at(560, 370));
+check("a line on light canvas flips to black ink", lightLine?.strokes?.[0]?.color === INK_ON_LIGHT, JSON.stringify(lightLine?.strokes));
 
 // ---- 3. the ink the renderer actually lays down -----------------------------
 //
@@ -237,9 +251,9 @@ await page.waitForTimeout(200);
 const arrowInk = await inkStats();
 check("the arrow puts ink on the canvas", arrowInk.opaque > 100, `${arrowInk.opaque} px`);
 check(
-  "and its head is painted in the shaft's own ink, not a marker's white",
-  arrowInk.head.darkest < 90,
-  `head darkest=${arrowInk.head.darkest} over ${arrowInk.head.opaque} px`
+  "and its head is painted in the shaft's own ink",
+  arrowInk.head.darkest < 90 && arrowInk.darkest < 90,
+  `head darkest=${arrowInk.head.darkest}, shaft darkest=${arrowInk.darkest} over ${arrowInk.head.opaque} px`
 );
 check("the probe reads ink, not a painted background", arrowInk.above.opaque === 0, `${arrowInk.above.opaque} px above it`);
 

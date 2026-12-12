@@ -10,8 +10,11 @@ import {
   HtmlEmbedElement,
   Paint,
   PaintStyle,
+  PathElement,
   BackdropBlurEffect
 } from "../../core/dsl/types";
+import { compileVectorNetwork } from "../../core/geometry/vector-network";
+import { compileBooleanElement } from "../../core/geometry/boolean-compile";
 import { clipsContent } from "../../core/dsl/overflow";
 import { getShapeLocalPath } from "../../core/geometry/gradient-utils";
 import { isNeutralColorFilter } from "../../core/dsl/color-filter";
@@ -51,6 +54,7 @@ import {
 } from "./canvas-colors";
 import { NodeRenderContext, SvgNodeProps } from "./NodeRenderContext";
 import { renderFills, renderStrokes, resolveSolidPaintBlend } from "./SvgShapeNode";
+import { VectorNetworkShape } from "./VectorNetworkShape";
 import { maskBackdropClip, maskIsClip } from "./mask-defs";
 import { SvgLineArrowNode } from "./SvgLineArrowNode";
 import { SvgVideoNode } from "./SvgVideoNode";
@@ -89,6 +93,7 @@ export function areSvgNodePropsEqual(prev: SvgNodeProps, next: SvgNodeProps): bo
   if (prev.ctx.activeTool !== next.ctx.activeTool) return false;
   if (prev.ctx.presentMode !== next.ctx.presentMode) return false;
   if (prev.ctx.zoom !== next.ctx.zoom && subtreeReadsZoom(next.el, next.ctx)) return false;
+  if (prev.el.type === "boolean" && prev.ctx.booleanPreview !== next.ctx.booleanPreview) return false;
   if (prev.ctx.tiltGesture !== next.ctx.tiltGesture && subtreeHasTilt3d(next.el)) return false;
   if (prev.el.type === "instance") {
     const prevInst = prev.el as InstanceElement;
@@ -242,7 +247,7 @@ export function SvgNodeRenderer({
     ? shadowLodMarks(filterAttr, svgFilterEffects, colorFilter)
     : EMPTY_SHADOW_MARKS;
 
-  const stencilFadesSelf = isMaskStencil && !isContainer(el);
+  const stencilFadesSelf = isMaskStencil && (!isContainer(el) || el.type === "boolean");
   const elOpacity = stencilFadesSelf ? 0.001 : typeof el.opacity === "number" ? el.opacity : 1;
   const ownsEffects = el.type === "instance";
 
@@ -286,7 +291,16 @@ export function SvgNodeRenderer({
     }
   }
 
-  const ownsInterior = activeFills.length > 0 || hasBackdrop;
+  const compiledNetwork =
+    el.type === "path" && (el as PathElement).network
+      ? compileVectorNetwork((el as PathElement).network!)
+      : null;
+
+  const ownsInterior = compiledNetwork
+    ? (compiledNetwork.fillRegions.length > 0 &&
+        (activeFills.length > 0 || compiledNetwork.hasCustomRegionFills)) ||
+      hasBackdrop
+    : activeFills.length > 0 || hasBackdrop;
 
   const allStrokes = (el as any).strokes || EMPTY_STROKES;
   const activeStrokes =
@@ -308,8 +322,12 @@ export function SvgNodeRenderer({
       el.type !== "arrow" &&
       el.type !== "instance" &&
       el.type !== "componentSet");
-  const shapeLocalD = needsShapePath ? getShapeLocalPath(el) : "";
-  const fillRule = el.type === "path" ? (el as any).fillRule : undefined;
+  const shapeLocalD = needsShapePath
+    ? el.type === "boolean" && ctx.booleanPreview
+      ? compileBooleanElement(el, { preview: true }).d
+      : getShapeLocalPath(el)
+    : "";
+  const fillRule = el.type === "boolean" ? "evenodd" : el.type === "path" ? (el as any).fillRule : undefined;
 
   const fillLayerIndex = (f: Paint, fallback: number): number =>
     paintLayerIndex(el.fills, f, fallback);
@@ -348,6 +366,17 @@ export function SvgNodeRenderer({
         style={{ "--hit-stroke": `${activeStrokes[0]?.width || 0}px` }}
         pointerEvents={pointerEvents}
       />
+      {el.type === "boolean" && !shapeLocalD && (
+        <rect
+          x={0}
+          y={0}
+          width={Math.max(1, el.width)}
+          height={Math.max(1, el.height)}
+          fill="none"
+          data-hit="true"
+          pointerEvents="all"
+        />
+      )}
       {!skipFills &&
         renderFills(el, activeFills, shapeLocalD, fillRule, fillLayerIndex, resolveAssetUri, isMaskStencil, Boolean(glass), defsPrefix)}
       {renderStrokes(el, activeStrokes, shapeLocalD, strokeLayerIndex, defsPrefix)}
@@ -356,8 +385,26 @@ export function SvgNodeRenderer({
 
   const contentBody = (
     <>
-      {(el.type === "rect" || el.type === "ellipse" || el.type === "polygon" || el.type === "star" || el.type === "path") &&
-        renderShapePaintGroup(ownsInterior ? "transparent" : "none", ownsInterior ? "all" : "stroke")}
+      {(el.type === "rect" || el.type === "ellipse" || el.type === "polygon" || el.type === "star" || el.type === "path" || el.type === "boolean") &&
+        (compiledNetwork ? (
+          <VectorNetworkShape
+            el={el as PathElement}
+            compiled={compiledNetwork}
+            activeFills={activeFills}
+            activeStrokes={activeStrokes}
+            fillLayerIndex={fillLayerIndex}
+            strokeLayerIndex={strokeLayerIndex}
+            resolveAssetUri={resolveAssetUri}
+            isMaskStencil={isMaskStencil}
+            hasGlass={Boolean(glass)}
+            ownsInterior={ownsInterior}
+            defsPrefix={defsPrefix}
+            onMouseDown={(e) => ctx.onElementMouseDown(e, el)}
+            onDblClick={handleDoubleClickToSelect}
+          />
+        ) : (
+          renderShapePaintGroup(ownsInterior ? "transparent" : "none", ownsInterior ? "all" : "stroke")
+        ))}
 
       {(el.type === "line" || el.type === "arrow") && (
         <SvgLineArrowNode
@@ -392,7 +439,7 @@ export function SvgNodeRenderer({
       )}
 
       {(el.type === "frame" || el.type === "component") && (() => {
-        const containerEl = el as ContainerElement;
+        const containerEl = el;
         const sx = containerEl.scrollX || 0;
         const sy = containerEl.scrollY || 0;
         const clipped = clipsContent(containerEl);

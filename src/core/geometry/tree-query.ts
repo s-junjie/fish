@@ -2,7 +2,12 @@ import { ComponentSetElement, ContainerElement, DesignDocument, DesignElement } 
 import { getActivePage } from "../dsl/document-ops";
 
 export function isContainer(el: DesignElement): el is ContainerElement {
-  return el.type === "frame" || el.type === "component" || el.type === "componentSet";
+  return (
+    el.type === "frame" ||
+    el.type === "component" ||
+    el.type === "componentSet" ||
+    el.type === "boolean"
+  );
 }
 
 export function isSectionElement(el: DesignElement): boolean {

@@ -19,6 +19,7 @@ import { createEmptyDocument } from "../src/core/data-bridge";
 import { APP_VERSION } from "../src/core/version";
 import {
   ELEMENT_TYPES,
+  BOOLEAN_OPS,
   AUTO_LAYOUT_MODES,
   AUTO_LAYOUT_DIRECTIONS,
   PAINT_TYPES,
@@ -75,6 +76,7 @@ const report: string[] = [];
 it("keeps the runtime enum copy in step with fish.schema.json", () => {
     const defs = schema.definitions;
     expect([...ELEMENT_TYPES]).toEqual(defs.DesignElement.properties.type.enum);
+    expect([...BOOLEAN_OPS]).toEqual(defs.BooleanOp.enum);
     expect([...AUTO_LAYOUT_MODES]).toEqual(defs.AutoLayout.properties.mode.enum);
     expect([...AUTO_LAYOUT_DIRECTIONS]).toEqual(defs.AutoLayout.properties.direction.enum);
     expect([...PAINT_TYPES]).toEqual(defs.Paint.properties.type.enum);

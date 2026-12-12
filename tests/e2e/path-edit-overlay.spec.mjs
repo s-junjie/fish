@@ -214,10 +214,17 @@ await enterEditMode("inner_path");
 await onPath("inner_path", "path inside a frame");
 
 // ---- 3. the overlay is live, not a picture ---------------------------------
-const dBefore = await page.evaluate(
-  () => window.__FISH_BRIDGE__.getDoc().pages.find((p) => p.id === window.__FISH_BRIDGE__.getDoc().activePageId)
-    .children.find((e) => e.id === "outer").children.find((e) => e.id === "inner_path").d
-);
+const geomOf = (parentId, childId) =>
+  page.evaluate(
+    ([pid, cid]) => {
+      const parent = window.__FISH_BRIDGE__.getDoc().pages.find((p) => p.id === window.__FISH_BRIDGE__.getDoc().activePageId).children.find((e) => e.id === pid);
+      const e = parent?.children?.find((c) => c.id === cid);
+      return e?.network ? JSON.stringify(e.network) : e?.d;
+    },
+    [parentId, childId]
+  );
+
+const dBefore = await geomOf("outer", "inner_path");
 const anchor = await boxOf('[data-path-edit] [data-anchor-index="1"]');
 check("the anchor under the cursor is reachable", !!anchor, JSON.stringify(anchor));
 if (anchor) {
@@ -226,10 +233,7 @@ if (anchor) {
   await page.mouse.move(anchor.cx + 60, anchor.cy + 30, { steps: 8 });
   await page.mouse.up();
   await page.waitForTimeout(350);
-  const dAfter = await page.evaluate(
-    () => window.__FISH_BRIDGE__.getDoc().pages.find((p) => p.id === window.__FISH_BRIDGE__.getDoc().activePageId)
-      .children.find((e) => e.id === "outer").children.find((e) => e.id === "inner_path").d
-  );
+  const dAfter = await geomOf("outer", "inner_path");
   check("dragging that anchor rewrites the path", dAfter !== dBefore, `${dBefore}\n      ${dAfter}`);
 }
 
@@ -292,7 +296,7 @@ const anchorLocal = (idx) =>
 /** A control handle and the anchor it hangs off, in the path's own coordinates. */
 const handleState = () =>
   page.evaluate(() => {
-    const h = document.querySelector('[data-path-edit] [data-control-index="0"][data-control-side="ca"]');
+    const h = document.querySelector('[data-path-edit] [data-control-index="0:start"]');
     const a = document.querySelector('[data-path-edit] [data-anchor-index="0"]');
     if (!h || !a) return null;
     return {
@@ -375,8 +379,9 @@ if (lockFrom && lockFrom.hittable) {
 
 // Shift on a HANDLE is the pen's other bargain: it stays on a 0/45/90 ray out of
 // its anchor, so a curve can be pulled straight without losing its angle.
+await pick(0);
 const handleBefore = await handleState();
-const handleBox = await boxOf('[data-path-edit] [data-control-index="0"][data-control-side="ca"]');
+const handleBox = await boxOf('[data-path-edit] [data-control-index="0:start"]');
 if (handleBefore && handleBox) {
   await page.keyboard.down("Shift");
   await page.mouse.move(handleBox.cx, handleBox.cy);
@@ -428,11 +433,7 @@ check(
 await page.keyboard.press("Escape");
 await page.waitForTimeout(250);
 await enterEditMode("quad_path");
-const readQuad = () =>
-  page.evaluate(
-    () => window.__FISH_BRIDGE__.getDoc().pages.find((p) => p.id === window.__FISH_BRIDGE__.getDoc().activePageId)
-      .children.find((e) => e.id === "outer").children.find((e) => e.id === "quad_path").d
-  );
+const readQuad = () => geomOf("outer", "quad_path");
 const dMultiBefore = await readQuad();
 const anchorA = await boxOf('[data-path-edit] [data-anchor-index="0"]');
 const anchorB = await boxOf('[data-path-edit] [data-anchor-index="1"]');
@@ -502,12 +503,8 @@ if (!anchorA || !anchorB || !anchorC) {
 // long time the mode had no listener behind it while the inspector was the only
 // place it could be reached from.
 const modeTitle = (m) => document;
-const readQuad2 = () =>
-  page.evaluate(
-    () => window.__FISH_BRIDGE__.getDoc().pages.find((p) => p.id === window.__FISH_BRIDGE__.getDoc().activePageId)
-      .children.find((e) => e.id === "outer").children.find((e) => e.id === "quad_path").d
-  );
-const clickPenMode = async (title) => {
+const readQuad2 = () => geomOf("outer", "quad_path");
+const clickVectorTool = async (title) => {
   const box = await page.evaluate((t) => {
     const n = document.querySelector(`button[title="${t}"]`);
     if (!n) return null;
@@ -530,34 +527,34 @@ await page.waitForTimeout(250);
 await enterEditMode("quad_path");
 
 const beforeAdd = await readQuad2();
-check("clicking Add switches the mode", await clickPenMode("Pen — add a point to an existing path"));
-// Hover the top edge between two anchors and click: that is where a point goes.
+check("clicking Pen (P) switches to Pen", await clickVectorTool("Pen (P)"));
 const quadBox = await boxOf('[data-element-id="quad_path"]');
 await page.mouse.move(quadBox.cx - quadBox.w / 4, quadBox.y + 2);
 await page.waitForTimeout(200);
-const markers = await page.evaluate(() => document.querySelectorAll("[data-path-edit] g[stroke='#1B72FF'] line, [data-path-edit] line[stroke='#1B72FF']").length);
-check("add mode marks where the point would land", markers > 0, `markers=${markers}`);
+const markers = await page.evaluate(() => document.querySelectorAll("[data-path-edit] line[stroke='#1B72FF']").length);
+check("Pen marks where an inserted point would land", markers > 0, `markers=${markers}`);
 await page.mouse.click(quadBox.cx - quadBox.w / 4, quadBox.y + 2);
-await page.waitForTimeout(400);
+await page.waitForTimeout(350);
 const afterAdd = await readQuad2();
-check("clicking the outline in add mode inserts a point", afterAdd !== beforeAdd, `${beforeAdd}\n      ${afterAdd}`);
+check("clicking the outline in Pen inserts a point", afterAdd !== beforeAdd, `${beforeAdd}\n      ${afterAdd}`);
 
-check("clicking Remove switches the mode", await clickPenMode("Pen — remove a point from an existing path"));
 const boxes = await anchorBoxes();
 const countBefore = boxes.length;
+await page.keyboard.down("Alt");
 await page.mouse.click(boxes[1].cx, boxes[1].cy);
-await page.waitForTimeout(400);
+await page.keyboard.up("Alt");
+await page.waitForTimeout(350);
 const afterRemove = await readQuad2();
-check("clicking an anchor in remove mode drops it", (await anchorBoxes()).length === countBefore - 1 && afterRemove !== afterAdd, `${countBefore} -> ${(await anchorBoxes()).length}`);
+check("Alt-clicking an anchor in Pen drops it", (await anchorBoxes()).length === countBefore - 1 && afterRemove !== afterAdd, `${countBefore} -> ${(await anchorBoxes()).length}`);
 
-check("clicking Draw switches back", await clickPenMode("Pen — draw a new path"));
+check("clicking Move (V) switches back", await clickVectorTool("Move (V)"));
 const boxes2 = await anchorBoxes();
 await page.mouse.move(boxes2[1].cx, boxes2[1].cy);
 await page.mouse.down();
 await page.mouse.move(boxes2[1].cx + 25, boxes2[1].cy + 10, { steps: 6 });
 await page.mouse.up();
 await page.waitForTimeout(350);
-check("and draw mode still drags anchors", (await readQuad2()) !== afterRemove);
+check("and Move mode still drags anchors", (await readQuad2()) !== afterRemove);
 
 // ---- 5. the shape-tool letters are inert while a path is open -------------
 // Vector edit is a mode of its own. R arriving mid-gesture swapped in the shape

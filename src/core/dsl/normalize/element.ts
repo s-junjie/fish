@@ -75,7 +75,7 @@ function withAliasSpellings(
 }
 
 export function inferElementType(el: Record<string, unknown>): ElementType | undefined {
-
+  if (el.booleanOp !== undefined) return "boolean";
   if (Array.isArray(el.children)) return "frame";
   if (
     typeof el.content === "string" ||
@@ -94,7 +94,7 @@ export function inferElementType(el: Record<string, unknown>): ElementType | und
     const hasArrow = el.arrow || el.arrowhead;
     return hasArrow ? "arrow" : "line";
   }
-  if (typeof el.d === "string" || typeof el.pathData === "string") return "path";
+  if (typeof el.d === "string" || typeof el.pathData === "string" || isPlainObject(el.network)) return "path";
   if (el.fills !== undefined || el.backgroundColor !== undefined || el.background !== undefined) return "rect";
   return undefined;
 }
@@ -316,7 +316,7 @@ export function normalizeElement(
   const visible = normalizeVisible(el, path, repairs);
   if (visible !== undefined) {
     base.visible = visible;
-  } else if (typeof el.display === "string" && canonicalKey(el.display) === "none") {
+  } else if (type !== "boolean" && typeof el.display === "string" && canonicalKey(el.display) === "none") {
     base.visible = false;
   }
 
@@ -438,7 +438,7 @@ export function normalizeElement(
 
   el = absorbFlatText(el, type, path, repairs);
 
-  const ownLayout = readFlatAutoLayout(el, path, repairs, type);
+  const ownLayout = type === "boolean" ? undefined : readFlatAutoLayout(el, path, repairs, type);
   const elRecord = el as Record<string, unknown>;
 
   const rawLayoutPosition = typeof el.position === "string" ? el.position : "";

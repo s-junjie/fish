@@ -82,7 +82,6 @@ function makeShortcutCtx(overrides: Partial<ShortcutContext> = {}): ShortcutCont
     presentation: null,
     activeEls: () => [],
     zoom: () => ({}),
-    penActive: () => false,
     ...overrides
   };
 }

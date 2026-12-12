@@ -3,7 +3,8 @@ import { DesignDocument, TextElement, TextSpan } from "../../core/dsl/types";
 import { getActivePage, updateActivePageElements } from "../../core/dsl/document-ops";
 import { EditorStore } from "../../core/store/editor-store";
 import { mapElements, findElementById } from "../../core/geometry/tree-ops";
-import { useVectorPathEditing } from "./useVectorPathEditing";
+import { useVectorEditSession } from "./useVectorEditSession";
+import type { ToolType } from "../../core/tools";
 import { relayoutDocumentTree } from "../../core/compile";
 import { commitInstanceOverrides, resolveInstanceSelection } from "../../core/interactions/instance-resolve";
 import type { InstanceSelection } from "../../core/interactions/instance-resolve";
@@ -42,6 +43,7 @@ export interface InlineEditingDeps {
   endDragGesture: () => void;
   setSelectedIds: (ids: Set<string> | ((prev: Set<string>) => Set<string>)) => void;
   selectedIds: Set<string>;
+  setActiveTool?: (tool: ToolType) => void;
 }
 
 export interface ActiveTextRange {
@@ -59,7 +61,8 @@ export function useInlineEditing(deps: InlineEditingDeps) {
     startDragGesture,
     endDragGesture,
     setSelectedIds,
-    selectedIds
+    selectedIds,
+    setActiveTool
   } = deps;
 
   const [renamingId, setRenamingId] = useState<string | null>(null);
@@ -366,12 +369,13 @@ export function useInlineEditing(deps: InlineEditingDeps) {
     setActiveTextSelection(null);
   };
 
-  const vectorPath = useVectorPathEditing({
+  const vectorSession = useVectorEditSession({
     store,
     docRef,
     commitSnapshot,
     selectedIds,
-    setSelectedIds
+    setSelectedIds,
+    setActiveTool
   });
 
   return {
@@ -393,6 +397,6 @@ export function useInlineEditing(deps: InlineEditingDeps) {
     cancelCanvasText,
     undoCanvasText,
     redoCanvasText,
-    ...vectorPath
+    ...vectorSession
   };
 }

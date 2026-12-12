@@ -2,6 +2,7 @@ export const ELEMENT_TYPES = [
   "frame",
   "component",
   "componentSet",
+  "boolean",
   "instance",
   "text",
   "rect",
@@ -14,6 +15,8 @@ export const ELEMENT_TYPES = [
   "video",
   "html"
 ] as const;
+
+export const BOOLEAN_OPS = ["union", "subtract", "intersect", "exclude"] as const;
 
 export const AUTO_LAYOUT_MODES = ["flex", "grid", "none"] as const;
 

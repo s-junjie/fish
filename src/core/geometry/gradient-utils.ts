@@ -5,6 +5,8 @@ import { parseColorAlpha } from "./color-utils";
 import { isContainer } from "./tree-ops";
 import { diamondCssLayers } from "./gradient-decomposition";
 import { patternCssBackground } from "./pattern-tile";
+import { compileVectorNetwork } from "./vector-network";
+import { compileBooleanElement } from "./boolean-compile";
 
 export function linearGradientLineLength(width: number, height: number, angle: number): number {
   const rad = (angle * Math.PI) / 180;
@@ -92,7 +94,11 @@ function buildShapeLocalPath(el: DesignElement): string {
     return starToPathData(el as StarElement);
   }
   if (el.type === "path") {
-    return (el as PathElement).d || "";
+    const pathEl = el as PathElement;
+    return pathEl.network ? compileVectorNetwork(pathEl.network).outlineD : pathEl.d || "";
+  }
+  if (el.type === "boolean") {
+    return compileBooleanElement(el).d;
   }
   if (isContainer(el)) {
     return rectToPathData({

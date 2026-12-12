@@ -42,7 +42,7 @@ export const ESCAPE: KeyRule = {
   run: (e, ctx) => {
     e.preventDefault();
     if (ctx.editingPathId && ctx.onExitPathEdit) {
-      ctx.onExitPathEdit();
+      ctx.onExitPathEdit(false);
       return true;
     }
     if (ctx.isScaleToolActive && ctx.onLeaveScaleTool) {
@@ -50,7 +50,7 @@ export const ESCAPE: KeyRule = {
       ctx.setCurrentNavTool("select");
       return true;
     }
-    if (ctx.activeTool !== "select" && ctx.activeTool !== "path") {
+    if (ctx.activeTool !== "select") {
       ctx.setActiveTool("select");
       ctx.setCurrentNavTool("select");
       return true;
@@ -73,7 +73,7 @@ export const ENTER: KeyRule = {
     }
     if (ctx.editingPathId && ctx.onExitPathEdit) {
       e.preventDefault();
-      ctx.onExitPathEdit();
+      ctx.onExitPathEdit(false);
       return true;
     }
     if (ctx.primarySelected && ctx.selectedIds.size === 1 && !isContainer(ctx.primarySelected)) {

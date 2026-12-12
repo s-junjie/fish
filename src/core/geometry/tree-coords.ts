@@ -24,8 +24,8 @@ function parentOriginMap(elements: DesignElement[]): Map<string, { x: number; y:
   const visit = (el: DesignElement, originX: number, originY: number) => {
     if (!map.has(el.id)) map.set(el.id, { x: originX, y: originY });
     if (!isContainer(el)) return;
-    const sx = el.scrollX || 0;
-    const sy = el.scrollY || 0;
+    const sx = el.type === "boolean" ? 0 : el.scrollX || 0;
+    const sy = el.type === "boolean" ? 0 : el.scrollY || 0;
     for (const child of el.children || []) {
       const { offsetX, offsetY } = childScrollOffset(child, el, sx, sy);
       visit(child, originX + el.x + offsetX, originY + el.y + offsetY);
@@ -48,8 +48,8 @@ function parentMatrixMap(elements: DesignElement[]): Map<string, Matrix2D> {
     if (!isContainer(el)) return;
     const pivot = elementPivot(el);
     const own = elementTransformMatrix(el, pivot.x, pivot.y);
-    const sx = el.scrollX || 0;
-    const sy = el.scrollY || 0;
+    const sx = el.type === "boolean" ? 0 : el.scrollX || 0;
+    const sy = el.type === "boolean" ? 0 : el.scrollY || 0;
     const containerM = multiply(parentM, own);
     for (const child of el.children || []) {
       const { offsetX, offsetY } = childScrollOffset(child, el, sx, sy);
@@ -76,8 +76,8 @@ export function computeParentOrigin(
       }
     }
     if (!isContainer(el)) return;
-    const sx = el.scrollX || 0;
-    const sy = el.scrollY || 0;
+    const sx = el.type === "boolean" ? 0 : el.scrollX || 0;
+    const sy = el.type === "boolean" ? 0 : el.scrollY || 0;
     for (const child of el.children || []) {
       const { offsetX, offsetY } = childScrollOffset(child, el, sx, sy);
       visitOwner(child, originX + el.x + offsetX, originY + el.y + offsetY);

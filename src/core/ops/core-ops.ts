@@ -66,7 +66,7 @@ function needsNormalization(el: Record<string, unknown>): boolean {
 function scalePatchedPath(before: DesignElement, after: DesignElement, props: Record<string, unknown>): DesignElement {
   if (before.type !== "path" || after.type !== "path") return after;
   const canon = new Set(Object.keys(props).map(canonicalKey));
-  if (canon.has("d") || canon.has("path") || canon.has("path-data")) return after;
+  if (canon.has("d") || canon.has("path") || canon.has("path-data") || canon.has("network")) return after;
   if (!canon.has("width") && !canon.has("height")) return after;
   if (!(before.width > 0 && before.height > 0)) return after;
   if (!(after.width > 0 && after.height > 0)) return after;
@@ -147,7 +147,7 @@ function applyOne(doc: DesignDocument, raw: unknown, extra?: OpHandler): OpStepR
       const patched = mapElements(els, (el) => {
         if (el.id !== targetId) return el;
         const prepared = preparePatch(el, props);
-        if (!prepared.css) {
+        if (!prepared.css && props.network === undefined) {
           return scalePatchedPath(el, prepared.element as unknown as DesignElement, props);
         }
         return scalePatchedPath(

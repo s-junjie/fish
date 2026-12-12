@@ -48,7 +48,7 @@ const elements = () =>
   page.evaluate(() =>
     window.__FISH_BRIDGE__.getDoc()
       .pages.find((p) => p.id === window.__FISH_BRIDGE__.getDoc().activePageId)
-      .children.map((e) => ({ id: e.id, name: e.name, type: e.type, x: e.x, y: e.y, width: e.width, height: e.height, d: e.d }))
+      .children.map((e) => ({ id: e.id, name: e.name, type: e.type, booleanOp: e.booleanOp, childIds: (e.children || []).map((c) => c.id), x: e.x, y: e.y, width: e.width, height: e.height, d: e.d }))
   );
 const boxOf = (id) =>
   page.evaluate((i) => {
@@ -93,31 +93,39 @@ if (union) {
   await page.mouse.click(union.x, union.y);
   await page.waitForTimeout(600);
   const after = await elements();
-  // The fixture already carries one path of its own, so the union is found by its
-  // name rather than by "the only path there is".
-  const result = after.find((e) => e.name === "Union Shape");
-  check("union replaces the two shapes with one new path", !!result && !after.some((e) => e.id === "a" || e.id === "b"), JSON.stringify(after.map((e) => e.id)));
+  const result = after.find((e) => e.type === "boolean");
+  check(
+    "union wraps the two shapes into one non-destructive boolean group",
+    !!result &&
+      result.booleanOp === "union" &&
+      result.childIds?.length === 2 &&
+      !after.some((e) => e.id === "a" || e.id === "b"),
+    JSON.stringify(after.map((e) => e.id))
+  );
   check("the unselected shape survives", after.some((e) => e.id === "keep"));
 
   const drawn = await boxOf(result.id);
-  check("the union path is present in the tree", !!result);
+  check("the union group is present in the tree", !!result);
   // The two inputs spanned x 400..700, y 300..500 in world space. The union has to
   // land there, and at that zoom the screen box is well away from the origin.
   check("the union is drawn, not off-canvas", !!drawn && drawn.w > 20 && drawn.h > 20, JSON.stringify(drawn));
-  // d is element-local: the two inputs spanned x 400..700, y 300..500, so the
+  // Compiled outline path is element-local: the two inputs spanned x 400..700, y 300..500, so the
   // result's box is (400, 300, 300, 200) and its first anchor must be measured
-  // from that corner. World coordinates here would open at (400, 300) and draw
-  // the union at (800, 600).
+  // from that corner.
   check(
     "the union keeps the box its inputs occupied",
     result.x === 400 && result.y === 300 && result.width === 300 && result.height === 200,
     JSON.stringify({ x: result.x, y: result.y, w: result.width, h: result.height })
   );
-  const first = /^M (-?[\d.]+) (-?[\d.]+)/.exec(result.d || "");
+  const renderedD = await page.evaluate(
+    (id) => document.querySelector(`[data-element-id="${id}"] path`)?.getAttribute("d") || "",
+    result.id
+  );
+  const first = /^M (-?[\d.]+) (-?[\d.]+)/.exec(renderedD);
   const localOk = first
     ? Number(first[1]) >= -0.5 && Number(first[1]) <= 300.5 && Number(first[2]) >= -0.5 && Number(first[2]) <= 200.5
     : false;
-  check("the union's d opens from the element's own corner", localOk, result.d ? result.d.slice(0, 24) : "no d");
+  check("the union's rendered path opens from the element's own corner", localOk, renderedD ? renderedD.slice(0, 24) : "no d");
 }
 
 // ---- 2. flatten: the menu and Cmd+E ----------------------------------------

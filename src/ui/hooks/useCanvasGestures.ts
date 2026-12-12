@@ -14,6 +14,7 @@ import { ToolType } from "../../core/tools";
 import { createRafCoalescer } from "../raf";
 import { measureSpan } from "../../core/perf";
 import { findElementById, mapElements, isContainer, findParentById, reparentOnCanvasDrop, computeParentOrigin } from "../../core/geometry/tree-ops";
+import { findActiveBooleanChildAtPoint, hasBooleanAncestor } from "../../core/geometry/boolean-hit";
 import { MeasureResult } from "../../core/geometry/measure-guides";
 import {
   isCreatableTool,
@@ -55,6 +56,7 @@ interface UseCanvasGesturesOptions {
   commitSnapshot: (doc: DesignDocument) => void;
   setHintMessage: (msg: string) => void;
   startCanvasTextEdit: (el: TextElement) => void;
+  startPathEdit?: (el: DesignElement) => void;
   editingPathId?: string | null;
   onAnchorMarquee?: (
     box: { minX: number; minY: number; maxX: number; maxY: number },
@@ -108,6 +110,7 @@ export function useCanvasGestures({
   commitSnapshot,
   setHintMessage,
   startCanvasTextEdit,
+  startPathEdit,
   editingPathId,
   onAnchorMarquee,
   onCommentAtElement,
@@ -287,6 +290,15 @@ export function useCanvasGestures({
                 }
                 currentElements = applyGridDropCell(currentElements, draggedIds, hit, hit.columns);
               }
+            }
+          }
+        }
+
+        if (!structuralChange && hasMovedBeyondThreshold.current) {
+          for (const id of draggedIds) {
+            if (hasBooleanAncestor(currentElements, id)) {
+              structuralChange = true;
+              break;
             }
           }
         }
@@ -493,6 +505,27 @@ export function useCanvasGestures({
       const worldX = Math.round(((e.clientX - rect.left) - panRef.current.x) / zoomRef.current);
       const worldY = Math.round(((e.clientY - rect.top) - panRef.current.y) / zoomRef.current);
 
+      if (!e.shiftKey && !e.altKey) {
+        const allowDrill = (e.detail ?? 0) >= 2 || e.metaKey || e.ctrlKey;
+        const scopeSelection =
+          selectedIdsRef.current.size > 0
+            ? selectedIdsRef.current
+            : allowDrill
+              ? marqueeStartSelection.current
+              : selectedIdsRef.current;
+        const boolHit = findActiveBooleanChildAtPoint(
+          docRef.current,
+          scopeSelection,
+          worldX,
+          worldY,
+          allowDrill
+        );
+        if (boolHit) {
+          handleElementMouseDown(e, boolHit);
+          return;
+        }
+      }
+
       isMarqueeActive.current = true;
       marqueeBox.current = { startX: worldX, startY: worldY, curX: worldX, curY: worldY };
       marqueeStartSelection.current = new Set(selectedIdsRef.current);
@@ -576,6 +609,7 @@ export function useCanvasGestures({
     canvasContainerRef,
     commitSnapshot,
     startCanvasTextEdit,
+    startPathEdit,
     openImageFillPanel,
     setShapeDraft,
     setHoverSelectId,

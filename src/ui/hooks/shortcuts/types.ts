@@ -1,6 +1,6 @@
 import type { DesignDocument, DesignElement, TextElement } from "../../../core/dsl/types";
 import type { Rect } from "../../../core/geometry/bounds";
-import type { ShapeToolType, ToolType } from "../../../core/tools";
+import type { ShapeToolType, ToolType, VectorEditTool } from "../../../core/tools";
 import type { PresentationKeys } from "../../present/presentKeys";
 
 export interface ZoomCommands {
@@ -25,8 +25,7 @@ export interface UseShortcutsOptions {
   startRenaming: (id: string, name: string) => void;
   startCanvasTextEdit: (el: TextElement) => void;
   onSetScaleTool?: () => void;
-  onCyclePenMode?: (wasActive: boolean) => void;
-  penActive?: boolean;
+  onSetVectorTool?: (tool: VectorEditTool) => void;
   isScaleToolActive?: boolean;
   onLeaveScaleTool?: () => void;
   isSpacePressed: boolean;
@@ -39,7 +38,7 @@ export interface UseShortcutsOptions {
   setCurrentShapeTool: (tool: ShapeToolType) => void;
   editingPathId?: string | null;
   onStartPathEdit?: (el: DesignElement) => void;
-  onExitPathEdit?: () => void;
+  onExitPathEdit?: (forceExit?: boolean) => void;
   visibleWorldRect?: () => Rect;
   onZoomToFit?: () => void;
   onZoomToActualSize?: () => void;
@@ -70,7 +69,7 @@ export interface ShortcutContext {
   startRenaming: (id: string, name: string) => void;
   startCanvasTextEdit: (el: TextElement) => void;
   onSetScaleTool?: () => void;
-  onCyclePenMode?: (wasActive: boolean) => void;
+  onSetVectorTool?: (tool: VectorEditTool) => void;
   isScaleToolActive: boolean;
   onLeaveScaleTool?: () => void;
   isSpacePressed: boolean;
@@ -82,14 +81,13 @@ export interface ShortcutContext {
   setCurrentShapeTool: (tool: ShapeToolType) => void;
   editingPathId?: string | null;
   onStartPathEdit?: (el: DesignElement) => void;
-  onExitPathEdit?: () => void;
+  onExitPathEdit?: (forceExit?: boolean) => void;
   onToggleUiVisible?: () => void;
   onOpenLayerSearch?: () => void;
   presentation: PresentationKeys | null;
   onTogglePresent?: () => void;
   activeEls: () => DesignElement[];
   zoom: () => ZoomCommands;
-  penActive: () => boolean;
 }
 
 export interface KeyRule {

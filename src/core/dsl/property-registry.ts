@@ -153,7 +153,8 @@ export const ELEMENT_PROPERTY_REGISTRY: readonly PropertySpec[] = [
   { key: "color", category: "css", inputOnly: true, schemaPublished: true },
   { key: "alpha", category: "dsl-primitive", inputOnly: true, schemaPublished: true },
 
-  { key: "d", category: "dsl-primitive" },
+  { key: "d", category: "dsl-primitive", patchCleanup: { triggers: ["d", "path", "pathData"], deleteKeys: ["network"] } },
+  { key: "network", category: "dsl-primitive", patchCleanup: { deleteKeys: ["d", "path", "pathData"] } },
   { key: "path", category: "dsl-primitive", inputOnly: true },
   { key: "pathData", category: "dsl-primitive", inputOnly: true },
   { key: "viewBox", category: "dsl-primitive", inputOnly: true, patchFoldKebab: true, patchSpellings: ["view-box"] },
@@ -285,6 +286,7 @@ export const ELEMENT_PROPERTY_REGISTRY: readonly PropertySpec[] = [
   { key: "instanceScale", category: "dsl-primitive", noCssReason: PRIMITIVE_REASON },
   { key: "collapsed", category: "dsl-primitive" },
   { key: "section", category: "dsl-primitive" },
+  { key: "booleanOp", category: "dsl-primitive", noCssReason: PRIMITIVE_REASON },
   { key: "spans", category: "dsl-primitive", noCssReason: PRIMITIVE_REASON },
 
   { key: "autoplay", category: "dsl-primitive", noCssReason: PRIMITIVE_REASON },

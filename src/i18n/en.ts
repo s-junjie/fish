@@ -283,23 +283,24 @@ export const en = {
     replies: "{n, plural, one {# reply} other {# replies}}",
     noReplies: "No replies"
   },
-  pen: {
-    modeDraw: "Pen — draw a new path",
-    modeAdd: "Pen — add a point to an existing path",
-    modeRemove: "Pen — remove a point from an existing path"
-  },
   vector: {
     title: "Vector",
     done: "Done",
-    point: "Point",
-    pointsSelected: "{count, plural, one {# point selected} other {# points selected}}",
-    deletePoint: "Delete Point",
-    closePath: "Close Path",
-    openPath: "Open Path",
+    toolMove: "Move (V)",
+    toolPen: "Pen (P)",
+    toolBend: "Bend (⌘)",
+    toolBucket: "Paint Bucket (B)",
+    join: "Join Points (⌘J)",
     mirroring: "Mirroring",
     mirrorNone: "No mirroring",
     mirrorAngle: "Mirror angle",
     mirrorAll: "Mirror angle and length",
+    capArrowLines: "Line arrow",
+    capArrowTriangle: "Triangle arrow",
+    capMixed: "Mixed",
+    fillRule: "Fill rule",
+    fillRuleNonzero: "Non-zero",
+    fillRuleEvenodd: "Even-odd",
     exitEdit: "Exit vector edit (Enter / Esc)"
   },
   shape: {
@@ -353,11 +354,17 @@ export const en = {
     luminosity: "Luminosity"
   },
   boolean: {
+    section: "Boolean",
     label: "Boolean operations",
     union: "Union Selection",
     subtract: "Subtract Selection",
     intersect: "Intersect Selection",
-    exclude: "Exclude Selection"
+    exclude: "Exclude Selection",
+    opUnion: "Union",
+    opSubtract: "Subtract",
+    opIntersect: "Intersect",
+    opExclude: "Exclude",
+    flatten: "Flatten"
   },
   layers: {
     title: "Layers",

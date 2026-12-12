@@ -14,7 +14,8 @@ import { transformBoundsToAABB } from "../../../core/geometry/bounds";
 import { containerSizesAxis, modifierResizesOwnBox, resolveAxis, withAxisMode } from "../../../core/geometry/resolve-axis";
 import { isAspectLocked as elementIsAspectLocked } from "../../../core/geometry/aspect-lock";
 import { scalableAxes, ANCHOR_FROM_HANDLE, settleScaledDocument } from "../../../core/interactions/scale-ops";
-import { scaleSubtreeByFactor } from "../../../core/geometry/scale-geometry";
+import { scaleElementGeometry, scaleSubtreeByFactor } from "../../../core/geometry/scale-geometry";
+import { hasBooleanAncestor } from "../../../core/geometry/boolean-hit";
 import { resizeContainerWithConstraints } from "../../../core/geometry/constraints";
 import { textSizingIsFrozen } from "../../../core/layout/text-sizing";
 import { worldMatrixOf } from "../../../core/interactions/component-swap";
@@ -23,6 +24,7 @@ import { transformPoint, invert } from "../../../core/geometry/matrix";
 import { isDerivedNode } from "../../../core/interactions/component-inventory";
 import { writeNodeEdit } from "../../../core/interactions/instance-overrides";
 import { parsePathData, serializePathData, scalePathData } from "../../../core/geometry/path-data";
+import { scaleVectorNetwork } from "../../../core/geometry/vector-network";
 import {
   collectDescendantIds,
   computeParentOrigin,
@@ -246,7 +248,9 @@ export function createGeometryGestures(ctx: GeometryGestureContext) {
     const startH = el.height;
     const fromSize = { width: startW, height: startH };
     const startElements = getActivePage(docRef.current).children;
-    const startPath = el.type === "path" ? parsePathData((el as PathElement).d) : null;
+    const insideBoolean = hasBooleanAncestor(startElements, el.id);
+    const startNetwork = el.type === "path" ? (el as PathElement).network ?? null : null;
+    const startPath = el.type === "path" && !startNetwork ? parsePathData((el as PathElement).d ?? "") : null;
     const startClientX = e.clientX;
     const startClientY = e.clientY;
     const toLocal = invert(worldMatrixOf(docRef.current, el));
@@ -376,11 +380,15 @@ export function createGeometryGestures(ctx: GeometryGestureContext) {
               updated = withAxisMode(updated, "height", "fixed");
             }
             updated = pinInstanceBox(updated);
-            if (startPath && item.type === "path") {
+            if (item.type === "path" && (startNetwork || startPath)) {
               const sx = newW / Math.max(1, startW);
               const sy = newH / Math.max(1, startH);
-              const scaled = scalePathData(startPath, sx, sy);
-              updated = { ...updated, d: serializePathData(scaled) } as PathElement;
+              if (startNetwork) {
+                updated = { ...updated, network: scaleVectorNetwork(startNetwork, sx, sy) } as PathElement;
+              } else if (startPath) {
+                const scaled = scalePathData(startPath, sx, sy);
+                updated = { ...updated, d: serializePathData(scaled) } as PathElement;
+              }
             }
             if (frameOnly && isContainer(item)) {
               if (pinnedW) updated = withAxisMode(updated, "width", "fixed");
@@ -402,6 +410,11 @@ export function createGeometryGestures(ctx: GeometryGestureContext) {
                   })
                 } as DesignElement;
               }
+            } else if (item.type === "boolean" && !frameOnly) {
+              const sx = newW / Math.max(1, fromSize.width);
+              const sy = newH / Math.max(1, fromSize.height);
+              const scaled = scaleElementGeometry(el, sx, sy);
+              updated = { ...scaled, x: newX, y: newY, width: newW, height: newH };
             } else if (isContainer(item) && layoutOf(item)) {
               updated = resizeStackWithPins(updated, el as ContainerElement, fromSize, { width: newW, height: newH });
             } else if (isContainer(item)) {
@@ -418,7 +431,7 @@ export function createGeometryGestures(ctx: GeometryGestureContext) {
           }
           return item;
         });
-        return updateActivePageElements(prev, relayoutDocumentTree(nextElements));
+        return updateActivePageElements(prev, insideBoolean ? nextElements : relayoutDocumentTree(nextElements));
       });
     });
 
@@ -473,6 +486,7 @@ export function createGeometryGestures(ctx: GeometryGestureContext) {
     const centerX = center.x;
     const centerY = center.y;
     const startRotation = el.rotation || 0;
+    const insideBoolean = hasBooleanAncestor(getActivePage(docRef.current).children, el.id);
 
     const startWorldX = (e.clientX - rect.left - pan.x) / zoom;
     const startWorldY = (e.clientY - rect.top - pan.y) / zoom;
@@ -501,7 +515,7 @@ export function createGeometryGestures(ctx: GeometryGestureContext) {
         const turned = mapElements(getActivePage(prev).children, (item) =>
           item.id === el.id ? { ...item, rotation: nextRotation } : item
         );
-        return updateActivePageElements(prev, relayoutDocumentTree(turned));
+        return updateActivePageElements(prev, insideBoolean ? turned : relayoutDocumentTree(turned));
       });
     });
 
@@ -514,6 +528,9 @@ export function createGeometryGestures(ctx: GeometryGestureContext) {
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("pointerup", onPointerUp);
       document.body.style.cursor = origCursor;
+      if (insideBoolean) {
+        setDoc((prev) => updateActivePageElements(prev, relayoutDocumentTree(getActivePage(prev).children)));
+      }
       endDragGesture();
     };
 

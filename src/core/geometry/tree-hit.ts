@@ -70,9 +70,9 @@ function searchScrolledChildren<T>(
   eps: number,
   visit: (child: DesignElement, childParentM: Matrix2D, cx: number, cy: number) => T | null
 ): T | null {
-  if (clipsContent(el) && (!localP || !pointInBox(localP, el, eps))) return null;
-  const sx = el.scrollX || 0;
-  const sy = el.scrollY || 0;
+  if (el.type !== "boolean" && clipsContent(el) && (!localP || !pointInBox(localP, el, eps))) return null;
+  const sx = el.type === "boolean" ? 0 : el.scrollX || 0;
+  const sy = el.type === "boolean" ? 0 : el.scrollY || 0;
   const children = el.children || [];
   for (let j = children.length - 1; j >= 0; j--) {
     const child = children[j];
@@ -111,7 +111,7 @@ export function findFrameAtPoint(
       const el = list[i];
       if (excluded.has(el.id)) continue;
       if (el.visible === false || el.locked) continue;
-      if (isContainer(el)) {
+      if (isContainer(el) && el.type !== "boolean") {
         const pivot = elementPivot(el);
         const worldM = multiply(parentM, elementTransformMatrix(el, pivot.x, pivot.y));
         if (!reaches(worldM, el, px, py)) continue;
@@ -139,7 +139,7 @@ export function findParentFrameForBox(
 
   const walk = (list: DesignElement[], parentM: Matrix2D) => {
     for (const el of list) {
-      if (isContainer(el) && el.visible !== false && !el.locked) {
+      if (isContainer(el) && el.type !== "boolean" && el.visible !== false && !el.locked) {
         const pivot = elementPivot(el);
         const worldM = multiply(parentM, elementTransformMatrix(el, pivot.x, pivot.y));
         const own = transformBoundsToAABB(elementAABB(el), worldM);
@@ -207,8 +207,8 @@ export function reparentOnCanvasDrop(
     const absDragX = dragged.x + draggedOrigin.x;
     const absDragY = dragged.y + draggedOrigin.y;
 
-    const sx = targetFrame.scrollX || 0;
-    const sy = targetFrame.scrollY || 0;
+    const sx = targetFrame.type === "boolean" ? 0 : targetFrame.scrollX || 0;
+    const sy = targetFrame.type === "boolean" ? 0 : targetFrame.scrollY || 0;
     const { offsetX, offsetY } = childScrollOffset(
       { ...dragged, x: absDragX - targetAbsX + sx, y: absDragY - targetAbsY + sy },
       targetFrame,
@@ -231,7 +231,7 @@ export function reparentOnCanvasDrop(
     return { elements: nextElements, reparented: true, refused: null, affectedFrameIds };
   }
 
-  if (!targetFrame && currentParent) {
+  if (!targetFrame && currentParent && currentParent.type !== "boolean") {
     const [withoutEl, extractedEl] = removeElementFromTree(elements, draggedId);
     if (!extractedEl) return { elements, reparented: false, refused: null, affectedFrameIds: [] };
 
@@ -280,6 +280,58 @@ export function findElementAtPoint(
   return search(elements, identityMatrix(), x, y);
 }
 
+function hasNonTranslationTransform(el: DesignElement): boolean {
+  return Boolean(
+    el.rotation ||
+      el.flipX ||
+      el.flipY ||
+      el.skewX ||
+      el.skewY ||
+      el.offsetX ||
+      el.offsetY ||
+      (el.scaleX !== undefined && el.scaleX !== 1) ||
+      (el.scaleY !== undefined && el.scaleY !== 1)
+  );
+}
+
+function releaseChildToParent(el: ContainerElement, child: DesignElement): DesignElement {
+  if (!hasNonTranslationTransform(el)) {
+    return { ...child, x: child.x + el.x, y: child.y + el.y };
+  }
+  const parentPivot = elementPivot(el);
+  const parentWorldM = multiply(
+    elementTransformMatrix(el, parentPivot.x, parentPivot.y),
+    translation(el.x, el.y)
+  );
+  const cp = elementPivot(child);
+  const cpRelX = cp.x - child.x;
+  const cpRelY = cp.y - child.y;
+  const childLocalM = elementTransformMatrix(child, cp.x, cp.y);
+  const combined = multiply(parentWorldM, childLocalM);
+  const nextCenter = transformPoint(parentWorldM, cp);
+  let col1x = combined.a;
+  let col1y = combined.b;
+  const det = col1x * combined.d - col1y * combined.c;
+  const flipX = det < 0;
+  if (flipX) {
+    col1x = -col1x;
+    col1y = -col1y;
+  }
+  const rawRot = (Math.atan2(col1y, col1x) * 180) / Math.PI;
+  const rotation = Math.abs(rawRot) < 1e-6 ? 0 : Math.round(rawRot * 1e4) / 1e4;
+  const released: Record<string, unknown> = {
+    ...child,
+    x: nextCenter.x - cpRelX,
+    y: nextCenter.y - cpRelY
+  };
+  if (rotation) released.rotation = rotation;
+  else delete released.rotation;
+  if (flipX) released.flipX = true;
+  else delete released.flipX;
+  delete released.flipY;
+  return released as unknown as DesignElement;
+}
+
 export function dissolveFrame(
   elements: DesignElement[],
   frameId: string
@@ -292,9 +344,7 @@ export function dissolveFrame(
       if (el.id === frameId && isContainer(el)) {
         const children = el.children || [];
         releasedIds = children.map((c) => c.id);
-        out.push(
-          ...children.map((child) => ({ ...child, x: child.x + el.x, y: child.y + el.y }))
-        );
+        out.push(...children.map((child) => releaseChildToParent(el, child)));
       } else if (isContainer(el) && el.children) {
         out.push({ ...el, children: walk(el.children) });
       } else {

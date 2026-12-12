@@ -1,7 +1,9 @@
-import type { ContainerElement, DesignDocument, DesignElement, TextElement } from "../../../core/dsl/types";
+import type { BooleanElement, ContainerElement, DesignDocument, DesignElement, TextElement } from "../../../core/dsl/types";
 import { getActivePage, updateActivePageElements } from "../../../core/dsl/document-ops";
 import { createId } from "../../../core/id";
 import { DEFAULT_FONT_FAMILY } from "../../../core/font-stack";
+import { findBooleanChildAtPoint, hasBooleanAncestor } from "../../../core/geometry/boolean-hit";
+import { isVectorEditable } from "../../../core/geometry/path-convert";
 import {
   computeParentOrigin,
   elementWorldAABB,
@@ -57,6 +59,7 @@ export interface ElementClickDeps {
   canvasContainerRef: { current: HTMLDivElement | null };
   commitSnapshot: (doc: DesignDocument) => void;
   startCanvasTextEdit: (el: TextElement) => void;
+  startPathEdit?: (el: DesignElement) => void;
   openImageFillPanel: (el: DesignElement) => boolean;
   setShapeDraft: (draft: ReturnType<typeof computeShapeDraftBounds>) => void;
   setHoverSelectId: (id: string | null) => void;
@@ -94,6 +97,7 @@ export function createElementClick(deps: ElementClickDeps) {
     canvasContainerRef,
     commitSnapshot,
     startCanvasTextEdit,
+    startPathEdit,
     openImageFillPanel,
     setShapeDraft,
     setHoverSelectId,
@@ -232,6 +236,19 @@ export function createElementClick(deps: ElementClickDeps) {
       return;
     }
 
+    if (
+      (e.detail ?? 0) >= 2 &&
+      !e.metaKey &&
+      !e.ctrlKey &&
+      selectedIds.has(el.id) &&
+      hasBooleanAncestor(elements, el.id) &&
+      isVectorEditable(el) &&
+      startPathEdit
+    ) {
+      startPathEdit(el);
+      return;
+    }
+
     const ownerId = owningInstanceId(docRef.current, el);
     const instanceEl = ownerId ? findElementById(elements, ownerId) : null;
     if (ownerId && instanceEl) {
@@ -338,8 +355,58 @@ export function createElementClick(deps: ElementClickDeps) {
     };
 
     if (e.metaKey || e.ctrlKey) {
+      if (el.type === "boolean") {
+        const container = canvasContainerRef.current;
+        if (container) {
+          const rect = container.getBoundingClientRect();
+          const wx = (e.clientX - rect.left - currentPan.x) / currentZoom;
+          const wy = (e.clientY - rect.top - currentPan.y) / currentZoom;
+          const leaf = findBooleanChildAtPoint(docRef.current, el, wx, wy, true);
+          if (leaf) {
+            applySelectionAndBeginDrag(leaf);
+            return;
+          }
+        }
+      }
       applySelectionAndBeginDrag(el);
       return;
+    }
+
+    if (el.type === "boolean") {
+      const scopeIds = activeScopeFrameIds(elements, selectedIds);
+      const isDouble = (e.detail ?? 0) >= 2;
+      if (isDouble || scopeIds.has(el.id)) {
+        const container = canvasContainerRef.current;
+        if (container) {
+          const rect = container.getBoundingClientRect();
+          const wx = (e.clientX - rect.left - currentPan.x) / currentZoom;
+          const wy = (e.clientY - rect.top - currentPan.y) / currentZoom;
+          let curr: BooleanElement = el;
+          let hit = findBooleanChildAtPoint(docRef.current, curr, wx, wy);
+          while (
+            hit &&
+            hit.type === "boolean" &&
+            (scopeIds.has(hit.id) || (selectedIds.has(hit.id) && isDouble))
+          ) {
+            curr = hit;
+            hit = findBooleanChildAtPoint(docRef.current, curr, wx, wy);
+          }
+          if (hit) {
+            if (isDouble && selectedIds.has(hit.id)) {
+              if (hit.type === "text") {
+                startCanvasTextEdit(hit as TextElement);
+                return;
+              }
+              if (isVectorEditable(hit) && startPathEdit) {
+                startPathEdit(hit);
+                return;
+              }
+            }
+            applySelectionAndBeginDrag(hit);
+            return;
+          }
+        }
+      }
     }
 
     const masterComponent = enclosingMasterComponent(elements, el);
@@ -357,6 +424,10 @@ export function createElementClick(deps: ElementClickDeps) {
 
     const elParentFrame = findParentById(elements, el.id);
     const elParentIsFrame = elParentFrame && isContainer(elParentFrame);
+    if (elParentFrame?.type === "boolean" && (e.detail ?? 0) >= 2) {
+      applySelectionAndBeginDrag(el);
+      return;
+    }
 
     const scopeFrameIds = activeScopeFrameIds(elements, selectedIds);
     const inActiveScope =

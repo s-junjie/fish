@@ -2,15 +2,25 @@ import { isUnchorded, letterOf, swallow } from "./guards";
 import type { KeyRule } from "./types";
 
 
-const PATH_EDIT_OWNED = new Set(["v", "h", "l", "r", "o", "t", "f", "k"]);
+const PATH_EDIT_OWNED = new Set(["h", "l", "r", "o", "t", "f", "k"]);
 
 export const PATH_EDIT_LETTERS: KeyRule = {
   when: (e, ctx) => Boolean(ctx.editingPathId) && isUnchorded(e),
   run: (e, ctx) => {
     const k = letterOf(e);
+    if (k === "v") {
+      swallow(e);
+      ctx.onSetVectorTool?.("move");
+      return true;
+    }
     if (k === "p") {
       swallow(e);
-      ctx.onCyclePenMode?.(true);
+      ctx.onSetVectorTool?.("pen");
+      return true;
+    }
+    if (k === "b") {
+      swallow(e);
+      ctx.onSetVectorTool?.("bucket");
       return true;
     }
     if (PATH_EDIT_OWNED.has(k)) {
@@ -53,7 +63,6 @@ export const TOOL_LETTERS: KeyRule = {
       case "p":
         ctx.setActiveTool("path");
         ctx.setCurrentShapeTool("path");
-        ctx.onCyclePenMode?.(ctx.penActive());
         return true;
       case "t":
         ctx.setActiveTool("text");

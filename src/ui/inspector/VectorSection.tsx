@@ -1,21 +1,24 @@
-import { Trash2, Check, Plus, Minus, MousePointer2 } from "lucide-react";
+import { Move, PaintBucket, PenTool, Spline, SquareRoundCorner } from "lucide-react";
 import type { ComponentChildren } from "preact";
-import { PathElement } from "../../core/dsl/types";
-import { PenMode } from "../../core/tools";
-import { SegmentedControl } from "../SegmentedControl";
-import { ScrubInput } from "../ScrubInput";
-import {
-  parsePathData,
-  serializePathData,
-  removeAnchor,
-  getAnchorMirrorMode,
-  setAnchorMirrorMode
-} from "../../core/geometry/path-data";
-import { t } from "../../i18n";
-import { Section } from "./SectionHeader";
+import type {
+  HandleMirroring,
+  PathElement,
+  VectorNetwork,
+  VertexStrokeCap
+} from "../../core/dsl/types";
+import type { VectorEditTool } from "../../core/tools";
+import { ensurePathNetwork } from "../../core/geometry/path-convert";
+import { moveVertices, round2, setVertexMirror, vertexIncidenceCount } from "../../core/geometry/vector-network";
 import { Button } from "../Button";
 import { SUB_LABEL_CLASS } from "../label-tier";
-import { ROW_SPREAD_GAP_CLASS } from "../row-style";
+import { ROW_SPREAD_CLASS } from "../row-style";
+import { ScrubInput } from "../ScrubInput";
+import { SegmentedControl } from "../SegmentedControl";
+import { Select } from "../Select";
+import { Section } from "./SectionHeader";
+import { t } from "../../i18n";
+
+const MIXED_SENTINEL = "__mixed__";
 
 function MirrorIcon({ children }: { children: ComponentChildren }) {
   return (
@@ -28,205 +31,284 @@ function MirrorIcon({ children }: { children: ComponentChildren }) {
 
 interface VectorSectionProps {
   pathElement: PathElement;
-  selectedAnchorIdxs: Set<number>;
-  onSelectOnlyAnchor: (idx: number) => void;
-  onCommitPath: (newD: string) => void;
-  onExitPathEdit: () => void;
-  penMode: PenMode;
-  onPenModeChange: (mode: PenMode) => void;
-  onDragStart?: () => void;
-  onDragEnd?: () => void;
-  onCommitPathTransient?: (newD: string) => void;
+  selectedVertexIds: Set<number>;
+  onSelectOnlyVertex: (idx: number) => void;
+  vectorTool: VectorEditTool;
+  onVectorToolChange: (tool: VectorEditTool) => void;
+  onDragStart: () => void;
+  onDragEnd: () => void;
+  onCommitNetwork: (net: VectorNetwork, transient?: boolean) => void;
+  onJoinSelection: () => void;
+  onSetMirrorMode: (vIdx: number, mode: HandleMirroring) => void;
+  onSetFillRule?: (rule: "nonzero" | "evenodd") => void;
+  onExitPathEdit: (forceExit?: boolean) => void;
 }
 
 export function VectorSection({
   pathElement,
-  selectedAnchorIdxs,
-  onSelectOnlyAnchor,
-  onCommitPath,
-  onExitPathEdit,
-  penMode,
-  onPenModeChange,
+  selectedVertexIds,
+  vectorTool,
+  onVectorToolChange,
   onDragStart,
   onDragEnd,
-  onCommitPathTransient
+  onCommitNetwork,
+  onJoinSelection,
+  onSetMirrorMode,
+  onSetFillRule,
+  onExitPathEdit
 }: VectorSectionProps) {
-  const editable = parsePathData(pathElement.d);
-  if (!editable) return null;
+  const network = pathElement.network ?? ensurePathNetwork(pathElement);
+  const selectedList = [...selectedVertexIds].filter(
+    (idx) => idx >= 0 && idx < network.vertices.length
+  );
+  const primaryIdx = selectedList.length === 1 ? selectedList[0] : null;
+  const primaryVertex = primaryIdx !== null ? network.vertices[primaryIdx] : null;
 
-  const selected = [...selectedAnchorIdxs]
-    .filter((i) => i < editable.anchors.length)
-    .sort((a, b) => a - b);
-  const primaryIdx = selected.length === 1 ? selected[0] : null;
-  const selectedAnchor = primaryIdx !== null ? editable.anchors[primaryIdx] : null;
-
-  const handleUpdateAnchorCoord = (axis: "x" | "y", val: number) => {
-    if (primaryIdx === null || !selectedAnchor) return;
-    const newX = axis === "x" ? val : selectedAnchor.x;
-    const newY = axis === "y" ? val : selectedAnchor.y;
-    const dx = newX - selectedAnchor.x;
-    const dy = newY - selectedAnchor.y;
-
-    const nextAnchors = editable.anchors.map((p, i) =>
-      i === primaryIdx ? { x: newX, y: newY } : p
-    );
-    const nextSegments = editable.segments.map((seg) => {
-      if (seg.kind === "quad") {
-        return seg.a === primaryIdx ? { ...seg, c: { x: seg.c.x + dx, y: seg.c.y + dy } } : seg;
-      }
-      if (seg.kind === "cubic") {
-        let ca = seg.ca;
-        let cb = seg.cb;
-        if (seg.a === primaryIdx) ca = { x: ca.x + dx, y: ca.y + dy };
-        if (seg.b === primaryIdx) cb = { x: cb.x + dx, y: cb.y + dy };
-        return { ...seg, ca, cb };
-      }
-      return seg;
-    });
-
-    const next = { ...editable, anchors: nextAnchors, segments: nextSegments };
-    (onCommitPathTransient ?? onCommitPath)(serializePathData(next));
+  const commitCoord = (axis: "x" | "y", val: number, discrete?: boolean) => {
+    if (primaryIdx === null || !primaryVertex) return;
+    const dx = axis === "x" ? val - primaryVertex.x : 0;
+    const dy = axis === "y" ? val - primaryVertex.y : 0;
+    onCommitNetwork(moveVertices(network, [primaryIdx], round2(dx), round2(dy)), !discrete);
   };
 
-  const handleDeleteAnchors = () => {
-    if (selected.length === 0) return;
-    let next = editable;
-    for (const i of [...selected].sort((a, b) => b - a)) {
-      if (next.anchors.length <= 2) break;
-      next = removeAnchor(next, i);
+  let cornerRadiusVal = 0;
+  let cornerRadiusMixed = false;
+  if (selectedList.length > 0) {
+    cornerRadiusVal = network.vertices[selectedList[0]].cornerRadius ?? 0;
+    for (let i = 1; i < selectedList.length; i++) {
+      if ((network.vertices[selectedList[i]].cornerRadius ?? 0) !== cornerRadiusVal) {
+        cornerRadiusMixed = true;
+        break;
+      }
     }
-    onCommitPath(serializePathData(next));
-    onSelectOnlyAnchor(-1);
+  }
+
+  const applyCornerRadius = (val: number, discrete?: boolean) => {
+    if (selectedList.length === 0) return;
+    const nextRadius = Math.max(0, round2(val));
+    const selectedSet = new Set(selectedList);
+    const vertices = network.vertices.map((v, i) => {
+      if (!selectedSet.has(i)) return v;
+      const copy = { ...v };
+      if (nextRadius > 0) copy.cornerRadius = nextRadius;
+      else delete copy.cornerRadius;
+      return copy;
+    });
+    onCommitNetwork({ ...network, vertices }, !discrete);
   };
 
-  const handleToggleClosed = () => {
-    const next = { ...editable, closed: !editable.closed };
-    onCommitPath(serializePathData(next));
+  const allDegree2 =
+    selectedList.length > 0 &&
+    selectedList.every((idx) => vertexIncidenceCount(network, idx) === 2);
+
+  let mirrorValue: HandleMirroring | "" = "";
+  if (selectedList.length > 0) {
+    const firstMirror = network.vertices[selectedList[0]].mirror ?? "none";
+    const same = selectedList.every((idx) => (network.vertices[idx].mirror ?? "none") === firstMirror);
+    mirrorValue = same ? firstMirror : "";
+  }
+
+  const applyMirrorMode = (mode: HandleMirroring) => {
+    if (!allDegree2) return;
+    if (selectedList.length === 1) {
+      onSetMirrorMode(selectedList[0], mode);
+      return;
+    }
+    let next = network;
+    for (const idx of selectedList) {
+      next = setVertexMirror(next, idx, mode);
+    }
+    onCommitNetwork(next, false);
+  };
+
+  const allDegree1 =
+    selectedList.length > 0 &&
+    selectedList.every((idx) => vertexIncidenceCount(network, idx) === 1);
+
+  let capValue = "butt";
+  let capMixed = false;
+  if (allDegree1) {
+    capValue = network.vertices[selectedList[0]].strokeCap ?? "butt";
+    for (let i = 1; i < selectedList.length; i++) {
+      if ((network.vertices[selectedList[i]].strokeCap ?? "butt") !== capValue) {
+        capMixed = true;
+        capValue = MIXED_SENTINEL;
+        break;
+      }
+    }
+  }
+
+  const applyStrokeCap = (nextCap: string) => {
+    if (!allDegree1 || nextCap === MIXED_SENTINEL) return;
+    const cap = nextCap as VertexStrokeCap;
+    const selectedSet = new Set(selectedList);
+    const vertices = network.vertices.map((v, i) =>
+      selectedSet.has(i) ? { ...v, strokeCap: cap } : v
+    );
+    onCommitNetwork({ ...network, vertices }, false);
+  };
+
+  let fillRuleValue: "nonzero" | "evenodd" | "" = pathElement.fillRule ?? "nonzero";
+  if (network.regions && network.regions.length > 0) {
+    const firstRule = network.regions[0].windingRule ?? fillRuleValue;
+    const allSame = network.regions.every((r) => (r.windingRule ?? "nonzero") === firstRule);
+    fillRuleValue = allSame ? firstRule : "";
+  }
+
+  const applyFillRule = (rule: "nonzero" | "evenodd") => {
+    if (onSetFillRule) {
+      onSetFillRule(rule);
+      return;
+    }
+    const regions = network.regions?.map((r) => ({ ...r, windingRule: rule }));
+    onCommitNetwork({ ...network, ...(regions ? { regions } : {}) }, false);
   };
 
   return (
-    <Section id="vector" title={t("vector.title")}>
-
-      {}
-      <div className={ROW_SPREAD_GAP_CLASS}>
-        <SegmentedControl<PenMode>
-          value={penMode}
-          onChange={onPenModeChange}
-          items={[
-            { value: "draw", title: t("pen.modeDraw"), icon: <MousePointer2 size={11} /> },
-            { value: "add", title: t("pen.modeAdd"), icon: <Plus size={11} /> },
-            { value: "remove", title: t("pen.modeRemove"), icon: <Minus size={11} /> }
-          ]}
-        />
-        {}
-        <Button
-          variant="primary"
-          size="field"
-          className="gap-1"
-          onClick={onExitPathEdit}
-          title={t("vector.exitEdit")}
-          aria-label={t("vector.exitEdit")}
-        >
-          <Check size={12} />
-          <span>{t("vector.done")}</span>
+    <Section
+      id="vector"
+      title={t("vector.title")}
+      trailing={
+        <Button variant="primary" size="text" onClick={() => onExitPathEdit(true)} title={t("vector.exitEdit")}>
+          {t("vector.done")}
         </Button>
-      </div>
+      }
+    >
+      <SegmentedControl<VectorEditTool>
+        className="w-full"
+        value={vectorTool}
+        onChange={onVectorToolChange}
+        items={[
+          { value: "move", icon: <Move size={13} />, title: t("vector.toolMove"), grow: true },
+          { value: "pen", icon: <PenTool size={13} />, title: t("vector.toolPen"), grow: true },
+          { value: "bend", icon: <Spline size={13} />, title: t("vector.toolBend"), grow: true },
+          { value: "bucket", icon: <PaintBucket size={13} />, title: t("vector.toolBucket"), grow: true }
+        ]}
+      />
 
-      {}
-      {selected.length > 0 && (
+      {primaryVertex && (
+        <div className="grid grid-cols-2 gap-1.5">
+          <ScrubInput
+            label="X"
+            value={primaryVertex.x}
+            onDragStart={onDragStart}
+            onDragEnd={onDragEnd}
+            onChange={(val, discrete) => commitCoord("x", val, discrete)}
+          />
+          <ScrubInput
+            label="Y"
+            value={primaryVertex.y}
+            onDragStart={onDragStart}
+            onDragEnd={onDragEnd}
+            onChange={(val, discrete) => commitCoord("y", val, discrete)}
+          />
+        </div>
+      )}
+
+      {selectedList.length > 0 && (
         <>
-          <div className={`${SUB_LABEL_CLASS} flex items-center justify-between`}>
-            <span>
-              {selected.length === 1
-                ? `${t("vector.point")} #${selected[0] + 1}`
-                : t("vector.pointsSelected", { count: selected.length })}
-            </span>
-            <Button
-              variant="danger"
-              size="icon"
-              onClick={handleDeleteAnchors}
-              title={t("vector.deletePoint")}
-            >
-              <Trash2 size={12} />
-            </Button>
+          <ScrubInput
+            label={<SquareRoundCorner size={11} className="shrink-0" />}
+            value={cornerRadiusMixed ? undefined : cornerRadiusVal}
+            mixed={cornerRadiusMixed}
+            min={0}
+            title={t("properties.cornerRadius")}
+            onDragStart={onDragStart}
+            onDragEnd={onDragEnd}
+            onChange={applyCornerRadius}
+          />
+
+          <div className="space-y-1">
+            <span className={SUB_LABEL_CLASS}>{t("vector.mirroring")}</span>
+            <SegmentedControl<HandleMirroring>
+              className="w-full"
+              disabled={!allDegree2}
+              value={mirrorValue as HandleMirroring}
+              onChange={applyMirrorMode}
+              items={[
+                {
+                  value: "none",
+                  title: t("vector.mirrorNone"),
+                  grow: true,
+                  icon: (
+                    <MirrorIcon>
+                      <line x1="8" y1="13" x2="12" y2="7" stroke="currentColor" strokeWidth="1.2" />
+                      <line x1="12" y1="7" x2="18" y2="7" stroke="currentColor" strokeWidth="1.2" />
+                      <circle cx="12" cy="7" r="1.6" className="fill-field" stroke="currentColor" strokeWidth="1.2" />
+                      <circle cx="8" cy="13" r="1.1" fill="currentColor" />
+                      <circle cx="18" cy="7" r="1.1" fill="currentColor" />
+                    </MirrorIcon>
+                  )
+                },
+                {
+                  value: "angle",
+                  title: t("vector.mirrorAngle"),
+                  grow: true,
+                  icon: (
+                    <MirrorIcon>
+                      <line x1="7" y1="7" x2="18" y2="7" stroke="currentColor" strokeWidth="1.2" />
+                      <circle cx="12" cy="7" r="1.6" className="fill-field" stroke="currentColor" strokeWidth="1.2" />
+                      <circle cx="7" cy="7" r="1.1" fill="currentColor" />
+                      <circle cx="18" cy="7" r="1.1" fill="currentColor" />
+                    </MirrorIcon>
+                  )
+                },
+                {
+                  value: "all",
+                  title: t("vector.mirrorAll"),
+                  grow: true,
+                  icon: (
+                    <MirrorIcon>
+                      <line x1="5" y1="7" x2="19" y2="7" stroke="currentColor" strokeWidth="1.2" />
+                      <circle cx="12" cy="7" r="1.6" className="fill-field" stroke="currentColor" strokeWidth="1.2" />
+                      <circle cx="5" cy="7" r="1.1" fill="currentColor" />
+                      <circle cx="19" cy="7" r="1.1" fill="currentColor" />
+                    </MirrorIcon>
+                  )
+                }
+              ]}
+            />
           </div>
 
-          {selectedAnchor && (
-            <>
-              <div className="grid grid-cols-2 gap-2">
-                <ScrubInput
-                  label="X"
-                  value={Math.round(selectedAnchor.x * 10) / 10}
-                  onDragStart={onDragStart}
-                  onDragEnd={onDragEnd}
-                  onChange={(v) => handleUpdateAnchorCoord("x", v)}
-                />
-                <ScrubInput
-                  label="Y"
-                  value={Math.round(selectedAnchor.y * 10) / 10}
-                  onDragStart={onDragStart}
-                  onDragEnd={onDragEnd}
-                  onChange={(v) => handleUpdateAnchorCoord("y", v)}
-                />
-              </div>
+          {allDegree1 && (
+            <div className={ROW_SPREAD_CLASS}>
+              <span className={SUB_LABEL_CLASS}>{t("paint.cap")}</span>
+              <Select
+                className="w-32"
+                aria-label={t("paint.cap")}
+                title={t("paint.cap")}
+                value={capValue}
+                onChange={applyStrokeCap}
+              >
+                {capMixed && <option value={MIXED_SENTINEL}>{t("vector.capMixed")}</option>}
+                <option value="butt">{t("paint.capButt")}</option>
+                <option value="round">{t("paint.capRound")}</option>
+                <option value="square">{t("paint.capSquare")}</option>
+                <option value="arrow-lines">{t("vector.capArrowLines")}</option>
+                <option value="arrow-triangle">{t("vector.capArrowTriangle")}</option>
+              </Select>
+            </div>
+          )}
 
-              {}
-              <div className="pt-2">
-                <div className={`${SUB_LABEL_CLASS} mb-1.5`}>{t("vector.mirroring")}</div>
-                <SegmentedControl<string>
-                  className="w-full"
-                  value={getAnchorMirrorMode(editable, primaryIdx!)}
-                  onChange={(m) => {
-                    const next = setAnchorMirrorMode(editable, primaryIdx!, m as "none" | "angle" | "all");
-                    onCommitPath(serializePathData(next));
-                  }}
-                  items={[
-                    {
-                      value: "none", title: t("vector.mirrorNone"), grow: true,
-                      icon: (
-                        <MirrorIcon>
-                          <line x1="8" y1="13" x2="12" y2="7" stroke="currentColor" strokeWidth="1.2" />
-                          <line x1="12" y1="7" x2="18" y2="7" stroke="currentColor" strokeWidth="1.2" />
-                          <circle cx="12" cy="7" r="1.6" className="fill-field" stroke="currentColor" strokeWidth="1.2" />
-                          <circle cx="8" cy="13" r="1.1" fill="currentColor" />
-                          <circle cx="18" cy="7" r="1.1" fill="currentColor" />
-                        </MirrorIcon>
-                      )
-                    },
-                    {
-                      value: "angle", title: t("vector.mirrorAngle"), grow: true,
-                      icon: (
-                        <MirrorIcon>
-                          <line x1="7" y1="7" x2="18" y2="7" stroke="currentColor" strokeWidth="1.2" />
-                          <circle cx="12" cy="7" r="1.6" className="fill-field" stroke="currentColor" strokeWidth="1.2" />
-                          <circle cx="7" cy="7" r="1.1" fill="currentColor" />
-                          <circle cx="18" cy="7" r="1.1" fill="currentColor" />
-                        </MirrorIcon>
-                      )
-                    },
-                    {
-                      value: "all", title: t("vector.mirrorAll"), grow: true,
-                      icon: (
-                        <MirrorIcon>
-                          <line x1="5" y1="7" x2="19" y2="7" stroke="currentColor" strokeWidth="1.2" />
-                          <circle cx="12" cy="7" r="1.6" className="fill-field" stroke="currentColor" strokeWidth="1.2" />
-                          <circle cx="5" cy="7" r="1.1" fill="currentColor" />
-                          <circle cx="19" cy="7" r="1.1" fill="currentColor" />
-                        </MirrorIcon>
-                      )
-                    }
-                  ]}
-                />
-              </div>
-            </>
+          {selectedList.length >= 2 && (
+            <Button variant="bar" onClick={onJoinSelection}>
+              {t("vector.join")}
+            </Button>
           )}
         </>
       )}
 
-      <div className="pt-1">
-        <Button variant="bar" onClick={handleToggleClosed}>
-          {editable.closed ? t("vector.openPath") : t("vector.closePath")}
-        </Button>
+      <div className={ROW_SPREAD_CLASS}>
+        <span className={SUB_LABEL_CLASS}>{t("vector.fillRule")}</span>
+        <SegmentedControl<"nonzero" | "evenodd">
+          className="w-32"
+          value={fillRuleValue as "nonzero" | "evenodd"}
+          onChange={applyFillRule}
+          items={[
+            { value: "nonzero", label: t("vector.fillRuleNonzero"), grow: true },
+            { value: "evenodd", label: t("vector.fillRuleEvenodd"), grow: true }
+          ]}
+        />
       </div>
     </Section>
   );

@@ -346,10 +346,10 @@ export function findInstanceAtPoint(
       const inside = Boolean(p && p.x >= b.x && p.x <= b.x + b.width && p.y >= b.y && p.y <= b.y + b.height);
       if (el.type === "instance" && inside) return el as InstanceElement;
       if (isContainer(el) && el.children && el.children.length > 0) {
-        if (clipsContent(el) && !inside) continue;
+        if (el.type !== "boolean" && clipsContent(el) && !inside) continue;
         const tilted = Boolean(tiltParamsOf(el));
-        const sx = el.scrollX || 0;
-        const sy = el.scrollY || 0;
+        const sx = el.type === "boolean" ? 0 : el.scrollX || 0;
+        const sy = el.type === "boolean" ? 0 : el.scrollY || 0;
         for (let j = el.children.length - 1; j >= 0; j--) {
           const child = el.children[j];
           const { offsetX, offsetY } = childScrollOffset(child, el, sx, sy);

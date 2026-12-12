@@ -193,7 +193,7 @@ describe("scale takes the properties with the geometry", () => {
       d: "M 0 0 L 100 0 L 100 100 Z"
     };
     const r = read(scaleSelectionInDocument(doc([path]), new Set(["p"]), 2).doc, "p") as PathElement;
-    const parsed = parsePathData(r.d)!;
+    const parsed = parsePathData(r.d ?? "")!;
     const xs = parsed.anchors.map((a) => a.x);
     const ys = parsed.anchors.map((a) => a.y);
     expect(Math.max(...xs)).toBe(200);

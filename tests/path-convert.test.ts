@@ -22,7 +22,7 @@ describe("Shape to Path Conversion", () => {
     expect(pathEl?.d).toContain("M 0 0");
     expect(pathEl?.d).toContain("L 100 0");
 
-    const parsed = parsePathData(pathEl!.d);
+    const parsed = parsePathData(pathEl!.d ?? "");
     expect(parsed).not.toBeNull();
     expect(parsed?.anchors.length).toBe(4);
     expect(parsed?.closed).toBe(true);
@@ -43,7 +43,7 @@ describe("Shape to Path Conversion", () => {
     // Arcs are emitted as `A` and expanded into cubics by parsePathData below.
     expect(pathEl?.d).toContain("A");
 
-    const parsed = parsePathData(pathEl!.d);
+    const parsed = parsePathData(pathEl!.d ?? "");
     expect(parsed).not.toBeNull();
     expect(parsed?.anchors.length).toBe(4);
     expect(parsed?.segments.length).toBe(4);

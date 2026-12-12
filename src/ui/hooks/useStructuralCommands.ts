@@ -203,7 +203,7 @@ export function useStructuralCommands({
     commitSnapshot(
       updateActivePageElements(
         docRef.current,
-        mapElements(cur.children, (el) => (ids.has(el.id) ? flattenElement(el) : el))
+        relayoutDocumentTree(mapElements(cur.children, (el) => (ids.has(el.id) ? flattenElement(el) : el)))
       )
     );
   }, [commitSnapshot, docRef, refuseLocked]);
@@ -303,9 +303,22 @@ export function useStructuralCommands({
   const boolean = useCallback(
     (op: BooleanOp) => {
       if (refuseLocked()) return;
+      const editable = editableSelection();
+      if (editable.size === 1) {
+        const singleId = editable.values().next().value;
+        const cur = getActivePage(docRef.current);
+        const target = singleId ? findElementById(cur.children, singleId) : null;
+        if (target?.type === "boolean") {
+          const nextElements = mapElements(cur.children, (el) =>
+            el.id === singleId && el.type === "boolean" ? { ...el, booleanOp: op } : el
+          );
+          commitSnapshot(updateActivePageElements(docRef.current, relayoutDocumentTree(nextElements)));
+          return;
+        }
+      }
       const { doc: newDoc, newElementId } = performBooleanOperation(
         docRef.current,
-        editableSelection(),
+        editable,
         op
       );
       if (newElementId) {

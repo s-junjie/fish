@@ -140,7 +140,6 @@ function makeCtx(children: DesignElement[], selected: string[], overrides: Parti
     presentation: null,
     activeEls: () => docRef.current.pages[0].children,
     zoom: () => ({}),
-    penActive: () => false,
     ...overrides
   };
 }
@@ -375,16 +374,27 @@ describe("shortcut bindings — tools", () => {
     expect(onZoomToFit).toHaveBeenCalledTimes(1);
   });
 
-  it("keeps the pen and path letters while a path is being edited", () => {
-    const onCyclePenMode = vi.fn();
-    const ctx = makeCtx([rect("a")], ["a"], { editingPathId: "a", onCyclePenMode });
+  it("switches vector edit tools via V, P, B while a path is being edited", () => {
+    const onSetVectorTool = vi.fn();
+    const ctx = makeCtx([rect("a")], ["a"], { editingPathId: "a", onSetVectorTool });
     expect(handleShortcut(letter("v"), ctx)).toBe(true);
+    expect(onSetVectorTool).toHaveBeenCalledWith("move");
     expect(ctx.setActiveTool).not.toHaveBeenCalled();
     expect(ctx.setCurrentNavTool).not.toHaveBeenCalled();
 
     handleShortcut(letter("p"), ctx);
-    expect(onCyclePenMode).toHaveBeenCalledWith(true);
+    expect(onSetVectorTool).toHaveBeenCalledWith("pen");
     expect(ctx.setActiveTool).not.toHaveBeenCalled();
+
+    handleShortcut(letter("b"), ctx);
+    expect(onSetVectorTool).toHaveBeenCalledWith("bucket");
+  });
+
+  it("exits the Pen tool back to Select on Escape before placing the first point", () => {
+    const ctx = makeCtx([], [], { activeTool: "path", editingPathId: null });
+    expect(handleShortcut(key({ key: "Escape" }), ctx)).toBe(true);
+    expect(ctx.setActiveTool).toHaveBeenCalledWith("select");
+    expect(ctx.setCurrentNavTool).toHaveBeenCalledWith("select");
   });
 });
 
@@ -406,11 +416,10 @@ describe("shortcut bindings — view", () => {
     expect(onToggleUiVisible).not.toHaveBeenCalled();
   });
 
-  it("cycles the pen on P and drills into a container on Enter", () => {
-    const onCyclePenMode = vi.fn();
-    const penCtx = makeCtx([], [], { onCyclePenMode, penActive: () => false });
+  it("activates the pen tool on P and drills into a container on Enter", () => {
+    const penCtx = makeCtx([], [], {});
     handleShortcut(key({ key: "p", code: "KeyP" }), penCtx);
-    expect(onCyclePenMode).toHaveBeenCalledWith(false);
+    expect(penCtx.setActiveTool).toHaveBeenCalledWith("path");
 
     const drill = makeCtx([frame("f", [rect("a"), rect("b")])], ["f"]);
     expect(handleShortcut(key({ key: "Enter" }), drill)).toBe(true);

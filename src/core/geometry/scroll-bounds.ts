@@ -1,4 +1,6 @@
-import type { ContainerElement, DesignDocument, DesignElement, InstanceElement } from "../dsl/types";
+import type { BooleanElement, ContainerElement, DesignDocument, DesignElement, InstanceElement } from "../dsl/types";
+
+export type ScrollableContainer = Exclude<ContainerElement, BooleanElement> | InstanceElement;
 import { resolveOverflow, type OverflowAxes, type OverflowFields } from "../dsl/overflow";
 import { resolveContentInsets } from "../layout/box";
 import { layoutOf } from "../dsl/layout-flat";
@@ -150,14 +152,14 @@ export function clampScrollOffset(
 export function isScrollableContainer(
   el: DesignElement,
   doc?: DesignDocument
-): el is ContainerElement | InstanceElement {
+): el is ScrollableContainer {
   if (el.type !== "frame" && el.type !== "component" && el.type !== "instance") return false;
-  const axes = axesFor(el as ContainerElement | InstanceElement, doc);
+  const axes = axesFor(el as ScrollableContainer, doc);
   return axes.x === "auto" || axes.y === "auto";
 }
 
 export function canContainerScroll(
-  container: ContainerElement | InstanceElement,
+  container: ScrollableContainer,
   deltaX: number,
   deltaY: number,
   doc?: DesignDocument,
@@ -189,12 +191,12 @@ export function scrollableAncestors(
   elements: DesignElement[],
   hit: DesignElement | null,
   doc?: DesignDocument
-): (ContainerElement | InstanceElement)[] {
-  const candidates: (ContainerElement | InstanceElement)[] = [];
+): ScrollableContainer[] {
+  const candidates: ScrollableContainer[] = [];
   let curr: DesignElement | null = hit;
   while (curr) {
     if (isScrollableContainer(curr, doc)) {
-      candidates.push(curr as ContainerElement | InstanceElement);
+      candidates.push(curr);
     }
     curr = findParentById(elements, curr.id);
   }
@@ -206,12 +208,12 @@ export function findScrollableContainersAtPoint(
   x: number,
   y: number,
   doc?: DesignDocument
-): (ContainerElement | InstanceElement)[] {
+): ScrollableContainer[] {
   return scrollableAncestors(elements, findElementAtPoint(elements, x, y, { includeLocked: true }), doc);
 }
 
 export function hasScrollableOverflow(
-  container: ContainerElement | InstanceElement,
+  container: ScrollableContainer,
   doc?: DesignDocument
 ): boolean {
   const { maxScrollX, maxScrollY } = computeContainerScrollBounds(container, undefined, doc);

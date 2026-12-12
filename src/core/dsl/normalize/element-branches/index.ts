@@ -7,6 +7,7 @@ import { normalizePolygon, normalizeStar } from "./regular";
 import { normalizePath } from "./path";
 import { normalizeLine, normalizeArrow } from "./line";
 import { normalizeContainer } from "./container";
+import { normalizeBoolean } from "./boolean";
 import { normalizeInstance } from "./instance";
 import type { ElementBranch } from "./shared";
 
@@ -14,6 +15,7 @@ export const ELEMENT_BRANCHES: Record<ElementType, ElementBranch> = {
   "frame": normalizeContainer,
   "component": normalizeContainer,
   "componentSet": normalizeContainer,
+  "boolean": normalizeBoolean,
   "instance": normalizeInstance,
   "text": normalizeText,
   "rect": normalizeRect,

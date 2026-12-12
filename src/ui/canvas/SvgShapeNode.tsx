@@ -133,10 +133,11 @@ export function renderFills(
   resolveAssetUri: (assetId: string) => string | undefined,
   isMaskStencil: boolean,
   hasGlass = false,
-  defsPrefix = ""
+  defsPrefix = "",
+  regionIdx?: number
 ): (JSX.Element | null)[] | JSX.Element | null {
   if (activeFills.length === 0) {
-    if (isMaskStencil) return <path d={shapeLocalD} fill={CANVAS_ON_SELECT} />;
+    if (isMaskStencil) return <path d={shapeLocalD} fill={CANVAS_ON_SELECT} fillRule={fillRule} />;
     return null;
   }
   const minFillIdx = isMaskStencil ? 0 : topmostOpaqueFillIndex(activeFills, resolveAssetUri);
@@ -148,18 +149,32 @@ export function renderFills(
     if (f.type === "solid") {
       fillVal = resolved.fillVal ?? f.color;
     } else if (isGradientPaint(f)) {
-      fillVal = scopedDefUrl(defsPrefix, `grad_fill_${el.id}_${fillLayerIndex(f, idx)}`);
+      const layerIdx = fillLayerIndex(f, idx);
+      fillVal = scopedDefUrl(
+        defsPrefix,
+        regionIdx !== undefined ? `grad_rfill_${el.id}_${regionIdx}_${layerIdx}` : `grad_fill_${el.id}_${layerIdx}`
+      );
     } else if (f.type === "image") {
       const uri = resolveAssetUri(f.assetId);
       if (uri) {
         const layerIdx = fillLayerIndex(f, idx);
-        fillVal = scopedDefUrl(defsPrefix, `pat_${el.id}_${layerIdx}`);
+        fillVal = scopedDefUrl(
+          defsPrefix,
+          regionIdx !== undefined ? `pat_r_${el.id}_${regionIdx}_${layerIdx}` : `pat_${el.id}_${layerIdx}`
+        );
         if (f.adjust && !isNeutralColorFilter(f.adjust)) {
-          layerFilter = scopedDefUrl(defsPrefix, `paintfilter_${el.id}_${layerIdx}`);
+          layerFilter = scopedDefUrl(
+            defsPrefix,
+            regionIdx !== undefined ? `paintfilter_r_${el.id}_${regionIdx}_${layerIdx}` : `paintfilter_${el.id}_${layerIdx}`
+          );
         }
       }
     } else if (f.type === "pattern") {
-      fillVal = scopedDefUrl(defsPrefix, `pat_${el.id}_${fillLayerIndex(f, idx)}`);
+      const layerIdx = fillLayerIndex(f, idx);
+      fillVal = scopedDefUrl(
+        defsPrefix,
+        regionIdx !== undefined ? `pat_r_${el.id}_${regionIdx}_${layerIdx}` : `pat_${el.id}_${layerIdx}`
+      );
     }
     return (
       <path
@@ -175,12 +190,20 @@ export function renderFills(
   });
 }
 
+export interface StrokeCapJoinOverride {
+  strokeLinecap?: "butt" | "round" | "square";
+  strokeLinejoin?: "miter" | "round" | "bevel";
+  markerStart?: string;
+  markerEnd?: string;
+}
+
 export function renderStrokes(
   el: DesignElement,
   activeStrokes: any[],
   shapeLocalD: string,
   strokeLayerIndex: (s: any, fallback: number) => number,
-  defsPrefix = ""
+  defsPrefix = "",
+  strokeOverride?: StrokeCapJoinOverride
 ): (JSX.Element | null)[] | null {
   if (activeStrokes.length === 0) return null;
   const isRectangular = el.type === "rect" || el.type === "frame" || el.type === "component";
@@ -202,7 +225,13 @@ export function renderStrokes(
     const baseStrokeOpacity = typeof s.opacity === "number" ? s.opacity : 1;
     const strokeOpacity = resolvedPaint ? baseStrokeOpacity * resolvedPaint.opacity : baseStrokeOpacity;
     const strokeBlendStyle = resolvedPaint?.blendMode ? { mixBlendMode: resolvedPaint.blendMode as any } : undefined;
-    const strokeCapJoin = strokeDashAttrs(s);
+    const strokeCapJoin = {
+      ...strokeDashAttrs(s),
+      ...(strokeOverride?.strokeLinecap ? { strokeLinecap: strokeOverride.strokeLinecap } : {}),
+      ...(strokeOverride?.strokeLinejoin ? { strokeLinejoin: strokeOverride.strokeLinejoin } : {}),
+      ...(strokeOverride?.markerStart ? { markerStart: strokeOverride.markerStart } : {}),
+      ...(strokeOverride?.markerEnd ? { markerEnd: strokeOverride.markerEnd } : {})
+    };
 
     const weights = isRectangular ? resolveStrokeWeights(s) : null;
     if (weights && !weights.isUniform) {

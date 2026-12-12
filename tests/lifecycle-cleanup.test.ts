@@ -6,7 +6,7 @@ import { createEmptyDocument } from "../src/core/data-bridge";
 import { notifyAsyncFontLoaded } from "../src/core/geometry/text-measure";
 import { useCanvasGestures } from "../src/ui/hooks/useCanvasGestures";
 import { installFrameResizeModifier, useFrameResizeModifier } from "../src/ui/hooks/useFrameResizeModifier";
-import { PathEditOverlay } from "../src/ui/canvas/PathEditOverlay";
+import { VectorEditOverlay } from "../src/ui/canvas/vector-edit/VectorEditOverlay";
 import type { PathElement } from "../src/core/dsl/types";
 
 function makeFakeDom() {
@@ -201,18 +201,28 @@ describe("window and store listener lifecycle cleanup", () => {
 
     const mountOverlay = () =>
       render(
-        h(PathEditOverlay, {
+        h(VectorEditOverlay, {
           pathElement: pathEl,
           shapeMatrix: { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 },
-          penMode: "draw",
+          vectorTool: "move",
           docRef: { current: docWithPath },
           containerRef: { current: doc.createElement("div") },
           zoom: 1,
           pan: { x: 0, y: 0 },
-          selectedAnchorIdxs: new Set([0]),
-          onSelectOnlyAnchor: () => {},
-          onToggleAnchor: () => {},
-          onCommitPath: () => {},
+          activeVertexId: null,
+          activeOutTangent: null,
+          selectedVertexIds: new Set<number>([0]),
+          selectedSegmentIds: new Set<number>(),
+          onSelectOnlyVertex: () => {},
+          onToggleVertex: () => {},
+          onSelectOnlySegment: () => {},
+          onToggleSegment: () => {},
+          onSetActiveVertex: () => {},
+          onCommitNetwork: () => {},
+          onDeleteSelection: () => {},
+          onHealDeleteSelection: () => {},
+          onJoinSelection: () => {},
+          onNudgeSelection: () => {},
           onExit: () => {}
         }),
         root
@@ -232,19 +242,19 @@ describe("window and store listener lifecycle cleanup", () => {
     expect(anchorHit).not.toBeNull();
     anchorHit.trigger("pointerdown", { type: "pointerdown", button: 0, clientX: 0, clientY: 0, stopPropagation() {}, preventDefault() {} });
 
-    expect(listeners.get("pointermove")?.size).toBe(1);
+    expect(listeners.get("pointermove")?.size).toBe(2);
     expect(listeners.get("pointerup")?.size).toBe(1);
     expect(listeners.get("pointercancel")?.size).toBe(1);
 
     const cancelFn = [...listeners.get("pointercancel")!][0];
     cancelFn();
-    expect(listeners.get("pointermove")?.size ?? 0).toBe(0);
+    expect(listeners.get("pointermove")?.size ?? 0).toBe(1);
     expect(listeners.get("pointerup")?.size ?? 0).toBe(0);
     expect(listeners.get("pointercancel")?.size ?? 0).toBe(0);
     expect(doc.body.style.cursor).toBe("");
 
     anchorHit.trigger("pointerdown", { type: "pointerdown", button: 0, clientX: 0, clientY: 0, stopPropagation() {}, preventDefault() {} });
-    expect(listeners.get("pointermove")?.size).toBe(1);
+    expect(listeners.get("pointermove")?.size).toBe(2);
 
     render(null, root);
     expect(listeners.get("pointermove")?.size ?? 0).toBe(0);
@@ -282,34 +292,44 @@ describe("window and store listener lifecycle cleanup", () => {
 
     let selected = new Set<number>();
     let matrix = { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 };
-    const dragChanges: string[] = [];
+    const dragChanges: any[] = [];
     let dragEnded = 0;
 
     const mountOverlay = () =>
       render(
-        h(PathEditOverlay, {
+        h(VectorEditOverlay, {
           pathElement: pathEl,
           shapeMatrix: matrix,
-          penMode: "draw",
+          vectorTool: "move",
           docRef: { current: docWithPath },
           containerRef: { current: doc.createElement("div") },
           zoom: 1,
           pan: { x: 0, y: 0 },
-          selectedAnchorIdxs: selected,
-          onSelectOnlyAnchor: (idx) => {
+          activeVertexId: null,
+          activeOutTangent: null,
+          selectedVertexIds: selected,
+          selectedSegmentIds: new Set<number>(),
+          onSelectOnlyVertex: (idx) => {
             selected = idx >= 0 ? new Set([idx]) : new Set();
             mountOverlay();
           },
-          onToggleAnchor: () => {},
-          onDragChange: (nextD) => {
-            dragChanges.push(nextD);
+          onToggleVertex: () => {},
+          onSelectOnlySegment: () => {},
+          onToggleSegment: () => {},
+          onSetActiveVertex: () => {},
+          onCommitNetwork: (nextNet, transient) => {
+            if (!transient) return;
+            dragChanges.push(nextNet);
             matrix = { ...matrix };
             mountOverlay();
           },
+          onDeleteSelection: () => {},
+          onHealDeleteSelection: () => {},
+          onJoinSelection: () => {},
+          onNudgeSelection: () => {},
           onDragEnd: () => {
             dragEnded += 1;
           },
-          onCommitPath: () => {},
           onExit: () => {}
         }),
         root
@@ -337,22 +357,24 @@ describe("window and store listener lifecycle cleanup", () => {
       preventDefault() {}
     });
 
-    expect(listeners.get("pointermove")?.size).toBe(1);
+    expect(listeners.get("pointermove")?.size).toBe(2);
     expect(listeners.get("pointerup")?.size).toBe(1);
     expect(dragEnded).toBe(0);
 
-    const moveFn = [...listeners.get("pointermove")!][0];
-    moveFn({ clientX: 25, clientY: 15, shiftKey: false });
-    expect(dragChanges).toEqual(["M 25 15 L 10 10"]);
-    expect(listeners.get("pointermove")?.size).toBe(1);
+    const moveFn = [...listeners.get("pointermove")!][1];
+    moveFn({ clientX: 25, clientY: 18, shiftKey: false });
+    expect(dragChanges.map((n) => n.vertices[0])).toEqual([{ x: 25, y: 18 }]);
+    expect(listeners.get("pointermove")?.size).toBe(2);
 
     moveFn({ clientX: 40, clientY: 20, shiftKey: false });
-    expect(dragChanges).toEqual(["M 25 15 L 10 10", "M 40 20 L 10 10"]);
-    expect(listeners.get("pointermove")?.size).toBe(1);
+    expect(dragChanges.map((n) => n.vertices[0])).toEqual([{ x: 25, y: 18 }, { x: 40, y: 20 }]);
+    expect(listeners.get("pointermove")?.size).toBe(2);
 
     const upFn = [...listeners.get("pointerup")!][0];
     upFn();
     expect(dragEnded).toBe(1);
+    expect(listeners.get("pointermove")?.size ?? 0).toBe(1);
+    render(null, root);
     expect(listeners.get("pointermove")?.size ?? 0).toBe(0);
   });
 

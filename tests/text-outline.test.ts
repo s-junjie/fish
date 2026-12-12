@@ -81,7 +81,7 @@ describe("outline text lays one path per glyph", () => {
     expect(kids.every((k) => k.type === "path")).toBe(true);
     // Glyph outlines are wound so counters read as holes under nonzero.
     expect(kids.every((k) => k.fillRule === "nonzero")).toBe(true);
-    expect(kids.every((k) => k.d.length > 0 && /^[MLQCZ0-9 .-]+$/.test(k.d))).toBe(true);
+    expect(kids.every((k) => (k.d?.length ?? 0) > 0 && /^[MLQCZ0-9 .-]+$/.test(k.d ?? ""))).toBe(true);
   });
 
   it("gives each path its own id, so ungrouping yields independent layers", () => {

@@ -165,7 +165,9 @@ export function CornerControls({
   if (!selected) return null;
 
   const storesBorderRadius = elements.some(isBorderRadiusHolder);
-  const isGeneratedOutline = elements.some((el) => el.type === "polygon" || el.type === "star");
+  const isGeneratedOutline = elements.some(
+    (el) => el.type === "polygon" || el.type === "star" || el.type === "boolean"
+  );
   if (!storesBorderRadius && !isGeneratedOutline) return null;
 
   const cornerProp = "borderRadius";
@@ -201,7 +203,12 @@ export function CornerControls({
   const setRadius = (v: number) =>
     onMutate((el) => {
       const detached = unbindNumberTokenFromElement(el, "borderRadius");
-      if (isBorderRadiusHolder(detached) || detached.type === "polygon" || detached.type === "star") {
+      if (
+        isBorderRadiusHolder(detached) ||
+        detached.type === "polygon" ||
+        detached.type === "star" ||
+        detached.type === "boolean"
+      ) {
         return { ...detached, borderRadius: Math.max(0, v) };
       }
       return detached;

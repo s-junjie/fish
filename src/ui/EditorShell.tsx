@@ -63,7 +63,6 @@ import type { usePresentation } from "./present/usePresentation";
 import type { useFileWriteback } from "./hooks/useFileWriteback";
 import type { useDocumentJsonActions } from "./hooks/useDocumentJsonActions";
 import type { useHint } from "./hooks/useHint";
-import type { usePenEditing } from "./hooks/usePenEditing";
 
 export interface EditorUiState {
   isUiVisible: boolean;
@@ -85,6 +84,7 @@ editingPathElement: PathElement | null;
   commitSnapshot: (doc: DesignDocument) => void;
   startDragGesture: () => void;
   endDragGesture: () => void;
+  gestureActive?: boolean;
 }
 
 export interface EditorSelectionState {
@@ -178,7 +178,6 @@ shellRef?: (el: HTMLElement | null) => void;
 smart: ReturnType<typeof useSmartSelectionGesture> & { smartSelection: SmartSelectionInfo | null };
   inline: ReturnType<typeof useInlineEditing>;
   tool: ToolState;
-  pen: ReturnType<typeof usePenEditing>;
   present: ReturnType<typeof usePresentation>;
   commands: EditorCommands;
   layers: EditorLayerCommands;
@@ -193,7 +192,7 @@ onRecover?: () => void;
 }
 
 export function EditorShell(p: EditorShellProps) {
-  const { file, documentJson, hint, pen, tool, inline, present, mutate, gestures, htmlImportProgress } = p;
+  const { file, documentJson, hint, tool, inline, present, mutate, gestures, htmlImportProgress } = p;
   const { isUiVisible, is4Corners, setIs4Corners, morphLines, setMorphLines } = p.ui;
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>("design");
   const [hoveredPair, setHoveredPair] = useState<{ forId: string | undefined; pairId: string | null } | null>(null);
@@ -212,6 +211,7 @@ export function EditorShell(p: EditorShellProps) {
     commitSnapshot,
     startDragGesture,
     endDragGesture,
+    gestureActive = false,
     editingPathElement
   } = p.docState;
 const updates = useUpdateStatus(doc, file.noteUpdatedFile);
@@ -707,12 +707,31 @@ onRestore={(id) =>
           onDotDragStart={handleDotDragStart}
           viewportBox={viewportBox}
           editingPathElement={editingPathElement}
-          selectedAnchorIdxs={inline.selectedAnchorIdxs}
-          onSelectOnlyAnchor={inline.selectOnlyAnchor}
-          onToggleAnchor={inline.toggleAnchor}
-          onCommitPathEdit={inline.commitPathEdit}
+          booleanPreview={gestureActive}
+          vectorTool={inline.vectorTool}
+          activeVertexId={inline.activeVertexId}
+          activeOutTangent={inline.activeOutTangent}
+          selectedVertexIds={inline.selectedVertexIds}
+          selectedSegmentIds={inline.selectedSegmentIds}
+          selectedRegionIdxs={inline.selectedRegionIdxs}
+          onSelectOnlyVertex={inline.selectOnlyVertex}
+          onToggleVertex={inline.toggleVertex}
+          onSelectOnlySegment={inline.selectOnlySegment}
+          onToggleSegment={inline.toggleSegment}
+          onSelectOnlyRegion={inline.selectOnlyRegion}
+          onToggleRegion={inline.toggleRegion}
+          onSetActiveVertex={(vIdx, outTan) => {
+            inline.setActiveVertexId(vIdx);
+            inline.setActiveOutTangent(outTan ?? null);
+          }}
+          onStartPenAt={inline.startPenAt}
+          onCommitNetwork={inline.commitNetwork}
+          onCommitNetworkById={inline.commitNetworkById}
+          onDeleteSelection={inline.deleteSelection}
+          onHealDeleteSelection={inline.healDeleteSelection}
+          onJoinSelection={inline.joinSelection}
+          onNudgeSelection={inline.nudgeSelection}
           onPathDragStart={startDragGesture}
-          onPathDragChange={inline.commitPathEditTransient}
           onPathDragEnd={endDragGesture}
           onExitPathEdit={inline.exitPathEdit}
           onCustomOverlayDragStart={startDragGesture}
@@ -723,12 +742,6 @@ onRestore={(id) =>
           onFlowConnect={handleFlowConnect}
           onFlowEdgeSelect={handleFlowEdgeSelect}
           onSetStartFrame={handleSetStartFrame}
-          onFinishPenDraft={pen.finishDraft}
-          onCancelPenDraft={pen.cancelDraft}
-          penMode={pen.penMode}
-          penTargets={pen.targets}
-          onEditPenPath={pen.editPath}
-          onExitPen={pen.cancelDraft}
           dragOverFrameId={dragOverFrameId}
           hoverSelectId={hoverSelectId}
           dropSlot={dropSlot}
@@ -807,8 +820,8 @@ onRestore={(id) =>
             scaleReference={tool.scaleTool.reference}
             onLeaveScaleTool={tool.scaleTool.leave}
             onBooleanAction={handleBooleanAction}
-            penMode={pen.penMode}
-            onPenModeChange={pen.setPenMode}
+            vectorTool={inline.vectorTool}
+            onVectorToolChange={inline.setVectorTool}
             onCommitSnapshot={commitSnapshot}
             onLocateComponent={handleLocateComponent}
             onHint={hint.showHint}
@@ -816,10 +829,12 @@ onRestore={(id) =>
             onDragEnd={endDragGesture}
             canvasContainerRef={canvasContainerRef}
             editingPathElement={editingPathElement}
-            selectedAnchorIdxs={inline.selectedAnchorIdxs}
-            onSelectOnlyAnchor={inline.selectOnlyAnchor}
-            onCommitPathEdit={inline.commitPathEdit}
-            onCommitPathTransient={inline.commitPathEditTransient}
+            selectedVertexIds={inline.selectedVertexIds}
+            selectedRegionIdxs={inline.selectedRegionIdxs}
+            onSelectOnlyVertex={inline.selectOnlyVertex}
+            onCommitNetwork={inline.commitNetwork}
+            onJoinSelection={inline.joinSelection}
+            onSetMirrorMode={inline.setMirrorMode}
             onExitPathEdit={inline.exitPathEdit}
             activeTextSelection={inline.activeTextSelection}
             editingState={editingElementState}

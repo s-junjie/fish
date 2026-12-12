@@ -41,6 +41,7 @@ export interface DocumentStageProps {
   onRedoCanvasText?: () => string | null;
   onOnPathTextBounds?: (id: string, box: { x: number; y: number; width: number; height: number }) => void;
   editingPathId?: string | null;
+  booleanPreview?: boolean;
   applyRuntimeStates?: (els: DesignElement[]) => DesignElement[];
   frameTitles?: boolean;
   presentMode?: boolean;
@@ -78,6 +79,7 @@ export function DocumentStage({
   onRedoCanvasText,
   onOnPathTextBounds,
   editingPathId = null,
+  booleanPreview = false,
   applyRuntimeStates,
   frameTitles,
   presentMode,
@@ -161,6 +163,7 @@ export function DocumentStage({
         onRedoCanvasText={onRedoCanvasText}
         onOnPathTextBounds={onOnPathTextBounds}
         editingPathId={editingPathId}
+        booleanPreview={booleanPreview}
         applyRuntimeStates={applyRuntimeStates}
         frameTitles={frameTitles}
         presentMode={presentMode}

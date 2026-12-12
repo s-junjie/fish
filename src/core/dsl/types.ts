@@ -1,6 +1,7 @@
 import type { Overflow } from "./overflow";
 export type { Overflow } from "./overflow";
 import type {
+  BOOLEAN_OPS,
   INTERACTION_ACTIONS,
   INTERACTION_TRIGGERS,
   OVERLAY_BACKDROPS,
@@ -16,6 +17,7 @@ export type DesignElement =
   | FrameElement
   | ComponentElement
   | ComponentSetElement
+  | BooleanElement
   | InstanceElement
   | TextElement
   | RectElement
@@ -28,7 +30,11 @@ export type DesignElement =
   | VideoElement
   | HtmlEmbedElement;
 
-export type ContainerElement = FrameElement | ComponentElement | ComponentSetElement;
+export type ContainerElement =
+  | FrameElement
+  | ComponentElement
+  | ComponentSetElement
+  | BooleanElement;
 
 export interface FontSpec {
   family: string;
@@ -361,6 +367,7 @@ export type ElementType =
   | "frame"
   | "component"
   | "componentSet"
+  | "boolean"
   | "instance"
   | "text"
   | "rect"
@@ -625,6 +632,16 @@ export interface ComponentElement extends BaseElement, SlideHost, AutoLayoutFiel
   variantProperties?: Record<string, string>;
 }
 
+export type BooleanOp = (typeof BOOLEAN_OPS)[number];
+
+export interface BooleanElement extends BaseElement {
+  type: "boolean";
+  booleanOp: BooleanOp;
+  children: DesignElement[];
+  fills?: PaintStack;
+  borderRadius?: number;
+}
+
 export interface ComponentSetElement extends BaseElement, SlideHost, AutoLayoutFields {
   type: "componentSet";
   children: DesignElement[];
@@ -748,10 +765,50 @@ export interface StarElement extends BaseElement {
   fills?: PaintStack;
 }
 
+export type HandleMirroring = "none" | "angle" | "all";
+
+export type VertexStrokeCap = "butt" | "round" | "square" | "arrow-lines" | "arrow-triangle";
+
+export type VertexStrokeJoin = "miter" | "round" | "bevel";
+
+export interface VectorPt {
+  x: number;
+  y: number;
+}
+
+export interface VectorVertex {
+  x: number;
+  y: number;
+  mirror?: HandleMirroring;
+  cornerRadius?: number;
+  strokeCap?: VertexStrokeCap;
+  strokeJoin?: VertexStrokeJoin;
+}
+
+export interface VectorSegment {
+  start: number;
+  end: number;
+  tangentStart?: VectorPt;
+  tangentEnd?: VectorPt;
+}
+
+export interface VectorRegion {
+  windingRule?: "nonzero" | "evenodd";
+  loops: number[][];
+  fills?: PaintStack;
+}
+
+export interface VectorNetwork {
+  vertices: VectorVertex[];
+  segments: VectorSegment[];
+  regions?: VectorRegion[];
+}
+
 export interface PathElement extends BaseElement {
   type: "path";
 
-  d: string;
+  d?: string;
+  network?: VectorNetwork;
   fills?: PaintStack;
 
   fillRule?: "nonzero" | "evenodd";

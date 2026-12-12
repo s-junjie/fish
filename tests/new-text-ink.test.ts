@@ -242,3 +242,35 @@ describe("pasted text", () => {
     expect(text.fills).toEqual([{ type: "solid", color: "#000000" }]);
   });
 });
+
+describe("the line and arrow tools", () => {
+  function drawSegment(tool: "line" | "arrow", doc: DesignDocument) {
+    let committed: DesignDocument | null = null;
+    commitCreatedShape({
+      finalGeom: computeShapeDraftBounds(tool, { x: 100, y: 100 }, { x: 240, y: 100 }, {
+        shiftKey: false,
+        altKey: false
+      }),
+      dist: 140,
+      docRef: { current: doc },
+      commitSnapshot: (next) => {
+        committed = next;
+      },
+      setSelectedIds: () => {},
+      setActiveTool: () => {},
+      startCanvasTextEdit: () => {}
+    });
+    return getActivePage(committed as unknown as DesignDocument).children.find((el) => el.type === tool) as
+      | DesignElement
+      | undefined;
+  }
+
+  it("matches line and arrow default stroke ink to the backdrop contrast", () => {
+    expect(drawSegment("line", docWith([]))?.strokes?.[0]?.color).toBe("#FFFFFF");
+    expect(drawSegment("arrow", docWith([]))?.strokes?.[0]?.color).toBe("#FFFFFF");
+    expect(drawSegment("line", docWith([], LIGHT_PAGE))?.strokes?.[0]?.color).toBe("#000000");
+    expect(drawSegment("arrow", docWith([], LIGHT_PAGE))?.strokes?.[0]?.color).toBe("#000000");
+    const lightFrame = rect("frame", 50, 50, 300, 200, "#FFFFFF");
+    expect(drawSegment("line", docWith([lightFrame]))?.strokes?.[0]?.color).toBe("#000000");
+  });
+});

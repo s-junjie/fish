@@ -14,6 +14,8 @@ import { overrideProblem } from "./interactions/override-audit";
 import { DEFAULT_FONT_SIZE } from "./dsl/normalize/text-sizing";
 import { maxFontSizeOf } from "./layout/text-sizing";
 import { computePathBounds, parsePathData } from "./geometry/path-data";
+import { compileVectorNetwork } from "./geometry/vector-network";
+import { compileBooleanElement } from "./geometry/boolean-compile";
 import { estimatedTextWidth } from "./geometry/text-advance";
 
 const PAINT_TYPES: ReadonlySet<string> = new Set(PAINT_TYPE_LIST);
@@ -144,8 +146,14 @@ function checkElement(
   checkPaints(strokePaintsOf(el), el.id, out);
 
   if (el.type === "path" && el.width > 0 && el.height > 0) {
-    const parsed = parsePathData(el.d);
-    const ext = parsed && parsed.anchors.length > 0 ? computePathBounds(parsed) : null;
+    const ext = el.network
+      ? el.network.vertices.length > 0
+        ? compileVectorNetwork(el.network).bounds
+        : null
+      : (() => {
+          const parsed = parsePathData(el.d ?? "");
+          return parsed && parsed.anchors.length > 0 ? computePathBounds(parsed) : null;
+        })();
     if (ext) {
       const tol = 0.5;
       if (ext.minX < -tol || ext.minY < -tol || ext.maxX > el.width + tol || ext.maxY > el.height + tol) {
@@ -285,6 +293,7 @@ const BOX_PAINTERS: ReadonlySet<string> = new Set([
   "frame",
   "component",
   "componentSet",
+  "boolean",
   "instance",
   "rect",
   "ellipse",
@@ -529,7 +538,7 @@ function walk(
   visual = true,
   overlapAllowed = false
 ) {
-  if (parent && parent.width > 0 && parent.height > 0 && el.width > 0 && el.height > 0) {
+  if (parent && parent.type !== "boolean" && parent.width > 0 && parent.height > 0 && el.width > 0 && el.height > 0) {
     const isAutoLayout = layoutOf(parent)?.mode === "flex" || layoutOf(parent)?.mode === "grid";
     if (!isAutoLayout) {
       const noOverlap =
@@ -551,6 +560,19 @@ function walk(
   const overlapAllowedHere = overlapAllowed || (el as unknown as { overlap?: string }).overlap === "allowed";
   checkElement(el, parent, out, inMaster, visual);
   if (visual) checkInvisibleText(el, backdrop, out);
+  if (el.type === "boolean") {
+    if (compileBooleanElement(el).isEmpty) {
+      out.push({
+        level: "info",
+        message: `Boolean "${el.name || el.id}" evaluates to an empty shape`,
+        elementId: el.id
+      });
+    }
+    for (const child of el.children ?? []) {
+      walk(child, el, out, null, boxes, inMaster, false, overlapAllowedHere);
+    }
+    return;
+  }
   if (isContainer(el)) {
     if (visual) checkOverlappingTextChildren(el, out, inMaster || el.type === "component" || el.type === "componentSet", overlapAllowedHere);
     const hasFills = (el.fills ?? []).some((f) => f && f.enabled !== false);
@@ -573,8 +595,8 @@ function nestedMasterIds(comp: ComponentElement): string[] {
         if (cid) out.push(cid);
         continue;
       }
-      if (el.type === "frame" || el.type === "component") {
-        walk((el as ContainerElement).children);
+      if (isContainer(el)) {
+        walk(el.children);
       }
     }
   };

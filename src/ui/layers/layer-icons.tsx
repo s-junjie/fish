@@ -1,4 +1,4 @@
-import { DesignElement, ComponentElement, FrameElement, PaintStack } from "../../core/dsl/types";
+import { DesignElement, BooleanElement, ComponentElement, FrameElement, PaintStack } from "../../core/dsl/types";
 import { firstImagePaint } from "../../core/dsl/image-fill";
 import { layoutOf } from "../../core/dsl/layout-flat";
 import { expectNever } from "../../core/exhaustive";
@@ -17,6 +17,7 @@ import {
   Video as VideoIcon,
   Code
 } from "lucide-react";
+import { BooleanMark } from "../BooleanMark";
 import { SectionMark } from "../SectionMark";
 
 export function getElementIcon(el: DesignElement, size = 13, tone: "kind" | "neutral" = "kind") {
@@ -67,6 +68,8 @@ export function getElementIcon(el: DesignElement, size = 13, tone: "kind" | "neu
       return <ComponentMark size={size} className={component} />;
     case "componentSet":
       return <VariantSetMark size={size} className={component} />;
+    case "boolean":
+      return <BooleanMark op={(el as BooleanElement).booleanOp} size={size} className={ink} />;
     case "instance":
       return <InstanceMark size={size} className={component} />;
     case "rect":

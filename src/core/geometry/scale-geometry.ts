@@ -20,6 +20,7 @@ import { edgeScaleOf } from "./edge-profiles";
 import { layoutOf, withLayout, type FlatAutoLayout } from "../dsl/layout-flat";
 import { expectNever } from "../exhaustive";
 import { parsePathData, scalePathData, serializePathData } from "./path-data";
+import { scaleVectorNetwork } from "./vector-network";
 import { isContainer } from "./tree-ops";
 import { releaseScaledBindings, type ScaledProperties } from "./scale-bindings";
 
@@ -50,8 +51,19 @@ export function scaleElementGeometry<T extends DesignElement>(el: T, sx: number,
     return { ...el, dx: round2(el.dx * sx), dy: round2(el.dy * sy) };
   }
   if (el.type === "path") {
-    const d = scalePathGeometry((el as PathElement).d, sx, sy);
+    const pathEl = el as PathElement;
+    if (pathEl.network) {
+      return { ...el, network: scaleVectorNetwork(pathEl.network, sx, sy) } as T;
+    }
+    const d = scalePathGeometry(pathEl.d ?? "", sx, sy);
     return d === null ? el : ({ ...el, d } as T);
+  }
+  if (el.type === "boolean") {
+    const corner = { x: 0, y: 0 };
+    return {
+      ...el,
+      children: (el.children || []).map((child) => scaleSubtreeAbout(child, corner, sx, sy))
+    } as T;
   }
   return el;
 }
@@ -388,7 +400,7 @@ function effectiveFactorsOf(
 
 function withScaledChildren(resized: DesignElement, sx: number, sy: number, uniform: number): DesignElement {
   const next = scaleElement(resized, sx, sy, uniform);
-  if (isContainer(next) && next.children?.length) {
+  if (isContainer(next) && next.type !== "boolean" && next.children?.length) {
 
     const corner = { x: 0, y: 0 };
     return {

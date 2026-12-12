@@ -2,7 +2,7 @@ import { DesignDocument, DesignElement, EllipseElement, FrameElement, LineElemen
 import { updateActivePageElements } from "../../../core/dsl/document-ops";
 import { getActivePage } from "../../../core/dsl/document-ops";
 import type { ToolType } from "../../../core/tools";
-import { DEFAULT_ELEMENT_COLOR, DEFAULT_STROKE_COLOR } from "../../../core/dsl/defaults";
+import { DEFAULT_ELEMENT_COLOR } from "../../../core/dsl/defaults";
 import { DEFAULT_FONT_FAMILY } from "../../../core/font-stack";
 import { createId } from "../../../core/id";
 import {
@@ -18,7 +18,7 @@ import {
 } from "../../../core/geometry/tree-ops";
 import { elementAABB } from "../../../core/geometry/element-bounds";
 import { setLineEndpoints } from "../../../core/interactions/line-ops";
-import { newSectionFill, newTextInkAt } from "../../../core/geometry/ink-on";
+import { newSectionFill, newStrokeInkAt, newTextInkAt } from "../../../core/geometry/ink-on";
 import { ShapeDraftGeometry } from "../../../core/geometry/shape-creation";
 import { applyAutoLayout } from "../../../core/layout/auto-layout";
 import { layoutOf } from "../../../core/dsl/layout-flat";
@@ -145,6 +145,10 @@ export function commitCreatedShape({
     }
   } else {
     const isArrow = finalGeom.tool === "arrow";
+    const ink = newStrokeInkAt(docRef.current, {
+      x: (finalGeom.x + finalGeom.x2) / 2,
+      y: (finalGeom.y + finalGeom.y2) / 2
+    });
     const baseLine = {
       id: createId(finalGeom.tool),
       type: finalGeom.tool,
@@ -155,7 +159,7 @@ export function commitCreatedShape({
       dy: 0,
       width: 0,
       height: 0,
-      strokes: [{ color: DEFAULT_STROKE_COLOR, width: 2 }]
+      strokes: [{ color: ink, width: 2 }]
     } as LineElement;
     created = setLineEndpoints(
       baseLine,

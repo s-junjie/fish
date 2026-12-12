@@ -5,8 +5,8 @@ import { useState, useRef, useEffect } from "preact/hooks";
 import { EditorStore } from "../src/core/store/editor-store";
 import { DesignDocument, RectElement } from "../src/core/dsl/types";
 import { getActivePage } from "../src/core/dsl/document-ops";
-import { useVectorPathEditing } from "../src/ui/hooks/useVectorPathEditing";
-import { parsePathData, moveAnchor } from "../src/core/geometry/path-data";
+import { useVectorEditSession } from "../src/ui/hooks/useVectorEditSession";
+import { moveVertices } from "../src/core/geometry/vector-network";
 import { useCanvasGestures } from "../src/ui/hooks/useCanvasGestures";
 
 const makeDocWithRect = (borderRadius = 16): DesignDocument => ({
@@ -139,7 +139,7 @@ function setupHarness(initialDoc: DesignDocument) {
     const docRef = useRef(store.getDoc());
     docRef.current = store.getDoc();
     const [selectedIds, setSelectedIds] = useState(new Set(["rect_1"]));
-    hookApi = useVectorPathEditing({
+    hookApi = useVectorEditSession({
       store,
       docRef,
       commitSnapshot: (d) => store.commit(d),
@@ -234,9 +234,17 @@ describe("useVectorPathEditing - Non-destructive vector editing", () => {
     const origRect = getActivePage(harness.store.getDoc()).children[0] as RectElement;
     harness.getApi().startPathEdit(origRect);
 
-    // Modify the path
-    const modifiedD = "M 0 0 L 120 0 L 100 80 L 0 80 Z";
-    harness.getApi().commitPathEdit(modifiedD);
+    // Modify the network
+    harness.getApi().commitNetwork({
+      vertices: [{ x: 0, y: 0 }, { x: 120, y: 0 }, { x: 100, y: 80 }, { x: 0, y: 80 }],
+      segments: [
+        { start: 0, end: 1 },
+        { start: 1, end: 2 },
+        { start: 2, end: 3 },
+        { start: 3, end: 0 }
+      ],
+      regions: [{ windingRule: "nonzero", loops: [[0, 1, 2, 3]] }]
+    });
 
     // Exit vector edit
     harness.getApi().exitPathEdit();
@@ -255,8 +263,8 @@ describe("useVectorPathEditing - Non-destructive vector editing", () => {
     const origRect = getActivePage(harness.store.getDoc()).children[0] as RectElement;
     harness.getApi().startPathEdit(origRect);
 
-    // Initial state: selectedAnchorIdxs is empty
-    expect(harness.getApi().selectedAnchorIdxs.size).toBe(0);
+    // Initial state: selectedVertexIds is empty
+    expect(harness.getApi().selectedVertexIds.size).toBe(0);
 
     // 1. Marquee box enclosing top two anchors (idx 0 at (20,20), idx 1 at (120,20))
     // minX: 10, minY: 10, maxX: 130, maxY: 30
@@ -265,7 +273,7 @@ describe("useVectorPathEditing - Non-destructive vector editing", () => {
       { shiftKey: false, altKey: false },
       false
     );
-    expect(harness.getApi().selectedAnchorIdxs).toEqual(new Set([0, 1]));
+    expect(harness.getApi().selectedVertexIds).toEqual(new Set([0, 1]));
 
     // 2. Shift key adds enclosed anchor (idx 2 at (120,100))
     // minX: 110, minY: 90, maxX: 130, maxY: 110
@@ -274,7 +282,7 @@ describe("useVectorPathEditing - Non-destructive vector editing", () => {
       { shiftKey: true, altKey: false },
       false
     );
-    expect(harness.getApi().selectedAnchorIdxs).toEqual(new Set([0, 1, 2]));
+    expect(harness.getApi().selectedVertexIds).toEqual(new Set([0, 1, 2]));
 
     // 3. Alt key subtracts enclosed anchor (idx 0 at (20,20))
     // minX: 10, minY: 10, maxX: 30, maxY: 30
@@ -283,7 +291,7 @@ describe("useVectorPathEditing - Non-destructive vector editing", () => {
       { shiftKey: false, altKey: true },
       false
     );
-    expect(harness.getApi().selectedAnchorIdxs).toEqual(new Set([1, 2]));
+    expect(harness.getApi().selectedVertexIds).toEqual(new Set([1, 2]));
 
     // 4. Click on empty space (isClick: true, no modifiers) clears anchor selection
     harness.getApi().handleAnchorMarquee(
@@ -291,7 +299,7 @@ describe("useVectorPathEditing - Non-destructive vector editing", () => {
       { shiftKey: false, altKey: false },
       true
     );
-    expect(harness.getApi().selectedAnchorIdxs).toEqual(new Set());
+    expect(harness.getApi().selectedVertexIds).toEqual(new Set());
 
     harness.cleanup();
   });
@@ -307,28 +315,21 @@ describe("useVectorPathEditing - Non-destructive vector editing", () => {
       { shiftKey: false, altKey: false },
       false
     );
-    const selected = harness.getApi().selectedAnchorIdxs;
+    const selected = harness.getApi().selectedVertexIds;
     expect(selected).toEqual(new Set([0, 1]));
 
     const currentEl = getActivePage(harness.store.getDoc()).children[0] as any;
-    const path = parsePathData(currentEl.d)!;
-    expect(path.anchors[0]).toEqual({ x: 0, y: 0 });
-    expect(path.anchors[1]).toEqual({ x: 100, y: 0 });
-    expect(path.anchors[2]).toEqual({ x: 100, y: 80 });
-    expect(path.anchors[3]).toEqual({ x: 0, y: 80 });
+    const net = currentEl.network!;
+    expect(net.vertices[0]).toEqual({ x: 0, y: 0 });
+    expect(net.vertices[1]).toEqual({ x: 100, y: 0 });
+    expect(net.vertices[2]).toEqual({ x: 100, y: 80 });
+    expect(net.vertices[3]).toEqual({ x: 0, y: 80 });
 
-    // Simulate multi-anchor move by dx=15, dy=-10
-    const dx = 15;
-    const dy = -10;
-    let next = path;
-    for (const idx of selected) {
-      const pt = path.anchors[idx];
-      next = moveAnchor(next, idx, pt.x + dx, pt.y + dy);
-    }
-    expect(next.anchors[0]).toEqual({ x: 15, y: -10 });
-    expect(next.anchors[1]).toEqual({ x: 115, y: -10 });
-    expect(next.anchors[2]).toEqual({ x: 100, y: 80 });
-    expect(next.anchors[3]).toEqual({ x: 0, y: 80 });
+    const next = moveVertices(net, selected, 15, -10);
+    expect(next.vertices[0]).toEqual({ x: 15, y: -10 });
+    expect(next.vertices[1]).toEqual({ x: 115, y: -10 });
+    expect(next.vertices[2]).toEqual({ x: 100, y: 80 });
+    expect(next.vertices[3]).toEqual({ x: 0, y: 80 });
 
     harness.cleanup();
   });
@@ -339,7 +340,7 @@ describe("useVectorPathEditing - Non-destructive vector editing", () => {
     harness.getApi().startPathEdit(origRect);
 
     expect(harness.getApi().editingPathId).toBe("rect_1");
-    expect(harness.getApi().selectedAnchorIdxs.size).toBe(0);
+    expect(harness.getApi().selectedVertexIds.size).toBe(0);
 
     // 1. Mouse down on canvas at (10, 10)
     harness.getGestures().handleCanvasMouseDown({
@@ -363,7 +364,7 @@ describe("useVectorPathEditing - Non-destructive vector editing", () => {
     window.dispatchEvent(upEvent);
 
     // 4. Verify anchors 0 and 1 are selected and path edit mode is still active
-    expect(harness.getApi().selectedAnchorIdxs).toEqual(new Set([0, 1]));
+    expect(harness.getApi().selectedVertexIds).toEqual(new Set([0, 1]));
     expect(harness.getApi().editingPathId).toBe("rect_1");
 
     harness.cleanup();
@@ -406,7 +407,7 @@ describe("useVectorPathEditing - Non-destructive vector editing", () => {
     window.dispatchEvent(upEvent);
 
     // Marquee should accurately enclose anchors 0 and 1 without drifting from the pan
-    expect(harness.getApi().selectedAnchorIdxs).toEqual(new Set([0, 1]));
+    expect(harness.getApi().selectedVertexIds).toEqual(new Set([0, 1]));
 
     harness.cleanup();
   });

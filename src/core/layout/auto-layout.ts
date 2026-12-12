@@ -1,6 +1,7 @@
 import { AutoLayoutFields, DesignElement, ContainerElement } from "../dsl/types";
 import { layoutOf, isInFlow } from "../dsl/layout-flat";
 import { isContainer } from "../geometry/tree-ops";
+import { syncBooleanBounds } from "../geometry/boolean-compile";
 import { ChildSizeResolver, clampAxis, clampFixedBox, hugsAxis, resolveContentInsets } from "./box";
 import { fitComponentSet } from "./component-set";
 import { resolveChildSize } from "./context";
@@ -23,6 +24,13 @@ function measureTreeBottomUp(
   const next = elements.map((item) => {
     let current = syncElementBorderRadius(clampFixedBox(item, parentHasLayout));
     if (isContainer(current) && current.children) {
+      if (current.type === "boolean") {
+        const nextChildren = measureTreeBottomUp(current.children, resolveChild, false);
+        const withChildren = nextChildren === current.children ? current : { ...current, children: nextChildren };
+        const updated = syncBooleanBounds(withChildren);
+        if (updated !== item) changed = true;
+        return updated;
+      }
       const ownLayout = Boolean(layoutOf(current as AutoLayoutFields));
       const synced = syncContainerDynamicChildren(current, ownLayout);
       const nextChildren = measureTreeBottomUp(synced.children, resolveChild, ownLayout);
@@ -50,6 +58,13 @@ function positionTreeTopDown(
   const next = elements.map((item) => {
     const bounded = syncElementBorderRadius(clampFixedBox(item, parentHasLayout));
     if (isContainer(bounded) && bounded.children) {
+      if (bounded.type === "boolean") {
+        const nextChildren = positionTreeTopDown(bounded.children, resolveChild, false);
+        const withChildren = nextChildren === bounded.children ? bounded : { ...bounded, children: nextChildren };
+        const updated = syncBooleanBounds(withChildren);
+        if (updated !== item) changed = true;
+        return updated;
+      }
       const ownLayout = Boolean(layoutOf(bounded as AutoLayoutFields));
       const synced = syncContainerDynamicChildren(bounded, ownLayout);
       const current = ownLayout ? applyPreparedAutoLayout(synced, resolveChild) : synced;

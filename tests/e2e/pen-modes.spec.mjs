@@ -2,15 +2,9 @@ import { chromium } from "playwright";
 import { pathToFileURL } from "url";
 import path from "node:path";
 
-// The pen's add / remove modes, measured in the real editor.
-//
-// `P` picks the pen up in draw mode and walks draw -> add -> remove while it is
-// already up. In add and remove the pointer RESOLVES a path rather than requiring
-// one to be selected first, so the assertions hover over a shape that is not
-// selected and check the document changed.
+// Unified Figma-parity Vector Edit tools (Move / Pen / Bend / Paint Bucket).
 const html = path.resolve(process.cwd(), process.argv[2] ?? "dist/index.html");
 
-/** Three anchors, so "remove" has something left to remove twice. */
 const D = "M 0 0 L 120 0 L 120 90";
 
 const ELEMENTS = [
@@ -41,9 +35,11 @@ await page.evaluate((elements) => {
 }, ELEMENTS);
 await page.waitForTimeout(700);
 
-const readDoc = () =>
-  page.evaluate(() => window.__FISH_BRIDGE__.getDoc().pages.find((p) => p.id === window.__FISH_BRIDGE__.getDoc().activePageId).children);
-const dOf = (id) => page.evaluate((i) => window.__FISH_BRIDGE__.getDoc().pages.find((p) => p.id === window.__FISH_BRIDGE__.getDoc().activePageId).children.find((e) => e.id === i).d, id);
+const geomOf = (id) =>
+  page.evaluate((i) => {
+    const e = window.__FISH_BRIDGE__.getDoc().pages.find((p) => p.id === window.__FISH_BRIDGE__.getDoc().activePageId).children.find((c) => c.id === i);
+    return e?.network ? JSON.stringify(e.network) : e?.d;
+  }, id);
 const boxOf = (sel) =>
   page.evaluate((s) => {
     const n = document.querySelector(s);
@@ -52,56 +48,21 @@ const boxOf = (sel) =>
     return { cx: b.x + b.width / 2, cy: b.y + b.height / 2, x: b.x, y: b.y, w: b.width, h: b.height };
   }, sel);
 
-/**
- * Which mode is live.
- *
- * Read from the canvas overlay, not the inspector: the mode buttons only exist
- * while a path is open for editing, and this spec drives the pen TOOL for half of
- * its checks, where there is no section to read.
- */
-const penModeLabel = () =>
-  page.evaluate(() => {
-    const n = document.querySelector("[data-pen-mode]");
-    return n ? n.getAttribute("data-pen-mode") : "no pen overlay";
-  });
-/** Same question asked of the inspector, for when the pen tool is not up.
- *
- * Read as a COMPUTED fill, not as a class name. The highlight's token was
- * renamed twice (`bg-surfaceBorder` → `bg-brand-wash` → `bg-field-active`) and
- * the class-string probe went stale the first time, reporting "none
- * highlighted" for a button that was plainly lit. A segment either paints a
- * background or it does not — that is the whole of what this asks. */
-const penModeFromPanel = () =>
-  page.evaluate(() => {
-    const btns = [...document.querySelectorAll('button[title^="Pen —"]')];
-    if (btns.length !== 3) return `expected 3 mode buttons, saw ${btns.length}`;
+const toolSelector = 'button[title="Move (V)"], button[title="Pen (P)"], button[title="Bend (⌘)"], button[title="Paint Bucket (B)"]';
+const toolButtons = () => page.evaluate((sel) => document.querySelectorAll(sel).length, toolSelector);
+const activePanelTool = () =>
+  page.evaluate((sel) => {
+    const btns = [...document.querySelectorAll(sel)];
     const active = btns.find((b) => {
       const bg = getComputedStyle(b).backgroundColor;
       return bg !== "rgba(0, 0, 0, 0)" && bg !== "transparent";
     });
-    return active ? active.getAttribute("title") : "none highlighted";
-  });
+    return active ? active.getAttribute("title") : "none";
+  }, toolSelector);
+const overlayTool = () =>
+  page.evaluate(() => document.querySelector("[data-vector-tool]")?.getAttribute("data-vector-tool") ?? "none");
 
-// Selecting a path is what puts the Vector section in the inspector, which is
-// where the assertions read the mode from. The mode buttons themselves only exist
-// while the path is open for EDITING, so the first check is that a merely selected
-// path shows none of them.
-const modeButtons = () => page.evaluate(() => document.querySelectorAll('button[title^="Pen —"]').length);
-
-await page.evaluate(() => window.__FISH_BRIDGE__.selectElement("shape"));
-await page.waitForTimeout(300);
-check("a selected-but-unedited path shows no pen mode buttons", (await modeButtons()) === 0, String(await modeButtons()));
-
-await page.evaluate(() => window.__FISH_BRIDGE__.selectElement("shape"));
-await page.waitForTimeout(150);
-await page.keyboard.press("Enter");
-await page.waitForTimeout(400);
-check("entering edit mode reveals them", (await modeButtons()) === 3, String(await modeButtons()));
-
-// The mode buttons live in the Vector section, so they only exist while a path is
-// open for editing. The pen TOOL's own P cycle works from a normal tool state, so
-// the two halves of this spec are deliberately done in different modes.
-const clickMode = async (title) => {
+const clickTool = async (title) => {
   const box = await page.evaluate((t) => {
     const n = document.querySelector(`button[title="${t}"]`);
     if (!n) return null;
@@ -110,73 +71,65 @@ const clickMode = async (title) => {
   }, title);
   if (!box) return false;
   await page.mouse.click(box.x, box.y);
-  await page.waitForTimeout(250);
+  await page.waitForTimeout(200);
   return true;
 };
 
-// Each button has to land on ITSELF. A control wired to a blind cycle sends the
-// click for "add" to whatever comes next, which from "add" is "remove" — the
-// button looks inert because the highlight slides off it.
-check("clicking Add selects Add", (await clickMode("Pen — add a point to an existing path")) && (await penModeFromPanel()) === "Pen — add a point to an existing path", await penModeFromPanel());
-check("clicking Add again stays on Add", (await clickMode("Pen — add a point to an existing path")) && (await penModeFromPanel()) === "Pen — add a point to an existing path", await penModeFromPanel());
-check("clicking Remove selects Remove", (await clickMode("Pen — remove a point from an existing path")) && (await penModeFromPanel()) === "Pen — remove a point from an existing path", await penModeFromPanel());
-check("clicking Draw selects Draw", (await clickMode("Pen — draw a new path")) && (await penModeFromPanel()) === "Pen — draw a new path", await penModeFromPanel());
+await page.evaluate(() => window.__FISH_BRIDGE__.selectElement("shape"));
+await page.waitForTimeout(300);
+check("a selected-but-unedited path shows no vector tool buttons", (await toolButtons()) === 0, String(await toolButtons()));
+
+await page.keyboard.press("Enter");
+await page.waitForTimeout(350);
+check("entering edit mode reveals the 4 vector tool buttons", (await toolButtons()) === 4, String(await toolButtons()));
+check("edit mode starts in Move (V)", (await activePanelTool()) === "Move (V)", await activePanelTool());
+
+check("clicking Pen (P) activates Pen", (await clickTool("Pen (P)")) && (await activePanelTool()) === "Pen (P)", await activePanelTool());
+check("clicking Bend (⌘) activates Bend", (await clickTool("Bend (⌘)")) && (await activePanelTool()) === "Bend (⌘)", await activePanelTool());
+check("clicking Paint Bucket (B) activates Paint Bucket", (await clickTool("Paint Bucket (B)")) && (await activePanelTool()) === "Paint Bucket (B)", await activePanelTool());
+check("clicking Move (V) activates Move", (await clickTool("Move (V)")) && (await activePanelTool()) === "Move (V)", await activePanelTool());
+
+await page.keyboard.press("p");
+await page.waitForTimeout(200);
+check("P inside edit mode switches to Pen", (await overlayTool()) === "pen", await overlayTool());
+
+// Hover top segment (0,0 -> 120,0) at midpoint and click to split segment cleanly
+const shapeBox = await boxOf('[data-element-id="shape"]');
+const geomBeforeInsert = await geomOf("shape");
+if (shapeBox) {
+  await page.mouse.move(shapeBox.cx, shapeBox.y + 1);
+  await page.waitForTimeout(200);
+  await page.mouse.click(shapeBox.cx, shapeBox.y + 1);
+  await page.waitForTimeout(300);
+  const geomAfterInsert = await geomOf("shape");
+  check("clicking a segment in Pen splits it with a new vertex", geomAfterInsert !== geomBeforeInsert, `${geomBeforeInsert}\n      ${geomAfterInsert}`);
+
+  // Alt-click inserted vertex removes it
+  const midAnchor = await boxOf('[data-path-edit] [data-anchor-index="3"]');
+  check("inserted anchor appears in overlay", !!midAnchor);
+  if (midAnchor) {
+    await page.keyboard.down("Alt");
+    await page.mouse.click(midAnchor.cx, midAnchor.cy);
+    await page.keyboard.up("Alt");
+    await page.waitForTimeout(300);
+    check("Alt-click drops the anchor in Pen mode", (await boxOf('[data-path-edit] [data-anchor-index="3"]')) === null);
+  }
+} else {
+  check("clicking a segment in Pen splits it with a new vertex", false, "shape not found");
+}
+
+await page.keyboard.press("b");
+await page.waitForTimeout(200);
+check("B switches to Paint Bucket inside edit mode", (await overlayTool()) === "bucket", await overlayTool());
+
+await page.keyboard.press("v");
+await page.waitForTimeout(200);
+check("V switches back to Move inside edit mode", (await overlayTool()) === "move", await overlayTool());
 
 await page.keyboard.press("Escape");
-await page.waitForTimeout(300);
-check("leaving edit mode takes the buttons away again", (await modeButtons()) === 0, String(await modeButtons()));
-
-// ---- 2. P picks the pen up in draw mode, and cycles from there --------------
-await page.keyboard.press("p");
 await page.waitForTimeout(250);
-check("P picks the pen up in draw mode", (await penModeLabel()) === "draw", await penModeLabel());
-
-await page.keyboard.press("p");
-await page.waitForTimeout(250);
-check("pressing P again advances to add", (await penModeLabel()) === "add", await penModeLabel());
-
-// ---- 3. add: clicking the outline inserts an anchor ------------------------
-const shapeBox = await boxOf('[data-element-id="shape"]');
-const dBeforeAdd = await dOf("shape");
-if (shapeBox) {
-  // Halfway along the top edge, which runs from (0, 0) to (120, 0) in local
-  // space — so the vertical middle of the element's box, its horizontal quarter.
-  await page.mouse.move(shapeBox.cx - shapeBox.w / 4, shapeBox.y + 2);
-  await page.waitForTimeout(200);
-  await page.mouse.click(shapeBox.cx - shapeBox.w / 4, shapeBox.y + 2);
-  await page.waitForTimeout(400);
-  const dAfterAdd = await dOf("shape");
-  check("add inserts a point on the path under the cursor", dAfterAdd !== dBeforeAdd, `${dBeforeAdd}\n      ${dAfterAdd}`);
-} else {
-  check("add inserts a point on the path under the cursor", false, "shape not found");
-}
-
-// ---- 4. remove: clicking an anchor drops it -------------------------------
-await page.keyboard.press("p");
-await page.waitForTimeout(250);
-check("the pen advances to remove", (await penModeLabel()) === "remove", await penModeLabel());
-
-const anchorBox = await boxOf("[data-pen-anchor-index='1']");
-const dBeforeRemove = await dOf("shape");
-check("remove mode shows the path's anchors", !!anchorBox, JSON.stringify(anchorBox));
-if (anchorBox) {
-  await page.mouse.click(anchorBox.cx, anchorBox.cy);
-  await page.waitForTimeout(400);
-  const dAfterRemove = await dOf("shape");
-  check("remove drops the anchor under the cursor", dAfterRemove !== dBeforeRemove, `${dBeforeRemove}\n      ${dAfterRemove}`);
-} else {
-  check("remove drops the anchor under the cursor", false, "no anchor to click");
-}
-
-// ---- 5. the other path is untouched: the mode resolved a path, not a layer ---
-const farD = await dOf("far");
-check("the unedited path is left alone", farD === D, farD);
-
-// ---- 6. the cycle closes ----------------------------------------------------
-await page.keyboard.press("p");
-await page.waitForTimeout(250);
-check("the cycle returns to draw", (await penModeLabel()) === "draw", await penModeLabel());
-
+check("leaving edit mode hides the vector tool buttons", (await toolButtons()) === 0, String(await toolButtons()));
+check("the unedited far path is untouched", (await geomOf("far")) === D, await geomOf("far"));
 check("no console errors", errors.length === 0, errors.slice(0, 3).join(" | "));
 
 const passed = results.filter(Boolean).length;

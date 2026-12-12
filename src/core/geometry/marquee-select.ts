@@ -43,7 +43,7 @@ export function marqueeSelection(elements: DesignElement[], band: MarqueeBand): 
       if (el.locked || el.visible === false) continue;
       const box = worldBox(elements, el);
       if (!overlaps(box, band)) continue;
-      if (isContainer(el) && !contains(band, box)) {
+      if (isContainer(el) && el.type !== "boolean" && !contains(band, box)) {
         visit(el.children ?? []);
         continue;
       }
