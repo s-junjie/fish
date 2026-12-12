@@ -1,6 +1,16 @@
 import type { HandleMirroring, VectorNetwork, VectorPt, VectorRegion, VectorSegment, VectorVertex } from "../../dsl/types";
 import { parsePathData } from "../path-data";
-import { cleanTangent, isNonZeroVec, ptDist, round2, segmentCubic, subPt } from "./math";
+import {
+  cleanTangent,
+  cubicToSvgCmd,
+  isNonZeroVec,
+  makeSegment,
+  ptDist,
+  round2,
+  segmentCubic,
+  subPt,
+  walkLoopSegments
+} from "./math";
 
 const MERGE_TOL = 1e-2;
 
@@ -54,12 +64,7 @@ export function pathDataToNetwork(d: string, fillRule?: "nonzero" | "evenodd"): 
 
     if (start !== end) {
       const segIdx = segments.length;
-      segments.push({
-        start,
-        end,
-        ...(tangentStart ? { tangentStart } : {}),
-        ...(tangentEnd ? { tangentEnd } : {})
-      });
+      segments.push(makeSegment(start, end, tangentStart, tangentEnd));
       curLoop.push(segIdx);
     }
 
@@ -170,19 +175,13 @@ export function networkToPathData(network: VectorNetwork): string {
       const step = trail[i];
       const cub = segmentCubic(network, step.segIdx, step.reversed);
       if (!cub) continue;
-      const isLastClosedLine = isClosed && i === trail.length - 1 && cub.isLine;
-      if (isLastClosedLine) {
+      const isLast = isClosed && i === trail.length - 1;
+      if (isLast && cub.isLine) {
         parts.push("Z");
         continue;
       }
-      if (cub.isLine) {
-        parts.push(`L ${round2(cub.p1.x)} ${round2(cub.p1.y)}`);
-      } else {
-        parts.push(
-          `C ${round2(cub.c1.x)} ${round2(cub.c1.y)} ${round2(cub.c2.x)} ${round2(cub.c2.y)} ${round2(cub.p1.x)} ${round2(cub.p1.y)}`
-        );
-      }
-      if (isClosed && i === trail.length - 1) parts.push("Z");
+      parts.push(cubicToSvgCmd(cub.p0, cub.c1, cub.c2, cub.p1, cub.isLine, false));
+      if (isLast) parts.push("Z");
     }
   };
 
@@ -205,38 +204,28 @@ export function networkToPathData(network: VectorNetwork): string {
 export function networkSegmentsToLoopPathData(network: VectorNetwork, loops: number[][]): string {
   const parts: string[] = [];
   for (const loop of loops) {
-    if (loop.length < 2) continue;
-    const s0 = network.segments[loop[0]];
-    const s1 = network.segments[loop[1]];
-    if (!s0 || !s1) continue;
-    const startFwd = s1.start === s0.end || s1.end === s0.end;
-    let currV = startFwd ? s0.start : s0.end;
-    const startPt = network.vertices[currV];
-    if (!startPt) continue;
-    parts.push(`M ${round2(startPt.x)} ${round2(startPt.y)}`);
-
-    for (let i = 0; i < loop.length; i++) {
-      const segIdx = loop[i];
-      const seg = network.segments[segIdx];
-      if (!seg) break;
-      const reversed = seg.end === currV;
-      if (!reversed && seg.start !== currV) break;
-      const cub = segmentCubic(network, segIdx, reversed);
-      if (!cub) break;
-      currV = reversed ? seg.start : seg.end;
-      const isLastClosedLine = i === loop.length - 1 && cub.isLine && ptDist(cub.p1, startPt) <= 1e-2;
-      if (isLastClosedLine) {
-        parts.push("Z");
-      } else if (cub.isLine) {
-        parts.push(`L ${round2(cub.p1.x)} ${round2(cub.p1.y)}`);
-        if (i === loop.length - 1) parts.push("Z");
-      } else {
-        parts.push(
-          `C ${round2(cub.c1.x)} ${round2(cub.c1.y)} ${round2(cub.c2.x)} ${round2(cub.c2.y)} ${round2(cub.p1.x)} ${round2(cub.p1.y)}`
-        );
-        if (i === loop.length - 1) parts.push("Z");
-      }
-    }
+    let startPt: VectorVertex | undefined;
+    walkLoopSegments(
+      network.segments,
+      loop,
+      (segIdx, forward, currV, _nextV, i) => {
+        if (i === 0) {
+          startPt = network.vertices[currV];
+          if (!startPt) return false;
+          parts.push(`M ${round2(startPt.x)} ${round2(startPt.y)}`);
+        }
+        const cub = segmentCubic(network, segIdx, !forward);
+        if (!cub) return false;
+        const isLast = i === loop.length - 1;
+        if (isLast && cub.isLine && startPt && ptDist(cub.p1, startPt) <= 1e-2) {
+          parts.push("Z");
+        } else {
+          parts.push(cubicToSvgCmd(cub.p0, cub.c1, cub.c2, cub.p1, cub.isLine, false));
+          if (isLast) parts.push("Z");
+        }
+      },
+      true
+    );
   }
   return parts.join(" ");
 }

@@ -40,6 +40,11 @@ const NUDGE_KEYS: Record<string, { x: number; y: number }> = {
   ArrowDown: { x: 0, y: 1 }
 };
 
+const effectiveToolOf = (tool: VectorEditTool, bendMod: boolean): VectorEditTool =>
+  (tool === "move" || tool === "pen") && bendMod ? "bend" : tool;
+
+const HIT_RECT_ATTRS = { x: -50000, y: -50000, width: 100000, height: 100000, fill: "transparent" } as const;
+
 export interface VectorEditOverlayProps {
   pathElement: PathElement | null;
   zoom: number;
@@ -101,8 +106,7 @@ export function VectorEditOverlay({
   onJoinSelection,
   onNudgeSelection,
   onDragStart,
-  onDragEnd,
-  onExit
+  onDragEnd
 }: VectorEditOverlayProps) {
   const network = pathElement ? (pathElement.network ?? ensurePathNetwork(pathElement)) : null;
   const reach = 8 / zoom;
@@ -118,12 +122,24 @@ export function VectorEditOverlay({
   const [bendKeyPressed, setBendKeyPressed] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
 
-  const effectiveTool: VectorEditTool =
-    (vectorTool === "move" || vectorTool === "pen") && bendKeyPressed ? "bend" : vectorTool;
+  const effectiveTool = effectiveToolOf(vectorTool, bendKeyPressed);
 
   const spaceHeldRef = useRef(false);
   const dragCleanupRef = useRef<(() => void) | null>(null);
   const regionClickCleanupRef = useRef<(() => void) | null>(null);
+
+  const syncModifiers = (alt: boolean, bend: boolean) => {
+    setAltPressed(alt);
+    setBendKeyPressed(bend);
+    vectorBendModSignal.value = bend;
+  };
+
+  const clearHover = (clearGuides = true) => {
+    setSnapVertexId(null);
+    setHoveredVertexId(null);
+    setHoveredSegHit(null);
+    if (clearGuides) setSnapGuides([]);
+  };
 
   const toCanvas = (clientX: number, clientY: number): VectorPt | null => {
     const container = containerRef.current;
@@ -168,8 +184,7 @@ export function VectorEditOverlay({
     onJoinSelection,
     onNudgeSelection,
     onDragStart,
-    onDragEnd,
-    onExit
+    onDragEnd
   });
 
   const dragHost = useRefEffect<SVGGElement>(() => () => {
@@ -212,10 +227,7 @@ export function VectorEditOverlay({
     if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) return;
 
     if (e.code === "Space") spaceHeldRef.current = true;
-    setAltPressed(e.altKey);
-    const hasBend = e.metaKey || e.ctrlKey;
-    setBendKeyPressed(hasBend);
-    vectorBendModSignal.value = hasBend;
+    syncModifiers(e.altKey, e.metaKey || e.ctrlKey);
     if (!live.current.pathElement) return;
 
     if (e.key === "Backspace" || e.key === "Delete") {
@@ -249,27 +261,20 @@ export function VectorEditOverlay({
   const hoverHost = useRefEffect<SVGGElement>(() => {
     const onKeyUp = (e: KeyboardEvent) => {
       if (e.code === "Space") spaceHeldRef.current = false;
-      setAltPressed(e.altKey);
-      const hasBend = e.metaKey || e.ctrlKey;
-      setBendKeyPressed(hasBend);
-      vectorBendModSignal.value = hasBend;
+      syncModifiers(e.altKey, e.metaKey || e.ctrlKey);
     };
     const onBlur = () => {
       spaceHeldRef.current = false;
-      setAltPressed(false);
-      setBendKeyPressed(false);
-      vectorBendModSignal.value = false;
+      syncModifiers(false, false);
       setSnapGuides([]);
       setBucketHover(null);
     };
     const onMove = (e: PointerEvent) => {
       const hasBendMod = e.metaKey || e.ctrlKey;
-      setAltPressed(e.altKey);
-      setBendKeyPressed(hasBendMod);
-      vectorBendModSignal.value = hasBendMod;
+      syncModifiers(e.altKey, hasBendMod);
       const { vectorTool: baseTool, network: net, reach: r, snapReach: sr, toLocal: localOf, activeVertexId: curActiveId } =
         live.current;
-      const tool: VectorEditTool = (baseTool === "move" || baseTool === "pen") && hasBendMod ? "bend" : baseTool;
+      const tool = effectiveToolOf(baseTool, hasBendMod);
       if (!net || dragCleanupRef.current) {
         if (!net) {
           setSnapGuides([]);
@@ -282,10 +287,7 @@ export function VectorEditOverlay({
       const local = localOf(e.clientX, e.clientY);
       if (!local) return;
       if (tool === "bucket") {
-        setSnapVertexId(null);
-        setHoveredVertexId(null);
-        setHoveredSegHit(null);
-        setSnapGuides([]);
+        clearHover();
         setRubberBandTarget(null);
         setBucketHover(resolveBucketHover(net, local));
         return;
@@ -315,10 +317,7 @@ export function VectorEditOverlay({
         setHoveredSegHit(hover.segHit ? { segIdx: hover.segHit.segIdx, point: hover.segHit.point } : null);
         return;
       }
-      setSnapVertexId(null);
-      setHoveredVertexId(null);
-      setHoveredSegHit(null);
-      setSnapGuides([]);
+      clearHover();
     };
     window.addEventListener("keyup", onKeyUp);
     window.addEventListener("pointermove", onMove);
@@ -383,9 +382,32 @@ export function VectorEditOverlay({
     );
   };
 
-  const resolvePointerTool = (e: { metaKey?: boolean; ctrlKey?: boolean }): VectorEditTool => {
-    const mod = Boolean(e.metaKey || e.ctrlKey);
-    return (vectorTool === "move" || vectorTool === "pen") && mod ? "bend" : vectorTool;
+  const resolvePointerTool = (e: { metaKey?: boolean; ctrlKey?: boolean }): VectorEditTool =>
+    effectiveToolOf(vectorTool, Boolean(e.metaKey || e.ctrlKey));
+
+  const beginNetworkDrag = (
+    startNet: VectorNetwork,
+    cursorTool: VectorEditTool,
+    step: (cur: VectorPt, ev: PointerEvent) => VectorNetwork,
+    clearGuidesOnEnd = false
+  ) => {
+    let latestNet = startNet;
+    let moved = false;
+    document.body.style.cursor = live.current.isPanMode ? "" : vectorModeCursor(cursorTool);
+    onDragStart?.();
+    startPointerDrag(
+      (ev) => {
+        const cur = live.current.toLocal(ev.clientX, ev.clientY);
+        if (!cur) return;
+        moved = true;
+        latestNet = step(cur, ev);
+        live.current.onCommitNetwork(latestNet, true);
+      },
+      () => {
+        if (clearGuidesOnEnd) setSnapGuides([]);
+        if (moved) live.current.onCommitNetwork(latestNet, false);
+      }
+    );
   };
 
   const handlePenCanvasPointerDown = (e: any) => {
@@ -523,16 +545,10 @@ export function VectorEditOverlay({
     const startLocal = toLocal(e.clientX, e.clientY);
     if (!startLocal) return;
     const startNet = network;
-    let latestNet = startNet;
-    let moved = false;
-
-    document.body.style.cursor = live.current.isPanMode ? "" : vectorModeCursor("move");
-    onDragStart?.();
-    startPointerDrag(
-      (ev) => {
-        const cur = live.current.toLocal(ev.clientX, ev.clientY);
-        if (!cur) return;
-        moved = true;
+    beginNetworkDrag(
+      startNet,
+      "move",
+      (cur, ev) => {
         const res = dragSelectedVerticesWithSnap(
           startNet,
           moving,
@@ -540,14 +556,10 @@ export function VectorEditOverlay({
           ev.shiftKey,
           live.current.snapReach
         );
-        latestNet = res.network;
         setSnapGuides(res.guides);
-        live.current.onCommitNetwork(latestNet, true);
+        return res.network;
       },
-      () => {
-        setSnapGuides([]);
-        if (moved) live.current.onCommitNetwork(latestNet, false);
-      }
+      true
     );
   };
 
@@ -570,22 +582,7 @@ export function VectorEditOverlay({
       onSelectOnlySegment(segIdx);
       const hitT = hitTestSegmentT(network, segIdx, startLocal);
       const startNet = network;
-      let latestNet = startNet;
-      let moved = false;
-      document.body.style.cursor = live.current.isPanMode ? "" : vectorModeCursor("bend");
-      onDragStart?.();
-      startPointerDrag(
-        (ev) => {
-          const cur = live.current.toLocal(ev.clientX, ev.clientY);
-          if (!cur) return;
-          moved = true;
-          latestNet = applySegmentBend(startNet, segIdx, hitT, cur);
-          live.current.onCommitNetwork(latestNet, true);
-        },
-        () => {
-          if (moved) live.current.onCommitNetwork(latestNet, false);
-        }
-      );
+      beginNetworkDrag(startNet, "bend", (cur) => applySegmentBend(startNet, segIdx, hitT, cur));
       return;
     }
     if (eff !== "move" || !network) return;
@@ -598,16 +595,10 @@ export function VectorEditOverlay({
     const startLocal = toLocal(e.clientX, e.clientY);
     if (!startLocal) return;
     const startNet = network;
-    let latestNet = startNet;
-    let moved = false;
-
-    document.body.style.cursor = live.current.isPanMode ? "" : vectorModeCursor("move");
-    onDragStart?.();
-    startPointerDrag(
-      (ev) => {
-        const cur = live.current.toLocal(ev.clientX, ev.clientY);
-        if (!cur) return;
-        moved = true;
+    beginNetworkDrag(
+      startNet,
+      "move",
+      (cur, ev) => {
         const res = dragSegmentVerticesWithSnap(
           startNet,
           segIdx,
@@ -615,14 +606,10 @@ export function VectorEditOverlay({
           ev.shiftKey,
           live.current.snapReach
         );
-        latestNet = res.network;
         setSnapGuides(res.guides);
-        live.current.onCommitNetwork(latestNet, true);
+        return res.network;
       },
-      () => {
-        setSnapGuides([]);
-        if (moved) live.current.onCommitNetwork(latestNet, false);
-      }
+      true
     );
   };
 
@@ -632,24 +619,8 @@ export function VectorEditOverlay({
     e.preventDefault();
 
     const startNet = network;
-    let latestNet = startNet;
-    let moved = false;
-    document.body.style.cursor = live.current.isPanMode ? "" : vectorModeCursor("move");
-    onDragStart?.();
-    startPointerDrag(
-      (ev) => {
-        const cur = live.current.toLocal(ev.clientX, ev.clientY);
-        if (!cur) return;
-        moved = true;
-        latestNet = dragTangentHandle(startNet, segIdx, end, cur, {
-          altKey: ev.altKey,
-          shiftKey: ev.shiftKey
-        });
-        live.current.onCommitNetwork(latestNet, true);
-      },
-      () => {
-        if (moved) live.current.onCommitNetwork(latestNet, false);
-      }
+    beginNetworkDrag(startNet, "move", (cur, ev) =>
+      dragTangentHandle(startNet, segIdx, end, cur, { altKey: ev.altKey, shiftKey: ev.shiftKey })
     );
   };
 
@@ -672,10 +643,17 @@ export function VectorEditOverlay({
         style={!isPanMode ? { cursor: vectorModeCursor("pen") } : undefined}
         onPointerDown={handlePenCanvasPointerDown}
       >
-        <rect x={-50000} y={-50000} width={100000} height={100000} fill="transparent" />
+        <rect {...HIT_RECT_ATTRS} />
       </g>
     );
   }
+
+  const canvasHitHandler =
+    !isPanMode && (effectiveTool === "pen" || effectiveTool === "bucket")
+      ? effectiveTool === "pen"
+        ? handlePenCanvasPointerDown
+        : handleBucketCanvasPointerDown
+      : undefined;
 
   return (
     <g
@@ -683,26 +661,7 @@ export function VectorEditOverlay({
       className="select-none"
       style={modeCursor ? { cursor: modeCursor } : undefined}
     >
-      {effectiveTool === "pen" && !isPanMode && (
-        <rect
-          x={-50000}
-          y={-50000}
-          width={100000}
-          height={100000}
-          fill="transparent"
-          onPointerDown={handlePenCanvasPointerDown}
-        />
-      )}
-      {effectiveTool === "bucket" && !isPanMode && (
-        <rect
-          x={-50000}
-          y={-50000}
-          width={100000}
-          height={100000}
-          fill="transparent"
-          onPointerDown={handleBucketCanvasPointerDown}
-        />
-      )}
+      {canvasHitHandler && <rect {...HIT_RECT_ATTRS} onPointerDown={canvasHitHandler} />}
       <g data-path-edit="true" data-effective-tool={effectiveTool} transform={matrixToSvg(shapeMatrix)}>
         <VectorOverlayChrome
           network={network}

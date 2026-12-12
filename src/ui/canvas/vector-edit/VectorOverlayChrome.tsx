@@ -1,7 +1,12 @@
 import { Fragment } from "preact";
 import type { VectorNetwork, VectorPt } from "../../../core/dsl/types";
 import type { VectorEditTool } from "../../../core/tools";
-import { networkSegmentsToLoopPathData, round2, segmentCubic } from "../../../core/geometry/vector-network";
+import {
+  cubicToSvgCmd,
+  networkSegmentsToLoopPathData,
+  round2,
+  segmentCubic
+} from "../../../core/geometry/vector-network";
 import {
   CANVAS_COMPONENT,
   CANVAS_CORAL,
@@ -38,10 +43,7 @@ export interface VectorOverlayChromeProps {
 
 function segPathD(net: VectorNetwork, segIdx: number): string {
   const c = segmentCubic(net, segIdx, false);
-  if (!c) return "";
-  const m = `M ${round2(c.p0.x)} ${round2(c.p0.y)}`;
-  if (c.isLine) return `${m} L ${round2(c.p1.x)} ${round2(c.p1.y)}`;
-  return `${m} C ${round2(c.c1.x)} ${round2(c.c1.y)} ${round2(c.c2.x)} ${round2(c.c2.y)} ${round2(c.p1.x)} ${round2(c.p1.y)}`;
+  return c ? cubicToSvgCmd(c.p0, c.c1, c.c2, c.p1, c.isLine) : "";
 }
 
 export function VectorOverlayChrome({
@@ -177,19 +179,8 @@ export function VectorOverlayChrome({
             stroke={CANVAS_SELECT}
             pointerEvents="none"
           />
-          <line
-            x1={hoveredSegHit.point.x - 2.5 / zoom}
-            y1={hoveredSegHit.point.y}
-            x2={hoveredSegHit.point.x + 2.5 / zoom}
-            y2={hoveredSegHit.point.y}
-            stroke={CANVAS_SELECT}
-            pointerEvents="none"
-          />
-          <line
-            x1={hoveredSegHit.point.x}
-            y1={hoveredSegHit.point.y - 2.5 / zoom}
-            x2={hoveredSegHit.point.x}
-            y2={hoveredSegHit.point.y + 2.5 / zoom}
+          <path
+            d={`M ${hoveredSegHit.point.x - 2.5 / zoom} ${hoveredSegHit.point.y} h ${5 / zoom} M ${hoveredSegHit.point.x} ${hoveredSegHit.point.y - 2.5 / zoom} v ${5 / zoom}`}
             stroke={CANVAS_SELECT}
             pointerEvents="none"
           />
@@ -223,70 +214,40 @@ export function VectorOverlayChrome({
       ))}
 
       {network.segments.map((seg, segIdx) => {
-        const vs = network.vertices[seg.start];
-        const ve = network.vertices[seg.end];
-        if (!vs || !ve) return null;
-        const showStart = !!seg.tangentStart && visibleHandles.has(seg.start);
-        const showEnd = !!seg.tangentEnd && visibleHandles.has(seg.end);
-        if (!showStart && !showEnd) return null;
+        const ends: Array<["start" | "end", number, VectorPt | undefined]> = [
+          ["start", seg.start, seg.tangentStart],
+          ["end", seg.end, seg.tangentEnd]
+        ];
+        const items = ends.filter(([, vIdx, tan]) => !!tan && visibleHandles.has(vIdx) && !!network.vertices[vIdx]);
+        if (items.length === 0) return null;
         return (
           <Fragment key={`handles_${segIdx}`}>
-            {showStart && (
-              <>
-                <line
-                  x1={vs.x}
-                  y1={vs.y}
-                  x2={vs.x + seg.tangentStart!.x}
-                  y2={vs.y + seg.tangentStart!.y}
-                  stroke={CANVAS_SELECT}
-                  pointerEvents="none"
-                />
-                <circle
-                  cx={vs.x + seg.tangentStart!.x}
-                  cy={vs.y + seg.tangentStart!.y}
-                  r={hitR}
-                  fill="transparent"
-                  data-control-index={`${segIdx}:start`}
-                  onPointerDown={(e) => onHandlePointerDown(e, segIdx, "start")}
-                />
-                <circle
-                  cx={vs.x + seg.tangentStart!.x}
-                  cy={vs.y + seg.tangentStart!.y}
-                  r={controlR}
-                  fill={CANVAS_ON_SELECT}
-                  stroke={CANVAS_SELECT}
-                  pointerEvents="none"
-                />
-              </>
-            )}
-            {showEnd && (
-              <>
-                <line
-                  x1={ve.x}
-                  y1={ve.y}
-                  x2={ve.x + seg.tangentEnd!.x}
-                  y2={ve.y + seg.tangentEnd!.y}
-                  stroke={CANVAS_SELECT}
-                  pointerEvents="none"
-                />
-                <circle
-                  cx={ve.x + seg.tangentEnd!.x}
-                  cy={ve.y + seg.tangentEnd!.y}
-                  r={hitR}
-                  fill="transparent"
-                  data-control-index={`${segIdx}:end`}
-                  onPointerDown={(e) => onHandlePointerDown(e, segIdx, "end")}
-                />
-                <circle
-                  cx={ve.x + seg.tangentEnd!.x}
-                  cy={ve.y + seg.tangentEnd!.y}
-                  r={controlR}
-                  fill={CANVAS_ON_SELECT}
-                  stroke={CANVAS_SELECT}
-                  pointerEvents="none"
-                />
-              </>
-            )}
+            {items.map(([end, vIdx, tan]) => {
+              const v = network.vertices[vIdx];
+              const hx = v.x + tan!.x;
+              const hy = v.y + tan!.y;
+              return (
+                <Fragment key={end}>
+                  <line x1={v.x} y1={v.y} x2={hx} y2={hy} stroke={CANVAS_SELECT} pointerEvents="none" />
+                  <circle
+                    cx={hx}
+                    cy={hy}
+                    r={hitR}
+                    fill="transparent"
+                    data-control-index={`${segIdx}:${end}`}
+                    onPointerDown={(e) => onHandlePointerDown(e, segIdx, end)}
+                  />
+                  <circle
+                    cx={hx}
+                    cy={hy}
+                    r={controlR}
+                    fill={CANVAS_ON_SELECT}
+                    stroke={CANVAS_SELECT}
+                    pointerEvents="none"
+                  />
+                </Fragment>
+              );
+            })}
           </Fragment>
         );
       })}

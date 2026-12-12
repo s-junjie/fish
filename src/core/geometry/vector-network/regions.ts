@@ -1,6 +1,15 @@
 import type { VectorNetwork, VectorPt, VectorRegion } from "../../dsl/types";
 import { networkSegmentsToLoopPathData } from "./convert";
-import { EPS, cubicApproxLength, evalCubic, evalCubicDeriv, evalCubicSecondDeriv, segmentCubic } from "./math";
+import {
+  EPS,
+  cubicApproxLength,
+  evalCubic,
+  evalCubicDeriv,
+  evalCubicSecondDeriv,
+  segmentCubic,
+  walkLoopSegments,
+  type CubicPoints
+} from "./math";
 
 export interface PlanarFace {
   loop: number[];
@@ -19,46 +28,42 @@ interface HalfEdge {
   curv: number;
 }
 
+function appendCubicSamples(pts: VectorPt[], cub: CubicPoints): void {
+  if (pts.length === 0) pts.push(cub.p0);
+  if (cub.isLine) {
+    pts.push(cub.p1);
+    return;
+  }
+  for (let i = 1; i <= 16; i++) {
+    pts.push(evalCubic(cub.p0, cub.c1, cub.c2, cub.p1, i / 16));
+  }
+}
+
 function sampleWalkPolygon(net: VectorNetwork, halfEdges: HalfEdge[], walk: number[]): VectorPt[] {
   const pts: VectorPt[] = [];
   for (const heId of walk) {
     const he = halfEdges[heId];
     const seg = net.segments[he.segIdx];
     if (!seg) break;
-    const reversed = he.from === seg.end;
-    const cub = segmentCubic(net, he.segIdx, reversed);
+    const cub = segmentCubic(net, he.segIdx, he.from === seg.end);
     if (!cub) break;
-    const steps = cub.isLine ? 1 : 16;
-    if (pts.length === 0) pts.push(cub.p0);
-    for (let i = 1; i <= steps; i++) {
-      pts.push(cub.isLine ? cub.p1 : evalCubic(cub.p0, cub.c1, cub.c2, cub.p1, i / steps));
-    }
+    appendCubicSamples(pts, cub);
   }
   return pts;
 }
-function sampleLoopPolygon(net: VectorNetwork, loop: number[]): VectorPt[] {
-  if (loop.length < 2) return [];
-  const s0 = net.segments[loop[0]];
-  const s1 = net.segments[loop[1]];
-  if (!s0 || !s1) return [];
-  const startFwd = s1.start === s0.end || s1.end === s0.end;
-  let currV = startFwd ? s0.start : s0.end;
-  const pts: VectorPt[] = [];
 
-  for (const segIdx of loop) {
-    const seg = net.segments[segIdx];
-    if (!seg) break;
-    const reversed = seg.end === currV;
-    if (!reversed && seg.start !== currV) break;
-    const cub = segmentCubic(net, segIdx, reversed);
-    if (!cub) break;
-    currV = reversed ? seg.start : seg.end;
-    const steps = cub.isLine ? 1 : 16;
-    if (pts.length === 0) pts.push(cub.p0);
-    for (let i = 1; i <= steps; i++) {
-      pts.push(cub.isLine ? (i === 1 ? cub.p1 : cub.p0) : evalCubic(cub.p0, cub.c1, cub.c2, cub.p1, i / steps));
-    }
-  }
+function sampleLoopPolygon(net: VectorNetwork, loop: number[]): VectorPt[] {
+  const pts: VectorPt[] = [];
+  walkLoopSegments(
+    net.segments,
+    loop,
+    (segIdx, forward) => {
+      const cub = segmentCubic(net, segIdx, !forward);
+      if (!cub) return false;
+      appendCubicSamples(pts, cub);
+    },
+    true
+  );
   return pts;
 }
 
@@ -265,11 +270,21 @@ export function extractPlanarFaces(net: VectorNetwork): PlanarFace[] {
 
 const loopKey = (loop: number[]): string => [...loop].sort((a, b) => a - b).join(",");
 
-export function toggleRegionAtPoint(net: VectorNetwork, pt: VectorPt): VectorNetwork {
+export type RegionTogglePlan =
+  | { kind: "punch"; regionIndex: number; face: PlanarFace }
+  | { kind: "remove"; regionIndex: number }
+  | { kind: "add"; face: PlanarFace }
+  | null;
+
+export function resolveRegionTogglePlan(
+  net: VectorNetwork,
+  pt: VectorPt,
+  faces?: PlanarFace[]
+): RegionTogglePlan {
   const existing = net.regions ?? [];
-  const faces = extractPlanarFaces(net);
+  const allFaces = faces ?? extractPlanarFaces(net);
   let smallestFace: PlanarFace | null = null;
-  for (const f of faces) {
+  for (const f of allFaces) {
     if (pointInLoops(pt, f.loops, f.windingRule, net)) {
       if (!smallestFace || f.area < smallestFace.area) smallestFace = f;
     }
@@ -281,30 +296,38 @@ export function toggleRegionAtPoint(net: VectorNetwork, pt: VectorPt): VectorNet
       if (smallestFace) {
         const faceKey = loopKey(smallestFace.loop);
         const alreadyInRegion = r.loops.some((lp) => loopKey(lp) === faceKey);
-        const sharesWithRegion = r.loops.some((lp) =>
-          smallestFace!.loop.some((s) => lp.includes(s))
-        );
+        const sharesWithRegion = r.loops.some((lp) => smallestFace!.loop.some((s) => lp.includes(s)));
         if (!alreadyInRegion && !sharesWithRegion) {
-          const nextRegions = existing.map((reg, idx) =>
-            idx === i
-              ? { ...reg, windingRule: "evenodd" as const, loops: [...reg.loops, smallestFace!.loop] }
-              : reg
-          );
-          return { ...net, regions: nextRegions };
+          return { kind: "punch", regionIndex: i, face: smallestFace };
         }
       }
-      const remaining = existing.filter((_, idx) => idx !== i);
-      return remaining.length > 0
-        ? { ...net, regions: remaining }
-        : { vertices: net.vertices, segments: net.segments };
+      return { kind: "remove", regionIndex: i };
     }
   }
 
-  if (!smallestFace) return net;
+  return smallestFace ? { kind: "add", face: smallestFace } : null;
+}
 
-  const added: VectorRegion = { windingRule: smallestFace.windingRule, loops: smallestFace.loops };
-  return {
-    ...net,
-    regions: [...existing, added]
-  };
+export function toggleRegionAtPoint(net: VectorNetwork, pt: VectorPt, faces?: PlanarFace[]): VectorNetwork {
+  const plan = resolveRegionTogglePlan(net, pt, faces);
+  if (!plan) return net;
+  const existing = net.regions ?? [];
+  if (plan.kind === "punch") {
+    return {
+      ...net,
+      regions: existing.map((reg, idx) =>
+        idx === plan.regionIndex
+          ? { ...reg, windingRule: "evenodd" as const, loops: [...reg.loops, plan.face.loop] }
+          : reg
+      )
+    };
+  }
+  if (plan.kind === "remove") {
+    const remaining = existing.filter((_, idx) => idx !== plan.regionIndex);
+    return remaining.length > 0
+      ? { ...net, regions: remaining }
+      : { vertices: net.vertices, segments: net.segments };
+  }
+  const added: VectorRegion = { windingRule: plan.face.windingRule, loops: plan.face.loops };
+  return { ...net, regions: [...existing, added] };
 }

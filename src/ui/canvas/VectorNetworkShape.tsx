@@ -48,6 +48,31 @@ export function VectorNetworkShape({
   const hitStrokeStyle = { "--hit-stroke": `${activeStrokes[0]?.width || 0}px` };
   const hasFillRegions = compiled.fillRegions.length > 0;
   const fillEnabled = isMaskStencil || el.fillEnabled !== false;
+  const hitPath = (d: string, interior: boolean) => (
+    <path
+      d={d}
+      fill={interior ? "transparent" : "none"}
+      data-hit="true"
+      stroke="transparent"
+      style={hitStrokeStyle}
+      pointerEvents={interior ? "all" : "stroke"}
+    />
+  );
+
+  const defaultGroups: Array<["nonzero" | "evenodd", string[]]> = [
+    ["nonzero", defaultNonzero],
+    ["evenodd", defaultEvenodd]
+  ];
+
+  const applyCap = (
+    override: StrokeCapJoinOverride,
+    cap: string | undefined,
+    markerKey: "markerStart" | "markerEnd"
+  ) => {
+    if (cap === "butt" || cap === "round" || cap === "square") override.strokeLinecap = cap;
+    else if (cap === "arrow-triangle") override[markerKey] = scopedDefUrl(defsPrefix, "arrowhead");
+    else if (cap === "arrow-lines") override[markerKey] = scopedDefUrl(defsPrefix, "arrow-lines");
+  };
 
   return (
     <g
@@ -57,67 +82,31 @@ export function VectorNetworkShape({
     >
       {hasFillRegions ? (
         <>
-          <path
-            d={compiled.outlineD}
-            fill={ownsInterior ? "transparent" : "none"}
-            data-hit="true"
-            stroke="transparent"
-            style={hitStrokeStyle}
-            pointerEvents={ownsInterior ? "all" : "stroke"}
-          />
-          {compiled.strokeD && compiled.strokeD !== compiled.outlineD && (
-            <path
-              d={compiled.strokeD}
-              fill="none"
-              data-hit="true"
-              stroke="transparent"
-              style={hitStrokeStyle}
-              pointerEvents="stroke"
-            />
-          )}
+          {hitPath(compiled.outlineD, ownsInterior)}
+          {compiled.strokeD && compiled.strokeD !== compiled.outlineD && hitPath(compiled.strokeD, false)}
         </>
       ) : (
-        <path
-          d={compiled.strokeD}
-          fill="none"
-          data-hit="true"
-          stroke="transparent"
-          style={hitStrokeStyle}
-          pointerEvents="stroke"
-        />
+        hitPath(compiled.strokeD, false)
       )}
 
-      {fillEnabled && defaultNonzero.length > 0 && (
-        <Fragment key="rfill_nonzero">
-          {renderFills(
-            el,
-            activeFills,
-            defaultNonzero.join(" "),
-            "nonzero",
-            fillLayerIndex,
-            resolveAssetUri,
-            isMaskStencil,
-            hasGlass,
-            defsPrefix
-          )}
-        </Fragment>
-      )}
-
-      {fillEnabled && defaultEvenodd.length > 0 && (
-        <Fragment key="rfill_evenodd">
-          {renderFills(
-            el,
-            activeFills,
-            defaultEvenodd.join(" "),
-            "evenodd",
-            fillLayerIndex,
-            resolveAssetUri,
-            isMaskStencil,
-            hasGlass,
-            defsPrefix
-          )}
-        </Fragment>
-      )}
+      {fillEnabled &&
+        defaultGroups.map(([rule, ds]) =>
+          ds.length > 0 ? (
+            <Fragment key={`rfill_${rule}`}>
+              {renderFills(
+                el,
+                activeFills,
+                ds.join(" "),
+                rule,
+                fillLayerIndex,
+                resolveAssetUri,
+                isMaskStencil,
+                hasGlass,
+                defsPrefix
+              )}
+            </Fragment>
+          ) : null
+        )}
 
       {fillEnabled &&
         !isMaskStencil &&
@@ -147,20 +136,8 @@ export function VectorNetworkShape({
         ? renderStrokes(el, activeStrokes, compiled.strokeD, strokeLayerIndex, defsPrefix)
         : compiled.strokePaths.map((sp, spIdx) => {
             const override: StrokeCapJoinOverride = {};
-            if (sp.capStart === "butt" || sp.capStart === "round" || sp.capStart === "square") {
-              override.strokeLinecap = sp.capStart;
-            } else if (sp.capStart === "arrow-triangle") {
-              override.markerStart = scopedDefUrl(defsPrefix, "arrowhead");
-            } else if (sp.capStart === "arrow-lines") {
-              override.markerStart = scopedDefUrl(defsPrefix, "arrow-lines");
-            }
-            if (sp.cap === "butt" || sp.cap === "round" || sp.cap === "square") {
-              override.strokeLinecap = sp.cap;
-            } else if (sp.cap === "arrow-triangle") {
-              override.markerEnd = scopedDefUrl(defsPrefix, "arrowhead");
-            } else if (sp.cap === "arrow-lines") {
-              override.markerEnd = scopedDefUrl(defsPrefix, "arrow-lines");
-            }
+            applyCap(override, sp.capStart, "markerStart");
+            applyCap(override, sp.cap, "markerEnd");
             if (sp.join) override.strokeLinejoin = sp.join;
             return (
               <Fragment key={`vstroke_${spIdx}`}>

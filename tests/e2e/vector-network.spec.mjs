@@ -404,6 +404,27 @@ check(
     autoFilled.network?.regions?.length === 1,
   JSON.stringify({ fillEnabled: autoFilled.fillEnabled, fills: autoFilled.fills, regions: autoFilled.network?.regions })
 );
+await page.keyboard.press("Escape");
+await page.waitForTimeout(200);
+
+// ---- 7. Single Enter exits open Pen drawing on the first press ------------
+await setEls([]);
+await page.keyboard.press("p");
+await page.waitForTimeout(150);
+await page.mouse.click(p1.x, p1.y);
+await page.waitForTimeout(120);
+await page.mouse.click(p2.x, p2.y);
+await page.waitForTimeout(120);
+await page.keyboard.press("Enter");
+await page.waitForTimeout(250);
+const openCommitted = (await getChildren())[0];
+check(
+  "single Enter commits open Pen path and exits edit mode immediately",
+  (await boxOf("[data-path-edit]")) === null &&
+    openCommitted?.type === "path" &&
+    openCommitted.network?.vertices?.length === 2,
+  JSON.stringify({ overlay: await boxOf("[data-path-edit]"), vertices: openCommitted?.network?.vertices })
+);
 
 check("no console errors", errors.length === 0, errors.slice(0, 3).join(" | "));
 

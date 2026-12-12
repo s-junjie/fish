@@ -179,6 +179,75 @@ export function incidentSegments(net: VectorNetwork, vIdx: number): IncidentSeg[
   return out;
 }
 
+export function makeSegment(
+  start: number,
+  end: number,
+  ts?: VectorPt,
+  te?: VectorPt
+): VectorSegment {
+  return {
+    start,
+    end,
+    ...(ts ? { tangentStart: ts } : {}),
+    ...(te ? { tangentEnd: te } : {})
+  };
+}
+
+export function withSegmentTangent(
+  seg: VectorSegment,
+  end: "start" | "end",
+  vec: VectorPt | undefined
+): VectorSegment {
+  const cleaned = cleanTangent(vec);
+  return makeSegment(
+    seg.start,
+    seg.end,
+    end === "start" ? cleaned : seg.tangentStart,
+    end === "end" ? cleaned : seg.tangentEnd
+  );
+}
+
+export function cubicToSvgCmd(
+  p0: VectorPt,
+  c1: VectorPt,
+  c2: VectorPt,
+  p1: VectorPt,
+  isLine: boolean,
+  withMove = true
+): string {
+  const head = withMove ? `M ${round2(p0.x)} ${round2(p0.y)} ` : "";
+  if (isLine) return `${head}L ${round2(p1.x)} ${round2(p1.y)}`;
+  return `${head}C ${round2(c1.x)} ${round2(c1.y)} ${round2(c2.x)} ${round2(c2.y)} ${round2(p1.x)} ${round2(p1.y)}`;
+}
+
+export function walkLoopSegments(
+  segments: VectorSegment[],
+  loop: number[],
+  visit: (segIdx: number, forward: boolean, currV: number, nextV: number, i: number) => boolean | void,
+  strict = false
+): boolean {
+  if (loop.length < 2) return false;
+  const s0 = segments[loop[0]];
+  const s1 = segments[loop[1]];
+  if (!s0 || !s1) return false;
+  let currV = s1.start === s0.end || s1.end === s0.end ? s0.start : s0.end;
+  for (let i = 0; i < loop.length; i++) {
+    const segIdx = loop[i];
+    const seg = segments[segIdx];
+    if (!seg) {
+      if (strict) break;
+      continue;
+    }
+    const reversed = seg.end === currV;
+    if (strict && !reversed && seg.start !== currV) break;
+    const forward = strict ? !reversed : seg.start === currV;
+    const nextV = forward ? seg.end : seg.start;
+    if (visit(segIdx, forward, currV, nextV, i) === false) break;
+    currV = nextV;
+  }
+  return true;
+}
+
 export function segmentTangentAt(seg: VectorSegment, end: "start" | "end"): VectorPt | undefined {
   return end === "start" ? seg.tangentStart : seg.tangentEnd;
 }

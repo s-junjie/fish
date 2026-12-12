@@ -2,10 +2,11 @@ import { BooleanElement, BooleanOp, DesignDocument, DesignElement } from "../dsl
 import { getActivePage, updateActivePageElements } from "../dsl/document-ops";
 import { createId } from "../id";
 import { DEFAULT_ELEMENT_COLOR } from "../dsl/defaults";
-import { elementRotatedAABB } from "./element-bounds";
 import { findParentById, isContainer, mapElements } from "./tree-ops";
+import { round2 } from "./vector-network/math";
 import {
   compileBooleanElement,
+  elementsRotatedBounds,
   elementToMultiPolygon,
   elementToRings,
   flattenBooleanElement,
@@ -32,8 +33,6 @@ export {
   syncBooleanBounds
 };
 export type { BooleanOp };
-
-const round2 = (n: number): number => Math.round(n * 100) / 100;
 
 function isBooleanOperand(el: DesignElement): boolean {
   if (el.type === "boolean") return true;
@@ -73,17 +72,7 @@ export function performBooleanOperation(
 
   if (!selected.every(isBooleanOperand)) return { doc, newElementId: null };
 
-  let minX = Infinity;
-  let minY = Infinity;
-  let maxX = -Infinity;
-  let maxY = -Infinity;
-  for (const el of selected) {
-    const b = elementRotatedAABB(el);
-    if (b.x < minX) minX = b.x;
-    if (b.y < minY) minY = b.y;
-    if (b.x + b.width > maxX) maxX = b.x + b.width;
-    if (b.y + b.height > maxY) maxY = b.y + b.height;
-  }
+  const { minX, minY, maxX, maxY } = elementsRotatedBounds(selected);
 
   const originX = round2(minX);
   const originY = round2(minY);

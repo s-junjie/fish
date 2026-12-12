@@ -13,19 +13,14 @@ import { flattenBooleanElement } from "./boolean-compile";
 import {
   evalCubic,
   isNonZeroVec,
+  lerpPt,
   normalizeNetworkOrigin,
-  round2 as round2Net,
-  segmentCubic
+  round2,
+  segmentCubic,
+  walkLoopSegments
 } from "./vector-network";
 
-
-export function cubicAt(p0: Pt, ca: Pt, cb: Pt, p1: Pt, t: number): Pt {
-  const s = 1 - t;
-  return {
-    x: s * s * s * p0.x + 3 * s * s * t * ca.x + 3 * s * t * t * cb.x + t * t * t * p1.x,
-    y: s * s * s * p0.y + 3 * s * s * t * ca.y + 3 * s * t * t * cb.y + t * t * t * p1.y
-  };
-}
+export const cubicAt = evalCubic;
 
 export function quadAt(p0: Pt, c: Pt, p1: Pt, t: number): Pt {
   const s = 1 - t;
@@ -34,11 +29,6 @@ export function quadAt(p0: Pt, c: Pt, p1: Pt, t: number): Pt {
     y: s * s * p0.y + 2 * s * t * c.y + t * t * p1.y
   };
 }
-
-const lerpPt = (a: Pt, b: Pt, t: number): Pt => ({
-  x: a.x + (b.x - a.x) * t,
-  y: a.y + (b.y - a.y) * t
-});
 
 export function splitSubpaths(path: EditablePath): EditablePath[] {
   const parts: EditablePath[] = [];
@@ -264,7 +254,7 @@ function flattenVectorNetwork(net: VectorNetwork, maxSegmentLength = 6): VectorN
       } else {
         const pt = evalCubic(cub.p0, cub.c1, cub.c2, cub.p1, step / n);
         nextV = vertices.length;
-        vertices.push({ x: round2Net(pt.x), y: round2Net(pt.y) });
+        vertices.push({ x: round2(pt.x), y: round2(pt.y) });
       }
       const idx = segments.length;
       segments.push({ start: prevV, end: nextV });
@@ -277,22 +267,12 @@ function flattenVectorNetwork(net: VectorNetwork, maxSegmentLength = 6): VectorN
   const regions = net.regions?.map((region) => ({
     ...region,
     loops: region.loops.map((loop) => {
-      if (loop.length < 2) return loop;
-      const s0 = net.segments[loop[0]];
-      const s1 = net.segments[loop[1]];
-      if (!s0 || !s1) return loop;
-      const startFwd = s1.start === s0.end || s1.end === s0.end;
-      let currV = startFwd ? s0.start : s0.end;
       const expanded: number[] = [];
-      for (const sIdx of loop) {
-        const orig = net.segments[sIdx];
-        if (!orig) continue;
-        const fwd = orig.start === currV;
-        currV = fwd ? orig.end : orig.start;
+      const ok = walkLoopSegments(net.segments, loop, (sIdx, fwd) => {
         const pieces = segSubList[sIdx] ?? [];
         expanded.push(...(fwd ? pieces : [...pieces].reverse()));
-      }
-      return expanded;
+      });
+      return ok ? expanded : loop;
     })
   }));
 
@@ -331,8 +311,6 @@ export function flattenElement(el: DesignElement): DesignElement {
     d: serializePathData(normalized)
   };
 }
-
-const round2 = (n: number): number => Math.round(n * 100) / 100;
 
 export interface PenTarget {
   model: EditablePath;

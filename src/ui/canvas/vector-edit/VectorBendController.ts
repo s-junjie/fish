@@ -25,11 +25,7 @@ export function resolveBendHover(
   if (near.segment && near.segment.dist <= reach) {
     return {
       vertexIdx: null,
-      segHit: {
-        segIdx: near.segment.segIdx,
-        t: near.segment.t,
-        point: near.segment.point
-      }
+      segHit: { segIdx: near.segment.segIdx, t: near.segment.t, point: near.segment.point }
     };
   }
   return { vertexIdx: null, segHit: null };
@@ -38,19 +34,7 @@ export function resolveBendHover(
 export function hitTestSegmentT(net: VectorNetwork, segIdx: number, local: VectorPt): number {
   const cub = segmentCubic(net, segIdx, false);
   if (!cub) return 0.5;
-  const hit = closestPointOnCubic(cub, local);
-  return Math.min(0.95, Math.max(0.05, hit.t));
+  return Math.min(0.95, Math.max(0.05, closestPointOnCubic(cub, local).t));
 }
 
-export function applySegmentBend(
-  startNet: VectorNetwork,
-  segIdx: number,
-  t: number,
-  targetPt: VectorPt
-): VectorNetwork {
-  return bendSegment(startNet, segIdx, t, targetPt);
-}
-
-export function clickVertexBend(net: VectorNetwork, vIdx: number): VectorNetwork {
-  return toggleVertexSmooth(net, vIdx);
-}
+export { bendSegment as applySegmentBend, toggleVertexSmooth as clickVertexBend };

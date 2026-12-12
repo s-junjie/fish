@@ -4,6 +4,7 @@ import {
   cleanTangent,
   evalCubic,
   incidentSegments,
+  makeSegment,
   ptDist,
   round2,
   segmentCubic,
@@ -34,12 +35,7 @@ export function compactNetwork(
     const ne = vMap.get(s.end);
     if (ns === undefined || ne === undefined || ns === ne) return;
     sMap.set(i, nextSegments.length);
-    nextSegments.push({
-      start: ns,
-      end: ne,
-      ...(s.tangentStart ? { tangentStart: s.tangentStart } : {}),
-      ...(s.tangentEnd ? { tangentEnd: s.tangentEnd } : {})
-    });
+    nextSegments.push(makeSegment(ns, ne, s.tangentStart, s.tangentEnd));
   });
 
   const nextRegions: VectorRegion[] = [];
@@ -163,12 +159,7 @@ export function healDeleteVertex(net: VectorNetwork, vIdx: number): VectorNetwor
   const c2 = segmentCubic(net, e2.segIdx, e2.end === "end")!;
   const isLine = c1.isLine && c2.isLine;
   const fitted = isLine ? {} : fitMergedCubic(c1.p0, c1.c1, c1.c2, c1.p1, c2.c1, c2.c2, c2.p1);
-  const mergedSeg: VectorSegment = {
-    start: u,
-    end: w,
-    ...(fitted.tangentStart ? { tangentStart: fitted.tangentStart } : {}),
-    ...(fitted.tangentEnd ? { tangentEnd: fitted.tangentEnd } : {})
-  };
+  const mergedSeg = makeSegment(u, w, fitted.tangentStart, fitted.tangentEnd);
 
   const segments = net.segments.map((s, i) => (i === e1.segIdx ? mergedSeg : s));
   return compactNetwork(

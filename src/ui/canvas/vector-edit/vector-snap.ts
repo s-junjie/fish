@@ -8,69 +8,49 @@ export interface SnapGuide {
   to: number;
 }
 
+type Axis = "x" | "y";
+
 export function snapPointToVertices(
   net: VectorNetwork,
   point: VectorPt,
   excludeIds: ReadonlySet<number> | number[],
   threshold: number,
-  axisLock: "x" | "y" | null = null
+  axisLock: Axis | null = null
 ): { point: VectorPt; guides: SnapGuide[] } {
   if (threshold <= 0 || net.vertices.length === 0) {
     return { point, guides: [] };
   }
   const skip = excludeIds instanceof Set ? excludeIds : new Set(excludeIds);
 
-  let bestX: { pos: number; diff: number; minY: number; maxY: number } | null = null;
-  let bestY: { pos: number; diff: number; minX: number; maxX: number } | null = null;
-
-  if (axisLock !== "y") {
+  const findAxis = (axis: Axis) => {
+    const cross: Axis = axis === "x" ? "y" : "x";
+    let best: { pos: number; diff: number; minC: number; maxC: number } | null = null;
     for (let i = 0; i < net.vertices.length; i++) {
       if (skip.has(i)) continue;
       const v = net.vertices[i];
-      const diff = Math.abs(v.x - point.x);
-      if (diff <= threshold && (!bestX || diff < bestX.diff - 1e-6)) {
-        bestX = { pos: v.x, diff, minY: v.y, maxY: v.y };
-      } else if (bestX && Math.abs(v.x - bestX.pos) < 1e-4) {
-        bestX.minY = Math.min(bestX.minY, v.y);
-        bestX.maxY = Math.max(bestX.maxY, v.y);
+      const diff = Math.abs(v[axis] - point[axis]);
+      if (diff <= threshold && (!best || diff < best.diff - 1e-6)) {
+        best = { pos: v[axis], diff, minC: v[cross], maxC: v[cross] };
+      } else if (best && Math.abs(v[axis] - best.pos) < 1e-4) {
+        best.minC = Math.min(best.minC, v[cross]);
+        best.maxC = Math.max(best.maxC, v[cross]);
       }
     }
-  }
+    return best;
+  };
 
-  if (axisLock !== "x") {
-    for (let i = 0; i < net.vertices.length; i++) {
-      if (skip.has(i)) continue;
-      const v = net.vertices[i];
-      const diff = Math.abs(v.y - point.y);
-      if (diff <= threshold && (!bestY || diff < bestY.diff - 1e-6)) {
-        bestY = { pos: v.y, diff, minX: v.x, maxX: v.x };
-      } else if (bestY && Math.abs(v.y - bestY.pos) < 1e-4) {
-        bestY.minX = Math.min(bestY.minX, v.x);
-        bestY.maxX = Math.max(bestY.maxX, v.x);
-      }
-    }
-  }
-
+  const bestX = axisLock !== "y" ? findAxis("x") : null;
+  const bestY = axisLock !== "x" ? findAxis("y") : null;
   const nextPt: VectorPt = {
     x: bestX ? round2(bestX.pos) : point.x,
     y: bestY ? round2(bestY.pos) : point.y
   };
   const guides: SnapGuide[] = [];
   if (bestX) {
-    guides.push({
-      axis: "x",
-      pos: round2(bestX.pos),
-      from: round2(Math.min(bestX.minY, nextPt.y)),
-      to: round2(Math.max(bestX.maxY, nextPt.y))
-    });
+    guides.push({ axis: "x", pos: round2(bestX.pos), from: round2(Math.min(bestX.minC, nextPt.y)), to: round2(Math.max(bestX.maxC, nextPt.y)) });
   }
   if (bestY) {
-    guides.push({
-      axis: "y",
-      pos: round2(bestY.pos),
-      from: round2(Math.min(bestY.minX, nextPt.x)),
-      to: round2(Math.max(bestY.maxX, nextPt.x))
-    });
+    guides.push({ axis: "y", pos: round2(bestY.pos), from: round2(Math.min(bestY.minC, nextPt.x)), to: round2(Math.max(bestY.maxC, nextPt.x)) });
   }
   return { point: nextPt, guides };
 }
@@ -91,57 +71,51 @@ export function snapMoveDeltaToVertices(
     return { delta: { x: round2(locked.x), y: round2(locked.y) }, guides: [] };
   }
 
-  const lockX = !shiftKey || Math.abs(delta.x) >= Math.abs(delta.y);
-  const lockY = !shiftKey || Math.abs(delta.y) > Math.abs(delta.x);
-
-  let bestDx: { adjust: number; absDiff: number; pos: number; minY: number; maxY: number } | null = null;
-  let bestDy: { adjust: number; absDiff: number; pos: number; minX: number; maxX: number } | null = null;
+  const enabled: Record<Axis, boolean> = {
+    x: !shiftKey || Math.abs(delta.x) >= Math.abs(delta.y),
+    y: !shiftKey || Math.abs(delta.y) > Math.abs(delta.x)
+  };
+  const best: Record<Axis, { adjust: number; absDiff: number; pos: number; minC: number; maxC: number } | null> = {
+    x: null,
+    y: null
+  };
 
   for (const mIdx of movingIds) {
     const mv = startNet.vertices[mIdx];
     if (!mv) continue;
-    const tx = mv.x + locked.x;
-    const ty = mv.y + locked.y;
+    const t: VectorPt = { x: mv.x + locked.x, y: mv.y + locked.y };
     for (let rIdx = 0; rIdx < startNet.vertices.length; rIdx++) {
       if (movingIds.has(rIdx)) continue;
       const rv = startNet.vertices[rIdx];
-      if (lockX) {
-        const diffX = rv.x - tx;
-        const absDiffX = Math.abs(diffX);
-        if (absDiffX <= threshold && (!bestDx || absDiffX < bestDx.absDiff - 1e-6)) {
-          bestDx = {
-            adjust: diffX,
-            absDiff: absDiffX,
-            pos: rv.x,
-            minY: Math.min(rv.y, ty),
-            maxY: Math.max(rv.y, ty)
-          };
-        }
-      }
-      if (lockY) {
-        const diffY = rv.y - ty;
-        const absDiffY = Math.abs(diffY);
-        if (absDiffY <= threshold && (!bestDy || absDiffY < bestDy.absDiff - 1e-6)) {
-          bestDy = {
-            adjust: diffY,
-            absDiff: absDiffY,
-            pos: rv.y,
-            minX: Math.min(rv.x, tx),
-            maxX: Math.max(rv.x, tx)
+      for (const axis of ["x", "y"] as const) {
+        if (!enabled[axis]) continue;
+        const cross: Axis = axis === "x" ? "y" : "x";
+        const diff = rv[axis] - t[axis];
+        const absDiff = Math.abs(diff);
+        const cur = best[axis];
+        if (absDiff <= threshold && (!cur || absDiff < cur.absDiff - 1e-6)) {
+          best[axis] = {
+            adjust: diff,
+            absDiff,
+            pos: rv[axis],
+            minC: Math.min(rv[cross], t[cross]),
+            maxC: Math.max(rv[cross], t[cross])
           };
         }
       }
     }
   }
 
-  const finalDx = round2(locked.x + (bestDx ? bestDx.adjust : 0));
-  const finalDy = round2(locked.y + (bestDy ? bestDy.adjust : 0));
   const guides: SnapGuide[] = [];
-  if (bestDx) {
-    guides.push({ axis: "x", pos: round2(bestDx.pos), from: round2(bestDx.minY), to: round2(bestDx.maxY) });
+  for (const axis of ["x", "y"] as const) {
+    const b = best[axis];
+    if (b) guides.push({ axis, pos: round2(b.pos), from: round2(b.minC), to: round2(b.maxC) });
   }
-  if (bestDy) {
-    guides.push({ axis: "y", pos: round2(bestDy.pos), from: round2(bestDy.minX), to: round2(bestDy.maxX) });
-  }
-  return { delta: { x: finalDx, y: finalDy }, guides };
+  return {
+    delta: {
+      x: round2(locked.x + (best.x ? best.x.adjust : 0)),
+      y: round2(locked.y + (best.y ? best.y.adjust : 0))
+    },
+    guides
+  };
 }

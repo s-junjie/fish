@@ -41,55 +41,50 @@ export function BooleanChildOverlay({ doc, elements, zoom, hover = false }: Bool
   const dash = `${4 / zoom} ${3 / zoom}`;
 
   return (
-    <g data-overlay="true" pointerEvents="none">
-      {parentList.map((anc) => (
-        <rect
-          key={`bool_parent_${anc.id}`}
-          data-boolean-parent-outline={anc.id}
-          transform={matrixToSvg(worldMatrixOf(doc, anc))}
-          x={anc.x}
-          y={anc.y}
-          width={anc.width}
-          height={anc.height}
-          fill="none"
-          stroke={withAlpha(CANVAS_SELECT, 0.45)}
-          strokeWidth={1 / zoom}
-          strokeDasharray={dash}
-        />
-      ))}
-      {wireframes.map(({ el, d, shapeM, matrix }) =>
-        isLineElement(el) ? (
-          <line
-            key={`bool_wire_${el.id}`}
-            data-boolean-child-wireframe={el.id}
-            transform={matrix}
-            x1={el.x}
-            y1={el.y}
-            x2={el.x + el.dx}
-            y2={el.y + el.dy}
-            fill="none"
-            stroke={CANVAS_SELECT}
-            strokeWidth={1.5 / zoom}
-            strokeDasharray={hover ? dash : undefined}
-            opacity={hover ? 0.85 : 1}
+    <g data-overlay="true" pointerEvents="none" fill="none">
+      <g stroke={withAlpha(CANVAS_SELECT, 0.45)} strokeWidth={1 / zoom} strokeDasharray={dash}>
+        {parentList.map((anc) => (
+          <rect
+            key={`bool_parent_${anc.id}`}
+            data-boolean-parent-outline={anc.id}
+            transform={matrixToSvg(worldMatrixOf(doc, anc))}
+            x={anc.x}
+            y={anc.y}
+            width={anc.width}
+            height={anc.height}
           />
-        ) : d ? (
-          <path
-            key={`bool_wire_${el.id}`}
-            data-boolean-child-wireframe={el.id}
-            transform={shapeM}
-            d={d}
-            fill="none"
-            fillRule={el.type === "boolean" || (el as { fillRule?: string }).fillRule === "evenodd" ? "evenodd" : undefined}
-            stroke={CANVAS_SELECT}
-            strokeWidth={1.5 / zoom}
-            strokeDasharray={hover ? dash : undefined}
-            opacity={hover ? 0.85 : 1}
-          />
-        ) : (
-          <Fragment key={`bool_wire_${el.id}`} />
-        )
-      )}
+        ))}
+      </g>
+      <g
+        stroke={CANVAS_SELECT}
+        strokeWidth={1.5 / zoom}
+        strokeDasharray={hover ? dash : undefined}
+        opacity={hover ? 0.85 : 1}
+      >
+        {wireframes.map(({ el, d, shapeM, matrix }) =>
+          isLineElement(el) ? (
+            <line
+              key={`bool_wire_${el.id}`}
+              data-boolean-child-wireframe={el.id}
+              transform={matrix}
+              x1={el.x}
+              y1={el.y}
+              x2={el.x + el.dx}
+              y2={el.y + el.dy}
+            />
+          ) : d ? (
+            <path
+              key={`bool_wire_${el.id}`}
+              data-boolean-child-wireframe={el.id}
+              transform={shapeM}
+              d={d}
+              fillRule={el.type === "boolean" || (el as { fillRule?: string }).fillRule === "evenodd" ? "evenodd" : undefined}
+            />
+          ) : (
+            <Fragment key={`bool_wire_${el.id}`} />
+          )
+        )}
+      </g>
     </g>
   );
 }

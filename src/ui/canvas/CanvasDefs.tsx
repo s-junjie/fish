@@ -3,9 +3,8 @@ import { getActivePage } from "../../core/dsl/document-ops";
 import { clipsContent, clipsAxes, resolveOverflow } from "../../core/dsl/overflow";
 import { getShapeLocalPath, isGradientPaint } from "../../core/geometry/gradient-utils";
 import { GradientDef } from "./GradientDef";
-import { imagePaintImage } from "./image-paint-attrs";
-import { imageRenderUri, onRenderUriReady } from "../../core/assets/render-uri";
-import { flattenElements, isContainer } from "../../core/geometry/tree-ops";
+import { onRenderUriReady } from "../../core/assets/render-uri";
+import { isContainer } from "../../core/geometry/tree-ops";
 import { ViewportBox, computeVisibleElementIds } from "../../core/geometry/cull";
 import { rectToPathData } from "../../core/compile";
 import type { OnPathGuide } from "../../core/geometry/on-path";
@@ -20,10 +19,8 @@ import {
   resolvedPaintStack,
   InstanceBox
 } from "../../core/interactions/instance-inherit";
-import { isNeutralColorFilter } from "../../core/dsl/color-filter";
 import { paintLayerIndex } from "../../core/dsl/paint-stack";
 import { PatternPaintDef } from "./PatternPaintDef";
-import { appendColorFilterNodes } from "./color-filter-nodes";
 import { buildReferenceRegistry, ReferenceRegistry } from "./reference-registry";
 import { maskAlphaFilterDef, maskClipDef, maskCoveragePaint, maskLayerDef } from "./mask-defs";
 import { edgeClipDefs } from "./EdgeLayer";
@@ -34,11 +31,10 @@ import { useRefEffect } from "../hooks/lifecycle";
 import { memo } from "../memo";
 import { CANVAS_MASK_CUT, CANVAS_MASK_KEEP } from "./canvas-colors";
 import { scopedDefId } from "./defs-prefix";
-import { paintAdjustRegion } from "./filter-region";
 import { renderEffectFilterDef } from "./effect-filter-def";
 import { renderLiquidGlassDef } from "./liquid-glass-def";
 import { boxSize, elementStrokes, rawBoxSize } from "./def-geometry";
-import { regionHasDefs, renderRegionPaintDefs } from "./region-defs";
+import { paintsNeedDef, regionHasDefs, renderFillStackDefs, renderRegionPaintDefs, type FillDefsCtx } from "./region-defs";
 
 export {
   computeFilterRegion,
@@ -368,10 +364,7 @@ function emitsDefs(el: DesignElement): boolean {
   if (el.type === "text" && (el as TextElement).onPath?.pathId) return true;
   if (el.type === "path" && (el as PathElement).network && regionHasDefs(el as PathElement)) return true;
   for (const effect of el.effects ?? []) if (effect.enabled !== false) return true;
-  for (const fill of (el.fills ?? []) as any[]) {
-    if (!fill) continue;
-    if (isGradientPaint(fill) || fill.type === "image" || fill.type === "pattern" || fill.adjust) return true;
-  }
+  if (paintsNeedDef(el.fills)) return true;
   for (const stroke of ((el as any).strokes ?? []) as any[]) {
     if (!stroke || stroke.enabled === false) continue;
     if (stroke.width > 0 || stroke.side === "custom") return true;
@@ -433,91 +426,21 @@ export function renderElementDefs(props: ElementDefsProps) {
   const raw = rawBoxSize(el, box);
   const needsUserSpace = raw.w <= 0 || raw.h <= 0;
   const { w, h } = boxSize(el, box);
-
-  const gradients = fills
-    .map((fill, fIdx) => {
-      if (!fill || !isGradientPaint(fill)) return null;
-      return (
-        <GradientDef
-          key={`g${fIdx}`}
-          id={scopedDefId(defsPrefix, `grad_fill_${el.id}_${fIdx}`)}
-          paint={fill}
-          width={w}
-          height={h}
-          viewScale={viewScale}
-          userSpace={needsUserSpace}
-        />
-      );
-    })
-    .filter(Boolean);
+  const fillCtx: FillDefsCtx = {
+    elId: el.id,
+    w,
+    h,
+    filterW: box?.width ?? el.width ?? 100,
+    filterH: box?.height ?? el.height ?? 100,
+    viewScale,
+    imageScale,
+    needsUserSpace,
+    defsPrefix,
+    lookupAsset: (id) => assetById(assets, id),
+    authoredBox: shared.authoredBoxOf(el)
+  };
+  const fillDefNodes = renderFillStackDefs(fills, fillCtx);
   const maskCoverage = el.isMask ? maskCoveragePaint(el, fills, box) : null;
-
-  const imageTiles = fills
-    .map((f, fIdx) => {
-      if (!f || f.type !== "image" || f.enabled === false) return null;
-      const asset = assetById(assets, f.assetId);
-      if (!asset?.uri) return null;
-      const framingBox =
-        f.fit === "crop" ? (shared.authoredBoxOf(el) ?? { width: w, height: h }) : { width: w, height: h };
-      const img = imagePaintImage(
-        f,
-        framingBox,
-        asset,
-        imageRenderUri(asset, w * imageScale, h * imageScale)
-      );
-      if (!img) return null;
-      return (
-        <pattern
-          key={`img${fIdx}`}
-          id={scopedDefId(defsPrefix, `pat_${el.id}_${fIdx}`)}
-          patternUnits="userSpaceOnUse"
-          patternContentUnits="userSpaceOnUse"
-          x={0}
-          y={0}
-          width={w}
-          height={h}
-        >
-          <image {...img} data-asset-id={asset.id} />
-        </pattern>
-      );
-    })
-    .filter(Boolean);
-  const patternTiles = fills
-    .map((f, fIdx) => {
-      if (!f || f.type !== "pattern" || f.enabled === false) return null;
-      return (
-        <PatternPaintDef
-          key={`pat${fIdx}`}
-          id={scopedDefId(defsPrefix, `pat_${el.id}_${paintLayerIndex(fills, f, fIdx)}`)}
-          paint={f}
-          width={w}
-          height={h}
-        />
-      );
-    })
-    .filter(Boolean);
-  const paintFilters = fills
-    .map((f, fIdx) => {
-      if (!f || f.type !== "image" || !f.adjust || isNeutralColorFilter(f.adjust)) return null;
-      const primitives: any[] = [];
-      appendColorFilterNodes(primitives, f.adjust, "SourceGraphic", `pcf-${el.id}-${fIdx}`);
-      if (primitives.length === 0) return null;
-      const region = paintAdjustRegion(box?.width ?? el.width ?? 100, box?.height ?? el.height ?? 100);
-      return (
-        <filter
-          key={`pf${fIdx}`}
-          id={scopedDefId(defsPrefix, `paintfilter_${el.id}_${fIdx}`)}
-          x={`${region.x * 100}%`}
-          y={`${region.y * 100}%`}
-          width={`${region.width * 100}%`}
-          height={`${region.height * 100}%`}
-          colorInterpolationFilters="sRGB"
-        >
-          {primitives}
-        </filter>
-      );
-    })
-    .filter(Boolean);
 
   const outlineStrokes = elementStrokes(el, box);
   const paintStrokes = outlineStrokes;
@@ -641,27 +564,10 @@ export function renderElementDefs(props: ElementDefsProps) {
         })()
         : null}
 
-      {gradients.length > 0 || imageTiles.length > 0 || patternTiles.length > 0 || paintFilters.length > 0 ? (
-        <Fragment key={`fill_defs_${el.id}`}>
-          {gradients}
-          {imageTiles}
-          {patternTiles}
-          {paintFilters}
-        </Fragment>
-      ) : null}
+      {fillDefNodes.length > 0 ? <Fragment key={`fill_defs_${el.id}`}>{fillDefNodes}</Fragment> : null}
 
       {el.type === "path" && (el as PathElement).network
-        ? renderRegionPaintDefs(
-            el as PathElement,
-            w,
-            h,
-            viewScale,
-            imageScale,
-            needsUserSpace,
-            defsPrefix,
-            (id) => assetById(assets, id),
-            shared.authoredBoxOf(el)
-          )
+        ? renderRegionPaintDefs(el as PathElement, { ...fillCtx, filterW: w, filterH: h })
         : null}
 
       {strokeTiles.length > 0 || strokeGradients.length > 0 || outline ? (

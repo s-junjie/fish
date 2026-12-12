@@ -42,65 +42,22 @@ export const normalizeBoolean: ElementBranch = ({ el, base, path, repairs, norma
   });
   base.children = children;
 
-  if (el.display !== undefined) {
-    repairs.push({
-      kind: "layout",
-      path: `${path}/display`,
-      message: 'a boolean group derives geometry from its children — it has no auto layout, so "display" was dropped'
-    });
-  }
-  if (el.autoLayout !== undefined) {
-    repairs.push({
-      kind: "layout",
-      path: `${path}/autoLayout`,
-      message: 'a boolean group derives geometry from its children — it has no auto layout, so "autoLayout" was dropped'
-    });
-  }
-  const droppedLayout = FLAT_LAYOUT_KEYS.filter((k) => k !== "display" && el[k] !== undefined);
-  if (droppedLayout.length > 0) {
-    repairs.push({
-      kind: "layout",
-      path: `${path}/${droppedLayout[0]}`,
-      message: `a boolean group has no auto layout; "${droppedLayout[0]}" was dropped`
-    });
-  }
-  for (const key of ["overflow", "overflowX", "overflowY", "overflow-x", "overflow-y"] as const) {
-    if (el[key] !== undefined) {
-      repairs.push({
-        kind: "layout",
-        path: `${path}/${key}`,
-        message: `a boolean group does not clip via overflow; "${key}" was dropped`
-      });
-      break;
-    }
-  }
-  if (el.scrollX !== undefined || el["scroll-x"] !== undefined) {
-    repairs.push({
-      kind: "layout",
-      path: `${path}/scrollX`,
-      message: 'a boolean group does not scroll; "scrollX" was dropped'
-    });
-  }
-  if (el.scrollY !== undefined || el["scroll-y"] !== undefined) {
-    repairs.push({
-      kind: "layout",
-      path: `${path}/scrollY`,
-      message: 'a boolean group does not scroll; "scrollY" was dropped'
-    });
-  }
-  if (el.layoutGuides !== undefined || el["layout-guides"] !== undefined) {
-    repairs.push({
-      kind: "layout",
-      path: `${path}/layoutGuides`,
-      message: 'a boolean group cannot hold layout guides; "layoutGuides" was dropped'
-    });
-  }
+  const drop = (sub: string, message: string) => {
+    repairs.push({ kind: "layout", path: `${path}/${sub}`, message });
+  };
+  if (el.display !== undefined) drop("display", 'a boolean group derives geometry from its children — it has no auto layout, so "display" was dropped');
+  if (el.autoLayout !== undefined) drop("autoLayout", 'a boolean group derives geometry from its children — it has no auto layout, so "autoLayout" was dropped');
+  const droppedLayout = FLAT_LAYOUT_KEYS.find((k) => k !== "display" && el[k] !== undefined);
+  if (droppedLayout) drop(droppedLayout, `a boolean group has no auto layout; "${droppedLayout}" was dropped`);
+  const droppedOverflow = (["overflow", "overflowX", "overflowY", "overflow-x", "overflow-y"] as const).find(
+    (k) => el[k] !== undefined
+  );
+  if (droppedOverflow) drop(droppedOverflow, `a boolean group does not clip via overflow; "${droppedOverflow}" was dropped`);
+  if (el.scrollX !== undefined || el["scroll-x"] !== undefined) drop("scrollX", 'a boolean group does not scroll; "scrollX" was dropped');
+  if (el.scrollY !== undefined || el["scroll-y"] !== undefined) drop("scrollY", 'a boolean group does not scroll; "scrollY" was dropped');
+  if (el.layoutGuides !== undefined || el["layout-guides"] !== undefined) drop("layoutGuides", 'a boolean group cannot hold layout guides; "layoutGuides" was dropped');
   if (base.layoutGuideStyleId !== undefined) {
     delete base.layoutGuideStyleId;
-    repairs.push({
-      kind: "layout",
-      path: `${path}/layoutGuideStyleId`,
-      message: 'a boolean group cannot bind a layout guide style; "layoutGuideStyleId" was dropped'
-    });
+    drop("layoutGuideStyleId", 'a boolean group cannot bind a layout guide style; "layoutGuideStyleId" was dropped');
   }
 };

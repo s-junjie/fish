@@ -4,11 +4,14 @@ import {
   incidentSegments,
   isNonZeroVec,
   lerpPt,
+  makeSegment,
   round2,
   segmentCubic,
   segmentTangentAt,
   splitCubicAt,
-  subPt
+  subPt,
+  walkLoopSegments,
+  withSegmentTangent
 } from "./math";
 import { joinVerticesWithAdd } from "./ops-topology";
 
@@ -23,20 +26,6 @@ export {
   toggleVertexSmooth,
   vertexIncidenceCount
 } from "./ops-transform";
-
-function withSegmentTangent(
-  seg: VectorSegment,
-  end: "start" | "end",
-  vec: VectorPt | undefined
-): VectorSegment {
-  const cleaned = cleanTangent(vec);
-  const next: VectorSegment = { start: seg.start, end: seg.end };
-  const ts = end === "start" ? cleaned : seg.tangentStart;
-  const te = end === "end" ? cleaned : seg.tangentEnd;
-  if (ts) next.tangentStart = ts;
-  if (te) next.tangentEnd = te;
-  return next;
-}
 
 function findShortestSegmentPath(
   net: VectorNetwork,
@@ -114,13 +103,7 @@ export function addSegment(
   }
 
   const existingPath = findShortestSegmentPath(net, end, start);
-  const seg: VectorSegment = {
-    start,
-    end,
-    ...(ts ? { tangentStart: ts } : {}),
-    ...(te ? { tangentEnd: te } : {})
-  };
-  const segments = [...net.segments, seg];
+  const segments = [...net.segments, makeSegment(start, end, ts, te)];
   const segmentIndex = segments.length - 1;
   const closedLoop = existingPath && existingPath.length >= 1 ? [...existingPath, segmentIndex] : undefined;
   return {
@@ -264,18 +247,8 @@ export function splitSegmentAt(
   };
   const leftStartTan = cub.isLine ? undefined : cleanTangent(subPt(sp.left.c1, sp.left.p0));
   const rightEndTan = cub.isLine ? undefined : cleanTangent(subPt(sp.right.c2, sp.right.p1));
-  const segA: VectorSegment = {
-    start: seg.start,
-    end: newVIdx,
-    ...(leftStartTan ? { tangentStart: leftStartTan } : {}),
-    ...(leftEndTan ? { tangentEnd: leftEndTan } : {})
-  };
-  const segB: VectorSegment = {
-    start: newVIdx,
-    end: seg.end,
-    ...(rightStartTan ? { tangentStart: rightStartTan } : {}),
-    ...(rightEndTan ? { tangentEnd: rightEndTan } : {})
-  };
+  const segA = makeSegment(seg.start, newVIdx, leftStartTan, leftEndTan);
+  const segB = makeSegment(newVIdx, seg.end, rightStartTan, rightEndTan);
 
   const segBIdx = net.segments.length;
   const segments = net.segments.map((s, i) => (i === segIdx ? segA : s));
@@ -284,25 +257,13 @@ export function splitSegmentAt(
   const regions = net.regions?.map((region) => ({
     ...region,
     loops: region.loops.map((loop) => {
-      if (!loop.includes(segIdx) || loop.length < 2) return loop;
-      const s0 = net.segments[loop[0]];
-      const s1 = net.segments[loop[1]];
-      if (!s0 || !s1) return loop;
-      const startFwd = s1.start === s0.end || s1.end === s0.end;
-      let currV = startFwd ? s0.start : s0.end;
+      if (!loop.includes(segIdx)) return loop;
       const nextLoop: number[] = [];
-      for (const sIdx of loop) {
-        const orig = net.segments[sIdx];
-        if (!orig) continue;
-        const forward = orig.start === currV;
-        currV = forward ? orig.end : orig.start;
-        if (sIdx === segIdx) {
-          nextLoop.push(...(forward ? [segIdx, segBIdx] : [segBIdx, segIdx]));
-        } else {
-          nextLoop.push(sIdx);
-        }
-      }
-      return nextLoop;
+      const ok = walkLoopSegments(net.segments, loop, (sIdx, forward) => {
+        if (sIdx === segIdx) nextLoop.push(...(forward ? [segIdx, segBIdx] : [segBIdx, segIdx]));
+        else nextLoop.push(sIdx);
+      });
+      return ok ? nextLoop : loop;
     })
   }));
 

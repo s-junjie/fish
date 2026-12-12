@@ -5,6 +5,7 @@ import { invert, transformPoint } from "./matrix";
 import { computeParentWorldMatrix } from "./tree-coords";
 import { findElementById, findParentById } from "./tree-query";
 import { elementToRings } from "./boolean-compile";
+import { pointInRing } from "./boolean-rings";
 import { elementPivot, elementTransformMatrix } from "./transforms";
 
 export function findBooleanAncestors(elements: DesignElement[], id: string): BooleanElement[] {
@@ -18,26 +19,7 @@ export function findBooleanAncestors(elements: DesignElement[], id: string): Boo
 }
 
 export function hasBooleanAncestor(elements: DesignElement[], id: string): boolean {
-  let cur = findParentById(elements, id);
-  while (cur) {
-    if (cur.type === "boolean") return true;
-    cur = findParentById(elements, cur.id);
-  }
-  return false;
-}
-
-function pointInRing(px: number, py: number, ring: Array<[number, number]>): boolean {
-  let inside = false;
-  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-    const xi = ring[i][0];
-    const yi = ring[i][1];
-    const xj = ring[j][0];
-    const yj = ring[j][1];
-    if ((yi > py) !== (yj > py) && px < ((xj - xi) * (py - yi)) / (yj - yi) + xi) {
-      inside = !inside;
-    }
-  }
-  return inside;
+  return findBooleanAncestors(elements, id).length > 0;
 }
 
 function pointInRingsEvenOdd(px: number, py: number, rings: Array<[number, number][]>): boolean {

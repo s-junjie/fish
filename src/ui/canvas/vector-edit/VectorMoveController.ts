@@ -36,9 +36,7 @@ export function dragSegmentVerticesWithSnap(
 ): { network: VectorNetwork; guides: SnapGuide[] } {
   const seg = startNet.segments[segIdx];
   if (!seg) return { network: startNet, guides: [] };
-  const moving = new Set([seg.start, seg.end]);
-  const { delta: snapped, guides } = snapMoveDeltaToVertices(startNet, moving, delta, snapThreshold, shiftKey);
-  return { network: moveVertices(startNet, moving, snapped.x, snapped.y), guides };
+  return dragSelectedVerticesWithSnap(startNet, new Set([seg.start, seg.end]), delta, shiftKey, snapThreshold);
 }
 
 export function dragSegmentVertices(

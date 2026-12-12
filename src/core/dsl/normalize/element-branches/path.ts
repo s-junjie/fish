@@ -15,6 +15,7 @@ import type { ElementBranch } from "./shared";
 import { asNumber, isPlainObject, pxLength, type NormalizationRepair } from "../shared";
 import type { AuthoredNormalizeHooks } from "../authored-hooks";
 import { parsePathData, serializePathData, type EditablePath, type Pt } from "../../../geometry/path-data";
+import { cleanTangent, makeSegment, round2, scaleVectorNetwork } from "../../../geometry/vector-network";
 
 const FILL_RULES: readonly string[] = ["nonzero", "evenodd"];
 const MIRROR_MODES: readonly HandleMirroring[] = ["none", "angle", "all"];
@@ -41,8 +42,6 @@ function readViewBox(raw: unknown): ViewBox | undefined {
   return undefined;
 }
 
-const round2 = (n: number): number => Math.round(n * 100) / 100;
-
 function bakeViewBox(d: string, box: ViewBox, width: number, height: number): string | undefined {
   const parsed = parsePathData(d);
   if (!parsed) return undefined;
@@ -60,34 +59,11 @@ function bakeViewBox(d: string, box: ViewBox, width: number, height: number): st
 }
 
 function bakeViewBoxNetwork(net: VectorNetwork, box: ViewBox, width: number, height: number): VectorNetwork {
-  const sx = width / box.width;
-  const sy = height / box.height;
-  const sk = Math.min(sx, sy);
-  const scaleTangent = (t: VectorPt | undefined): VectorPt | undefined => {
-    if (!t) return undefined;
-    const rx = round2(t.x * sx);
-    const ry = round2(t.y * sy);
-    return rx === 0 && ry === 0 ? undefined : { x: rx, y: ry };
-  };
-  return {
-    vertices: net.vertices.map((v) => ({
-      ...v,
-      x: round2((v.x - box.x) * sx),
-      y: round2((v.y - box.y) * sy),
-      ...(v.cornerRadius !== undefined ? { cornerRadius: round2(v.cornerRadius * sk) } : {})
-    })),
-    segments: net.segments.map((s) => {
-      const ts = scaleTangent(s.tangentStart);
-      const te = scaleTangent(s.tangentEnd);
-      return {
-        start: s.start,
-        end: s.end,
-        ...(ts ? { tangentStart: ts } : {}),
-        ...(te ? { tangentEnd: te } : {})
-      };
-    }),
-    ...(net.regions ? { regions: net.regions } : {})
-  };
+  const shifted: VectorNetwork =
+    box.x === 0 && box.y === 0
+      ? net
+      : { ...net, vertices: net.vertices.map((v) => ({ ...v, x: round2(v.x - box.x), y: round2(v.y - box.y) })) };
+  return scaleVectorNetwork(shifted, width / box.width, height / box.height);
 }
 
 function readTangent(raw: unknown, path: string, repairs: NormalizationRepair[]): VectorPt | undefined {
@@ -102,9 +78,20 @@ function readTangent(raw: unknown, path: string, repairs: NormalizationRepair[])
     repairs.push({ kind: "element", path, message: "segment tangent requires finite x and y; ignored" });
     return undefined;
   }
-  const rx = round2(tx);
-  const ry = round2(ty);
-  return rx === 0 && ry === 0 ? undefined : { x: rx, y: ry };
+  return cleanTangent({ x: tx, y: ty });
+}
+
+function pickVertexEnum<T extends string>(
+  raw: unknown,
+  allowed: readonly T[],
+  vPath: string,
+  field: string,
+  repairs: NormalizationRepair[]
+): T | undefined {
+  if (raw === undefined) return undefined;
+  if (typeof raw === "string" && (allowed as readonly string[]).includes(raw)) return raw as T;
+  repairs.push({ kind: "element", path: `${vPath}/${field}`, message: `unknown vertex ${field} "${String(raw)}" dropped` });
+  return undefined;
 }
 
 function isClosedSegmentLoop(loop: number[], segments: VectorSegment[]): boolean {
@@ -162,35 +149,17 @@ export function normalizeVectorNetwork(
       return;
     }
     const vertex: VectorVertex = { x: round2(x), y: round2(y) };
-    if (rawV.mirror !== undefined) {
-      if (typeof rawV.mirror === "string" && (MIRROR_MODES as readonly string[]).includes(rawV.mirror)) {
-        vertex.mirror = rawV.mirror as HandleMirroring;
-      } else {
-        repairs.push({ kind: "element", path: `${vPath}/mirror`, message: `unknown vertex mirror "${String(rawV.mirror)}" dropped` });
-      }
-    }
+    const mirror = pickVertexEnum(rawV.mirror, MIRROR_MODES, vPath, "mirror", repairs);
+    if (mirror) vertex.mirror = mirror;
     if (rawV.cornerRadius !== undefined) {
       const cr = asNumber(rawV.cornerRadius);
-      if (cr !== undefined && cr >= 0) {
-        vertex.cornerRadius = round2(cr);
-      } else {
-        repairs.push({ kind: "element", path: `${vPath}/cornerRadius`, message: "vertex cornerRadius must be >= 0; dropped" });
-      }
+      if (cr !== undefined && cr >= 0) vertex.cornerRadius = round2(cr);
+      else repairs.push({ kind: "element", path: `${vPath}/cornerRadius`, message: "vertex cornerRadius must be >= 0; dropped" });
     }
-    if (rawV.strokeCap !== undefined) {
-      if (typeof rawV.strokeCap === "string" && (STROKE_CAPS as readonly string[]).includes(rawV.strokeCap)) {
-        vertex.strokeCap = rawV.strokeCap as VertexStrokeCap;
-      } else {
-        repairs.push({ kind: "element", path: `${vPath}/strokeCap`, message: `unknown vertex strokeCap "${String(rawV.strokeCap)}" dropped` });
-      }
-    }
-    if (rawV.strokeJoin !== undefined) {
-      if (typeof rawV.strokeJoin === "string" && (STROKE_JOINS as readonly string[]).includes(rawV.strokeJoin)) {
-        vertex.strokeJoin = rawV.strokeJoin as VertexStrokeJoin;
-      } else {
-        repairs.push({ kind: "element", path: `${vPath}/strokeJoin`, message: `unknown vertex strokeJoin "${String(rawV.strokeJoin)}" dropped` });
-      }
-    }
+    const strokeCap = pickVertexEnum(rawV.strokeCap, STROKE_CAPS, vPath, "strokeCap", repairs);
+    if (strokeCap) vertex.strokeCap = strokeCap;
+    const strokeJoin = pickVertexEnum(rawV.strokeJoin, STROKE_JOINS, vPath, "strokeJoin", repairs);
+    if (strokeJoin) vertex.strokeJoin = strokeJoin;
     vertexMap.set(idx, vertices.length);
     vertices.push(vertex);
   });
@@ -230,12 +199,7 @@ export function normalizeVectorNetwork(
         return;
       }
       segMap.set(idx, segments.length);
-      segments.push({
-        start,
-        end,
-        ...(tangentStart ? { tangentStart } : {}),
-        ...(tangentEnd ? { tangentEnd } : {})
-      });
+      segments.push(makeSegment(start, end, tangentStart, tangentEnd));
     });
   }
 
@@ -331,59 +295,44 @@ export const normalizePath: ElementBranch = ({ el, base, path, repairs, authored
         message: 'path had both "network" and "d"; kept "network" and removed "d"'
       });
     }
-    if (el.viewBox !== undefined) {
-      const box = readViewBox(el.viewBox);
-      if (!box || !(box.width > 0) || !(box.height > 0)) {
-        repairs.push({
-          kind: "element",
-          path: `${path}/viewBox`,
-          message: `viewBox ${JSON.stringify(el.viewBox)} is not four numbers with a positive size; ignored`
-        });
-      } else {
-        const width = pxLength(el.width) ?? box.width;
-        const height = pxLength(el.height) ?? box.height;
+  } else if (rawD) {
+    base.d = rawD;
+  } else {
+    base.d = "";
+    repairs.push({ kind: "element", path: `${path}/d`, severity: "info", message: 'path had no "d" data; renders nothing' });
+  }
+
+  if (el.viewBox !== undefined && (network || (typeof base.d === "string" && base.d))) {
+    const box = readViewBox(el.viewBox);
+    if (!box || !(box.width > 0) || !(box.height > 0)) {
+      repairs.push({
+        kind: "element",
+        path: `${path}/viewBox`,
+        message: `viewBox ${JSON.stringify(el.viewBox)} is not four numbers with a positive size; ignored`
+      });
+    } else {
+      const width = pxLength(el.width) ?? box.width;
+      const height = pxLength(el.height) ?? box.height;
+      let bakedTarget: "network" | "d" | null = null;
+      if (network) {
         base.network = bakeViewBoxNetwork(network, box, width, height);
+        bakedTarget = "network";
+      } else {
+        const baked = bakeViewBox(base.d as string, box, width, height);
+        if (baked) {
+          base.d = baked;
+          bakedTarget = "d";
+        }
+      }
+      if (bakedTarget) {
         base.width = round2(width);
         base.height = round2(height);
         repairs.push({
           kind: "element",
           path: `${path}/viewBox`,
           severity: "info",
-          message: `viewBox ${JSON.stringify(el.viewBox)} baked into "network" at ${round2(width)}×${round2(height)}`
+          message: `viewBox ${JSON.stringify(el.viewBox)} baked into "${bakedTarget}" at ${round2(width)}×${round2(height)}`
         });
-      }
-    }
-  } else {
-    if (rawD) {
-      base.d = rawD;
-    } else {
-      base.d = "";
-      repairs.push({ kind: "element", path: `${path}/d`, severity: "info", message: 'path had no "d" data; renders nothing' });
-    }
-
-    if (typeof base.d === "string" && base.d && el.viewBox !== undefined) {
-      const box = readViewBox(el.viewBox);
-      if (!box || !(box.width > 0) || !(box.height > 0)) {
-        repairs.push({
-          kind: "element",
-          path: `${path}/viewBox`,
-          message: `viewBox ${JSON.stringify(el.viewBox)} is not four numbers with a positive size; ignored`
-        });
-      } else {
-        const width = pxLength(el.width) ?? box.width;
-        const height = pxLength(el.height) ?? box.height;
-        const baked = bakeViewBox(base.d, box, width, height);
-        if (baked) {
-          base.d = baked;
-          base.width = round2(width);
-          base.height = round2(height);
-          repairs.push({
-            kind: "element",
-            path: `${path}/viewBox`,
-            severity: "info",
-            message: `viewBox ${JSON.stringify(el.viewBox)} baked into "d" at ${round2(width)}×${round2(height)}`
-          });
-        }
       }
     }
   }

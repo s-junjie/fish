@@ -82,55 +82,54 @@ export function useVectorEditSession(deps: VectorEditSessionDeps) {
     setSelectedRegionIdxs(new Set());
   }, []);
 
+  const clearEditingSelection = useCallback(() => {
+    setSelectedVertexIds(new Set());
+    setSelectedSegmentIds(new Set());
+    setActiveVertexId(null);
+    setActiveOutTangent(null);
+  }, []);
+
   const startPathEdit = useCallback(
     (el: DesignElement) => {
+      let targetId = el.id;
+      let replacement: PathElement | null = null;
+      let orig: DesignElement | null = null;
+
       if (el.type === "path") {
         const pathEl = el as PathElement;
-        pathModifiedRef.current = false;
-        isNewDraftRef.current = false;
-        if (pathEl.network) {
-          originalShapeRef.current = null;
-        } else {
-          originalShapeRef.current = pathEl;
+        if (!pathEl.network) {
+          orig = pathEl;
           const converted: PathElement = { ...pathEl, network: ensurePathNetwork(pathEl) };
           delete converted.d;
-          const cur = getActivePage(docRef.current);
-          store.setTransient(
-            updateActivePageElements(
-              docRef.current,
-              mapElements(cur.children, (item) => (item.id === el.id ? converted : item))
-            )
-          );
+          replacement = converted;
         }
-        pendingSelectionIdRef.current = el.id;
-        setEditingPathId(el.id);
-        setVectorTool("move");
-        setActiveVertexId(null);
-        setActiveOutTangent(null);
-        clearSubSelection();
-        setSelectedIds(new Set([el.id]));
-        return;
+      } else {
+        const converted = convertShapeToPathElement(el, { asNetwork: true });
+        if (!converted) return;
+        orig = el;
+        replacement = converted;
+        targetId = converted.id;
       }
 
-      const converted = convertShapeToPathElement(el, { asNetwork: true });
-      if (!converted) return;
-      originalShapeRef.current = el;
+      originalShapeRef.current = orig;
       pathModifiedRef.current = false;
       isNewDraftRef.current = false;
-      const cur = getActivePage(docRef.current);
-      store.setTransient(
-        updateActivePageElements(
-          docRef.current,
-          mapElements(cur.children, (item) => (item.id === el.id ? converted : item))
-        )
-      );
-      pendingSelectionIdRef.current = converted.id;
-      setEditingPathId(converted.id);
+      if (replacement) {
+        const cur = getActivePage(docRef.current);
+        store.setTransient(
+          updateActivePageElements(
+            docRef.current,
+            mapElements(cur.children, (item) => (item.id === el.id ? replacement! : item))
+          )
+        );
+      }
+      pendingSelectionIdRef.current = targetId;
+      setEditingPathId(targetId);
       setVectorTool("move");
       setActiveVertexId(null);
       setActiveOutTangent(null);
       clearSubSelection();
-      setSelectedIds(new Set([converted.id]));
+      setSelectedIds(new Set([targetId]));
     },
     [clearSubSelection, docRef, setSelectedIds, store]
   );
@@ -276,17 +275,14 @@ export function useVectorEditSession(deps: VectorEditSessionDeps) {
         return;
       }
       commitNetwork(next);
-      setSelectedVertexIds(new Set());
-      setSelectedSegmentIds(new Set());
-      setActiveVertexId(null);
-      setActiveOutTangent(null);
+      clearEditingSelection();
       return;
     }
     if (selectedSegmentIds.size > 0) {
       commitNetwork(deleteSegments(net, selectedSegmentIds, false));
       setSelectedSegmentIds(new Set());
     }
-  }, [commitNetwork, commitSnapshot, docRef, editingPathId, resetSession, selectedSegmentIds, selectedVertexIds, setSelectedIds]);
+  }, [clearEditingSelection, commitNetwork, commitSnapshot, docRef, editingPathId, resetSession, selectedSegmentIds, selectedVertexIds, setSelectedIds]);
 
   const healDeleteSelection = useCallback(() => {
     const net = currentNetwork();
@@ -297,11 +293,8 @@ export function useVectorEditSession(deps: VectorEditSessionDeps) {
       if (vIdx < next.vertices.length) next = healDeleteVertex(next, vIdx);
     }
     commitNetwork(next);
-    setSelectedVertexIds(new Set());
-    setSelectedSegmentIds(new Set());
-    setActiveVertexId(null);
-    setActiveOutTangent(null);
-  }, [commitNetwork, selectedVertexIds]);
+    clearEditingSelection();
+  }, [clearEditingSelection, commitNetwork, selectedVertexIds]);
 
   const joinSelection = useCallback(() => {
     const net = currentNetwork();
@@ -404,6 +397,21 @@ export function useVectorEditSession(deps: VectorEditSessionDeps) {
     }
   }
 
+  const toggleIn = (setter: typeof setSelectedVertexIds) => (idx: number) =>
+    setter((prev) => {
+      const next = new Set(prev);
+      if (next.has(idx)) next.delete(idx);
+      else next.add(idx);
+      return next;
+    });
+
+  const selectOnly = (target: typeof setSelectedVertexIds) => (idx: number) => {
+    const next = idx >= 0 ? new Set([idx]) : new Set<number>();
+    setSelectedVertexIds(target === setSelectedVertexIds ? next : new Set());
+    setSelectedSegmentIds(target === setSelectedSegmentIds ? next : new Set());
+    setSelectedRegionIdxs(target === setSelectedRegionIdxs ? next : new Set());
+  };
+
   return {
     editingPathId,
     setEditingPathId,
@@ -419,42 +427,12 @@ export function useVectorEditSession(deps: VectorEditSessionDeps) {
     setSelectedSegmentIds,
     selectedRegionIdxs,
     setSelectedRegionIdxs,
-    selectOnlyVertex: (idx: number) => {
-      setSelectedSegmentIds(new Set());
-      setSelectedRegionIdxs(new Set());
-      setSelectedVertexIds(idx >= 0 ? new Set([idx]) : new Set());
-    },
-    toggleVertex: (idx: number) =>
-      setSelectedVertexIds((prev) => {
-        const next = new Set(prev);
-        if (next.has(idx)) next.delete(idx);
-        else next.add(idx);
-        return next;
-      }),
-    selectOnlySegment: (idx: number) => {
-      setSelectedVertexIds(new Set());
-      setSelectedRegionIdxs(new Set());
-      setSelectedSegmentIds(idx >= 0 ? new Set([idx]) : new Set());
-    },
-    toggleSegment: (idx: number) =>
-      setSelectedSegmentIds((prev) => {
-        const next = new Set(prev);
-        if (next.has(idx)) next.delete(idx);
-        else next.add(idx);
-        return next;
-      }),
-    selectOnlyRegion: (idx: number) => {
-      setSelectedVertexIds(new Set());
-      setSelectedSegmentIds(new Set());
-      setSelectedRegionIdxs(idx >= 0 ? new Set([idx]) : new Set());
-    },
-    toggleRegion: (idx: number) =>
-      setSelectedRegionIdxs((prev) => {
-        const next = new Set(prev);
-        if (next.has(idx)) next.delete(idx);
-        else next.add(idx);
-        return next;
-      }),
+    selectOnlyVertex: selectOnly(setSelectedVertexIds),
+    toggleVertex: toggleIn(setSelectedVertexIds),
+    selectOnlySegment: selectOnly(setSelectedSegmentIds),
+    toggleSegment: toggleIn(setSelectedSegmentIds),
+    selectOnlyRegion: selectOnly(setSelectedRegionIdxs),
+    toggleRegion: toggleIn(setSelectedRegionIdxs),
     startPathEdit,
     startPenAt,
     commitNetwork,

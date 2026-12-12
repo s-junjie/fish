@@ -5,14 +5,15 @@ import {
   cubicApproxLength,
   incidentSegments,
   lerpPt,
-  ptDist,
+  makeSegment,
   round2,
   scalePt,
   segmentCubic,
   segmentDepartureVec,
   splitCubicAt,
   subPt,
-  tAtArcLength
+  tAtArcLength,
+  walkLoopSegments
 } from "./math";
 
 interface CornerPlan {
@@ -170,12 +171,7 @@ export function applyVertexCornerRadii(network: VectorNetwork): VectorNetwork {
 
     const ts = cub.isLine ? undefined : cleanTangent(subPt(trimmed.c1, trimmed.p0));
     const te = cub.isLine ? undefined : cleanTangent(subPt(trimmed.c2, trimmed.p1));
-    outSegments.push({
-      start: startV,
-      end: endV,
-      ...(ts ? { tangentStart: ts } : {}),
-      ...(te ? { tangentEnd: te } : {})
-    });
+    outSegments.push(makeSegment(startV, endV, ts, te));
   }
 
   const cornerArcSeg = new Map<number, number>();
@@ -186,14 +182,7 @@ export function applyVertexCornerRadii(network: VectorNetwork): VectorNetwork {
     const dirB = endpointInwardDir.get(`${plan.segB}:${plan.endB}`);
     if (vA === undefined || vB === undefined || !dirA || !dirB) continue;
     const arcIdx = outSegments.length;
-    const ts = cleanTangent(scalePt(dirA, plan.h));
-    const te = cleanTangent(scalePt(dirB, plan.h));
-    outSegments.push({
-      start: vA,
-      end: vB,
-      ...(ts ? { tangentStart: ts } : {}),
-      ...(te ? { tangentEnd: te } : {})
-    });
+    outSegments.push(makeSegment(vA, vB, cleanTangent(scalePt(dirA, plan.h)), cleanTangent(scalePt(dirB, plan.h))));
     cornerArcSeg.set(plan.vIdx, arcIdx);
   }
 
@@ -202,24 +191,13 @@ export function applyVertexCornerRadii(network: VectorNetwork): VectorNetwork {
     outRegions = network.regions.map((region) => ({
       ...region,
       loops: region.loops.map((loop) => {
-        if (loop.length < 2) return loop;
-        const s0 = network.segments[loop[0]];
-        const s1 = network.segments[loop[1]];
-        if (!s0 || !s1) return loop;
-        const startFwd = s1.start === s0.end || s1.end === s0.end;
-        let currV = startFwd ? s0.start : s0.end;
         const expanded: number[] = [];
-        for (let i = 0; i < loop.length; i++) {
-          const curIdx = loop[i];
-          const curSeg = network.segments[curIdx];
-          if (!curSeg) continue;
-          const nextV = curSeg.start === currV ? curSeg.end : curSeg.start;
+        const ok = walkLoopSegments(network.segments, loop, (curIdx, _fwd, _currV, nextV) => {
           expanded.push(curIdx);
           const arcIdx = cornerArcSeg.get(nextV);
           if (arcIdx !== undefined) expanded.push(arcIdx);
-          currV = nextV;
-        }
-        return expanded;
+        });
+        return ok ? expanded : loop;
       })
     }));
   }

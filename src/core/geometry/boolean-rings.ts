@@ -1,6 +1,7 @@
 import * as polygonClippingNs from "polygon-clipping";
 import { parsePathData, serializePathData, EditablePath, EditableSegment, Pt } from "./path-data";
 import { fitRingToEdges } from "./curve-fit";
+import { round2 as r2 } from "./vector-network/math";
 import type { BooleanOp } from "../dsl/types";
 
 interface PolygonClippingApi {
@@ -21,8 +22,6 @@ export type MultiPolygon = Polygon[];
 export const DEFAULT_CURVE_SAMPLES = 20;
 export const PREVIEW_CURVE_SAMPLES = 8;
 const CORNER_SAMPLES = 8;
-
-const r2 = (n: number): number => Math.round(n * 100) / 100;
 
 export function rectRing(
   x: number,
@@ -151,7 +150,7 @@ export function dedupeRing(pts: Ring): Ring {
   return out;
 }
 
-function pointInRing(px: number, py: number, ring: Ring): boolean {
+export function pointInRing(px: number, py: number, ring: Ring): boolean {
   let inside = false;
   for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
     const xi = ring[i][0];

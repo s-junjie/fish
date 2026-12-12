@@ -73,7 +73,13 @@ export const ENTER: KeyRule = {
     }
     if (ctx.editingPathId && ctx.onExitPathEdit) {
       e.preventDefault();
-      ctx.onExitPathEdit(false);
+      ctx.onExitPathEdit(true);
+      return true;
+    }
+    if (ctx.activeTool === "path") {
+      e.preventDefault();
+      ctx.setActiveTool("select");
+      ctx.setCurrentNavTool("select");
       return true;
     }
     if (ctx.primarySelected && ctx.selectedIds.size === 1 && !isContainer(ctx.primarySelected)) {

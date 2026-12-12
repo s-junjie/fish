@@ -1,7 +1,7 @@
 import type { PaintStack, VectorNetwork, VertexStrokeCap, VertexStrokeJoin } from "../../dsl/types";
 import { applyVertexCornerRadii } from "./corner-radius";
 import { networkSegmentsToLoopPathData, networkToPathData } from "./convert";
-import { computeBoundsOfNetwork, round2, segmentCubic, splitCubicAt } from "./math";
+import { computeBoundsOfNetwork, cubicToSvgCmd, segmentCubic, splitCubicAt } from "./math";
 
 export interface CompiledFillRegion {
   d: string;
@@ -31,18 +31,6 @@ const compiledCache = new WeakMap<VectorNetwork, CompiledVector>();
 
 const isArrowCap = (cap: VertexStrokeCap | undefined): boolean =>
   cap === "arrow-lines" || cap === "arrow-triangle";
-
-function segmentToPathCmd(
-  p0: { x: number; y: number },
-  c1: { x: number; y: number },
-  c2: { x: number; y: number },
-  p1: { x: number; y: number },
-  isLine: boolean
-): string {
-  const head = `M ${round2(p0.x)} ${round2(p0.y)}`;
-  if (isLine) return `${head} L ${round2(p1.x)} ${round2(p1.y)}`;
-  return `${head} C ${round2(c1.x)} ${round2(c1.y)} ${round2(c2.x)} ${round2(c2.y)} ${round2(p1.x)} ${round2(p1.y)}`;
-}
 
 function buildCustomStrokePaths(expanded: VectorNetwork): CompiledStrokePath[] {
   const deg = new Array<number>(expanded.vertices.length).fill(0);
@@ -77,7 +65,7 @@ function buildCustomStrokePaths(expanded: VectorNetwork): CompiledStrokePath[] {
     if (!cub) continue;
 
     if (isArrowCap(capStart) || isArrowCap(capEnd)) {
-      const d = segmentToPathCmd(cub.p0, cub.c1, cub.c2, cub.p1, cub.isLine);
+      const d = cubicToSvgCmd(cub.p0, cub.c1, cub.c2, cub.p1, cub.isLine);
       out.push({
         d,
         ...(capStart ? { capStart } : {}),
@@ -89,8 +77,8 @@ function buildCustomStrokePaths(expanded: VectorNetwork): CompiledStrokePath[] {
 
     if (capStart && capEnd && capStart !== capEnd) {
       const sp = splitCubicAt(cub.p0, cub.c1, cub.c2, cub.p1, 0.5);
-      const dStart = segmentToPathCmd(sp.mid, sp.left.c2, sp.left.c1, cub.p0, cub.isLine);
-      const dEnd = segmentToPathCmd(sp.mid, sp.right.c1, sp.right.c2, cub.p1, cub.isLine);
+      const dStart = cubicToSvgCmd(sp.mid, sp.left.c2, sp.left.c1, cub.p0, cub.isLine);
+      const dEnd = cubicToSvgCmd(sp.mid, sp.right.c1, sp.right.c2, cub.p1, cub.isLine);
       out.push({ d: dStart, cap: capStart, ...(join ? { join } : {}) });
       out.push({ d: dEnd, cap: capEnd, ...(join ? { join } : {}) });
       continue;

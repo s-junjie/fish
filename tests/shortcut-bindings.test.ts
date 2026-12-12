@@ -396,6 +396,21 @@ describe("shortcut bindings — tools", () => {
     expect(ctx.setActiveTool).toHaveBeenCalledWith("select");
     expect(ctx.setCurrentNavTool).toHaveBeenCalledWith("select");
   });
+
+  it("exits vector editing immediately on Enter while keeping Escape two-stage", () => {
+    const onExitPathEdit = vi.fn();
+    const editingCtx = makeCtx([rect("a")], ["a"], { editingPathId: "a", onExitPathEdit });
+    expect(handleShortcut(key({ key: "Enter" }), editingCtx)).toBe(true);
+    expect(onExitPathEdit).toHaveBeenCalledWith(true);
+
+    expect(handleShortcut(key({ key: "Escape" }), editingCtx)).toBe(true);
+    expect(onExitPathEdit).toHaveBeenLastCalledWith(false);
+
+    const idlePenCtx = makeCtx([], [], { activeTool: "path", editingPathId: null });
+    expect(handleShortcut(key({ key: "Enter" }), idlePenCtx)).toBe(true);
+    expect(idlePenCtx.setActiveTool).toHaveBeenCalledWith("select");
+    expect(idlePenCtx.setCurrentNavTool).toHaveBeenCalledWith("select");
+  });
 });
 
 describe("shortcut bindings — view", () => {

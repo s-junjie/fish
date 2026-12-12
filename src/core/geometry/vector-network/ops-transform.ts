@@ -1,4 +1,4 @@
-import type { VectorNetwork, VectorPt, VectorSegment } from "../../dsl/types";
+import type { VectorNetwork, VectorPt } from "../../dsl/types";
 import {
   EPS,
   addPt,
@@ -8,23 +8,15 @@ import {
   evalCubic,
   incidentSegments,
   isNonZeroVec,
+  makeSegment,
   ptDist,
   round2,
   scalePt,
   segmentCubic,
   segmentTangentAt,
-  subPt
+  subPt,
+  withSegmentTangent
 } from "./math";
-
-function setSegTan(seg: VectorSegment, end: "start" | "end", vec: VectorPt | undefined): VectorSegment {
-  const cleaned = cleanTangent(vec);
-  const next: VectorSegment = { start: seg.start, end: seg.end };
-  const ts = end === "start" ? cleaned : seg.tangentStart;
-  const te = end === "end" ? cleaned : seg.tangentEnd;
-  if (ts) next.tangentStart = ts;
-  if (te) next.tangentEnd = te;
-  return next;
-}
 
 export function bendSegment(
   net: VectorNetwork,
@@ -48,16 +40,7 @@ export function bendSegment(
   const newC2 = { x: cub.c2.x + (w2 / denom) * dx, y: cub.c2.y + (w2 / denom) * dy };
   const ts = cleanTangent(subPt(newC1, cub.p0));
   const te = cleanTangent(subPt(newC2, cub.p1));
-  const segments = net.segments.map((s, i) =>
-    i === segIdx
-      ? {
-          start: s.start,
-          end: s.end,
-          ...(ts ? { tangentStart: ts } : {}),
-          ...(te ? { tangentEnd: te } : {})
-        }
-      : s
-  );
+  const segments = net.segments.map((s, i) => (i === segIdx ? makeSegment(s.start, s.end, ts, te) : s));
   const vertices = net.vertices.map((v, i) =>
     (i === seg.start || i === seg.end) && v.mirror && v.mirror !== "none"
       ? { ...v, mirror: "none" as const }
@@ -77,7 +60,7 @@ export function toggleVertexSmooth(net: VectorNetwork, vIdx: number): VectorNetw
 
   if (hasAnyTangent) {
     for (const e of inc) {
-      segments[e.segIdx] = setSegTan(segments[e.segIdx], e.end, undefined);
+      segments[e.segIdx] = withSegmentTangent(segments[e.segIdx], e.end, undefined);
     }
     vertices[vIdx] = { ...v, mirror: "none" };
     return { ...net, vertices, segments };
@@ -94,8 +77,8 @@ export function toggleVertexSmooth(net: VectorNetwork, vIdx: number): VectorNetw
         ? { x: chord.x / chordLen, y: chord.y / chordLen }
         : { x: 1, y: 0 };
     const handleLen = Math.min(ptDist(v, pPrev), ptDist(v, pNext)) / 3;
-    segments[e0.segIdx] = setSegTan(segments[e0.segIdx], e0.end, scalePt(dir, -handleLen));
-    segments[e1.segIdx] = setSegTan(segments[e1.segIdx], e1.end, scalePt(dir, handleLen));
+    segments[e0.segIdx] = withSegmentTangent(segments[e0.segIdx], e0.end, scalePt(dir, -handleLen));
+    segments[e1.segIdx] = withSegmentTangent(segments[e1.segIdx], e1.end, scalePt(dir, handleLen));
     vertices[vIdx] = { ...v, mirror: "all" };
   }
 
@@ -113,16 +96,14 @@ export function scaleVectorNetwork(net: VectorNetwork, sx: number, sy: number): 
       y: round2(v.y * sy),
       ...(v.cornerRadius !== undefined ? { cornerRadius: round2(v.cornerRadius * sk) } : {})
     })),
-    segments: net.segments.map((s) => {
-      const ts = s.tangentStart ? cleanTangent({ x: s.tangentStart.x * sx, y: s.tangentStart.y * sy }) : undefined;
-      const te = s.tangentEnd ? cleanTangent({ x: s.tangentEnd.x * sx, y: s.tangentEnd.y * sy }) : undefined;
-      return {
-        start: s.start,
-        end: s.end,
-        ...(ts ? { tangentStart: ts } : {}),
-        ...(te ? { tangentEnd: te } : {})
-      };
-    })
+    segments: net.segments.map((s) =>
+      makeSegment(
+        s.start,
+        s.end,
+        s.tangentStart ? cleanTangent({ x: s.tangentStart.x * sx, y: s.tangentStart.y * sy }) : undefined,
+        s.tangentEnd ? cleanTangent({ x: s.tangentEnd.x * sx, y: s.tangentEnd.y * sy }) : undefined
+      )
+    )
   };
 }
 

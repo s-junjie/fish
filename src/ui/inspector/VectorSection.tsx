@@ -20,11 +20,18 @@ import { t } from "../../i18n";
 
 const MIXED_SENTINEL = "__mixed__";
 
+function uniformOf<T, V>(items: readonly T[], read: (item: T) => V): { value: V; mixed: boolean } | null {
+  if (items.length === 0) return null;
+  const first = read(items[0]);
+  return { value: first, mixed: items.some((it) => read(it) !== first) };
+}
+
 function MirrorIcon({ children }: { children: ComponentChildren }) {
   return (
-    <svg width="22" height="16" viewBox="0 0 24 18" fill="none">
-      <path d="M 4 15 C 4 10, 8 7, 12 7 C 15 7, 19 10, 20 15" stroke="currentColor" strokeOpacity="0.35" strokeWidth="1.2" fill="none" />
+    <svg width="22" height="16" viewBox="0 0 24 18" fill="none" stroke="currentColor" strokeWidth="1.2">
+      <path d="M 4 15 C 4 10, 8 7, 12 7 C 15 7, 19 10, 20 15" strokeOpacity="0.35" />
       {children}
+      <circle cx="12" cy="7" r="1.6" className="fill-field" />
     </svg>
   );
 }
@@ -71,17 +78,9 @@ export function VectorSection({
     onCommitNetwork(moveVertices(network, [primaryIdx], round2(dx), round2(dy)), !discrete);
   };
 
-  let cornerRadiusVal = 0;
-  let cornerRadiusMixed = false;
-  if (selectedList.length > 0) {
-    cornerRadiusVal = network.vertices[selectedList[0]].cornerRadius ?? 0;
-    for (let i = 1; i < selectedList.length; i++) {
-      if ((network.vertices[selectedList[i]].cornerRadius ?? 0) !== cornerRadiusVal) {
-        cornerRadiusMixed = true;
-        break;
-      }
-    }
-  }
+  const radiusSummary = uniformOf(selectedList, (idx) => network.vertices[idx].cornerRadius ?? 0);
+  const cornerRadiusVal = radiusSummary?.value ?? 0;
+  const cornerRadiusMixed = radiusSummary?.mixed ?? false;
 
   const applyCornerRadius = (val: number, discrete?: boolean) => {
     if (selectedList.length === 0) return;
@@ -101,12 +100,8 @@ export function VectorSection({
     selectedList.length > 0 &&
     selectedList.every((idx) => vertexIncidenceCount(network, idx) === 2);
 
-  let mirrorValue: HandleMirroring | "" = "";
-  if (selectedList.length > 0) {
-    const firstMirror = network.vertices[selectedList[0]].mirror ?? "none";
-    const same = selectedList.every((idx) => (network.vertices[idx].mirror ?? "none") === firstMirror);
-    mirrorValue = same ? firstMirror : "";
-  }
+  const mirrorSummary = uniformOf(selectedList, (idx) => network.vertices[idx].mirror ?? "none");
+  const mirrorValue: HandleMirroring | "" = mirrorSummary && !mirrorSummary.mixed ? mirrorSummary.value : "";
 
   const applyMirrorMode = (mode: HandleMirroring) => {
     if (!allDegree2) return;
@@ -125,18 +120,11 @@ export function VectorSection({
     selectedList.length > 0 &&
     selectedList.every((idx) => vertexIncidenceCount(network, idx) === 1);
 
-  let capValue = "butt";
-  let capMixed = false;
-  if (allDegree1) {
-    capValue = network.vertices[selectedList[0]].strokeCap ?? "butt";
-    for (let i = 1; i < selectedList.length; i++) {
-      if ((network.vertices[selectedList[i]].strokeCap ?? "butt") !== capValue) {
-        capMixed = true;
-        capValue = MIXED_SENTINEL;
-        break;
-      }
-    }
-  }
+  const capSummary = allDegree1
+    ? uniformOf(selectedList, (idx) => network.vertices[idx].strokeCap ?? "butt")
+    : null;
+  const capMixed = capSummary?.mixed ?? false;
+  const capValue = capMixed ? MIXED_SENTINEL : (capSummary?.value ?? "butt");
 
   const applyStrokeCap = (nextCap: string) => {
     if (!allDegree1 || nextCap === MIXED_SENTINEL) return;
@@ -148,12 +136,15 @@ export function VectorSection({
     onCommitNetwork({ ...network, vertices }, false);
   };
 
-  let fillRuleValue: "nonzero" | "evenodd" | "" = pathElement.fillRule ?? "nonzero";
-  if (network.regions && network.regions.length > 0) {
-    const firstRule = network.regions[0].windingRule ?? fillRuleValue;
-    const allSame = network.regions.every((r) => (r.windingRule ?? "nonzero") === firstRule);
-    fillRuleValue = allSame ? firstRule : "";
-  }
+  const defaultRule = pathElement.fillRule ?? "nonzero";
+  const regionRuleSummary = network.regions?.length
+    ? uniformOf(network.regions, (r) => r.windingRule ?? "nonzero")
+    : null;
+  const fillRuleValue: "nonzero" | "evenodd" | "" = regionRuleSummary
+    ? regionRuleSummary.mixed
+      ? ""
+      : regionRuleSummary.value
+    : defaultRule;
 
   const applyFillRule = (rule: "nonzero" | "evenodd") => {
     if (onSetFillRule) {
@@ -232,11 +223,9 @@ export function VectorSection({
                   grow: true,
                   icon: (
                     <MirrorIcon>
-                      <line x1="8" y1="13" x2="12" y2="7" stroke="currentColor" strokeWidth="1.2" />
-                      <line x1="12" y1="7" x2="18" y2="7" stroke="currentColor" strokeWidth="1.2" />
-                      <circle cx="12" cy="7" r="1.6" className="fill-field" stroke="currentColor" strokeWidth="1.2" />
-                      <circle cx="8" cy="13" r="1.1" fill="currentColor" />
-                      <circle cx="18" cy="7" r="1.1" fill="currentColor" />
+                      <path d="M8 13L12 7H18" />
+                      <circle cx="8" cy="13" r="1.1" fill="currentColor" stroke="none" />
+                      <circle cx="18" cy="7" r="1.1" fill="currentColor" stroke="none" />
                     </MirrorIcon>
                   )
                 },
@@ -246,10 +235,9 @@ export function VectorSection({
                   grow: true,
                   icon: (
                     <MirrorIcon>
-                      <line x1="7" y1="7" x2="18" y2="7" stroke="currentColor" strokeWidth="1.2" />
-                      <circle cx="12" cy="7" r="1.6" className="fill-field" stroke="currentColor" strokeWidth="1.2" />
-                      <circle cx="7" cy="7" r="1.1" fill="currentColor" />
-                      <circle cx="18" cy="7" r="1.1" fill="currentColor" />
+                      <line x1="7" y1="7" x2="18" y2="7" />
+                      <circle cx="7" cy="7" r="1.1" fill="currentColor" stroke="none" />
+                      <circle cx="18" cy="7" r="1.1" fill="currentColor" stroke="none" />
                     </MirrorIcon>
                   )
                 },
@@ -259,10 +247,9 @@ export function VectorSection({
                   grow: true,
                   icon: (
                     <MirrorIcon>
-                      <line x1="5" y1="7" x2="19" y2="7" stroke="currentColor" strokeWidth="1.2" />
-                      <circle cx="12" cy="7" r="1.6" className="fill-field" stroke="currentColor" strokeWidth="1.2" />
-                      <circle cx="5" cy="7" r="1.1" fill="currentColor" />
-                      <circle cx="19" cy="7" r="1.1" fill="currentColor" />
+                      <line x1="5" y1="7" x2="19" y2="7" />
+                      <circle cx="5" cy="7" r="1.1" fill="currentColor" stroke="none" />
+                      <circle cx="19" cy="7" r="1.1" fill="currentColor" stroke="none" />
                     </MirrorIcon>
                   )
                 }

@@ -4,7 +4,8 @@ import {
   applyVertexCornerRadii,
   compileVectorNetwork,
   networkToPathData,
-  pathDataToNetwork
+  pathDataToNetwork,
+  round2
 } from "./vector-network";
 import { ellipseToPathData, polygonToPathData, rectToPathData, starToPathData } from "./shape-path";
 import type { BooleanElement, DesignElement, PathElement, VectorNetwork } from "../dsl/types";
@@ -14,12 +15,8 @@ import { elementRotatedAABB } from "./element-bounds";
 import {
   booleanMultiPolygons,
   DEFAULT_CURVE_SAMPLES,
-  ellipseRing,
   pathModelRing,
-  pathRing,
-  polygonRing,
   PREVIEW_CURVE_SAMPLES,
-  rectRing,
   ringsBounds,
   ringsToFittedPath,
   ringsToMultiPolygon,
@@ -30,7 +27,6 @@ import {
 
 const MAX_BOOLEAN_DEPTH = 16;
 const BOUND_EPS = 0.01;
-const round2 = (n: number): number => Math.round(n * 100) / 100;
 
 export interface CompiledBoolean {
   d: string;
@@ -61,34 +57,10 @@ const compiledSubpaths = (d: string, x: number, y: number, samples: number): Rin
 
 function localRings(el: DesignElement, preview = false, depth = 0): Ring[] {
   const samples = preview ? PREVIEW_CURVE_SAMPLES : DEFAULT_CURVE_SAMPLES;
-  if (el.type === "rect") {
-    if ((el.cornerSmoothing && el.cornerSmoothing > 0) || el.borderRadiusY !== undefined) {
-      const ring = pathRing(rectToPathData(el), el.x, el.y, samples);
-      if (ring) return [ring];
-    }
-    const r = el.borderRadius;
-    const radii: [number, number, number, number] = Array.isArray(r) ? r : [r || 0, r || 0, r || 0, r || 0];
-    return [rectRing(el.x, el.y, el.width, el.height, radii, preview ? 4 : 8)];
-  }
-  if (el.type === "ellipse") {
-    const hasArc =
-      (el.sweep !== undefined && el.sweep < 360) ||
-      (el.innerRadius !== undefined && el.innerRadius > 0) ||
-      (el.gap !== undefined && el.gap > 0);
-    if (hasArc) return compiledSubpaths(ellipseToPathData(el), el.x, el.y, samples);
-    return [ellipseRing(el.x + el.width / 2, el.y + el.height / 2, el.width / 2, el.height / 2, samples)];
-  }
-  if (el.type === "polygon") {
-    if ((el.borderRadius && el.borderRadius > 0) || (el.cornerSmoothing && el.cornerSmoothing > 0)) {
-      const ring = pathRing(polygonToPathData(el), el.x, el.y, samples);
-      return ring ? [ring] : [];
-    }
-    return [polygonRing(el.x, el.y, el.width, el.height, el.sides || 5)];
-  }
-  if (el.type === "star") {
-    const ring = pathRing(starToPathData(el), el.x, el.y, samples);
-    return ring ? [ring] : [];
-  }
+  if (el.type === "rect") return compiledSubpaths(rectToPathData(el), el.x, el.y, samples);
+  if (el.type === "ellipse") return compiledSubpaths(ellipseToPathData(el), el.x, el.y, samples);
+  if (el.type === "polygon") return compiledSubpaths(polygonToPathData(el), el.x, el.y, samples);
+  if (el.type === "star") return compiledSubpaths(starToPathData(el), el.x, el.y, samples);
   if (el.type === "path") {
     const pathEl = el as PathElement;
     if (pathEl.network) {
@@ -109,14 +81,18 @@ function localRings(el: DesignElement, preview = false, depth = 0): Ring[] {
   return [];
 }
 
-function transformRings(el: DesignElement, rings: Ring[]): Ring[] {
+function mapRingCoords(el: DesignElement, rings: Ring[], offsetX = 0, offsetY = 0): Ring[] {
   if (rings.length === 0) return rings;
   const pivot = elementPivot(el);
   const m = elementTransformMatrix(el, pivot.x, pivot.y);
-  if (isIdentityMatrix(m)) return rings;
+  const identity = isIdentityMatrix(m);
+  if (identity && offsetX === 0 && offsetY === 0) return rings;
   return rings.map((ring) =>
     ring.map(([px, py]) => {
-      const p = transformPoint(m, { x: px, y: py });
+      const lx = px + offsetX;
+      const ly = py + offsetY;
+      if (identity) return [lx, ly] as [number, number];
+      const p = transformPoint(m, { x: lx, y: ly });
       return [p.x, p.y] as [number, number];
     })
   );
@@ -128,7 +104,7 @@ export function elementToRings(
 ): Ring[] {
   const depth = options?.depth ?? 0;
   if (depth > MAX_BOOLEAN_DEPTH) return [];
-  return transformRings(el, localRings(el, options?.preview ?? false, depth));
+  return mapRingCoords(el, localRings(el, options?.preview ?? false, depth));
 }
 
 export function elementToMultiPolygon(
@@ -140,22 +116,8 @@ export function elementToMultiPolygon(
   if (el.type === "boolean") {
     const compiled = compileBooleanInternal(el, options?.preview ?? false, depth + 1);
     if (compiled.isEmpty) return [];
-    const cachedMp = multiPolygonCache.get(compiled);
-    const mp = cachedMp ?? ringsToMultiPolygon(compiled.rings);
-    const pivot = elementPivot(el);
-    const m = elementTransformMatrix(el, pivot.x, pivot.y);
-    const identity = isIdentityMatrix(m);
-    return mp.map((poly) =>
-      poly.map((ring) =>
-        ring.map(([px, py]) => {
-          const lx = px + el.x;
-          const ly = py + el.y;
-          if (identity) return [lx, ly] as [number, number];
-          const p = transformPoint(m, { x: lx, y: ly });
-          return [p.x, p.y] as [number, number];
-        })
-      )
-    );
+    const mp = multiPolygonCache.get(compiled) ?? ringsToMultiPolygon(compiled.rings);
+    return mp.map((poly) => mapRingCoords(el, poly, el.x, el.y));
   }
   return ringsToMultiPolygon(elementToRings(el, options));
 }
@@ -247,13 +209,9 @@ export function compileBooleanElement(
   return compileBooleanInternal(el, options?.preview ?? false, 0);
 }
 
-function fallbackChildrenBounds(el: BooleanElement): { minX: number; minY: number; maxX: number; maxY: number } {
-  const children = el.children || [];
-  const visible = children.filter((c) => c.visible !== false);
-  const pool = visible.length > 0 ? visible : children;
-  if (pool.length === 0) {
-    return { minX: 0, minY: 0, maxX: Math.max(1, el.width), maxY: Math.max(1, el.height) };
-  }
+export function elementsRotatedBounds(
+  pool: readonly DesignElement[]
+): { minX: number; minY: number; maxX: number; maxY: number } {
   let minX = Infinity;
   let minY = Infinity;
   let maxX = -Infinity;
@@ -265,11 +223,22 @@ function fallbackChildrenBounds(el: BooleanElement): { minX: number; minY: numbe
     if (b.x + b.width > maxX) maxX = b.x + b.width;
     if (b.y + b.height > maxY) maxY = b.y + b.height;
   }
+  return { minX, minY, maxX, maxY };
+}
+
+function fallbackChildrenBounds(el: BooleanElement): { minX: number; minY: number; maxX: number; maxY: number } {
+  const children = el.children || [];
+  const visible = children.filter((c) => c.visible !== false);
+  const pool = visible.length > 0 ? visible : children;
+  if (pool.length === 0) {
+    return { minX: 0, minY: 0, maxX: Math.max(1, el.width), maxY: Math.max(1, el.height) };
+  }
+  const b = elementsRotatedBounds(pool);
   return {
-    minX,
-    minY,
-    maxX: Math.max(minX + 1, maxX),
-    maxY: Math.max(minY + 1, maxY)
+    minX: b.minX,
+    minY: b.minY,
+    maxX: Math.max(b.minX + 1, b.maxX),
+    maxY: Math.max(b.minY + 1, b.maxY)
   };
 }
 

@@ -7,7 +7,7 @@ import type {
   VertexStrokeCap,
   VertexStrokeJoin
 } from "../dsl/types";
-import { pathDataToNetwork, round2 } from "../geometry/vector-network";
+import { cleanTangent, makeSegment, pathDataToNetwork, round2 } from "../geometry/vector-network";
 import type { FigmaVectorNetwork, FigmaVectorPath } from "./figma-types";
 
 export interface FigmaGeometry {
@@ -56,57 +56,34 @@ export function figmaMixedRegionsToNetwork(paths: FigmaVectorPath[]): VectorNetw
   return { vertices, segments, regions };
 }
 
-function mapCap(raw: string | undefined): VertexStrokeCap | undefined {
-  switch (raw) {
-    case "NONE":
-      return "butt";
-    case "ROUND":
-      return "round";
-    case "SQUARE":
-      return "square";
-    case "ARROW_LINES":
-    case "LINE_ARROW":
-      return "arrow-lines";
-    case "ARROW_EQUILATERAL":
-    case "TRIANGLE_ARROW":
-      return "arrow-triangle";
-    default:
-      return undefined;
-  }
-}
+const CAP_MAP: Record<string, VertexStrokeCap> = {
+  NONE: "butt",
+  ROUND: "round",
+  SQUARE: "square",
+  ARROW_LINES: "arrow-lines",
+  LINE_ARROW: "arrow-lines",
+  ARROW_EQUILATERAL: "arrow-triangle",
+  TRIANGLE_ARROW: "arrow-triangle"
+};
 
-function mapJoin(raw: string | undefined): VertexStrokeJoin | undefined {
-  switch (raw) {
-    case "MITER":
-      return "miter";
-    case "BEVEL":
-      return "bevel";
-    case "ROUND":
-      return "round";
-    default:
-      return undefined;
-  }
-}
+const JOIN_MAP: Record<string, VertexStrokeJoin> = {
+  MITER: "miter",
+  BEVEL: "bevel",
+  ROUND: "round"
+};
 
-function mapMirror(raw: string | undefined): HandleMirroring | undefined {
-  switch (raw) {
-    case "NONE":
-      return "none";
-    case "ANGLE":
-      return "angle";
-    case "ANGLE_AND_LENGTH":
-      return "all";
-    default:
-      return undefined;
-  }
-}
+const MIRROR_MAP: Record<string, HandleMirroring> = {
+  NONE: "none",
+  ANGLE: "angle",
+  ANGLE_AND_LENGTH: "all"
+};
 
 export function figmaVectorNetworkToDsl(vn: FigmaVectorNetwork): VectorNetwork {
   const vertices: VectorVertex[] = vn.vertices.map((v) => {
     const out: VectorVertex = { x: round2(v.x), y: round2(v.y) };
-    const cap = mapCap(v.strokeCap);
-    const join = mapJoin(v.strokeJoin);
-    const mirror = mapMirror(v.handleMirroring);
+    const cap = v.strokeCap ? CAP_MAP[v.strokeCap] : undefined;
+    const join = v.strokeJoin ? JOIN_MAP[v.strokeJoin] : undefined;
+    const mirror = v.handleMirroring ? MIRROR_MAP[v.handleMirroring] : undefined;
     if (cap) out.strokeCap = cap;
     if (join) out.strokeJoin = join;
     if (mirror) out.mirror = mirror;
@@ -116,16 +93,9 @@ export function figmaVectorNetworkToDsl(vn: FigmaVectorNetwork): VectorNetwork {
     return out;
   });
 
-  const segments: VectorSegment[] = vn.segments.map((s) => {
-    const out: VectorSegment = { start: s.start, end: s.end };
-    if (s.tangentStart && (s.tangentStart.x !== 0 || s.tangentStart.y !== 0)) {
-      out.tangentStart = { x: round2(s.tangentStart.x), y: round2(s.tangentStart.y) };
-    }
-    if (s.tangentEnd && (s.tangentEnd.x !== 0 || s.tangentEnd.y !== 0)) {
-      out.tangentEnd = { x: round2(s.tangentEnd.x), y: round2(s.tangentEnd.y) };
-    }
-    return out;
-  });
+  const segments: VectorSegment[] = vn.segments.map((s) =>
+    makeSegment(s.start, s.end, cleanTangent(s.tangentStart), cleanTangent(s.tangentEnd))
+  );
 
   const regions: VectorRegion[] | undefined =
     vn.regions && vn.regions.length > 0
