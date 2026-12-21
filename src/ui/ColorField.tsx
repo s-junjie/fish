@@ -9,6 +9,7 @@ interface ColorFieldProps {
   tokenId?: string;
   panelTitle?: ComponentChildren;
   doc?: DesignDocument;
+  docRef?: { current: DesignDocument };
   onBindToken?: (token: ColorToken) => void;
   onDetachToken?: () => void;
   onChange: (val: string, discrete?: boolean) => void;
@@ -23,6 +24,7 @@ export function ColorField({
   tokenId,
   panelTitle,
   doc,
+  docRef,
   onBindToken,
   onDetachToken,
   onChange,
@@ -42,6 +44,7 @@ export function ColorField({
         paint={solidPaint}
         tokenId={tokenId}
         doc={doc}
+        docRef={docRef}
         showAlpha={true}
         dataRowId="color-field"
         onChange={(nextColor, _alpha, discrete) => onChange(nextColor, discrete)}

@@ -295,12 +295,36 @@ export function normalizeDocumentCore(
 
   const rawCanvas = isPlainObject(source.canvas) ? source.canvas : undefined;
   if (!rawCanvas) {
-    repairs.push({ kind: "canvas", path: "/canvas", severity: "info", message: "canvas was missing; built from context" });
+    repairs.push({
+      kind: "canvas",
+      path: "/canvas",
+      severity: "info",
+      message: context?.canvas
+        ? "canvas was missing; built from context"
+        : "canvas was missing; defaulted to infinite canvas"
+    });
+  }
+  const hasRootW = context?.canvas?.width !== undefined || rawCanvas?.width !== undefined;
+  const hasRootH = context?.canvas?.height !== undefined || rawCanvas?.height !== undefined;
+  const rootW = context?.canvas?.width ?? asNumber(rawCanvas?.width);
+  const rootH = context?.canvas?.height ?? asNumber(rawCanvas?.height);
+  const validRootSize =
+    rootW !== undefined &&
+    Number.isFinite(rootW) &&
+    rootW > 0 &&
+    rootH !== undefined &&
+    Number.isFinite(rootH) &&
+    rootH > 0;
+  if ((hasRootW || hasRootH) && !validRootSize) {
+    repairs.push({
+      kind: "canvas",
+      path: "/canvas",
+      message: "incomplete or non-positive canvas dimensions ignored; using infinite canvas"
+    });
   }
   const canvasBackdrop = normalizePaint(rawCanvas?.presentBackdrop, "/canvas/presentBackdrop", repairs, authoredHooks);
   const canvas: CanvasSpec = {
-    width: Math.max(1, context?.canvas?.width ?? asNumber(rawCanvas?.width) ?? 1080),
-    height: Math.max(1, context?.canvas?.height ?? asNumber(rawCanvas?.height) ?? 1080),
+    ...(validRootSize ? { width: rootW, height: rootH } : {}),
     unit: "px",
     background:
       normalizePaint(rawCanvas?.background, "/canvas/background", repairs, authoredHooks) ??
@@ -319,6 +343,34 @@ export function normalizeDocumentCore(
       const pId = typeof rawPage.id === "string" && rawPage.id ? rawPage.id : `page_${pIndex + 1}`;
       const pName = typeof rawPage.name === "string" && rawPage.name ? rawPage.name : `Page ${pIndex + 1}`;
       const rawPageCanvas = isPlainObject(rawPage.canvas) ? rawPage.canvas : undefined;
+      const hasPageW = rawPageCanvas?.width !== undefined;
+      const hasPageH = rawPageCanvas?.height !== undefined;
+      let pageSize: { width: number; height: number } | undefined =
+        canvas.width !== undefined && canvas.height !== undefined
+          ? { width: canvas.width, height: canvas.height }
+          : undefined;
+      if (hasPageW || hasPageH) {
+        const parsedPageW = asNumber(rawPageCanvas?.width);
+        const parsedPageH = asNumber(rawPageCanvas?.height);
+        if (
+          hasPageW &&
+          hasPageH &&
+          parsedPageW !== undefined &&
+          Number.isFinite(parsedPageW) &&
+          parsedPageW > 0 &&
+          parsedPageH !== undefined &&
+          Number.isFinite(parsedPageH) &&
+          parsedPageH > 0
+        ) {
+          pageSize = { width: parsedPageW, height: parsedPageH };
+        } else {
+          repairs.push({
+            kind: "canvas",
+            path: `/pages/${pIndex}/canvas`,
+            message: `incomplete or non-positive page canvas dimensions ignored; falling back to ${pageSize ? "document canvas" : "infinite canvas"}`
+          });
+        }
+      }
       const pageBackdrop = normalizePaint(
         rawPageCanvas?.presentBackdrop,
         `/pages/${pIndex}/canvas/presentBackdrop`,
@@ -326,8 +378,7 @@ export function normalizeDocumentCore(
         authoredHooks
       );
       const pCanvas: CanvasSpec = {
-        width: Math.max(1, asNumber(rawPageCanvas?.width) ?? canvas.width ?? 1080),
-        height: Math.max(1, asNumber(rawPageCanvas?.height) ?? canvas.height ?? 1080),
+        ...(pageSize ?? {}),
         unit: "px",
         background:
           normalizePaint(rawPageCanvas?.background, `/pages/${pIndex}/canvas/background`, repairs, authoredHooks) ??

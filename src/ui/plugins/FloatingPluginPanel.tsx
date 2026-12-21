@@ -15,6 +15,7 @@ interface FloatingPluginPanelProps {
   minHeight?: number;
   resize?: PluginResizeMode;
   attribution?: PluginAttribution | PluginAttribution[];
+  hidden?: boolean;
 }
 
 export function FloatingPluginPanel({
@@ -29,7 +30,8 @@ export function FloatingPluginPanel({
   minWidth = 280,
   minHeight = 240,
   resize = "none",
-  attribution
+  attribution,
+  hidden = false
 }: FloatingPluginPanelProps) {
   const attributionList = attribution
     ? Array.isArray(attribution)
@@ -48,6 +50,7 @@ export function FloatingPluginPanel({
       minWidth={minWidth}
       minHeight={minHeight}
       resize={resize}
+      hidden={hidden}
     >
       <div
         data-fish-plugin={pluginId}

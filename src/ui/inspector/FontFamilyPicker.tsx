@@ -13,7 +13,7 @@ import { readLocalFonts, supportsLocalFonts } from "../../core/fonts/local-font-
 import { WEB_FAMILIES, canonicalWebFamily } from "../../core/fonts/google-catalog";
 import { isWebFontReady, prepareWebFamily } from "../../core/fonts/font-status";
 import { ensurePreviewFamily, previewFamilySync } from "../../core/fonts/preview";
-import { FontOption, buildFontOptions, currentLabel, firstFamily } from "./fonts";
+import { FontOption, buildFontOptions, currentLabel, firstFamily, isCurrentFontOption } from "./fonts";
 import { TEXT_FIELD_CLASS } from "../ScrubInput";
 import { MIXED_LABEL } from "./mixed";
 
@@ -54,6 +54,7 @@ export function FontFamilyPicker({ value, onChange, mixed = false, label }: Font
   const panelRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const knocked = useRef("");
+  const listTouched = useRef(false);
   const closeRef = useRef<() => void>(() => {});
   closeRef.current = () => {
     setOpen(false);
@@ -64,15 +65,31 @@ export function FontFamilyPicker({ value, onChange, mixed = false, label }: Font
   const supported = supportsLocalFonts();
   const loading = supported && localFamilies === null && !noList;
 
-const loadLocalFamilies = () => {
+  const revealCurrent = (list: FontOption[]) => {
+    const index = Math.max(0, list.findIndex((opt) => isCurrentFontOption(opt, value)));
+    setHighlight(index);
+    requestAnimationFrame(() => {
+      const row = listRef.current?.querySelectorAll<HTMLElement>("[data-font-row]")[index];
+      row?.scrollIntoView({ block: "center" });
+    });
+  };
+
+  const loadLocalFamilies = () => {
     void readLocalFonts().then((res) => {
-      setLocalFamilies(res.ok ? res.families : []);
-      setNoList(!res.ok || res.families.length === 0);
+      const families = res.ok ? res.families : [];
+      setLocalFamilies(families);
+      setNoList(!res.ok || families.length === 0);
+      if (listRef.current && !listTouched.current) {
+        revealCurrent(buildFontOptions(value, families, WEB_FAMILIES));
+      }
     });
   };
 
   const openList = () => {
+    setQuery("");
+    listTouched.current = false;
     setOpen(true);
+    revealCurrent(options);
     knock(options);
     if (localFamilies === null && !noList) loadLocalFamilies();
   };
@@ -149,6 +166,7 @@ const panelHost = useDismiss(() => closeRef.current(), panelRef, triggerRef);
   const active = Math.min(highlight, Math.max(0, filtered.length - 1));
 
   const moveHighlight = (next: number) => {
+    listTouched.current = true;
     setHighlight(next);
     const row = listRef.current?.querySelectorAll("[data-font-row]")[next] as HTMLElement | undefined;
     row?.scrollIntoView({ block: "nearest" });
@@ -166,8 +184,7 @@ const panelHost = useDismiss(() => closeRef.current(), panelRef, triggerRef);
     closeRef.current();
   };
 
-  const isCurrentOption = (opt: FontOption) =>
-    opt.id === value || (opt.isLocal && firstFamily(opt.id) === firstFamily(value));
+  const isCurrentOption = (opt: FontOption) => isCurrentFontOption(opt, value);
 
   const handleKeyDown = (e: KeyboardEvent) => {
     if (e.isComposing || (e as any).keyCode === 229) return;
@@ -211,7 +228,7 @@ const panelHost = useDismiss(() => closeRef.current(), panelRef, triggerRef);
             data-font-panel="1"
             role="dialog"
             style={placementStyle(pos, PANEL_WIDTH)}
-            className={`fixed overflow-hidden ${POPOVER_SURFACE_CLASS}`}
+            className={`fixed overflow-hidden p-1.5 ${POPOVER_SURFACE_CLASS}`}
           >
             <div className="flex items-center gap-1.5 px-2 py-1.5 border-b border-rule-strong">
               <Search size={12} className="text-ink-dim shrink-0" />
@@ -224,6 +241,7 @@ const panelHost = useDismiss(() => closeRef.current(), panelRef, triggerRef);
                   const next = (e.target as HTMLInputElement).value;
                   setQuery(next);
                   setHighlight(0);
+                  listTouched.current = true;
                   knock(listFontOptions(options, next));
                 }}
                 onKeyDown={handleKeyDown}
@@ -252,7 +270,10 @@ const panelHost = useDismiss(() => closeRef.current(), panelRef, triggerRef);
                       data-font-row={opt.id}
                       data-font-family={opt.label}
                       onClick={() => void commit(opt.id)}
-                      onMouseMove={() => setHighlight(i)}
+                      onMouseMove={() => {
+                        listTouched.current = true;
+                        setHighlight(i);
+                      }}
                       title={catalogued ? t("typography.googleFontHint") : undefined}
                       style={{ fontFamily: fontPreview(opt.label, previews[opt.label]) }}
                       className={`w-full flex items-center justify-between gap-2 px-3 py-1 text-row text-left truncate ${
@@ -267,7 +288,7 @@ const panelHost = useDismiss(() => closeRef.current(), panelRef, triggerRef);
                         {applying === opt.id ? (
                           <Loader2 size={12} className="animate-spin text-ink-dim" />
                         ) : (
-                          isCurrentOption(opt) && <Check size={12} className="text-brand" />
+                          isCurrentOption(opt) && <Check size={12} className="text-brand-strong" />
                         )}
                       </span>
                     </button>

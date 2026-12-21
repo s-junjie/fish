@@ -376,12 +376,12 @@ export function PhotoFxPluginView({ context }: PhotoFxPluginViewProps) {
           </div>
 
           {loading && (
-            <div className="absolute top-2 left-2 p-1 rounded-sm bg-panel border border-rule">
+            <div className="absolute top-2 left-2 p-1 rounded-swatch bg-panel shadow-panel">
               <SpinnerGlyph size={12} className="animate-spin text-ink-dim" />
             </div>
           )}
 
-          <div className="absolute top-2 right-2 flex items-center gap-1 bg-panel/85 backdrop-blur-sm border border-rule rounded-sm px-1 py-0.5 text-unit text-ink-dim shadow-panel z-10">
+          <div className="absolute top-2 right-2 flex items-center gap-1 bg-panel shadow-panel rounded-swatch px-1 py-0.5 text-unit text-ink-dim z-10">
             <button
               type="button"
               onClick={() => applyZoom(Math.max(1, Number((previewZoom - 0.5).toFixed(1))))}
@@ -414,9 +414,9 @@ export function PhotoFxPluginView({ context }: PhotoFxPluginViewProps) {
           <button
             type="button"
             onClick={() => updateOpt("fxCategory", "print")}
-            className={`py-1 rounded-sm text-center font-medium transition-colors cursor-pointer ${
+            className={`py-1 rounded-swatch text-center font-medium transition-colors cursor-pointer ${
               options.fxCategory === "print"
-                ? "bg-panel text-ink shadow-panel border border-rule/50"
+                ? "bg-panel text-ink shadow-panel"
                 : "text-ink-dim hover:text-ink"
             }`}
           >
@@ -425,9 +425,9 @@ export function PhotoFxPluginView({ context }: PhotoFxPluginViewProps) {
           <button
             type="button"
             onClick={() => updateOpt("fxCategory", "film")}
-            className={`py-1 rounded-sm text-center font-medium transition-colors cursor-pointer ${
+            className={`py-1 rounded-swatch text-center font-medium transition-colors cursor-pointer ${
               options.fxCategory === "film"
-                ? "bg-panel text-ink shadow-panel border border-rule/50"
+                ? "bg-panel text-ink shadow-panel"
                 : "text-ink-dim hover:text-ink"
             }`}
           >
@@ -436,9 +436,9 @@ export function PhotoFxPluginView({ context }: PhotoFxPluginViewProps) {
           <button
             type="button"
             onClick={() => updateOpt("fxCategory", "glitch")}
-            className={`py-1 rounded-sm text-center font-medium transition-colors cursor-pointer ${
+            className={`py-1 rounded-swatch text-center font-medium transition-colors cursor-pointer ${
               options.fxCategory === "glitch"
-                ? "bg-panel text-ink shadow-panel border border-rule/50"
+                ? "bg-panel text-ink shadow-panel"
                 : "text-ink-dim hover:text-ink"
             }`}
           >
@@ -447,9 +447,9 @@ export function PhotoFxPluginView({ context }: PhotoFxPluginViewProps) {
           <button
             type="button"
             onClick={() => updateOpt("fxCategory", "mosaic")}
-            className={`py-1 rounded-sm text-center font-medium transition-colors cursor-pointer ${
+            className={`py-1 rounded-swatch text-center font-medium transition-colors cursor-pointer ${
               options.fxCategory === "mosaic"
-                ? "bg-panel text-ink shadow-panel border border-rule/50"
+                ? "bg-panel text-ink shadow-panel"
                 : "text-ink-dim hover:text-ink"
             }`}
           >
@@ -571,7 +571,7 @@ export function PhotoFxPluginView({ context }: PhotoFxPluginViewProps) {
                 onClick={() => updateOpt("invert", !options.invert)}
                 className={`h-[25px] px-2.5 rounded-swatch text-row border transition-colors ${
                   options.invert
-                    ? "border-brand text-brand bg-brand-wash"
+                    ? "border-brand text-brand-strong bg-brand-wash"
                     : "border-rule text-ink-dim hover:text-ink bg-inset"
                 }`}
               >
@@ -630,7 +630,7 @@ export function PhotoFxPluginView({ context }: PhotoFxPluginViewProps) {
                     onClick={() => updateOpt("transitionInvert", !options.transitionInvert)}
                     className={`h-[25px] px-2.5 rounded-swatch text-row border transition-colors ${
                       options.transitionInvert
-                        ? "border-brand text-brand bg-brand-wash"
+                        ? "border-brand text-brand-strong bg-brand-wash"
                         : "border-rule text-ink-dim hover:text-ink bg-inset"
                     }`}
                   >
@@ -651,9 +651,9 @@ export function PhotoFxPluginView({ context }: PhotoFxPluginViewProps) {
                   key={preset.id}
                   type="button"
                   onClick={() => applyFilmPreset(preset)}
-                  className={`flex flex-col items-center justify-center p-2 rounded-ctl border text-center transition-all cursor-pointer ${
+                  className={`flex flex-col items-center justify-center p-2 rounded-ctl border text-center transition-colors cursor-pointer ${
                     options.filmPreset === preset.id
-                      ? "bg-brand/10 border-brand text-ink shadow-panel"
+                      ? "bg-brand/10 border-brand text-ink"
                       : "bg-surface border-rule hover:border-rule-strong text-ink-dim hover:text-ink"
                   }`}
                 >
@@ -794,7 +794,7 @@ export function PhotoFxPluginView({ context }: PhotoFxPluginViewProps) {
                       type="button"
                       onClick={() => applyPreset(p.dark, p.light)}
                       title={p.id}
-                      className={`h-5 w-6 rounded-swatch overflow-hidden flex border transition-all ${
+                      className={`h-5 w-6 rounded-swatch overflow-hidden flex border transition-[border-color] ${
                         active ? "border-brand ring-1 ring-brand" : "border-rule hover:border-rule-strong"
                       }`}
                     >
@@ -819,7 +819,7 @@ export function PhotoFxPluginView({ context }: PhotoFxPluginViewProps) {
                 ) : (
                   <label className="flex items-center gap-2 px-2 h-[25px] bg-inset rounded-swatch border border-rule cursor-pointer hover:border-rule-strong">
                     <span
-                      className="w-3.5 h-3.5 rounded-sm border border-rule-strong"
+                      className="w-3.5 h-3.5 rounded-swatch border border-rule-strong"
                       style={{ backgroundColor: options.darkColor }}
                     />
                     <span className="text-row font-mono text-ink uppercase">
@@ -850,7 +850,7 @@ export function PhotoFxPluginView({ context }: PhotoFxPluginViewProps) {
                   ) : (
                     <label className="flex items-center gap-2 px-2 h-[25px] bg-inset rounded-swatch border border-rule cursor-pointer hover:border-rule-strong">
                       <span
-                        className="w-3.5 h-3.5 rounded-sm border border-rule-strong"
+                        className="w-3.5 h-3.5 rounded-swatch border border-rule-strong"
                         style={{ backgroundColor: options.lightColor }}
                       />
                       <span className="text-row font-mono text-ink uppercase">
@@ -871,7 +871,7 @@ export function PhotoFxPluginView({ context }: PhotoFxPluginViewProps) {
                   title={`${strings.transparentBg}: ${options.transparentBg ? "ON" : "OFF"}`}
                   className={`h-[25px] w-[25px] flex items-center justify-center rounded-swatch border transition-colors cursor-pointer flex-none ${
                     options.transparentBg
-                      ? "border-brand text-brand bg-brand-wash"
+                      ? "border-brand text-brand-strong bg-brand-wash"
                       : "border-rule text-ink-dim hover:text-ink bg-inset hover:border-rule-strong"
                   }`}
                 >

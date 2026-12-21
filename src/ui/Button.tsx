@@ -6,22 +6,22 @@ export type ButtonVariant = "ghost" | "danger" | "menu" | "bar" | "boxed" | "pri
 export type ButtonSize = "icon" | "iconLg" | "dock" | "text" | "field";
 
 const VARIANT: Record<Exclude<ButtonVariant, "bar">, string> = {
-  primary: "bg-brand text-brand-ink font-medium hover:brightness-105 active:brightness-95 disabled:hover:bg-brand disabled:hover:text-brand-ink",
-  ghost: "text-ink-dim hover:text-ink hover:bg-raised disabled:hover:bg-transparent disabled:hover:text-ink-dim",
-  danger: "text-ink-dim hover:text-measure-coral disabled:hover:bg-transparent disabled:hover:text-ink-dim",
+  primary: "bg-ink text-panel font-medium hover:opacity-90 active:scale-95 disabled:hover:bg-ink disabled:hover:text-panel",
+  ghost: "text-ink-dim hover:text-ink hover:bg-raised active:scale-95 disabled:hover:bg-transparent disabled:hover:text-ink-dim",
+  danger: "text-ink-dim hover:text-measure-coral active:scale-95 disabled:hover:bg-transparent disabled:hover:text-ink-dim",
   menu: MENU_ITEM_CLASS,
-  boxed: "h-[25px] text-ui gap-1 px-2 rounded-ctl border border-rule bg-panel text-ink hover:border-brand"
+  boxed: "h-[26px] text-ui gap-1 px-2.5 rounded-ctl border border-rule bg-field text-ink hover:bg-field-active hover:border-rule-strong active:scale-95"
 };
 
 const SIZE: Record<ButtonSize, string> = {
-  icon: "h-5 w-5 flex-none",
+  icon: "h-6 w-6 flex-none",
   iconLg: "h-[26px] w-[26px] flex-none",
-  dock: "h-[27px] w-4 flex-none",
-  text: "h-5 flex-none px-2",
-  field: "h-[25px] flex-none px-3"
+  dock: "h-[28px] w-4 flex-none",
+  text: "h-6 flex-none px-2.5",
+  field: "h-[26px] flex-none px-3"
 };
 
-const BASE = "font-sans text-ui flex items-center justify-center cursor-default select-none transition-colors duration-micro ease-snap disabled:opacity-50";
+const BASE = "font-sans text-ui flex items-center justify-center cursor-default select-none transition-[background-color,color,border-color,transform] duration-micro ease-snap disabled:opacity-50";
 
 type ButtonProps = {
   variant?: ButtonVariant;

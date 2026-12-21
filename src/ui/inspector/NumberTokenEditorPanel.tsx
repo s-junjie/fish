@@ -150,7 +150,7 @@ export function NumberTokenEditorPanel({
                       setModeValue(m.id, undefined, true);
                     }}
                     title={t("tokens.resetToInherited")}
-                    className="flex-none p-1 rounded-swatch text-ink-dim hover:text-ink hover:bg-raised transition-all mr-1 cursor-pointer"
+                    className="flex-none p-1 rounded-swatch text-ink-dim hover:text-ink hover:bg-raised transition-[opacity,background-color,color] duration-micro ease-snap mr-1 cursor-pointer"
                   >
                     <X size={10} />
                   </button>

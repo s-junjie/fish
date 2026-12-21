@@ -1,7 +1,7 @@
 import { LAYOUT_FIELD_TO_FLAT } from "../layout-flat";
 import { REGISTRY_CANONICAL_KEYS } from "../property-runtime";
 import { LAYOUT_FIELDS } from "./auto-layout";
-import { FLAT_TEXT_KEYS } from "./css-absorb";
+import { FLAT_TEXT_KEYS } from "./flat-text-keys";
 import { canonicalKey, type ElementType } from "./shared";
 
 const LAYOUT_HINT: Record<string, string> = Object.fromEntries(
@@ -14,6 +14,7 @@ export function flatKeyHint(key: string, type: ElementType): string | undefined 
   const c = canonicalKey(key);
   const layoutField = LAYOUT_HINT[c];
   if (layoutField) return FLAT_FIELD_NAME[layoutField] ?? layoutField;
+  if (type === "html" && c === "html") return "srcdoc";
   if (type !== "text") return undefined;
   const textTarget = FLAT_TEXT_KEYS[c];
   return textTarget ? `style.${textTarget}` : undefined;

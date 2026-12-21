@@ -23,6 +23,23 @@ page.on("console", (m) => {
 
 await page.goto(pathToFileURL(html).href);
 await page.waitForFunction(() => !!window.__FISH_BRIDGE__);
+await page.waitForSelector('[data-toggle-right-inspector="true"]', { timeout: 5000 }).catch(() => {});
+await page.evaluate(() => {
+  const btn = document.querySelector('[data-toggle-right-inspector="true"]');
+  const bar = btn?.closest('[data-ui-panel="top"]');
+  if (btn && bar && getComputedStyle(bar).pointerEvents !== "none" && !document.querySelector('[data-ui-panel="right"]')) btn.click();
+});
+await page.waitForTimeout(80);
+await page.evaluate(() => {
+  const panel = document.querySelector('[data-ui-panel="right"]');
+  if (panel?.getAttribute("data-panel-placement") === "floating") document.querySelector('[data-right-dock-toggle="true"]')?.click();
+});
+await page.waitForTimeout(60);
+await page.evaluate(() => {
+  const t = document.querySelector('[data-contextual-toggle="true"]');
+  if (t && t.getAttribute("aria-pressed") === "true") t.click();
+});
+await page.waitForTimeout(60);
 
 const leaf = (id, x, y, w, h, color) => ({
   id,
@@ -240,8 +257,8 @@ const overridesBefore = await page.evaluate(
 // selector is a 30s timeout that takes the whole spec down with it. The intent is
 // unchanged and still worth asserting: an edit through the STANDARD panel lands
 // on the instance as an override rather than on the master.
-await page.fill('[data-scrub-field="Size"]', "28");
-await page.locator('[data-scrub-field="Size"]').press("Enter");
+await page.fill('[data-ui-panel="right"] [data-scrub-field="Size"]', "28");
+await page.locator('[data-ui-panel="right"] [data-scrub-field="Size"]').press("Enter");
 await page.waitForTimeout(200);
 const overridesAfter = await page.evaluate(
   () => (window.__FISH_BRIDGE__.getElements().find((el) => el.id === "inst") || {}).overrides || []

@@ -21,6 +21,7 @@ import { isCanvasNavigation } from "./hooks/canvas-navigation";
 import { useAnchoredPosition } from "./hooks/useAnchoredPosition";
 import { useColorNotation } from "./hooks/useColorNotation";
 import { useDismiss } from "./hooks/useDismiss";
+import { startPanelDrag } from "./panel-drag";
 import { ImagePaintBody } from "./ImagePaintBody";
 import { PatternPaintBody } from "./PatternPaintBody";
 import {
@@ -52,6 +53,8 @@ import {
 import { useSignalValue } from "./hooks/useSignalValue";
 import { GradientStopBar } from "./color-panel/GradientStopBar";
 import { ColorTokenPicker } from "./inspector/ColorTokenPicker";
+import { Tag } from "lucide-react";
+import { TokenTag } from "./TokenTag";
 import { colorTokenColor } from "../core/interactions/token-ops";
 
 const ADJUST_LIST_MAX_HEIGHT = 168;
@@ -76,6 +79,7 @@ onEnterCrop?: () => void;
 cropActive?: boolean;
 doc?: DesignDocument;
   docRef?: { current: DesignDocument };
+  tokenBindable?: boolean;
 }
 
 export function ColorPanel({
@@ -93,7 +97,8 @@ export function ColorPanel({
   onEnterCrop,
   cropActive = false,
   doc,
-  docRef
+  docRef,
+  tokenBindable = false
 }: ColorPanelProps) {
   const panelRef = useRef<HTMLDivElement | null>(null);
   const svRef = useRef<HTMLDivElement | null>(null);
@@ -150,6 +155,7 @@ const anchorRef = useRef<HTMLElement | null>(anchor);
   anchorRef.current = anchor;
   const decisionRef = useRef<PanelDecision | null>(null);
   const [maxHeight, setMaxHeight] = useState<number | null>(null);
+  const [dragState, setDragState] = useState<{ anchor: HTMLElement | null; x: number; y: number } | null>(null);
   const pos = useAnchoredPosition({
     anchorRef,
     panelRef,
@@ -240,6 +246,37 @@ const [stopTokenAnchor, setStopTokenAnchor] = useState<HTMLElement | null>(null)
     setStopTokenAnchor(null);
   };
 
+  const [solidTokenAnchor, setSolidTokenAnchor] = useState<HTMLElement | null>(null);
+  const solidTokenId = paint.type === "solid" ? paint.tokenId : undefined;
+  const solidToken = (() => {
+    if (!solidTokenId) return null;
+    const token = (doc?.tokens ?? []).find(
+      (entry): entry is ColorToken => entry.type === "color" && entry.id === solidTokenId
+    );
+    return { id: solidTokenId, name: token?.name || solidTokenId, missing: !token };
+  })();
+
+  const bindSolidToken = (token: ColorToken) => {
+    if (paint.type !== "solid") return;
+    onChange(
+      {
+        ...paint,
+        color: colorTokenColor(token, doc?.activeTheme, doc?.tokens),
+        tokenId: token.id
+      },
+      true
+    );
+    setSolidTokenAnchor(null);
+  };
+
+  const detachSolidToken = () => {
+    if (paint.type !== "solid") return;
+    const next = { ...paint } as Paint & { tokenId?: string };
+    delete next.tokenId;
+    onChange(next, true);
+    setSolidTokenAnchor(null);
+  };
+
   const emitColor = (hex6: string, alphaPct: number, discrete?: boolean, updateHsv = true) => {
     if (updateHsv) setHsvAt({ hex: hex6, hsv: hexToHsv(hex6) });
     const color = composeColorAlpha(hex6, alphaPct);
@@ -314,6 +351,19 @@ setKind(tab === "gradient" ? memory.current.gradientKind ?? "linear-gradient" : 
   };
 
   const hueHex = hsvToHex({ h: hsv.h, s: 100, v: 100 });
+  const activeDragPos = dragState && dragState.anchor === anchor ? dragState : null;
+  const renderLeft = activeDragPos ? activeDragPos.x : (pos?.left ?? -9999);
+  const renderTop = activeDragPos ? activeDragPos.y : (pos?.top ?? -9999);
+  const handleHeaderDrag = (e: PointerEvent) => {
+    const startX = activeDragPos ? activeDragPos.x : (pos?.left ?? 0);
+    const startY = activeDragPos ? activeDragPos.y : (pos?.top ?? 0);
+    startPanelDrag(e, {
+      enabled: true,
+      getStartPos: () => ({ x: startX, y: startY }),
+      onMove: (next) => setDragState({ anchor, x: next.x, y: next.y }),
+      minY: 8
+    });
+  };
 
   return createPortal(
     <div
@@ -323,24 +373,21 @@ setKind(tab === "gradient" ? memory.current.gradientKind ?? "linear-gradient" : 
       data-inspector-activity="true"
       role="dialog"
       style={{
-        left: pos?.left ?? -9999,
-        top: pos?.top ?? -9999,
+        left: renderLeft,
+        top: renderTop,
         width: COLOR_PANEL_WIDTH,
         maxHeight: maxHeight ?? undefined,
         overflowY: maxHeight === null ? undefined : "auto",
-        visibility: pos ? "visible" : "hidden"
+        visibility: pos || activeDragPos ? "visible" : "hidden"
       }}
-className={`fixed ${zIndex ?? "z-[60]"} bg-panel border border-rule-strong rounded-pill shadow-popover px-2.5 pt-2 pb-2.5 space-y-2 text-ui text-ink select-none ${
-        // Image mode is a column so the viewport's clamp lands on the axis list
-        // instead of on the panel: a capped flex box shrinks its flexible item,
-        // and every other row here is `shrink-0`. The other kinds have no such
-        // item, so they keep the plain scrollable body.
+className={`fixed ${zIndex ?? "z-[60]"} bg-panel rounded-popover shadow-popover p-2.5 space-y-2 text-ui text-ink select-none ${
         isImage ? "flex flex-col" : ""
         }`}
     >
       <PanelHeader
         title={title ?? t("paint.color")}
         onClose={onClose}
+        onPointerDown={handleHeaderDrag}
         className="pb-1.5 border-b border-rule shrink-0"
       />
 
@@ -466,6 +513,7 @@ slidersMaxHeight={ADJUST_LIST_MAX_HEIGHT}
             <Rail
               name="alpha"
               pct={parsed.alphaPct}
+              checker
               trackStyle={alphaTrackStyle(parsed.hex6)}
               onScrubStart={() => onGestureStart?.()}
               onScrub={(ratio) => emitColor(parsed.hex6, ratio * 100, false, false)}
@@ -487,6 +535,59 @@ slidersMaxHeight={ADJUST_LIST_MAX_HEIGHT}
             hexInputAttrs={{ "data-hex-input": "1" }}
           />
 
+          {tokenBindable && paint.type === "solid" && doc && (
+            <div className="flex items-center justify-between gap-2">
+              {solidToken ? (
+                <TokenTag
+                  name={solidToken.name}
+                  missing={solidToken.missing}
+                  title={
+                    solidToken.missing
+                      ? `${t("tokens.missing")}: ${solidToken.id}`
+                      : `${solidToken.name} (${parsed.hex6.toUpperCase()})`
+                  }
+                  onClick={(e) =>
+                    setSolidTokenAnchor((cur) => (cur ? null : (e.currentTarget as HTMLElement)))
+                  }
+                  onDblClick={(e) => {
+                    e.stopPropagation();
+                    detachSolidToken();
+                  }}
+                  onDetach={detachSolidToken}
+                  tagProps={{ "data-solid-token": solidToken.id }}
+                  detachProps={{ "data-solid-token-detach": solidToken.id }}
+                />
+              ) : (
+                <button
+                  type="button"
+                  data-solid-token-bind="true"
+                  onClick={(e) =>
+                    setSolidTokenAnchor((cur) => (cur ? null : (e.currentTarget as HTMLElement)))
+                  }
+                  title={t("tokens.bind")}
+                  aria-label={t("tokens.bind")}
+                  className="inline-flex items-center gap-1 text-meta text-ink-dim hover:text-ink transition-colors cursor-default"
+                >
+                  <Tag size={11} />
+                  <span>{t("tokens.bind")}</span>
+                </button>
+              )}
+            </div>
+          )}
+
+          {tokenBindable && paint.type === "solid" && doc && solidTokenAnchor && (
+            <ColorTokenPicker
+              doc={doc}
+              docRef={docRef}
+              anchor={solidTokenAnchor}
+              currentColor={parsed.hex6}
+              boundTokenId={solidTokenId}
+              onSelect={bindSolidToken}
+              onDetach={detachSolidToken}
+              onClose={() => setSolidTokenAnchor(null)}
+            />
+          )}
+
           {gradient && doc && stopTokenAnchor && (
             <ColorTokenPicker
               doc={doc}
@@ -506,7 +607,7 @@ slidersMaxHeight={ADJUST_LIST_MAX_HEIGHT}
         ref={fileRef}
         type="file"
         name="paint-image-file"
-        accept="image/*"
+        accept="image/*,.heic,.heif,.avif"
         hidden
         className="hidden"
         onChange={(e) => {

@@ -2,7 +2,7 @@
 import type { ColorToken, DesignToken, NumberToken } from "../types";
 import { normalizeTokens } from "./tokens";
 import { numberModeOf, themeOf, tryColorTokenValue, tryNumberTokenValue } from "../token-value";
-import { normalizeVarName, splitTopComma, type TokenVarFallback, type Variables } from "./resolve-values";
+import { normalizeVarName, splitTopComma, type TokenVarFallback, type Variables } from "./resolve-values-core";
 import { isPlainObject, type NormalizationRepair } from "./shared";
 
 const TOKEN_REF = /^\$([A-Za-z0-9._/-]+)$/;

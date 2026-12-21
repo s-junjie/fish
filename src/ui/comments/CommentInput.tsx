@@ -49,7 +49,7 @@ export function CommentInput({
   };
 
   return (
-    <div className="flex-1 min-w-0 relative flex items-end gap-1.5 bg-field rounded-dock border border-rule focus-within:border-brand transition-colors pl-3 pr-1 py-1">
+    <div className="flex-1 min-w-0 relative flex items-end gap-1.5 bg-field rounded-dock border border-rule focus-within:border-rule-strong transition-colors pl-3 pr-1 py-1">
       <textarea
         ref={mergedRef}
         rows={1}
@@ -69,13 +69,13 @@ export function CommentInput({
         disabled={!canSubmit}
         onClick={onSubmit}
         aria-label={t("comments.send")}
-        className={`w-5 h-5 rounded-full flex items-center justify-center shrink-0 transition-colors ${
+        className={`w-5 h-5 rounded-full flex items-center justify-center shrink-0 transition-[background-color,color,opacity] ${
           canSubmit
-            ? "bg-brand text-brand-ink hover:brightness-105 cursor-pointer"
+            ? "bg-ink text-panel hover:opacity-90 cursor-pointer"
             : "bg-raised text-ink-muted opacity-40 cursor-default"
         }`}
       >
-        <ArrowUp size={11} strokeWidth={2.5} />
+        <ArrowUp size={11} strokeWidth={1.75} />
       </button>
     </div>
   );

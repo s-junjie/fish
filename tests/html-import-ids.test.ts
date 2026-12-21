@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { claimAuthoredId, minterFor } from "../src/core/import/html-ids";
+import { claimAuthoredId, minterFor } from "../src/plugins/_shared/html-import/html-ids";
 
 /**
  * An element's HTML `id` becomes its element id, which is what `fish assets

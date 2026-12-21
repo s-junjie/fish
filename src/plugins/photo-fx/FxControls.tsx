@@ -9,7 +9,7 @@ export function ChevronDownGlyph({ size = 12, className }: { size?: number; clas
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
-      strokeWidth="2"
+      strokeWidth="1.75"
       strokeLinecap="round"
       strokeLinejoin="round"
       className={className}
@@ -55,7 +55,7 @@ export function TransparentGlyph({ size = 13, className }: { size?: number; clas
       className={className}
       aria-hidden="true"
     >
-      <rect x="2" y="2" width="12" height="12" rx="1.5" stroke="currentColor" strokeWidth="1.25" />
+      <rect x="2" y="2" width="12" height="12" rx="1.5" stroke="currentColor" strokeWidth="1.17" />
       <rect x="2.5" y="2.5" width="5.5" height="5.5" fill="currentColor" opacity="0.85" />
       <rect x="8" y="8" width="5.5" height="5.5" fill="currentColor" opacity="0.85" />
     </svg>
@@ -65,7 +65,7 @@ export function TransparentGlyph({ size = 13, className }: { size?: number; clas
 export function SectionHeader({ title }: { title: string }) {
   return (
     <div className="flex items-center gap-2 pt-2.5 pb-1">
-      <span className="text-micro font-semibold uppercase tracking-[0.18em] text-ink-muted">
+      <span className="text-micro uppercase tracking-[0.18em] text-ink-muted">
         {title}
       </span>
       <div className="flex-1 h-px bg-rule" />

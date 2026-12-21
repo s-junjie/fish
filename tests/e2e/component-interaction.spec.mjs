@@ -26,6 +26,23 @@ page.on("console", (m) => {
 
 await page.goto(pathToFileURL(html).href);
 await page.waitForFunction(() => !!window.__FISH_BRIDGE__);
+await page.waitForSelector('[data-toggle-right-inspector="true"]', { timeout: 5000 }).catch(() => {});
+await page.evaluate(() => {
+  const btn = document.querySelector('[data-toggle-right-inspector="true"]');
+  const bar = btn?.closest('[data-ui-panel="top"]');
+  if (btn && bar && getComputedStyle(bar).pointerEvents !== "none" && !document.querySelector('[data-ui-panel="right"]')) btn.click();
+});
+await page.waitForTimeout(80);
+await page.evaluate(() => {
+  const panel = document.querySelector('[data-ui-panel="right"]');
+  if (panel?.getAttribute("data-panel-placement") === "floating") document.querySelector('[data-right-dock-toggle="true"]')?.click();
+});
+await page.waitForTimeout(60);
+await page.evaluate(() => {
+  const t = document.querySelector('[data-contextual-toggle="true"]');
+  if (t && t.getAttribute("aria-pressed") === "true") t.click();
+});
+await page.waitForTimeout(60);
 
 await page.evaluate(() => {
   const bridge = window.__FISH_BRIDGE__;
@@ -296,7 +313,7 @@ await page.waitForTimeout(400);
 check("picking one swaps the instance", (await instanceById("inst_1")).componentId, "c_alt");
 
 // --- 5. a variant set card expands into its members -------------------------
-await page.click('[data-testid="panel-tab-assets"]');
+await page.click('[data-toggle-left-assets="true"]');
 await page.waitForSelector('[data-asset-page="__doc__"]');
 await page.waitForTimeout(200);
 // The assets panel has its own Images / Components switch.
@@ -322,7 +339,7 @@ check("expanding shows the members as insertable cards", after - before, 2);
 // `c_alt` is a lone main component, so its panel is the empty state with the ONE
 // route in: adding the first axis, which promotes it to a set. That click also
 // follows the selection onto the set, which is why the next button is the set's.
-await page.click('[data-testid="panel-tab-layers"]');
+await page.click('[data-toggle-left-layers="true"]');
 await page.waitForTimeout(200);
 await selectElement("c_alt");
 await page.waitForSelector("[data-variant-property-first]");

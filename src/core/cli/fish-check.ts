@@ -5,70 +5,25 @@ import { pathToFileURL } from "node:url";
 import { findBrowser, getChromeFlags, runBrowser } from "./browser";
 import { normalizeDesignDocument } from "../dsl/normalize";
 import { syncDocumentBindings } from "../interactions/style-ops";
-import { validateDocument } from "../validate";
-import { geometryReport } from "../geometry-report";
 import { checkVerdict } from "../check-verdict";
+import {
+  findingSignature,
+  measureGeometryChecks,
+  runCheckWith,
+  type CheckFinding
+} from "../check-report-core";
 import { findPage, getActivePage, withActivePage } from "../dsl/document-ops";
 import { laidOutAllPages, laidOutDocument, type LayoutFinding } from "../layout-report";
 import type { GeometryFinding } from "../geometry-report";
-import { fontDiagnostics } from "../font-diagnostics";
-import { adjustDiagnostics } from "../adjust-diagnostics";
-import { danglingAssetRefs, unusedAssetIds } from "../dsl/asset-usage";
-import { dataUriBytes, formatBytes } from "./image-embed";
 import { countElements } from "../geometry/tree-ops";
+import { formatCanvasSizeLabel } from "../geometry/page-bounds";
 import type { DesignDocument } from "../dsl/types";
 import type { CompileDiagnostic } from "../compile";
 import { auditRuleDrift, inkGateLevel } from "../audit/text-ink";
+import { textMeasurementMode } from "../geometry/text-measure";
 import type { InkFinding } from "../audit/text-ink";
 import { readDocument } from "./doc-source";
 import type { Source } from "./doc-source";
-
-
-function assetDiagnostics(
-  doc: DesignDocument,
-  strict: boolean
-): { level: "info" | "error"; message: string; elementId?: string }[] {
-  const assets = doc.assets ?? [];
-  const out: { level: "info" | "error"; message: string; elementId?: string }[] = [];
-
-  for (const ref of danglingAssetRefs(doc)) {
-    const what =
-      ref.property === "posterAssetId"
-        ? "a video poster"
-        : ref.elementId
-          ? "a paint on this element"
-          : "a paint outside the element tree";
-    out.push({
-      level: "error",
-      message:
-        `${what} references asset "${ref.assetId}", which doc.assets[] does not declare — ` +
-        `nothing is painted there. Import the bytes (fish assets import <file> <doc>) or clear the reference`,
-      ...(ref.elementId ? { elementId: ref.elementId } : {})
-    });
-  }
-
-  const remote = assets.filter((a) => a.uri && !a.uri.startsWith("data:"));
-  if (remote.length > 0) {
-    out.push({
-      level: strict ? "error" : "info",
-      message:
-        `${remote.length} of ${assets.length} asset(s) are remote URLs (${remote.map((a) => a.id).join(", ")}) — ` +
-        "the file will not render them offline. Embed them with `fish assets embed <doc> --all`"
-    });
-  }
-
-  const unused = unusedAssetIds(doc);
-  if (unused.length > 0) {
-    const bytes = assets.filter((a) => unused.includes(a.id)).reduce((sum, a) => sum + (a.uri ? (dataUriBytes(a.uri) ?? 0) : 0), 0);
-    out.push({
-      level: "info",
-      message:
-        `${unused.length} asset(s) in doc.assets[] are painted nowhere (${unused.map((id) => `"${id}"`).join(", ")}) — ` +
-        `${formatBytes(bytes)} of the file. \`fish assets prune <doc>\` drops them`
-    });
-  }
-  return out;
-}
 
 type InkAudit = {
   findings: InkFinding[];
@@ -79,6 +34,64 @@ type InkAudit = {
   fontsReady?: boolean;
   rules?: string[];
 };
+
+function toInkAudit(raw: Partial<InkAudit> & { error?: string }): InkAudit | string {
+  if (raw.error) return raw.error;
+  return {
+    findings: raw.findings ?? [],
+    checked: raw.checked ?? 0,
+    skipped: raw.skipped ?? [],
+    zoom: raw.zoom ?? 1,
+    tolerance: raw.tolerance,
+    fontsReady: raw.fontsReady,
+    rules: raw.rules
+  };
+}
+
+function auditInkBatch(
+  src: Source,
+  pageIds: string[],
+  tolerance?: number
+): Record<string, InkAudit | string> | null {
+  if (!src.html || pageIds.length <= 1) return null;
+  const browser = findBrowser();
+  if (!browser) return null;
+
+  const abs = path.resolve(src.file);
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "fish-audit-"));
+  try {
+    const pagesQuery = `&pages=${encodeURIComponent(pageIds.join(","))}`;
+    const toleranceQuery = tolerance !== undefined ? `&auditTolerance=${tolerance}` : "";
+    const dom = runBrowser(
+      browser,
+      [
+        ...getChromeFlags(tmpDir),
+        "--virtual-time-budget=10000",
+        "--window-size=1440,900",
+        "--dump-dom",
+        `${pathToFileURL(abs).href}?view=canvas&report=1&audit=1${pagesQuery}${toleranceQuery}`
+      ],
+      { step: "text ink audit (all pages)", maxBuffer: 20 * 1024 * 1024 }
+    );
+    const match = /<script\s+id=["']fish-report["'][^>]*>([\s\S]*?)<\/script>/i.exec(dom);
+    if (!match) return null;
+    const report = JSON.parse(match[1]) as Record<string, unknown>;
+    if (report.ok === false || !report.audits || typeof report.audits !== "object") return null;
+    const rawMap = report.audits as Record<string, Partial<InkAudit> & { error?: string }>;
+    const out: Record<string, InkAudit | string> = {};
+    for (const id of pageIds) {
+      if (!rawMap[id]) return null;
+      out[id] = toInkAudit(rawMap[id]);
+    }
+    return out;
+  } catch {
+    return null;
+  } finally {
+    try {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    } catch {}
+  }
+}
 
 function auditInk(src: Source, tolerance?: number, pageId?: string): InkAudit | string {
   if (!src.html) {
@@ -145,6 +158,7 @@ interface PageCheckRecord {
   elements: number;
   layout: LayoutFinding[];
   geometry: GeometryFinding[];
+  overflows: CheckFinding[];
   ink: InkAudit | string | null;
 }
 
@@ -188,6 +202,7 @@ export function check(
     page?: string;
     skipPage?: string;
     allPages?: boolean;
+    baseline?: string;
   }
 ): number {
   if (opts.page && opts.allPages) {
@@ -253,52 +268,144 @@ export function check(
     : skipIds.has(laidOutPageId)
       ? []
       : preparedSingle!.findings;
-  const diagnostics = validateDocument(document, { skipVisualPages: skipIds });
-  const assetFindings = assetDiagnostics(document, opts.strictAssets);
   const docDir = path.dirname(path.resolve(src.file));
-  const fontFindings = fontDiagnostics(document, opts.strictAssets, (fontSrc) => {
-    const resolved = path.isAbsolute(fontSrc) ? fontSrc : path.resolve(docDir, fontSrc);
-    return fs.existsSync(resolved);
+  const coreCheck = runCheckWith(document, {
+    strict: opts.strict,
+    geometry: false,
+    strictAssets: opts.strictAssets,
+    skipVisualPages: skipIds,
+    resolveLocalFont: (fontSrc) => {
+      const resolved = path.isAbsolute(fontSrc) ? fontSrc : path.resolve(docDir, fontSrc);
+      return fs.existsSync(resolved);
+    }
   });
-  const adjustFindings = adjustDiagnostics(document);
+  const { diagnostics, assetFindings, fontFindings, adjustFindings } = coreCheck;
 
   let pageRecords: PageCheckRecord[] | null = null;
   let geometry: GeometryFinding[];
+  let overflows: CheckFinding[];
   let ink: InkAudit | string | null;
   if (preparedAll) {
     const docPages = document.pages && document.pages.length > 0 ? document.pages : [getActivePage(document)];
-    pageRecords = docPages
-      .filter((page) => !skipIds.has(page.id))
-      .map((page) => {
-        const pageDoc = withActivePage(document, page.id);
-        return {
-          id: page.id,
-          name: page.name,
-          canvas: page.canvas ?? document.canvas,
-          elements: countElements(pageDoc),
-          layout: preparedAll.findingsByPage.get(page.id) ?? [],
-          geometry: opts.geometry ? geometryReport(pageDoc) : [],
-          ink: opts.audit ? auditInk(src, opts.auditTolerance, page.id) : null
-        };
-      });
+    const gradedPages = docPages.filter((page) => !skipIds.has(page.id));
+    const batchInk = opts.audit
+      ? auditInkBatch(src, gradedPages.map((p) => p.id), opts.auditTolerance)
+      : null;
+    pageRecords = gradedPages.map((page) => {
+      const pageDoc = withActivePage(document, page.id);
+      const geom = opts.geometry ? measureGeometryChecks(pageDoc) : { geometry: [], overflows: [] };
+      return {
+        id: page.id,
+        name: page.name,
+        canvas: page.canvas ?? document.canvas,
+        elements: countElements(pageDoc),
+        layout: preparedAll.findingsByPage.get(page.id) ?? [],
+        geometry: geom.geometry,
+        overflows: geom.overflows,
+        ink: opts.audit ? (batchInk?.[page.id] ?? auditInk(src, opts.auditTolerance, page.id)) : null
+      };
+    });
     layoutFindings = pageRecords.flatMap((record) => record.layout);
     geometry = pageRecords.flatMap((record) => record.geometry);
+    overflows = pageRecords.flatMap((record) => record.overflows);
     ink = opts.audit ? mergeInkAudits(pageRecords) : null;
   } else {
     const graded = !skipIds.has(laidOutPageId);
-    geometry = opts.geometry && graded ? geometryReport(document) : [];
+    const geom = opts.geometry && graded ? measureGeometryChecks(document) : { geometry: [], overflows: [] };
+    geometry = geom.geometry;
+    overflows = geom.overflows;
     ink = opts.audit && graded ? auditInk(src, opts.auditTolerance, targetPage?.id) : null;
   }
 
-  const inkFindings = (ink && typeof ink !== "string" ? ink.findings : []).map((finding) => ({
+  const inkFindings: CompileDiagnostic[] = (ink && typeof ink !== "string" ? ink.findings : []).map((finding) => ({
     level: inkGateLevel(finding),
     message: finding.message,
     elementId: finding.elementId
   }));
-  const all: CompileDiagnostic[] = [...diagnostics, ...layoutFindings, ...geometry, ...assetFindings, ...fontFindings, ...adjustFindings, ...inkFindings];
+  const overflowDiagnostics: CompileDiagnostic[] = overflows.map((f) => ({
+    level: f.level,
+    message: f.message,
+    ...(f.elementId ? { elementId: f.elementId } : {}),
+    ...(f.estimated ? { estimated: true } : {})
+  }));
+  let effectiveRepairs = repairs;
+  let baselineFiltered = 0;
+  let all: CompileDiagnostic[] = [
+    ...diagnostics,
+    ...layoutFindings,
+    ...geometry,
+    ...overflowDiagnostics,
+    ...assetFindings,
+    ...fontFindings,
+    ...adjustFindings,
+    ...inkFindings
+  ];
+
+  if (opts.baseline) {
+    const baseRead = readDocument(opts.baseline);
+    if ("error" in baseRead) {
+      if (opts.json) console.log(JSON.stringify({ ok: false, file: src.file, error: baseRead.error }, null, 2));
+      else console.error(baseRead.error);
+      return baseRead.code;
+    }
+    const baseNorm = normalizeDesignDocument(baseRead.value);
+    const baseSynced = syncDocumentBindings(baseNorm.document);
+    const baseAllPages = opts.allPages ? laidOutAllPages(baseSynced, baseRead.value) : null;
+    const baseSingle = baseAllPages
+      ? null
+      : laidOutDocument(targetPage ? withActivePage(baseSynced, targetPage.id) : baseSynced, baseRead.value);
+    const baseDoc = (baseAllPages ?? baseSingle)!.document;
+    const baseDir = path.dirname(path.resolve(baseRead.src.file));
+    const baseCore = runCheckWith(baseDoc, {
+      strict: opts.strict,
+      geometry: false,
+      strictAssets: opts.strictAssets,
+      skipVisualPages: skipIds,
+      resolveLocalFont: (fontSrc) => {
+        const resolved = path.isAbsolute(fontSrc) ? fontSrc : path.resolve(baseDir, fontSrc);
+        return fs.existsSync(resolved);
+      }
+    });
+    const basePages = opts.allPages
+      ? (baseDoc.pages && baseDoc.pages.length > 0 ? baseDoc.pages : [getActivePage(baseDoc)]).filter((p) => !skipIds.has(p.id))
+      : skipIds.has(laidOutPageId)
+        ? []
+        : [getActivePage(baseDoc)];
+    const baseGeom = opts.geometry
+      ? basePages.flatMap((p) => {
+          const g = measureGeometryChecks(withActivePage(baseDoc, p.id));
+          return [...g.geometry, ...g.overflows];
+        })
+      : [];
+    const baseLayout = baseAllPages
+      ? basePages.flatMap((p) => baseAllPages.findingsByPage.get(p.id) ?? [])
+      : (baseSingle?.findings ?? []);
+    const baseAll: Array<{ level: string; elementId?: string; message: string }> = [
+      ...baseCore.diagnostics,
+      ...baseLayout,
+      ...baseGeom,
+      ...baseCore.assetFindings,
+      ...baseCore.fontFindings,
+      ...baseCore.adjustFindings
+    ];
+    const baseSigs = new Set(baseAll.map((d) => findingSignature(d.elementId, d.message)));
+    const baseRepairSigs = new Set(baseNorm.repairs.map((r) => `${r.path}::${r.message}`));
+    const beforeCount = all.length;
+    all = all.filter((d) => !baseSigs.has(findingSignature(d.elementId, d.message)));
+    baselineFiltered = beforeCount - all.length;
+    effectiveRepairs = repairs.filter((r) => !baseRepairSigs.has(`${r.path}::${r.message}`));
+  }
+  const seenFindings = new Set<string>();
+  all = all.filter((d) => {
+    const sig = findingSignature(d.elementId, d.message);
+    if (seenFindings.has(sig)) return false;
+    seenFindings.add(sig);
+    return true;
+  });
+
   const errors = all.filter((d) => d.level === "error");
   const warnings = all.filter((d) => d.level === "warning");
-  const { ok, lossy, failReason } = checkVerdict(repairs, errors.length, warnings.length, opts.strict);
+  const { ok, lossy, failReason } = checkVerdict(effectiveRepairs, errors.length, warnings.length, opts.strict);
 
   const canvas = targetPage?.canvas ?? document.canvas;
   const elementCount = pageRecords
@@ -316,7 +423,8 @@ export function check(
           canvas,
           elements: elementCount,
           ...(skippedPages.length > 0 ? { skippedPages } : {}),
-          repairs,
+          ...(opts.baseline ? { baseline: opts.baseline, baselineFiltered } : {}),
+          repairs: effectiveRepairs,
           lossyRepairs: lossy,
           diagnostics,
           ...(layoutFindings.length > 0 ? { layout: layoutFindings } : {}),
@@ -352,27 +460,35 @@ export function check(
     ? skippedPages.length > 0
       ? `${pageRecords.length + skippedPages.length} pages: ${pageRecords.length} graded, ${skippedPages.length} skipped (${skippedPages.map((p) => p.name || p.id).join(", ")})`
       : `${pageRecords.length} page(s)${pageRecords.length > 0 ? ` (${pageRecords.map((r) => r.id).join(", ")})` : ""}`
-    : `${targetPage ? `page "${targetPage.name}" (${targetPage.id}) · ` : ""}canvas ${canvas?.width}×${canvas?.height}${skippedNote}`;
+    : `${targetPage ? `page "${targetPage.name}" (${targetPage.id}) · ` : ""}${formatCanvasSizeLabel(canvas)}${skippedNote}`;
   console.log(`${src.file}\n  v${document.version} · ${headerScope} · ${elementCount} elements`);
   if (skippedPages.length > 0) {
     console.log(
-      `  skipped: ${skippedPages.map((p) => `${p.id} "${p.name}"`).join(", ")} — structural checks only (--skip-page)`
+      `  skipped: ${skippedPages.map((p) => `${p.id} "${p.name}"`).join(", ")} — visual and geometry checks skipped (--skip-page); structural findings still count`
     );
   }
-  console.log(`  repairs: ${repairs.length}${lossy !== repairs.length ? ` (${lossy} lossy)` : ""}`);
-  for (const r of repairs) console.log(`    [${r.kind}]${r.severity === "info" ? " (info)" : ""} ${r.path} — ${r.message}`);
+  if (opts.baseline) {
+    console.log(`  baseline: ${opts.baseline} (${baselineFiltered} pre-existing finding(s) filtered)`);
+  }
+  console.log(`  repairs: ${effectiveRepairs.length}${lossy !== effectiveRepairs.length ? ` (${lossy} lossy)` : ""}`);
+  for (const r of effectiveRepairs) console.log(`    [${r.kind}]${r.severity === "info" ? " (info)" : ""} ${r.path} — ${r.message}`);
   console.log(`  findings: ${errors.length} error(s), ${warnings.length} warning(s)`);
   for (const d of all) {
+    const estimated = (d as { estimated?: boolean }).estimated ? " (text width estimated — verify in a browser)" : "";
     console.log(
-      `    [${d.level}]${d.elementId ? ` ${d.elementId}:` : ""} ${d.message}${d.hint ? ` — fix: ${d.hint}` : ""}`
+      `    [${d.level}]${d.elementId ? ` ${d.elementId}:` : ""} ${d.message}${estimated}${d.hint ? ` — fix: ${d.hint}` : ""}`
     );
   }
   if (opts.geometry) {
     const scope = pageRecords ? ` across ${pageRecords.length} page(s)` : "";
+    const estimatedNote =
+      textMeasurementMode() === "estimate" && geometry.length > 0
+        ? " — text widths are estimated without a browser; findings marked estimated may be font-dependent"
+        : "";
     console.log(
       geometry.length === 0
         ? `  geometry: nothing outside its box, nothing left empty${scope} (--geometry)`
-        : `  geometry: ${geometry.length} measurement(s)${scope} — these are numbers, not verdicts (--geometry)`
+        : `  geometry: ${geometry.length} measurement(s)${scope} — these are numbers, not verdicts (--geometry)${estimatedNote}`
     );
   }
   if (opts.audit) {

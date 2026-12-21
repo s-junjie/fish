@@ -374,6 +374,27 @@ describe("shortcut bindings — tools", () => {
     expect(onZoomToFit).toHaveBeenCalledTimes(1);
   });
 
+  it("does not bind Shift+1 or Shift+2 to zoom commands", () => {
+    const onZoomToSelection = vi.fn();
+    const onZoomToFit = vi.fn();
+    const ctx = makeCtx([rect("a")], ["a"], { zoom: () => ({ onZoomToSelection, onZoomToFit }) });
+    for (const pressed of [
+      key({ key: "!", code: "Digit1", shift: true }),
+      key({ key: "@", code: "Digit2", shift: true })
+    ]) {
+      expect(handleShortcut(pressed, ctx)).toBe(false);
+    }
+    expect(onZoomToSelection).not.toHaveBeenCalled();
+    expect(onZoomToFit).not.toHaveBeenCalled();
+  });
+
+  it("keeps Shift+0 as the 1:1 spelling", () => {
+    const onZoomToActualSize = vi.fn();
+    const ctx = makeCtx([], [], { zoom: () => ({ onZoomToActualSize }) });
+    expect(handleShortcut(key({ key: ")", code: "Digit0", shift: true }), ctx)).toBe(true);
+    expect(onZoomToActualSize).toHaveBeenCalledTimes(1);
+  });
+
   it("switches vector edit tools via V, P, B while a path is being edited", () => {
     const onSetVectorTool = vi.fn();
     const ctx = makeCtx([rect("a")], ["a"], { editingPathId: "a", onSetVectorTool });
@@ -429,6 +450,27 @@ describe("shortcut bindings — view", () => {
     const ctx = makeCtx([], [], { onToggleUiVisible });
     handleShortcut(key({ key: "Tab", target: { tagName: "TEXTAREA" } }), ctx);
     expect(onToggleUiVisible).not.toHaveBeenCalled();
+  });
+
+  it("toggles the quick properties card on E", () => {
+    const onToggleQuickProperties = vi.fn();
+    const ctx = makeCtx([], [], { onToggleQuickProperties });
+    expect(handleShortcut(key({ key: "e", code: "KeyE" }), ctx)).toBe(true);
+    expect(onToggleQuickProperties).toHaveBeenCalledTimes(1);
+
+    const typing = makeCtx([], [], { onToggleQuickProperties });
+    handleShortcut(key({ key: "e", code: "KeyE", target: { tagName: "INPUT" } }), typing);
+    expect(onToggleQuickProperties).toHaveBeenCalledTimes(1);
+  });
+
+  it("toggles the left panel on ⌘L and the inspector on ⌘I", () => {
+    const onToggleLeftPanel = vi.fn();
+    const onToggleRightPanel = vi.fn();
+    const ctx = makeCtx([], [], { onToggleLeftPanel, onToggleRightPanel });
+    expect(handleShortcut(key({ key: "l", code: "KeyL", meta: true }), ctx)).toBe(true);
+    expect(onToggleLeftPanel).toHaveBeenCalledTimes(1);
+    expect(handleShortcut(key({ key: "i", code: "KeyI", meta: true }), ctx)).toBe(true);
+    expect(onToggleRightPanel).toHaveBeenCalledTimes(1);
   });
 
   it("activates the pen tool on P and drills into a container on Enter", () => {

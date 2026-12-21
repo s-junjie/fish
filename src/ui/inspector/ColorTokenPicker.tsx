@@ -73,7 +73,7 @@ export function ColorTokenPicker({
           preview: renderColorTokenPreview(token, activeTheme, undefined, tokenMap),
           trailing:
             boundTokenId === token.id ? (
-              <span className={`${STYLE_CARD_TRAILING_BG} flex h-6 w-6 items-center justify-center text-brand`}>
+              <span className={`${STYLE_CARD_TRAILING_BG} flex h-6 w-6 items-center justify-center text-brand-strong`}>
                 <Check size={12} />
               </span>
             ) : undefined

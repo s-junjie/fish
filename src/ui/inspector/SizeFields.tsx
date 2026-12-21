@@ -224,7 +224,7 @@ export function SizeFields({
               onClick={() => setOpenAxis(openAxis === axis ? null : axis)}
               className={`flex-none h-full pl-1 pr-[7px] flex items-center gap-0.5 text-row leading-none transition-colors ${
                 modeReadOnly
-                  ? "text-brand hover:text-brand"
+                  ? "text-brand-strong hover:text-brand-strong"
                   : "text-ink-muted hover:text-ink"
               } ${locked ? "opacity-50 cursor-not-allowed" : ""} ${selectable && openAxis === axis ? "bg-raised" : ""}`}
               title={
@@ -315,7 +315,7 @@ export function SizeFields({
               aspectLockDisabled
                 ? "opacity-50 cursor-not-allowed text-ink-dim"
                 : effectiveAspectLocked
-                ? "text-brand"
+                ? "text-brand-strong"
                 : "text-ink-dim hover:text-ink"
             }`}
             title={
@@ -340,7 +340,7 @@ export function SizeFields({
               aria-pressed={showBounds}
               onClick={() => setShowBounds((prev) => !prev)}
               className={`${FIELD_BUTTON_CLASS} bg-raised border-rule-strong ${
-                showBounds ? "text-brand" : "text-ink-dim hover:text-ink"
+                showBounds ? "text-brand-strong" : "text-ink-dim hover:text-ink"
               }`}
               title={showBounds ? t("properties.hideBounds") : t("properties.showBounds")}
               aria-label={showBounds ? t("properties.hideBounds") : t("properties.showBounds")}

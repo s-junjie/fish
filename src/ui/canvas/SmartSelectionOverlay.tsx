@@ -168,6 +168,7 @@ export function SmartSelectionOverlay({
           key={`band_${h.id}`}
           band={{ x: h.box.x, y: h.box.y, width: h.box.width, height: h.box.height, cx: h.x, cy: h.y, label: String(Math.round(h.gap)), tone: "coral" }}
           zoom={zoom}
+          kind="gap"
         />
       ))}
 

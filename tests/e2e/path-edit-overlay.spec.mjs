@@ -75,6 +75,23 @@ page.on("console", (m) => {
 
 await page.goto(pathToFileURL(html).href);
 await page.waitForFunction(() => !!window.__FISH_BRIDGE__);
+await page.waitForSelector('[data-toggle-right-inspector="true"]', { timeout: 5000 }).catch(() => {});
+await page.evaluate(() => {
+  const btn = document.querySelector('[data-toggle-right-inspector="true"]');
+  const bar = btn?.closest('[data-ui-panel="top"]');
+  if (btn && bar && getComputedStyle(bar).pointerEvents !== "none" && !document.querySelector('[data-ui-panel="right"]')) btn.click();
+});
+await page.waitForTimeout(80);
+await page.evaluate(() => {
+  const panel = document.querySelector('[data-ui-panel="right"]');
+  if (panel?.getAttribute("data-panel-placement") === "floating") document.querySelector('[data-right-dock-toggle="true"]')?.click();
+});
+await page.waitForTimeout(60);
+await page.evaluate(() => {
+  const t = document.querySelector('[data-contextual-toggle="true"]');
+  if (t && t.getAttribute("aria-pressed") === "true") t.click();
+});
+await page.waitForTimeout(60);
 await page.evaluate((elements) => {
   const bridge = window.__FISH_BRIDGE__;
   const base = bridge.getDoc();
@@ -531,7 +548,7 @@ check("clicking Pen (P) switches to Pen", await clickVectorTool("Pen (P)"));
 const quadBox = await boxOf('[data-element-id="quad_path"]');
 await page.mouse.move(quadBox.cx - quadBox.w / 4, quadBox.y + 2);
 await page.waitForTimeout(200);
-const markers = await page.evaluate(() => document.querySelectorAll("[data-path-edit] line[stroke='#1B72FF']").length);
+const markers = await page.evaluate(() => document.querySelectorAll("[data-path-edit] path[stroke='#1B72FF']:not([fill='none']), [data-path-edit] line[stroke='#1B72FF']").length);
 check("Pen marks where an inserted point would land", markers > 0, `markers=${markers}`);
 await page.mouse.click(quadBox.cx - quadBox.w / 4, quadBox.y + 2);
 await page.waitForTimeout(350);

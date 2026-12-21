@@ -3,7 +3,7 @@ import type { DesignDocument, HtmlEmbedElement } from "./dsl/types";
 import { getActivePage } from "./dsl/document-ops";
 import { sourceUriFor } from "./assets/render-uri";
 import { emitEmbedPlaceholder } from "./export-embed-placeholder";
-import { resolveHtmlSource } from "./interactions/html-embed-loader";
+import { expandHtmlAssetRefs, resolveHtmlSource } from "./interactions/html-embed-loader";
 import { findElementById } from "./geometry/tree-ops";
 import { getShapeLocalPath } from "./geometry/gradient-utils";
 import { externalFetch } from "./net/external-fetch";
@@ -86,7 +86,7 @@ async function embedRasterUri(
   doc: DesignDocument,
   scale: number
 ): Promise<string | null> {
-  const inline = resolveHtmlSource(doc, el.srcdoc);
+  const inline = expandHtmlAssetRefs(resolveHtmlSource(doc, el.srcdoc), doc, (uri) => sourceUriFor(uri));
   if (inline.trim()) {
     const raster = await rasterizeHtml(inline, el.width, el.height, scale);
     if (raster) return raster;

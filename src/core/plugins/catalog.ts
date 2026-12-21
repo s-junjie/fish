@@ -61,6 +61,18 @@ export async function fetchPluginCatalog(
   return data;
 }
 
+export function isNewerVersion(remote: string, installed: string): boolean {
+  const r = remote.split(".").map((x) => parseInt(x, 10) || 0);
+  const inst = installed.split(".").map((x) => parseInt(x, 10) || 0);
+  for (let i = 0; i < Math.max(r.length, inst.length); i += 1) {
+    const rv = r[i] ?? 0;
+    const iv = inst[i] ?? 0;
+    if (rv > iv) return true;
+    if (rv < iv) return false;
+  }
+  return false;
+}
+
 export async function installPluginFromCatalog(
   manifest: PluginManifest,
   options?: {
@@ -70,7 +82,7 @@ export async function installPluginFromCatalog(
 ): Promise<PluginManifest> {
   const url = pluginBundleUrl(manifest, options?.catalogBaseUrl);
   const doFetch = options?.fetchImpl ?? globalThis.fetch;
-  const res = await doFetch(url);
+  const res = await doFetch(url, { cache: "no-store" });
   if (!res.ok) {
     throw new Error(`failed to download plugin bundle from ${url} (status ${res.status})`);
   }

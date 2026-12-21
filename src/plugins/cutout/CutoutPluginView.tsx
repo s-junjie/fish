@@ -155,7 +155,7 @@ export function CutoutPluginView({ context }: CutoutPluginViewProps) {
           className="relative max-h-full max-w-full object-contain"
         />
         {resultUri && (
-          <div className="absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded-ctl bg-surface border border-rule text-micro text-brand font-medium flex items-center gap-1">
+          <div className="absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded-ctl bg-surface border border-rule text-micro text-brand-strong flex items-center gap-1">
             <CheckGlyph size={10} />
             <span>{i18n.applied}</span>
           </div>

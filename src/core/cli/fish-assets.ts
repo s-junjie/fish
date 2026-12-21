@@ -5,6 +5,8 @@ import { compactDocumentJson, documentJson } from "../document-json";
 import { normalizeDesignDocument } from "../dsl/normalize";
 import { createId } from "../id";
 import { openverseProvider } from "../../plugins/_shared/assets/openverse-provider";
+import { searchWikimedia } from "../../plugins/_shared/assets/wikimedia-search";
+import { readConfiguredPixabayKey, searchPixabay } from "../../plugins/_shared/assets/pixabay-search";
 import { setIconifyStorage } from "../../plugins/_shared/assets/iconify";
 import { lucideProvider, remixProvider, searchIconifySet } from "../../plugins/_shared/assets/iconify-provider";
 import { parseSvgIconDocument, scaleSvgPathData } from "../../plugins/_shared/assets/svg-body";
@@ -727,22 +729,34 @@ async function searchAssets(query: string, opts: AssetsCommandOpts): Promise<num
     return 0;
   }
 
-  if (source !== "openverse") {
-    console.error(`unknown asset source "${source}" (supported: openverse, lucide, ri)`);
+  if (source !== "openverse" && source !== "wikimedia" && source !== "pixabay") {
+    console.error(`unknown asset source "${source}" (supported: openverse, wikimedia, pixabay, lucide, ri)`);
     return 2;
   }
 
   let results;
   try {
-    results = await openverseProvider.search(query, limit);
+    if (source === "wikimedia") {
+      results = await searchWikimedia(query, limit);
+    } else if (source === "pixabay") {
+      const apiKey = readConfiguredPixabayKey();
+      if (!apiKey) {
+        console.error("pixabay search needs PIXABAY_API_KEY in the environment");
+        return 2;
+      }
+      results = await searchPixabay(apiKey, query, limit);
+    } else {
+      results = await openverseProvider.search(query, limit);
+    }
   } catch (err) {
-    console.error(`openverse search failed: ${message(err)}`);
+    console.error(`${source} search failed: ${message(err)}`);
     return 1;
   }
 
+  const sourceLabel = source === "wikimedia" ? "Wikimedia" : source === "pixabay" ? "Pixabay" : "Openverse";
   if (results.length === 0) {
-    if (opts.json) console.log(JSON.stringify({ source: "openverse", query, count: 0, results: [] }, null, 2));
-    else console.log(`Openverse · 0 matches for "${query}"`);
+    if (opts.json) console.log(JSON.stringify({ source, query, count: 0, results: [] }, null, 2));
+    else console.log(`${sourceLabel} · 0 matches for "${query}"`);
     return 0;
   }
 
@@ -835,11 +849,11 @@ async function searchAssets(query: string, opts: AssetsCommandOpts): Promise<num
   }
 
   if (opts.json) {
-    console.log(JSON.stringify({ source: "openverse", query, count: results.length, results }, null, 2));
+    console.log(JSON.stringify({ source, query, count: results.length, results }, null, 2));
     return 0;
   }
 
-  console.log(`Openverse · ${results.length} match(es) for "${query}"`);
+  console.log(`${sourceLabel} · ${results.length} match(es) for "${query}"`);
   for (const [idx, r] of results.entries()) {
     const dim = r.width && r.height ? `${r.width}×${r.height}` : "unmeasured";
     const by = r.credit?.name ? ` · Photo by ${r.credit.name}` : "";

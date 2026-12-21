@@ -102,7 +102,7 @@ export interface NormalizationRepair {
 }
 
 export interface NormalizeContext {
-  canvas?: { width: number; height: number };
+  canvas?: { width?: number; height?: number };
   preserveUnknown?: boolean;
 }
 

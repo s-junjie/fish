@@ -1,11 +1,17 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { useRefEffect } from "../hooks/lifecycle";
 import { useSettledValue } from "../hooks/useSettledValue";
-import { DesignDocument, DesignElement, TextElement, PathElement, VectorNetwork, VectorPt } from "../../core/dsl/types";
+import { DesignDocument, DesignElement, FrameElement, TextElement, PathElement, VectorNetwork, VectorPt } from "../../core/dsl/types";
 import { getActivePage } from "../../core/dsl/document-ops";
 import { GuideLine } from "../../core/geometry/snap-guides";
 import type { TextEditRange } from "../../core/interactions/text-spans";
 import { DocumentStage } from "./DocumentStage";
+import { CanvasStage } from "./CanvasStage";
+import { hitTestScene } from "../../core/engine/hit-test";
+import type { RenderScene } from "../../core/engine/scene-graph";
+import { EmbeddedMediaOverlay } from "./EmbeddedMediaOverlay";
+import { CanvasChromeAndSpecialOverlay, collectSpecialSvgNodeIds } from "./CanvasChromeAndSpecialOverlay";
+import { InlineTextEditOverlay } from "./InlineTextEditOverlay";
 import { SelectionOverlay } from "./SelectionOverlay";
 import { useInspectorOverlayHidden } from "../hooks/inspector-activity";
 import { tidyBadgeReach } from "./SmartSelectionOverlay";
@@ -15,6 +21,7 @@ import type { MarqueeRect } from "../hooks/useCanvasGestures";
 import type { CropCorner, CropHandle } from "../../core/geometry/image-crop";
 import { imageCropTarget } from "../hooks/image-crop-edit";
 import { useSignalValue } from "../hooks/useSignalValue";
+import { activeMediaId, canvasElementDragging, canvasGestureArmed } from "../workspace-state";
 import { MeasureResult } from "../../core/geometry/measure-guides";
 import { LIVE_CHROME_SELECTOR } from "../../core/chrome-markers";
 import { documentNeedsFilterLod } from "./filter-lod-presence";
@@ -23,25 +30,24 @@ import { GridCellOverlay } from "./GridCellOverlay";
 import { LayoutGuideLayer } from "./LayoutGuideLayer";
 import { SpacingOverlay } from "./SpacingOverlay";
 import { SmartSelectionInfo } from "../../core/geometry/smart-selection";
+import type { PaddingSide } from "../../core/geometry/padding-handles";
 import { VectorEditOverlay } from "./vector-edit/VectorEditOverlay";
 import { vectorBendModSignal, vectorModeCursor } from "./vector-edit/vector-cursors";
 import { ViewportBox } from "../../core/geometry/cull";
-import { ShapeDraftGeometry, isSelectingTool } from "../../core/geometry/shape-creation";
-import type { ToolType, VectorEditTool } from "../../core/tools";
+import { ShapeDraftGeometry } from "../../core/geometry/shape-creation";
+import type { VectorEditTool } from "../../core/tools";
 import { ShapeDrawOverlay } from "./ShapeDrawOverlay";
-import { BooleanChildOverlay } from "./BooleanOverlay";
-import { findBooleanAncestors } from "../../core/geometry/boolean-hit";
-import { elementAABB, isLineElement } from "../../core/geometry/element-bounds";
-import { findElementById, computeParentWorldMatrix, isContainer } from "../../core/geometry/tree-ops";
-import { elementTransformMatrix } from "../../core/geometry/transforms";
-import { tiltOutlinePoints } from "../../core/geometry/projection";
-import { identityMatrix, matrixToSvg, multiply } from "../../core/geometry/matrix";
+import { HoverOutlineOverlay } from "./HoverOutlineOverlay";
+import { elementAABB } from "../../core/geometry/element-bounds";
+import { resolvePageExportBounds } from "../../core/geometry/page-bounds";
+import { findElementById, isContainer } from "../../core/geometry/tree-ops";
+import { identityMatrix } from "../../core/geometry/matrix";
 import { transformBoundsToAABB } from "../../core/geometry/bounds";
 import { worldMatrixOf, worldShapeMatrixOf } from "../../core/interactions/component-swap";
 import { openLinkFromEvent } from "../link-activation";
 import { DEFAULT_CANVAS_BACKGROUND } from "../../core/dsl/defaults";
 import { t } from "../../i18n";
-import { CANVAS_SELECT, CANVAS_COMPONENT, CANVAS_ON_SELECT, withAlpha } from "./canvas-colors";
+import { CANVAS_SELECT, withAlpha } from "./canvas-colors";
 import { pageNeedsBackdropSafeStage } from "./stage-transform-mode";
 import { MorphPairOverlay } from "./MorphPairOverlay";
 import { FlowConnectionsOverlay } from "./FlowConnectionsOverlay";
@@ -92,6 +98,7 @@ showMorphLines?: boolean;
 morphHighlightId?: string | null;
   swapDropBox?: { x: number; y: number; width: number; height: number } | null;
   onGapDragStart?: (e: any, handleId: string) => void;
+  onPaddingDragStart?: (e: any, frameId: string, side: PaddingSide) => void;
   onTidySpacing?: (axis: "x" | "y") => void;
   onDotDragStart?: (e: any, dot: any) => void;
   editingPathElement?: PathElement | null;
@@ -248,6 +255,7 @@ export function CanvasArea({
   morphHighlightId,
   swapDropBox,
   onGapDragStart,
+  onPaddingDragStart,
   onTidySpacing,
   onDotDragStart,
   editingPathElement,
@@ -403,8 +411,16 @@ const cropTarget = useSignalValue(imageCropTarget);
   }
 
 const smartHoverBox = (() => {
-    const frame = smartSelection?.parentFrame;
-if (frame) {
+    const frame =
+      smartSelection?.parentFrame ??
+      (selectedElements.length === 1 &&
+      primarySelected &&
+      primarySelected.type === "frame" &&
+      primarySelected.visible !== false &&
+      layoutOf(primarySelected)
+        ? (primarySelected as FrameElement)
+        : null);
+    if (frame) {
       return transformBoundsToAABB(elementAABB(frame), worldMatrixOf(doc, frame))!;
     }
     if (multiBounds) {
@@ -427,6 +443,7 @@ const reach = tidyBadgeReach(smartSelection?.unevenAxes.length ?? 0) / zoom;
   const containerRectRef = useRef<DOMRect | null>(null);
   const lastPointerRef = useRef<{ x: number; y: number } | null>(null);
   const rootSvgRef = useRef<SVGSVGElement | null>(null);
+  const renderSceneRef = useRef<RenderScene | null>(null);
 
   const evaluateSmartHover = (clientX: number, clientY: number) => {
     const box = smartHoverBox;
@@ -486,13 +503,86 @@ const reach = tidyBadgeReach(smartSelection?.unevenAxes.length ?? 0) / zoom;
   };
 
   const pageCanvas = activePage.canvas || doc.canvas;
+  const usesDefaultBg =
+    !pageCanvas.background ||
+    (pageCanvas.background.type === "solid" &&
+      !pageCanvas.background.tokenId &&
+      pageCanvas.background.color.toLowerCase() === DEFAULT_CANVAS_BACKGROUND.toLowerCase());
   const canvasBgColor = pageCanvas.background?.type === "solid" ? pageCanvas.background.color : DEFAULT_CANVAS_BACKGROUND;
-
-const pageNeedsGroup = useMemo(
-    () => pageNeedsBackdropSafeStage(activePage.children),
-    [activePage.children]
+  const editorBgColor = usesDefaultBg ? "rgb(var(--fish-paper))" : canvasBgColor;
+  const canvasOnlyBounds = useMemo(
+    () => (isCanvasOnlyView ? resolvePageExportBounds(doc, activePage) : null),
+    [isCanvasOnlyView, doc, activePage]
   );
-  const stageNeedsGroup = isCanvasOnlyView || pageNeedsGroup;
+  const effectiveOrigin = isCanvasOnlyView
+    ? headlessOrigin ??
+      (canvasOnlyBounds && (canvasOnlyBounds.x !== 0 || canvasOnlyBounds.y !== 0)
+        ? { x: canvasOnlyBounds.x, y: canvasOnlyBounds.y }
+        : null)
+    : null;
+
+const [hitZoomAtMount] = useState(zoom);
+  const settledZoom = useSettledValue(zoom, HIT_ZOOM_SETTLE_MS);
+  const settledPan = useSettledValue(pan, HIT_ZOOM_SETTLE_MS);
+  const hitZoom = isCanvasOnlyView ? hitZoomAtMount : settledZoom;
+  const tiltGesture = !isCanvasOnlyView && zoom !== settledZoom;
+  const isViewportGesturing =
+    !isCanvasOnlyView &&
+    (isCanvasPanning || tiltGesture || pan.x !== settledPan.x || pan.y !== settledPan.y);
+  const needsFilterLod = useMemo(() => documentNeedsFilterLod(docRef.current), [docRef.current]);
+
+  const useCanvasEngine = !isCanvasOnlyView;
+  const isDraggingElement = useSignalValue(canvasElementDragging);
+  const isGestureArmed = useSignalValue(canvasGestureArmed);
+  const activeMedia = useSignalValue(activeMediaId);
+
+  const staleActiveMedia =
+    Boolean(activeMedia) &&
+    (Boolean(presentActive) ||
+      activeTool !== "select" ||
+      selectedIds.size !== 1 ||
+      !selectedIds.has(activeMedia!));
+  useMemo(() => {
+    if (!staleActiveMedia) return;
+    queueMicrotask(() => {
+      if (activeMediaId.value === activeMedia) activeMediaId.value = null;
+    });
+  }, [staleActiveMedia, activeMedia]);
+
+  const interactiveMediaId =
+    !presentActive &&
+    !isPanMode &&
+    !isCanvasPanning &&
+    !isDraggingElement &&
+    !isGestureArmed &&
+    activeTool === "select" &&
+    selectedIds.size === 1 &&
+    primarySelected &&
+    activeMedia === primarySelected.id &&
+    (primarySelected.type === "html" || primarySelected.type === "video")
+      ? primarySelected.id
+      : null;
+
+  const pageNeedsGroup = useMemo(
+    () =>
+      useCanvasEngine
+        ? false
+        : pageNeedsBackdropSafeStage(activePage.children, isCanvasOnlyView ? undefined : settledZoom),
+    [activePage.children, isCanvasOnlyView, settledZoom, useCanvasEngine]
+  );
+  const stageNeedsGroup = isCanvasOnlyView || (pageNeedsGroup && !isViewportGesturing);
+  const stageElements = useMemo(
+    () =>
+      isCanvasOnlyView || editingElementState === "default"
+        ? activePage.children
+        : applyPreviewElementState(activePage.children, selectedIds, editingElementState, docRef.current),
+    [isCanvasOnlyView, editingElementState, activePage.children, selectedIds, docRef]
+  );
+
+  const specialSvgIds = useMemo(
+    () => (useCanvasEngine && !presentActive ? collectSpecialSvgNodeIds(stageElements) : null),
+    [useCanvasEngine, presentActive, stageElements]
+  );
 
 const editingPathShapeMatrix = useMemo(
     () => (editingPathElement ? worldShapeMatrixOf(doc, editingPathElement) : null),
@@ -501,17 +591,11 @@ const editingPathShapeMatrix = useMemo(
 
   const stageTransform = stageNeedsGroup
     ? isCanvasOnlyView
-      ? headlessOrigin
-        ? `translate(${-headlessOrigin.x}, ${-headlessOrigin.y})`
+      ? effectiveOrigin
+        ? `translate(${-effectiveOrigin.x}, ${-effectiveOrigin.y})`
         : undefined
       : `translate(${pan.x}, ${pan.y}) scale(${zoom})`
     : undefined;
-
-const [hitZoomAtMount] = useState(zoom);
-  const settledZoom = useSettledValue(zoom, HIT_ZOOM_SETTLE_MS);
-  const hitZoom = isCanvasOnlyView ? hitZoomAtMount : settledZoom;
-  const tiltGesture = !isCanvasOnlyView && zoom !== settledZoom;
-  const needsFilterLod = useMemo(() => documentNeedsFilterLod(docRef.current), [docRef.current]);
 
 useLayoutEffect(() => {
     if (isCanvasOnlyView) return;
@@ -526,9 +610,9 @@ useLayoutEffect(() => {
     if (isCanvasOnlyView || !needsFilterLod) return;
     const svg = rootSvgRef.current;
     if (!svg) return;
-    applyBackdropLod(svg, zoom);
+    applyBackdropLod(svg, zoom, isViewportGesturing);
     applyShadowLod(svg, zoom);
-  }, [zoom, isCanvasOnlyView, needsFilterLod, doc]);
+  }, [zoom, isViewportGesturing, isCanvasOnlyView, needsFilterLod, doc, viewportBox]);
 
   return (
     <div
@@ -565,15 +649,19 @@ isCanvasOnlyView ? (e: any) => void openLinkFromEvent(e) : onCanvasClick
               position: "absolute",
               top: 0,
               left: 0,
-              width: `${pageCanvas.width ?? 1920}px`,
-              height: `${pageCanvas.height ?? 1080}px`,
+              ...(headlessOrigin
+                ? { width: "100vw", height: "100vh", minWidth: "100vw", minHeight: "100vh" }
+                : {
+                    width: `${canvasOnlyBounds!.width}px`,
+                    height: `${canvasOnlyBounds!.height}px`
+                  }),
               backgroundColor: canvasBgColor,
               overflow: "hidden",
               margin: 0,
               padding: 0
             }
             : {
-                backgroundColor: canvasBgColor,
+                backgroundColor: editorBgColor,
                 contain: "layout paint",
                 isolation: "isolate",
                 ...(canvasVectorCursor ? { cursor: canvasVectorCursor } : {})
@@ -582,7 +670,7 @@ isCanvasOnlyView ? (e: any) => void openLinkFromEvent(e) : onCanvasClick
       className={
         isCanvasOnlyView
           ? "relative"
-          : `absolute inset-0 overflow-hidden ${
+          : `absolute inset-0 overflow-hidden transition-colors duration-base ease-snap ${
               isCanvasPanning
                 ? "cursor-grabbing"
                 : isPanMode
@@ -606,38 +694,77 @@ isCanvasOnlyView ? (e: any) => void openLinkFromEvent(e) : onCanvasClick
             }`
       }
     >
+      {useCanvasEngine && !presentActive && (
+        <CanvasStage
+          elements={stageElements}
+          doc={doc}
+          docRef={docRef}
+          zoom={zoom}
+          pan={pan}
+          isGesturing={isViewportGesturing}
+          backgroundColor={editorBgColor}
+          editingCanvasTextId={editingCanvasTextId}
+          hiddenIds={specialSvgIds}
+          booleanPreview={booleanPreview}
+          onElementMouseDown={onElementMouseDown}
+          onDoubleClickElement={(_e, el) => {
+            if (el.type === "text") {
+              onStartCanvasTextEdit(el as TextElement);
+            } else if (
+              !isContainer(el) &&
+              el.type !== "instance" &&
+              !(el as { __instanceId?: string }).__instanceId
+            ) {
+              setSelectedIds(new Set([el.id]));
+            }
+          }}
+          overlaySvgRef={rootSvgRef}
+          onSceneReady={(scene) => {
+            renderSceneRef.current = scene;
+          }}
+        />
+      )}
       <svg
         ref={svgHost}
         style={
           isCanvasOnlyView
             ? {
-                width: `${pageCanvas.width ?? 1920}px`,
-                height: `${pageCanvas.height ?? 1080}px`,
+                ...(headlessOrigin
+                  ? { width: "100vw", height: "100vh", minWidth: "100vw", minHeight: "100vh" }
+                  : {
+                      width: `${canvasOnlyBounds!.width}px`,
+                      height: `${canvasOnlyBounds!.height}px`
+                    }),
                 display: "block",
-"--fish-zoom": 1
+                "--fish-zoom": 1
               }
             : {
                 overflow: "visible",
                 display: "block",
-...(stageNeedsGroup
+                ...(stageNeedsGroup
                   ? {}
                   : {
                       transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
                       transformOrigin: "0 0"
                     }),
-"--fish-zoom": hitZoom
+                "--fish-zoom": hitZoom
               }
         }
-        className={isCanvasOnlyView ? "" : "w-full h-full pointer-events-auto"}
+        className={
+          isCanvasOnlyView
+            ? ""
+            : "absolute inset-0 w-full h-full pointer-events-none"
+        }
       >
-        <g ref={pageHost} transform={stageTransform} data-stage-transform="true">
-          {!presentActive && (
+        <g
+          ref={pageHost}
+          transform={stageTransform}
+          data-stage-transform="true"
+          style={useCanvasEngine ? { pointerEvents: "auto" } : undefined}
+        >
+          {!presentActive && !useCanvasEngine && (
             <DocumentStage
-              elements={
-                isCanvasOnlyView || editingElementState === "default"
-                  ? activePage.children
-                  : applyPreviewElementState(activePage.children, selectedIds, editingElementState, docRef.current)
-              }
+              elements={stageElements}
               allElements={allElements}
               docRef={docRef}
               zoom={isCanvasOnlyView ? 1 : zoom}
@@ -666,6 +793,68 @@ isCanvasOnlyView ? (e: any) => void openLinkFromEvent(e) : onCanvasClick
               onOnPathTextBounds={isCanvasOnlyView ? undefined : onOnPathTextBounds}
               editingPathId={editingPathElement ? editingPathElement.id : null}
               booleanPreview={booleanPreview}
+            />
+          )}
+          {useCanvasEngine && !presentActive && (
+            <EmbeddedMediaOverlay
+              elements={stageElements}
+              doc={doc}
+              docRef={docRef}
+              zoom={settledZoom}
+              viewportBox={viewportBox}
+              selectedIds={selectedIds}
+              setSelectedIds={setSelectedIds}
+              activeTool={activeTool}
+              interactiveMediaId={interactiveMediaId}
+              canvasContainerRef={canvasContainerRef}
+              onEmbedWheel={onWheel}
+              onElementMouseDown={onElementMouseDown}
+            />
+          )}
+          {useCanvasEngine && !presentActive && (
+            <CanvasChromeAndSpecialOverlay
+              elements={stageElements}
+              allElements={allElements}
+              doc={doc}
+              docRef={docRef}
+              zoom={settledZoom}
+              tiltGesture={tiltGesture}
+              viewportBox={viewportBox}
+              selectedIds={selectedIds}
+              setSelectedIds={setSelectedIds}
+              activeTool={activeTool}
+              dragOverFrameId={dragOverFrameId}
+              editingCanvasTextId={editingCanvasTextId}
+              editingPathId={editingPathElement ? editingPathElement.id : null}
+              prototypeMode={prototypeMode}
+              booleanPreview={booleanPreview}
+              onElementMouseDown={onElementMouseDown}
+              onSetStartFrame={onSetStartFrame}
+              onStartCanvasTextEdit={onStartCanvasTextEdit}
+              onOnPathTextBounds={onOnPathTextBounds}
+            />
+          )}
+          {useCanvasEngine && !presentActive && editingCanvasTextId && (
+            <InlineTextEditOverlay
+              doc={doc}
+              docRef={docRef}
+              allElements={allElements}
+              editingCanvasTextId={editingCanvasTextId}
+              zoom={zoom}
+              selectedIds={selectedIds}
+              setSelectedIds={setSelectedIds}
+              activeTool={activeTool}
+              canvasTextDraft={canvasTextDraft}
+              setCanvasTextDraft={setCanvasTextDraft}
+              canvasTextInputRef={canvasTextInputRef}
+              onElementMouseDown={onElementMouseDown}
+              onStartCanvasTextEdit={onStartCanvasTextEdit}
+              onTextSelect={onTextSelect}
+              onCommitCanvasText={onCommitCanvasText}
+              onCancelCanvasText={onCancelCanvasText}
+              onUndoCanvasText={onUndoCanvasText}
+              onRedoCanvasText={onRedoCanvasText}
+              onOnPathTextBounds={onOnPathTextBounds}
             />
           )}
 
@@ -763,9 +952,11 @@ isCanvasOnlyView ? (e: any) => void openLinkFromEvent(e) : onCanvasClick
                     gapDragActive={Boolean(isGapDragActive)}
                     dropBox={swapDropBox}
                     onGapDragStart={onGapDragStart}
+                    onPaddingDragStart={onPaddingDragStart}
                     onTidySpacing={onTidySpacing}
                     onDotDragStart={onDotDragStart}
                     onResizePointerDown={onResizePointerDown}
+                    onElementMouseDown={onElementMouseDown}
                     onMultiResizePointerDown={onMultiResizePointerDown}
                     onRotatePointerDown={onRotatePointerDown}
                     onEndpointPointerDown={onEndpointPointerDown}
@@ -802,44 +993,16 @@ isCanvasOnlyView ? (e: any) => void openLinkFromEvent(e) : onCanvasClick
 
               <SpacingOverlay doc={doc} zoom={zoom} />
 
-              {hoverSelectId && isSelectingTool(activeTool as ToolType) && (() => {
-                const hel = findElementById(allElements, hoverSelectId);
-                if (!hel || hel.visible === false || selectedIds.has(hel.id)) return null;
-                if (findBooleanAncestors(allElements, hel.id).length > 0) {
-                  return <BooleanChildOverlay doc={doc} elements={[hel]} zoom={zoom} hover />;
-                }
-                const sw = 1.5 / zoom;
-                const outlineProps = {
-                  fill: "none",
-                  stroke: CANVAS_SELECT,
-                  strokeWidth: sw,
-                  strokeDasharray: `${4 / zoom} ${3 / zoom}`,
-                  pointerEvents: "none" as const,
-                  opacity: 0.85
-                };
-                if (isLineElement(hel)) {
-                  return (
-                    <g data-overlay="true" transform={matrixToSvg(worldMatrixOf(doc, hel))}>
-                      <line {...outlineProps} x1={hel.x} y1={hel.y} x2={hel.x + hel.dx} y2={hel.y + hel.dy} />
-                    </g>
-                  );
-                }
-                const worldM = computeParentWorldMatrix(allElements, hel.id);
-                const box = elementAABB(hel);
-                const tiltPts = tiltOutlinePoints(hel);
-                return (
-                  <g
-                    data-overlay="true"
-                    transform={matrixToSvg(multiply(worldM, elementTransformMatrix(hel, box.x + box.width / 2, box.y + box.height / 2)))}
-                  >
-                    {tiltPts ? (
-                      <polygon {...outlineProps} data-hover-tilt="true" points={tiltPts} />
-                    ) : (
-                      <rect {...outlineProps} x={box.x} y={box.y} width={box.width} height={box.height} />
-                    )}
-                  </g>
-                );
-              })()}
+              {!presentActive && (
+                <HoverOutlineOverlay
+                  doc={doc}
+                  allElements={allElements}
+                  zoom={zoom}
+                  activeTool={activeTool}
+                  selectedIds={selectedIds}
+                  hoverSelectId={hoverSelectId}
+                />
+              )}
 
               {prototypeMode && !isMeasuring && selectedElements.length === 1 && primarySelected && (
                 <OverlayPositionOverlay
@@ -873,7 +1036,17 @@ isCanvasOnlyView ? (e: any) => void openLinkFromEvent(e) : onCanvasClick
         </g>
       </svg>
       {commentsOverlayProps && (
-        <CommentsOverlay {...commentsOverlayProps} />
+        <CommentsOverlay
+          {...commentsOverlayProps}
+          hitTestElement={
+            commentsOverlayProps.hitTestElement ??
+            ((wx, wy) => {
+              const scene = renderSceneRef.current;
+              if (!scene) return null;
+              return hitTestScene(scene, wx, wy, { zoom })?.id ?? null;
+            })
+          }
+        />
       )}
     </div>
   );

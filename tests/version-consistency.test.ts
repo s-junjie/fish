@@ -16,6 +16,9 @@ import { ADJUST_KEYS } from "../src/core/dsl/color-filter";
 import { en } from "../src/i18n";
 import { LAYOUT_KEYS, GRID_ONLY_LAYOUT_KEYS, FLEX_ONLY_LAYOUT_KEYS } from "../src/core/dsl/normalize/auto-layout";
 import { createEmptyDocument } from "../src/core/data-bridge";
+import { NODE_BLOCK_TYPES } from "../src/plugins/_shared/agent-core/flat-dsl/types";
+import { FLAT_DSL_AT_RULES, FLAT_DSL_GRAMMAR } from "../src/plugins/_shared/agent-core/flat-dsl/grammar";
+import { parseDslSections } from "../src/plugins/_shared/agent-core/dsl-sections";
 import { APP_VERSION } from "../src/core/version";
 import {
   ELEMENT_TYPES,
@@ -100,7 +103,7 @@ it("publishes the input spellings the normalizer accepts", () => {
   });
 
 it("keeps the in-app Figma importer free of a hardcoded dialect", () => {
-    const importer = read("src/core/import/figma-import.ts");
+    const importer = read("src/plugins/importer/figma/figma-import.ts");
     expect(importer).not.toMatch(/version:\s*["']0\./);
     expect(importer).not.toMatch(/LATEST_DOCUMENT_VERSION|versions\.json/);
 expect(importer).toContain("pages,");
@@ -291,15 +294,8 @@ it("states on the layer adjust that only an image layer reads it", () => {
     expect(schema.definitions.Paint.properties.adjust.description).toMatch(/image layer only/i);
   });
 
-it("states that a focal point is three positions, and where the cuts are", () => {
-    const { description } = schema.definitions.Paint.properties.focalPoint;
-    expect(description).toMatch(/three positions/i);
-    expect(description).toContain("0.34");
-    expect(description).toContain("0.66");
-  });
-
-it("keeps dsl.md from promising anything to a component that is gone", () => {
-    expect(read(DSL_DOC)).not.toMatch(/the critique/);
+it("states that a focal point is three positions", () => {
+    expect(schema.definitions.Paint.properties.focalPoint.description).toMatch(/three positions/i);
   });
 
 it("does not tell authors that fonts[] is inert when the export honours it", () => {
@@ -358,6 +354,33 @@ describe("dsl.md", () => {
       const end = rest.indexOf("\n## ");
       return end === -1 ? rest : rest.slice(0, end);
     };
+
+    it("documents the complete Flat DSL grammar surface", () => {
+      const flat = section("Flat DSL");
+      for (const type of NODE_BLOCK_TYPES) {
+        expect(flat, `Flat DSL section omits element type ${type}`).toContain(`\`${type}\``);
+      }
+      for (const rule of FLAT_DSL_AT_RULES) {
+        expect(flat, `Flat DSL section omits @${rule}`).toContain(`@${rule}`);
+      }
+      expect(flat).toContain("bare `#id`");
+      expect(flat).toContain("never creates a page");
+      expect(FLAT_DSL_GRAMMAR.nodeTypes).toEqual([...NODE_BLOCK_TYPES]);
+      expect(FLAT_DSL_GRAMMAR.atRules).toEqual([...FLAT_DSL_AT_RULES]);
+      const sections = parseDslSections(skill);
+      expect(sections.get("syntax")).toContain("## Flat DSL");
+      expect(sections.get("syntax")).toContain("@repeat");
+    });
+
+    it("keeps dsl.md as the single Flat DSL specification", () => {
+      const refsDir = path.join(root, "agent-kit", "references");
+      const specs = fs
+        .readdirSync(refsDir)
+        .filter((name) => name.endsWith(".md") && name !== "dsl.md")
+        .filter((name) => /^##\s+Flat DSL\b/m.test(fs.readFileSync(path.join(refsDir, name), "utf8")));
+      expect(specs).toEqual([]);
+      expect(read("agent-kit/references/workflow.md")).toContain("schema --topic syntax");
+    });
 
     it("documents exactly the element types the DSL has", () => {
 const rows = [

@@ -14,6 +14,7 @@ type DesignSystemTab = "tokens" | "styles";
 interface DesignSystemSectionProps {
   doc: DesignDocument;
   docRef: { current: DesignDocument };
+  setDoc: (updater: (doc: DesignDocument) => DesignDocument) => void;
   commitSnapshot: (newDoc: DesignDocument) => void;
   isTableOpen: boolean;
   onToggleTable: () => void;
@@ -22,6 +23,7 @@ interface DesignSystemSectionProps {
 export function DesignSystemSection({
   doc,
   docRef,
+  setDoc,
   commitSnapshot,
   isTableOpen,
   onToggleTable
@@ -41,7 +43,7 @@ export function DesignSystemSection({
           title={t("tokens.openTablePanel")}
           aria-label={t("tokens.openTablePanel")}
           className={`flex items-center justify-center shrink-0 rounded-swatch ${
-            isTableOpen ? "text-brand bg-raised hover:text-brand" : "text-ink-muted hover:text-ink"
+            isTableOpen ? "text-brand-strong bg-raised hover:text-brand-strong" : "text-ink-muted hover:text-ink"
           }`}
         >
           <SwatchBook size={14} />
@@ -61,7 +63,12 @@ export function DesignSystemSection({
 
       {tab === "tokens" ? (
         <div className="space-y-4">
-          <ColorTokenList doc={doc} docRef={docRef} commitSnapshot={commitSnapshot} />
+          <ColorTokenList
+            doc={doc}
+            docRef={docRef}
+            setDoc={setDoc}
+            commitSnapshot={commitSnapshot}
+          />
           <NumberTokenList doc={doc} docRef={docRef} commitSnapshot={commitSnapshot} />
         </div>
       ) : (

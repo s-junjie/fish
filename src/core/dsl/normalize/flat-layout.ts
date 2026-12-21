@@ -113,6 +113,8 @@ export function readFlatAutoLayout(
 
   const displayRaw = get("display");
   const display = displayModeOf(displayRaw);
+  let effectiveDisplay = display;
+  let effectiveDisplayRaw = displayRaw;
   if (display === "none") {
     repairs.push({
       kind: "layout",
@@ -120,6 +122,14 @@ export function readFlatAutoLayout(
       severity: "info",
       message: `display "none" normalized to visible: false`
     });
+    const hasOtherLayoutKeys =
+      hasPaddingSides ||
+      FLAT_LAYOUT_KEYS.some((k) => k !== "display" && flat.has(k));
+    if (hasOtherLayoutKeys) {
+      const hasGridKey = GRID_ONLY_FLAT_KEYS.some(([k]) => flat.has(k));
+      effectiveDisplay = hasGridKey ? "grid" : "flex";
+      effectiveDisplayRaw = effectiveDisplay;
+    }
   } else if (display === "block") {
     repairs.push({
       kind: "layout",
@@ -127,7 +137,7 @@ export function readFlatAutoLayout(
       message: `display "block" is free canvas placement, not CSS block flow: children keep their x/y instead of stacking. Omit display for free placement, or set display "flex" with "flex-direction": "column" to stack children`
     });
   }
-  if (display === undefined || NO_LAYOUT_DISPLAYS.has(display)) {
+  if (effectiveDisplay === undefined || NO_LAYOUT_DISPLAYS.has(effectiveDisplay)) {
     const dropped: string[] = [];
     const seen = new Set<string>();
     for (const key of [...FLAT_LAYOUT_KEYS, ...BOX_SIDE_LONGHAND_KEYS("padding")]) {
@@ -157,7 +167,7 @@ export function readFlatAutoLayout(
     });
   }
 
-  const isGrid = display === "grid";
+  const isGrid = effectiveDisplay === "grid";
   const cols = parseFlatGridTemplate(get("grid-template-columns"), true);
   const rows = parseFlatGridTemplate(get("grid-template-rows"), false);
 
@@ -168,13 +178,24 @@ export function readFlatAutoLayout(
   };
   const [placeAlignItems] = splitPair(get("place-items"));
   const [placeAlignContent, placeJustifyContent] = splitPair(get("place-content"));
-  const resolvedAlignItems = get("align-items") ?? placeAlignItems;
+  const isContainerType = type === "frame" || type === "component" || type === "componentSet";
+  let alignAlias: unknown;
+  if (get("align-items") === undefined && isContainerType && flat.has("align")) {
+    alignAlias = get("align");
+    repairs.push({
+      kind: "layout",
+      path: `${path}/align`,
+      severity: "info",
+      message: `"align" folded into "align-items"`
+    });
+  }
+  const resolvedAlignItems = get("align-items") ?? alignAlias ?? placeAlignItems;
   const resolvedAlignContent = get("align-content") ?? placeAlignContent;
   const resolvedJustifyContent = get("justify-content") ?? placeJustifyContent ?? placeAlignContent;
 
   return buildNormalizedAutoLayout(
     {
-      displayRaw,
+      displayRaw: effectiveDisplayRaw,
       direction: get("flex-direction"),
       gap: get("gap"),
       rowGap: get("row-gap"),

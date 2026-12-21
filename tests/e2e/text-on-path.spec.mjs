@@ -28,6 +28,23 @@ const page = await browser.newPage({ viewport: { width: 1600, height: 1000 } });
 page.on("pageerror", (e) => pageErrors.push(String(e)));
 await page.goto(pathToFileURL(html).href);
 await page.waitForFunction(() => !!window.__FISH_BRIDGE__);
+await page.waitForSelector('[data-toggle-right-inspector="true"]', { timeout: 5000 }).catch(() => {});
+await page.evaluate(() => {
+  const btn = document.querySelector('[data-toggle-right-inspector="true"]');
+  const bar = btn?.closest('[data-ui-panel="top"]');
+  if (btn && bar && getComputedStyle(bar).pointerEvents !== "none" && !document.querySelector('[data-ui-panel="right"]')) btn.click();
+});
+await page.waitForTimeout(80);
+await page.evaluate(() => {
+  const panel = document.querySelector('[data-ui-panel="right"]');
+  if (panel?.getAttribute("data-panel-placement") === "floating") document.querySelector('[data-right-dock-toggle="true"]')?.click();
+});
+await page.waitForTimeout(60);
+await page.evaluate(() => {
+  const t = document.querySelector('[data-contextual-toggle="true"]');
+  if (t && t.getAttribute("aria-pressed") === "true") t.click();
+});
+await page.waitForTimeout(60);
 
 const PATH_ID = "tp_path";
 const TEXT_ID = "tp_text";
@@ -90,7 +107,7 @@ const converged = await page.waitForFunction((textId) => {
     Math.abs(el.height - b.height) < 1
   );
 }, TEXT_ID, { timeout: 5000 }).then(() => true).catch(() => false);
-check("bbox write-back converges to painted glyph box", converged);
+check("bbox write-back converges to painted glyph box", converged, JSON.stringify(await page.evaluate((id) => { const n = document.querySelector(`[data-element-id="${id}"] text`); const b = n?.getBBox(); const el = window.__FISH_BRIDGE__.getDoc().pages.find((p) => p.id === window.__FISH_BRIDGE__.getDoc().activePageId).children.find((e) => e.id === id); return { bbox: b ? { x: b.x, y: b.y, w: b.width, h: b.height } : null, el: el ? { x: el.x, y: el.y, w: el.width, h: el.height } : null }; }, TEXT_ID)));
 
 const stored = await readText();
 check("write-back replaced the stale seed box", stored.x > -8000, JSON.stringify({ x: stored.x, y: stored.y, w: stored.width, h: stored.height }));

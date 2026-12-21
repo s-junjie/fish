@@ -93,6 +93,23 @@ await page.addInitScript(() => {
 
 await page.goto(pathToFileURL(html).href);
 await page.waitForFunction(() => !!window.__FISH_BRIDGE__);
+await page.waitForSelector('[data-toggle-right-inspector="true"]', { timeout: 5000 }).catch(() => {});
+await page.evaluate(() => {
+  const btn = document.querySelector('[data-toggle-right-inspector="true"]');
+  const bar = btn?.closest('[data-ui-panel="top"]');
+  if (btn && bar && getComputedStyle(bar).pointerEvents !== "none" && !document.querySelector('[data-ui-panel="right"]')) btn.click();
+});
+await page.waitForTimeout(80);
+await page.evaluate(() => {
+  const panel = document.querySelector('[data-ui-panel="right"]');
+  if (panel?.getAttribute("data-panel-placement") === "floating") document.querySelector('[data-right-dock-toggle="true"]')?.click();
+});
+await page.waitForTimeout(60);
+await page.evaluate(() => {
+  const t = document.querySelector('[data-contextual-toggle="true"]');
+  if (t && t.getAttribute("aria-pressed") === "true") t.click();
+});
+await page.waitForTimeout(60);
 await page.evaluate((elements) => {
   const bridge = window.__FISH_BRIDGE__;
   const base = bridge.getDoc();
@@ -135,12 +152,11 @@ const rows = await page.evaluate(() => {
   };
   return {
     exportRow: pick("[data-title-bar-export-json]"),
-    importRow: pick("[data-title-bar-import-json]"),
-    history: pick("[data-title-bar-history]")
+    importRow: pick("[data-title-bar-import-json]")
   };
 });
-check("the menu carries export, import and history", Object.values(rows).every(Boolean), JSON.stringify(rows));
-check("each is a 26px menu row", Object.values(rows).every((r) => r && Math.abs(r.height - 26) < 0.5), JSON.stringify(Object.entries(rows).map(([k, r]) => `${k}:${r?.height}`)));
+check("the menu carries export and import", Object.values(rows).every(Boolean), JSON.stringify(rows));
+check("each is a 30px menu row", Object.values(rows).every((r) => r && Math.abs(r.height - 30) < 0.5), JSON.stringify(Object.entries(rows).map(([k, r]) => `${k}:${r?.height}`)));
 check("each is the topmost thing at its own centre", Object.values(rows).every((r) => r?.hit));
 
 // The two transport rows are one section; Version History is the last row,
@@ -155,7 +171,7 @@ const grouping = await page.evaluate(() => {
     save: at("[data-title-bar-save-as]"),
     exportRow: at("[data-title-bar-export-json]"),
     importRow: at("[data-title-bar-import-json]"),
-    history: at("[data-title-bar-history]"),
+    newFile: at("[data-title-bar-new-file]"),
     last: rows.length - 1,
     rules
   };
@@ -164,13 +180,13 @@ check(
   "export and import are one unbroken section, bracketed by rules",
   grouping !== null &&
     grouping.save < grouping.exportRow &&
-    grouping.exportRow < grouping.importRow &&
+    grouping.exportRow + 1 === grouping.importRow &&
     !grouping.rules.some((r) => r > grouping.exportRow && r < grouping.importRow) &&
     grouping.rules.some((r) => r > grouping.save && r < grouping.exportRow) &&
-    grouping.rules.some((r) => r > grouping.importRow && r < grouping.history),
+    grouping.rules.some((r) => r > grouping.importRow && r < grouping.newFile),
   JSON.stringify(grouping)
 );
-check("Version History is the last row, after the rule", grouping !== null && grouping.history === grouping.last && grouping.history > grouping.rules[grouping.rules.length - 1], JSON.stringify(grouping));
+check("New file is the last row, after the rule", grouping !== null && grouping.newFile === grouping.last && grouping.newFile > grouping.rules[grouping.rules.length - 1], JSON.stringify(grouping));
 
 // ------------------------------------------------------------------ export it
 await page.click("[data-title-bar-export-json]");
@@ -224,8 +240,8 @@ const dialog = await page.evaluate(() => {
 check("picking a file opens a dialog", dialog !== null, JSON.stringify(dialog));
 check("it names the file that arrived", dialog?.fileName === true, JSON.stringify(dialog));
 check("it no longer asks for a paste", dialog?.hasTextarea === false);
-const shadowOk = dialog !== null && dialog.shadow !== "none" && /rgba\(0, 0, 0, 0?\.\d+\) 0px 2px 6px/.test(dialog.shadow);
-check("it is a modal card — panel fill, panel radius, modal depth", dialog !== null && dialog.bg === "rgb(24, 24, 24)" && dialog.radius === "9px" && shadowOk, `${dialog?.bg} / r${dialog?.radius} / ${dialog?.shadow}`);
+const shadowOk = dialog !== null && dialog.shadow !== "none" && /0px 0px 0px 0\.5px/.test(dialog.shadow) && /0px 16px 32px/.test(dialog.shadow);
+check("it is a modal card — panel fill, panel radius, modal depth", dialog !== null && dialog.bg === "rgb(255, 255, 255)" && dialog.radius === "16px" && shadowOk, `${dialog?.bg} / r${dialog?.radius} / ${dialog?.shadow}`);
 
 const offered = await page.evaluate(() => {
   const d = document.querySelector("[role=dialog]");

@@ -14,12 +14,16 @@ import { NodeRenderContext } from "./NodeRenderContext";
 import { EditableTextContent } from "./EditableTextContent";
 import { renderFills, renderStrokes, resolveSolidPaintBlend } from "./SvgShapeNode";
 import { scopedDefId, scopedDefUrl } from "./defs-prefix";
+import { textLodMode } from "./text-lod";
 
 function reportOnPathTextBounds(node: SVGTextElement | null, el: TextElement, ctx: NodeRenderContext) {
   const report = ctx.onOnPathTextBounds;
   if (!node || !report) return;
   const measure = () => {
-    if (!node.isConnected) return;
+    if (!node.isConnected) {
+      document.fonts?.removeEventListener("loadingdone", measure);
+      return;
+    }
     let b: DOMRect;
     try {
       b = node.getBBox();
@@ -36,6 +40,7 @@ function reportOnPathTextBounds(node: SVGTextElement | null, el: TextElement, ct
       report(el.id, box);
     }
   };
+  document.fonts?.addEventListener("loadingdone", measure);
   requestAnimationFrame(() => {
     if (typeof document !== "undefined" && document.fonts?.status === "loading") {
       void document.fonts.ready.then(() => requestAnimationFrame(measure));
@@ -199,6 +204,36 @@ export function SvgTextNode({
   const handleDblClick = (e: MouseEvent) => {
     e.stopPropagation();
   };
+
+  if (
+    !isEditingText &&
+    !el.onPath?.pathId &&
+    ctx.viewportBox != null &&
+    !(ctx.presentMode ?? ctx.frameTitles === false)
+  ) {
+    const lod = textLodMode(el, ctx.zoom);
+    if (lod === "hidden") return null;
+    if (lod === "greek") {
+      const greekFill = topFill && topFill.type === "solid" ? (resolvedTopFill?.fillVal ?? topFill.color) : (el.style?.color ?? "#888888");
+      const greekOpacity = Math.min(1, textFillOpacity * 0.45);
+      const barH = Math.max(1, Math.min(el.height, lineHeightPx * 0.65));
+      const barY = verticalAlign === "center" ? el.y + (el.height - barH) / 2 : verticalAlign === "flex-end" ? el.y + el.height - barH : el.y + (lineHeightPx - barH) / 2;
+      return (
+        <rect
+          data-text-lod="greek"
+          x={foX}
+          y={barY}
+          width={foWidth}
+          height={barH}
+          rx={Math.min(2, barH * 0.3)}
+          fill={greekFill}
+          fillOpacity={greekOpacity}
+          onMouseDown={(e) => ctx.onElementMouseDown(e, el)}
+          onDblClick={handleDblClick}
+        />
+      );
+    }
+  }
 
   if (
     !isEditingText &&

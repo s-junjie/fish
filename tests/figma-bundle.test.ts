@@ -22,8 +22,8 @@ import {
   readFigmaBundle,
   readStoredZip,
   FigmaBundleError
-} from "../src/core/import/figma-bundle";
-import { parseFigmaExport } from "../src/core/import/figma-export";
+} from "../src/plugins/importer/figma/figma-bundle";
+import { parseFigmaExport } from "../src/plugins/importer/figma/figma-export";
 import { FIGMA_SANDBOX_GLOBALS, loadPluginSource } from "./helpers/figma-plugin-runtime";
 
 const ROOT = path.resolve(import.meta.dirname, "..");

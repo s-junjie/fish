@@ -1,6 +1,6 @@
 import { useState } from "preact/hooks";
 import { useRefEffect } from "../hooks/lifecycle";
-import { Check, Trash2, RotateCcw, AlertCircle } from "lucide-react";
+import { Check, Sparkles, Trash2, RotateCcw, AlertCircle } from "lucide-react";
 import { t } from "../../i18n";
 import { Button } from "../Button";
 import { PanelHeader } from "../PanelHeader";
@@ -13,6 +13,7 @@ export interface CommentPopoverProps {
   isOrphan?: boolean;
   onReply: (threadId: string, content: string) => void;
   onResolve: (threadId: string) => void;
+  onSolveWithAi?: (threadId: string) => void;
   onReopen: (threadId: string) => void;
   onDelete: (threadId: string) => void;
   onClose: () => void;
@@ -30,6 +31,7 @@ export function CommentPopover({
   isOrphan,
   onReply,
   onResolve,
+  onSolveWithAi,
   onReopen,
   onDelete,
   onClose
@@ -55,7 +57,7 @@ export function CommentPopover({
     <div
       data-ui-panel="comment-popover"
       data-thread-id={thread.id}
-      className={`${POPOVER_SURFACE_CLASS} px-2.5 pt-2 pb-2.5 flex flex-col gap-2 font-sans text-ui text-ink`}
+      className={`${POPOVER_SURFACE_CLASS} p-2.5 flex flex-col gap-2 font-sans text-ui text-ink`}
       onClick={(e) => e.stopPropagation()}
       onKeyDown={(e) => {
         if (e.isComposing || (e as any).keyCode === 229) return;
@@ -90,18 +92,34 @@ export function CommentPopover({
                   <RotateCcw size={13} />
                 </Button>
               ) : (
-                <Button
-                  size="icon"
-                  variant="ghost"
-                  onClick={() => {
-                    onResolve(thread.id);
-                    onClose();
-                  }}
-                  title={t("comments.resolve")}
-                  aria-label={t("comments.resolve")}
-                >
-                  <Check size={13} />
-                </Button>
+                <>
+                  {onSolveWithAi && (
+                    <Button
+                      size="icon"
+                      variant="ghost"
+                      onClick={() => {
+                        onSolveWithAi(thread.id);
+                        onClose();
+                      }}
+                      title={t("comments.solveWithAi")}
+                      aria-label={t("comments.solveWithAi")}
+                    >
+                      <Sparkles size={13} />
+                    </Button>
+                  )}
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    onClick={() => {
+                      onResolve(thread.id);
+                      onClose();
+                    }}
+                    title={t("comments.resolve")}
+                    aria-label={t("comments.resolve")}
+                  >
+                    <Check size={13} />
+                  </Button>
+                </>
               )}
               <Button
                 size="icon"
@@ -127,14 +145,14 @@ export function CommentPopover({
               <div
                 className={`w-6 h-6 rounded-full flex items-center justify-center text-row font-sans shrink-0 border select-none ${
                   isAi
-                    ? "bg-brand-wash text-brand border-brand/30"
+                    ? "bg-brand-wash text-brand-strong border-brand/30"
                     : "bg-raised text-ink border-rule"
                 }`}
               >
                 {initial}
               </div>
               <div className="flex-1 min-w-0 flex flex-col gap-0.5">
-                <span className={`text-row ${isAi ? "text-brand" : "text-ink"}`}>{msg.author.name}</span>
+                <span className={`text-row ${isAi ? "text-brand-strong" : "text-ink"}`}>{msg.author.name}</span>
                 <p className="text-ink text-ui whitespace-pre-wrap break-words leading-snug">
                   {msg.content}
                 </p>

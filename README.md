@@ -4,7 +4,7 @@ FISH is a modern, high-performance vector design editor that lives entirely insi
 
 Open it in Chrome, create professional vector designs, save directly to your local disk, or send the file to anyone. **No installation, no account, no cloud lock-in, and zero external dependencies.**
 
-[**Official Website**](https://fish.themindstudio.cc) • [**Live Editor**](https://dl.fish.themindstudio.cc/stable/fish.html) • [**Agent Kit**](#2-design-with-ai-agents-agent-kit) • [**Figma & Chrome Plugins**](#3-import-from-figma--the-web-companion-plugins) • [**Releases**](https://github.com/s-junjie/fish/releases/latest)
+[**Official Website**](https://fish.themindstudio.cc) • [**Live Editor**](https://dl.fish.themindstudio.cc/stable/fish.html) • [**AI Agents**](#2-design-with-ai-agents) • [**Figma & Chrome Plugins**](#3-import-from-figma--the-web-companion-plugins) • [**Releases**](https://github.com/s-junjie/fish/releases/latest)
 
 ---
 
@@ -36,13 +36,23 @@ FISH requires no installation, accounts, or cloud setup:
    > **Why?** Due to browser sandbox security policies, Chromium's File System Access API requires explicit user consent before allowing a local page to modify files on your disk. Granting permission allows FISH to save changes directly back to your file in place and auto-save silently as you edit — zero duplicate downloads, zero cloud upload, and completely private.
 3. **Create & Save**: Press `F` to create Frames, `R` for Rectangles, `T` for Typography, or drag and drop SVGs, images, and HTML files onto the canvas. Press `Cmd + S` (macOS) or `Ctrl + S` (Windows/Linux) to save in place anytime.
 
-### 2. Design with AI Agents (Agent Kit)
+### 2. Design with AI Agents
 
-FISH is built to be agent-native. AI coding agents (Claude Code, ChatGPT, Cursor, etc.) can inspect, generate, and verify `.fish.html` vector documents programmatically.
+FISH supports AI-assisted design both **inside the editor** via the AI Agent plugin and **outside the editor** via the Agent Kit for coding agents.
 
-#### Install the Skill
+#### Option A: In-App AI Agent (BYOK)
 
-Add the FISH skill to your agent environment:
+Design and iterate directly on the canvas using your own model API key:
+
+1. **Install & Open**: Click the **AI Agent** button in the bottom toolbar (or press `Cmd/Ctrl + J`) and install the plugin from the catalog *(or load a local build via `npm run plugin:build`)*.
+2. **Configure Provider (BYOK)**: Open the plugin settings to connect **OpenRouter**, **Gemini**, **Anthropic**, **OpenAI**, local **Ollama** (no key required), or a **Custom** endpoint. Your API key stays local in your browser.
+3. **Edit on Canvas**: Chat in the Agent panel (dockable in the right Inspector or floating) or press `Cmd/Ctrl + K` to launch **Quick Prompt**. Use `@` layer mentions, the element picker, and image attachments to give context, then review or undo edits with the diff bar.
+
+#### Option B: External Coding Agents (Agent Kit)
+
+AI coding agents (Claude Code, ChatGPT, Cursor, etc.) can also inspect, generate, and verify `.fish.html` vector documents programmatically.
+
+**Install the Skill:**
 
 ```bash
 npx skills add https://dl.fish.themindstudio.cc/stable/fish-agent-kit.zip --skill fish-design -y
@@ -50,7 +60,7 @@ npx skills add https://dl.fish.themindstudio.cc/stable/fish-agent-kit.zip --skil
 
 *(Alternatively, paste `https://dl.fish.themindstudio.cc/skill.md` into ChatGPT, Claude, or any chat that can read a link. Or download the kit from [Releases](https://github.com/s-junjie/fish/releases/latest)).*
 
-#### Sample Prompt for Your Agent
+**Sample Prompt for Your Agent:**
 
 Once the skill is installed, simply point your agent at what you have and tell it which file to make:
 

@@ -1,9 +1,9 @@
 import "./style.css";
+import "./core/plugins/install-host-bridge";
 import { render, type ComponentType } from "preact";
 import { capturePristine, registerPreviewGenerator, registerPreviewPrimer } from "./core/data-bridge";
 import { preferStoredUris } from "./core/assets/render-uri";
 import { removeCoverFromDom } from "./core/cover-block";
-import { installHostBridge } from "./core/plugins/host-bridge";
 import { hydratePlugins } from "./core/plugins/store";
 import { filePolicyFromShell, PRESENTATION_POLICY } from "./core/persistence/file-policy";
 import { APP_VERSION } from "./core/version";
@@ -12,13 +12,14 @@ import { ensureThumbnailSnapshot } from "./ui/thumbnail-snapshot";
 import { currentViewMode } from "./ui/viewer/viewer-mode";
 import { CanvasOnlyRoot } from "./ui/canvas/CanvasOnlyRoot";
 import { ViewerRoot } from "./ui/viewer/ViewerRoot";
+import { applyInitialWorkspaceTheme } from "./ui/workspace-state";
 import { EditorRoot } from "./ui/EditorRoot";
 
+applyInitialWorkspaceTheme();
 registerPreviewGenerator(renderThumbnailPreviewHtml);
 registerPreviewPrimer(ensureThumbnailSnapshot);
 removeCoverFromDom();
 capturePristine();
-installHostBridge();
 void hydratePlugins();
 console.info(`FISH runtime v${APP_VERSION}`);
 

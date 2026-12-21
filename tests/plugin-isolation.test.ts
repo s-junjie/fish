@@ -92,14 +92,22 @@ async function offenders(): Promise<string[]> {
 
 function runtimeOffenders(): string[] {
   const out: string[] = [];
+  const hostRoot = path.join(PLUGINS, "_host");
+  const sharedRoot = path.join(PLUGINS, "_shared");
   for (const dir of externalDirs()) {
-    for (const file of walk(path.join(PLUGINS, dir))) {
+    const pluginRoot = path.join(PLUGINS, dir);
+    for (const file of walk(pluginRoot)) {
       for (const spec of runtimeSpecifiers(fs.readFileSync(file, "utf8"))) {
-        if (spec.startsWith("./")) continue;
-        if (spec === "../_host" || spec.startsWith("../_host/")) continue;
-        if (spec === "../_shared" || spec.startsWith("../_shared/")) continue;
-        if (spec.startsWith("../")) {
-          out.push(`${path.relative(ROOT, file)} → ${spec}`);
+        if (spec.startsWith(".")) {
+          const target = path.resolve(path.dirname(file), spec);
+          const allowed =
+            target === pluginRoot ||
+            target.startsWith(pluginRoot + path.sep) ||
+            target === hostRoot ||
+            target.startsWith(hostRoot + path.sep) ||
+            target === sharedRoot ||
+            target.startsWith(sharedRoot + path.sep);
+          if (!allowed) out.push(`${path.relative(ROOT, file)} → ${spec}`);
           continue;
         }
         if (/^(?:preact|react|react-dom)(?:\/|$)/.test(spec)) {

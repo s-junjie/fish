@@ -136,7 +136,7 @@ export function PixabayPluginView({ context }: PixabayPluginViewProps) {
               }
             }}
             placeholder={strings.keyPlaceholder}
-            className="w-full h-[25px] px-2 bg-inset text-ink placeholder:text-ink-muted text-ui rounded-ctl border border-rule focus:outline-none focus:border-brand font-sans"
+            className="w-full h-[25px] px-2 bg-inset text-ink placeholder:text-ink-muted text-ui rounded-ctl border border-rule focus:outline-none focus:border-rule-strong font-sans"
           />
           <div className="flex items-center gap-1.5">
             <Button variant="primary" size="field" type="submit" disabled={!draft.trim()}>
@@ -156,7 +156,7 @@ export function PixabayPluginView({ context }: PixabayPluginViewProps) {
           href={API_KEY_URL}
           target="_blank"
           rel="noreferrer"
-          className="text-ui text-brand hover:underline w-fit"
+          className="text-ui text-brand-strong hover:underline w-fit"
         >
           {strings.keyLink}
         </a>

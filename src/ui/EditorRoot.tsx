@@ -32,9 +32,11 @@ import { useSmartSelectionGesture } from "./hooks/useSmartSelectionGesture";
 import { useAlignmentCommands } from "./hooks/useAlignmentCommands";
 import { setCanvasNavigation } from "./hooks/canvas-navigation";
 import { useFishBridge } from "./hooks/useFishBridge";
-import { useAssetInsertion } from "./hooks/useAssetInsertion";
-import { useHtmlImport } from "./hooks/useHtmlImport";
-import { useFigmaImport } from "./hooks/useFigmaImport";
+import { useAssetInsertion, type VectorImportPlacement } from "./hooks/useAssetInsertion";
+import { pluginList } from "../core/plugins/store";
+import type { PluginHandoff, PluginTransactionHandle, PluginCommentsBridge } from "../core/plugins/plugin-contract";
+import { openAgentPanel, openPluginPanel, openQuickPrompt, toggleAgentPanel } from "./plugins/plugin-runtime";
+import { canvasElementDragging, canvasGestureArmed, toggleBothSidePanels, toggleContextualCardOpen, toggleLeftPanel, toggleRightPanel } from "./workspace-state";
 import { useLayerRowActions } from "./hooks/useLayerRowActions";
 import { useZoomCommands } from "./hooks/useZoomCommands";
 import { useHtmlEmbedSnapshotListener } from "./hooks/useHtmlEmbedSnapshotListener";
@@ -53,22 +55,24 @@ import { useComponentImport } from "./hooks/useComponentImport";
 import { useAssetUsage } from "./hooks/useAssetUsage";
 import { useFramePresetCreate, type FramePresetViewport } from "./hooks/useFramePresetCreate";
 import { findElementById, flattenElements, mapElements, isContainer } from "../core/geometry/tree-ops";
-import { computeParentOrigin } from "../core/geometry/tree-coords";
-import { elementWorldAABB } from "../core/geometry/tree-hit";
 import { elementAABB, isLineElement } from "../core/geometry/element-bounds";
 import { transformBoundsToAABB } from "../core/geometry/bounds";
 import { detectSmartSelection } from "../core/geometry/smart-selection";
-import { calculateVisibleViewport } from "../core/geometry/cull";
+import { calculateVisibleViewport, stabilizeViewportBox, type ViewportBox } from "../core/geometry/cull";
 import { setLineSize } from "../core/interactions/line-ops";
 import { useComments } from "./hooks/useComments";
 import type { CommentsOverlayProps } from "./canvas/CommentsOverlay";
 import type { CommentsPanelProps } from "./comments/CommentsPanel";
 import type { DesignDocument } from "../core/dsl/types";
-import { resolveCommentCanvasPoint } from "../core/comments/anchor";
+import { resolveActivePageElementBounds, resolveCommentCanvasPoint } from "../core/comments/anchor";
+import { elementsWorldBounds } from "./hooks/focus-elements";
 
 export interface EditorRootProps {
   readOnly: boolean;
 }
+
+const IMPORTER_PLUGIN_ID = "fish.importer";
+let nextHandoffId = 1;
 
 export function EditorRoot({ readOnly }: EditorRootProps) {
   const {
@@ -123,8 +127,25 @@ const [bootComments] = useState(() => loadInitialComments());
     [getComments, bootComments]
   );
 
+  const hint = useHint();
+  const handoffToImporter = useCallback(
+    (payload: Omit<PluginHandoff, "id">) => {
+      const installed = pluginList.peek().items.some((m) => m.id === IMPORTER_PLUGIN_ID);
+      if (!installed) {
+        hint.showHint(t("plugins.importRequiresPlugin"));
+        return;
+      }
+      openPluginPanel(IMPORTER_PLUGIN_ID, { ...payload, id: nextHandoffId++ });
+    },
+    [hint.showHint]
+  );
+
   const file = useFileWriteback(store, viewportRef, commentWriteback);
-  const documentJsonActions = useDocumentJsonActions(store, file.flashSaveStatus);
+  const documentJsonActions = useDocumentJsonActions(
+    store,
+    file.flashSaveStatus,
+    (droppedFile, source) => handoffToImporter({ kind: "file", file: droppedFile, source })
+  );
 
 useFontStatusSync(doc);
 
@@ -150,7 +171,6 @@ file.controllerRef.current?.markDirty();
   const comments = useComments(docRef, requestPersist);
   commentsRef.current = comments.comments;
 
-  const hint = useHint();
   const [isUiVisible, setIsUiVisible] = useState(true);
 
   const [is4Corners, setIs4Corners] = useState(false);
@@ -208,21 +228,28 @@ const activePage = getActivePage(doc);
     [store]
   );
 
-const {
-    importHtmlFile: handleImportHtmlFile,
-    importHtmlClip: handleImportHtmlClip,
-    importProgress: htmlImportProgress,
-    pendingAssets,
-    attachAssetFolder: handleAttachAssetFolder,
-    dismissPendingAssets: handleDismissAssetFolder
-  } = useHtmlImport({
-    docRef,
-    commitSnapshot,
-    select: setSelectedIds,
-    showHint: hint.showHint,
-    setPan,
-    setZoom
-  });
+  const handleImportHtmlClip = useCallback(
+    (
+      text: string,
+      placement?: {
+        viewport?: { x: number; y: number; width: number; height: number };
+        containerId?: string | null;
+      }
+    ) => handoffToImporter({ kind: "text", text, source: "html", placement }),
+    [handoffToImporter]
+  );
+
+  const importVectorFile = useCallback(
+    (file: File | Blob, placement?: VectorImportPlacement) => {
+      const installed = pluginList.peek().items.some((m) => m.id === IMPORTER_PLUGIN_ID);
+      if (!installed) return false;
+      const wrapped =
+        file instanceof File ? file : new File([file], "pasted.svg", { type: file.type || "image/svg+xml" });
+      handoffToImporter({ kind: "file", file: wrapped, source: "html", placement });
+      return true;
+    },
+    [handoffToImporter]
+  );
 
   const {
     insertImageFile: handleInsertImage,
@@ -240,24 +267,12 @@ const {
     select: setSelectedIds,
     showHint: hint.showHint,
     dropTopLeft,
-    importVectorFile: handleImportHtmlFile
+    importVectorFile
   });
 
-  const { importFigmaExport: handleImportFigmaExport } = useFigmaImport({
-    docRef,
-    commitSnapshot,
-    select: setSelectedIds,
-    showHint: hint.showHint,
-    setPan,
-    setZoom
-  });
-
-const importFigmaFromClipboard = useCallback(
-    (text: string) =>
-      handleImportFigmaExport(new File([text], "fish-figma-export.json", { type: "application/json" }), {
-        paste: true
-      }),
-    [handleImportFigmaExport]
+  const importFigmaFromClipboard = useCallback(
+    (text: string) => handoffToImporter({ kind: "text", text, source: "figma" }),
+    [handoffToImporter]
   );
 
   const structural = useStructuralCommands({
@@ -290,7 +305,12 @@ const importFigmaFromClipboard = useCallback(
     else hint.showHint(t("view.uiHidden"));
   }, [hint.setHintMessage, hint.showHint]);
 
-const present = usePresentation(doc, primarySelected?.id ?? null, hint.showHint);
+  const focusElements = useCallback(
+    (elements: DesignElement[]) => fitBounds(elementsWorldBounds(docRef.current, elements)),
+    [docRef, fitBounds]
+  );
+
+  const present = usePresentation(doc, primarySelected?.id ?? null, hint.showHint);
 
   const {
     zoomToFit: handleZoomToFit,
@@ -332,12 +352,16 @@ useShortcuts({
     onStartPathEdit: inline.startPathEdit,
     onExitPathEdit: inline.exitPathEdit,
     visibleWorldRect,
-    onZoomToFit: handleZoomToFit,
+    onZoomToFit: handleZoomFit,
     onZoomToActualSize: zoomToActualSize,
     onZoomIn: handleZoomIn,
     onZoomOut: handleZoomOut,
     onZoomToSelection: handleZoomToSelection,
     onToggleUiVisible: toggleUiVisible,
+    onToggleLeftPanel: toggleLeftPanel,
+    onToggleRightPanel: toggleRightPanel,
+    onToggleBothPanels: toggleBothSidePanels,
+    onToggleQuickProperties: toggleContextualCardOpen,
     onOpenLayerSearch: () => {
       if (!uiVisibleRef.current) setIsUiVisible(true);
       openLayerSearch();
@@ -346,6 +370,8 @@ useShortcuts({
     onImportHtmlClip: handleImportHtmlClip,
     presentation: present.active ? present.keys : null,
     onTogglePresent: present.toggle,
+    onToggleAgent: toggleAgentPanel,
+    onQuickAgentPrompt: openQuickPrompt
   });
 
 const selectByColor = useCallback(
@@ -369,6 +395,47 @@ const selectByColor = useCallback(
 const isPanModeRef = useRef(false);
   isPanModeRef.current = isPanMode;
 
+  const dragWatchRef = useRef<(() => void) | null>(null);
+
+  const startCanvasDrag = useCallback(() => {
+    dragWatchRef.current?.();
+    canvasGestureArmed.value = true;
+    let startX: number | null = null;
+    let startY: number | null = null;
+    const cleanup = () => {
+      window.removeEventListener("pointermove", onMove, true);
+      window.removeEventListener("pointerup", onUp, true);
+      window.removeEventListener("pointercancel", onUp, true);
+      dragWatchRef.current = null;
+    };
+    const onMove = (e: PointerEvent) => {
+      if (startX === null || startY === null) {
+        startX = e.clientX;
+        startY = e.clientY;
+        return;
+      }
+      if (Math.hypot(e.clientX - startX, e.clientY - startY) >= 4) {
+        canvasElementDragging.value = true;
+        cleanup();
+      }
+    };
+    const onUp = () => {
+      cleanup();
+    };
+    dragWatchRef.current = cleanup;
+    window.addEventListener("pointermove", onMove, true);
+    window.addEventListener("pointerup", onUp, true);
+    window.addEventListener("pointercancel", onUp, true);
+    startDragGesture();
+  }, [startDragGesture]);
+
+  const endCanvasDrag = useCallback(() => {
+    dragWatchRef.current?.();
+    canvasGestureArmed.value = false;
+    canvasElementDragging.value = false;
+    endDragGesture();
+  }, [endDragGesture]);
+
 const gestures = useCanvasGestures({
     docRef,
     setDoc,
@@ -385,8 +452,8 @@ const gestures = useCanvasGestures({
     updateCanvasPan,
     endCanvasPan,
     canvasContainerRef,
-    startDragGesture,
-    endDragGesture,
+    startDragGesture: startCanvasDrag,
+    endDragGesture: endCanvasDrag,
     commitSnapshot,
     setHintMessage: hint.showHint,
     startCanvasTextEdit: inline.startCanvasTextEdit,
@@ -433,17 +500,27 @@ const smartSelectionGesture = useSmartSelectionGesture({
     setSelectedIds,
     zoom,
     smartSelection,
-    startDragGesture,
-    endDragGesture
+    startDragGesture: startCanvasDrag,
+    endDragGesture: endCanvasDrag
   });
 
 useAlignmentCommands({ docRef, commitSnapshot, selectedIds, smartSelection, align: structural.align });
 
 const [canvasSize, canvasSizeHost] = useElementSize<HTMLDivElement>();
+  const stableViewportRef = useRef<{ box: ViewportBox; zoom: number } | null>(null);
   const viewportBox = useMemo(() => {
-    return canvasSize.width > 0 && canvasSize.height > 0
-      ? calculateVisibleViewport(pan, zoom, canvasSize.width, canvasSize.height, 250)
-      : null;
+    if (!(canvasSize.width > 0 && canvasSize.height > 0)) {
+      stableViewportRef.current = null;
+      return null;
+    }
+    const tight = calculateVisibleViewport(pan, zoom, canvasSize.width, canvasSize.height, 0);
+    const buffered = calculateVisibleViewport(pan, zoom, canvasSize.width, canvasSize.height, 500);
+    const prev = stableViewportRef.current;
+    const next = stabilizeViewportBox(prev?.box ?? null, tight, buffered, prev?.zoom ?? zoom, zoom);
+    if (!prev || next !== prev.box) {
+      stableViewportRef.current = { box: next, zoom };
+    }
+    return next;
   }, [pan.x, pan.y, zoom, canvasSize.width, canvasSize.height]);
 
   const editingPathElement = inline.editingPathId
@@ -640,14 +717,7 @@ const framePresetViewportRef = useRef<FramePresetViewport>({ dropTopLeft, visibl
   });
 
   const findElementBounds = useCallback(
-    (elementId: string) => {
-      const page = getActivePage(docRef.current);
-      const el = findElementById(page.children, elementId);
-      if (!el) return undefined;
-      const parentOrigin = computeParentOrigin(page.children, el.id);
-      const box = elementWorldAABB(el, parentOrigin.x, parentOrigin.y);
-      return { ...box, name: el.name ?? el.type, type: el.type };
-    },
+    (elementId: string) => resolveActivePageElementBounds(docRef.current, elementId),
     [docRef]
   );
 
@@ -665,6 +735,24 @@ const handleFocusCommentThread = useCallback(
     [comments, docRef, findElementBounds, focusOn, handleSelectPage]
   );
 
+  const handleSolveCommentWithAi = useCallback(
+    (threadId: string) => {
+      const thread = comments.comments.threads.find((th) => th.id === threadId);
+      if (!thread) return;
+      const msg = thread.messages[thread.messages.length - 1]?.content ?? "";
+      const targetIds = thread.target.elementId ? [thread.target.elementId] : [];
+      openAgentPanel({
+        id: Date.now(),
+        kind: "prompt",
+        prompt: msg || t("comments.solveWithAi"),
+        threadId: thread.id,
+        targetIds,
+        autoSend: true
+      });
+    },
+    [comments.comments.threads]
+  );
+
   const commentsOverlayProps: CommentsOverlayProps = {
     comments: comments.comments,
     pageId: activePage.id,
@@ -673,6 +761,7 @@ const handleFocusCommentThread = useCallback(
     onAddComment: comments.handleAddComment,
     onReplyComment: comments.handleReplyComment,
     onResolveComment: comments.handleResolveComment,
+    onSolveCommentWithAi: handleSolveCommentWithAi,
     onReopenComment: comments.handleReopenComment,
     onDeleteComment: comments.handleDeleteComment,
     onMoveComment: comments.handleMoveComment,
@@ -696,6 +785,7 @@ const pageNames = useMemo(
       activeThreadId: comments.activeThreadId,
       onFocusThread: handleFocusCommentThread,
       onResolve: comments.handleResolveComment,
+      onSolveWithAi: handleSolveCommentWithAi,
       onReopen: comments.handleReopenComment,
       onDelete: comments.handleDeleteComment
     }),
@@ -707,8 +797,51 @@ const pageNames = useMemo(
       comments.handleDeleteComment,
       pageNames,
       activePage.id,
-      handleFocusCommentThread
+      handleFocusCommentThread,
+      handleSolveCommentWithAi
     ]
+  );
+
+  const beginTransaction = useCallback((): PluginTransactionHandle => {
+    store.startGesture();
+    let closed = false;
+    return {
+      preview: (nextDoc) => {
+        if (closed) return;
+        store.setTransient(nextDoc);
+        docRef.current = store.getViewDoc();
+      },
+      commit: (nextDoc) => {
+        if (closed) return;
+        closed = true;
+        store.commitAndEndGesture(nextDoc);
+        docRef.current = store.getViewDoc();
+      },
+      cancel: () => {
+        if (closed) return;
+        closed = true;
+        store.cancelGesture();
+        docRef.current = store.getViewDoc();
+      }
+    };
+  }, [store, docRef]);
+
+  const setPreviewDoc = useCallback(
+    (nextDoc: DesignDocument | null) => {
+      store.setViewDoc(nextDoc);
+      docRef.current = store.getViewDoc();
+    },
+    [store, docRef]
+  );
+
+  const commentsBridge: PluginCommentsBridge = useMemo(
+    () => ({
+      getDocument: () => commentsRef.current,
+      reply: (threadId, content, asAi = true) => comments.handleReplyComment(threadId, content, asAi),
+      resolve: (threadId, replyContent, asAi = true) => comments.handleResolveComment(threadId, replyContent, asAi),
+      replace: (doc) => comments.replaceComments(doc)
+    }),
+    [comments.handleReplyComment, comments.handleResolveComment, comments.replaceComments]
   );
 
 const handleRecover = useCallback(() => {
@@ -738,13 +871,17 @@ const handleRecover = useCallback(() => {
         assetUsage,
         setDoc,
         commitSnapshot,
+        undo: handleUndo,
+        redo: handleRedo,
+        beginTransaction,
+        setPreviewDoc,
         startDragGesture,
         endDragGesture,
         gestureActive,
         editingPathElement
       }}
       selection={{ selectedIds, setSelectedIds, selectedElements, primarySelected: primarySelected || null, multiBounds }}
-      viewport={{ canvasContainerRef, canvasSizeHost, zoom, pan, isCanvasPanning, isPanMode, handleWheel, viewportBox, dropTopLeft }}
+      viewport={{ canvasContainerRef, canvasSizeHost, zoom, pan, isCanvasPanning, isPanMode, handleWheel, viewportBox, dropTopLeft, focusElements }}
       gestures={gestures}
       smart={{ ...smartSelectionGesture, smartSelection }}
       inline={inline}
@@ -770,11 +907,6 @@ const handleRecover = useCallback(() => {
         handleInsertHtmlUrl,
         handleInsertHtmlFile,
         handleInsertHtmlCode,
-        handleImportHtmlFile,
-        pendingAssets,
-        handleAttachAssetFolder,
-        handleDismissAssetFolder,
-        handleImportFigmaExport,
         handleOnPathTextBounds,
         handleCreateFramePreset
       }}
@@ -805,9 +937,9 @@ const handleRecover = useCallback(() => {
         openPageContextMenu
       }}
       mutate={mutateSelected}
-      htmlImportProgress={htmlImportProgress}
       commentsOverlayProps={commentsOverlayProps}
       commentsPanelProps={commentsPanelProps}
+      commentsBridge={commentsBridge}
       commentsOpen={tool.activeTool === "comment"}
       onRecover={handleRecover}
     />

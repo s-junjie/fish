@@ -16,7 +16,6 @@ import {
   PAINT_ROW_CLASS,
   PAINT_ROW_RULE_IDLE,
   PAINT_ROW_RULE_OPEN,
-  PAINT_SWATCH_CHECKER,
   PAINT_SWATCH_CLASS
 } from "./paint-row-style";
 
@@ -155,8 +154,7 @@ export function ColorRow({
         <div
           data-paint-swatch={dataRowId}
           onClick={handleSwatchClick}
-          className={`${PAINT_SWATCH_CLASS} cursor-pointer`}
-          style={PAINT_SWATCH_CHECKER}
+          className={`${PAINT_SWATCH_CLASS} fish-checker cursor-pointer`}
           title={swatchTitle}
         >
           <div
@@ -235,6 +233,7 @@ export function ColorRow({
               value={effectiveAlpha}
               min={0}
               max={100}
+              className="bg-transparent rounded-swatch"
               onChange={handleAlphaChange}
               onDragStart={onGestureStart}
               onDragEnd={onGestureEnd ?? onCommit}

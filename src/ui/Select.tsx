@@ -33,7 +33,8 @@ export function Select({
         title={title}
         disabled={disabled}
         onChange={(e) => onChange((e.target as HTMLSelectElement).value)}
-        className="w-full appearance-none h-[25px] bg-inset rounded-swatch pl-[7px] pr-6 text-row text-ink focus:outline-none cursor-default transition-colors duration-micro ease-snap disabled:opacity-50 truncate"
+        style={{ appearance: "none", WebkitAppearance: "none" }}
+        className="w-full appearance-none h-[26px] leading-[26px] py-0 bg-field hover:bg-field-active rounded-ctl pl-2 pr-6 text-row text-ink focus:outline-none focus:ring-1 focus:ring-inset focus:ring-rule-strong cursor-default transition-colors duration-micro ease-snap disabled:opacity-50"
       >
         {children}
       </select>

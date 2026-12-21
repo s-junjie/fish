@@ -52,7 +52,7 @@ fs.copyFileSync(html, first);
 fs.copyFileSync(html, second);
 fs.writeFileSync(bogus, "export const apiVersion = '1'; export const Component = () => null;\n");
 
-const PANEL = 'div[class*="z-[45]"]';
+const PANEL = '[data-floating-window="true"]';
 /** The wrapper is the dismissal anchor and has no box of its own; the menu inside does. */
 const PLUGIN_MENU = '[data-plugin-menu] [role="menu"]';
 
@@ -112,12 +112,12 @@ for (const plugin of PLUGINS) {
     const z = await a.evaluate(() => {
       const num = (el) => (el ? Number(getComputedStyle(el).zIndex) : NaN);
       return {
-        panel: num(document.querySelector('div[class*="z-[45]"]')),
-        toolbar: num(document.querySelector('[data-tool="resources"]')?.closest('[class*="z-40"]')),
+        panel: num(document.querySelector('[data-floating-window="true"]')),
+        dock: num(document.querySelector('[data-ui-panel="dock"]')),
         menu: num(document.querySelector('[class*="z-50"]'))
       };
     });
-    check("the panel sits above the toolbar", z.panel > z.toolbar, `${z.panel} > ${z.toolbar}`);
+    check("the panel sits above the dock", z.panel > z.dock, `${z.panel} > ${z.dock}`);
     check("menus sit above the panel", z.menu > z.panel, `${z.menu} > ${z.panel}`);
   }
   // The popover closed itself on install; the panel stays. Reopen for the next one.

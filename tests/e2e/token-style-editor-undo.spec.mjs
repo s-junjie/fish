@@ -3,8 +3,10 @@ import { pathToFileURL } from "url";
 import path from "node:path";
 
 // Token & Style editor popovers keep edits in local draft state until Save.
-// While open, ⌘Z / ⇧⌘Z must undo/redo the draft's own drag or discrete edit
-// (even when the name input still holds focus) without touching the document.
+// Color token edits also preview on the canvas while the editor is open:
+// Cancel reverts the preview without touching history, Save commits one undo
+// step. While open, ⌘Z / ⇧⌘Z undo/redo the draft's own drag or discrete edit
+// (even when the name input still holds focus).
 const html = path.resolve(process.cwd(), process.argv[2] ?? "dist/index.html");
 
 const TOKENS = [
@@ -49,6 +51,23 @@ page.on("console", (m) => {
 const seed = async () => {
   await page.goto(pathToFileURL(html).href);
   await page.waitForFunction(() => !!window.__FISH_BRIDGE__);
+await page.waitForSelector('[data-toggle-right-inspector="true"]', { timeout: 5000 }).catch(() => {});
+await page.evaluate(() => {
+  const btn = document.querySelector('[data-toggle-right-inspector="true"]');
+  const bar = btn?.closest('[data-ui-panel="top"]');
+  if (btn && bar && getComputedStyle(bar).pointerEvents !== "none" && !document.querySelector('[data-ui-panel="right"]')) btn.click();
+});
+await page.waitForTimeout(80);
+await page.evaluate(() => {
+  const panel = document.querySelector('[data-ui-panel="right"]');
+  if (panel?.getAttribute("data-panel-placement") === "floating") document.querySelector('[data-right-dock-toggle="true"]')?.click();
+});
+await page.waitForTimeout(60);
+await page.evaluate(() => {
+  const t = document.querySelector('[data-contextual-toggle="true"]');
+  if (t && t.getAttribute("aria-pressed") === "true") t.click();
+});
+await page.waitForTimeout(60);
   await page.evaluate(
     ({ tokens, styles, elements }) => {
       const bridge = window.__FISH_BRIDGE__;
@@ -153,6 +172,72 @@ if (styleAlphaBox) {
   });
   check("document style remains untouched before Save", docColor === "#3b82f6", `docColor=${docColor}`);
 }
+
+// ---- 4. Color token edits preview live, cancel reverts, save is one undo step ----
+await page.goto(pathToFileURL(html).href);
+await page.waitForFunction(() => !!window.__FISH_BRIDGE__);
+await page.evaluate(
+  ({ tokens }) => {
+    window.__FISH_BRIDGE__.setElements(
+      [
+        {
+          id: "rect_1",
+          type: "rect",
+          name: "Box",
+          x: 0,
+          y: 0,
+          width: 200,
+          height: 120,
+          fills: [{ type: "solid", color: "#111111", tokenId: "tok_ink" }]
+        }
+      ],
+      { tokens: JSON.parse(JSON.stringify(tokens)) }
+    );
+  },
+  { tokens: TOKENS }
+);
+await page.waitForTimeout(300);
+await page.click('[data-testid="inspector-tab-design"]');
+await page.waitForTimeout(150);
+
+const tokenValue = () =>
+  page.evaluate(() => {
+    const t = (window.__FISH_BRIDGE__.getDoc().tokens || []).find((x) => x.id === "tok_ink");
+    return String(t?.value ?? "").toLowerCase();
+  });
+const rectFill = () =>
+  page.evaluate(() => String(window.__FISH_BRIDGE__.getElements()[0]?.fills?.[0]?.color ?? "").toLowerCase());
+const openTokenEditor = async () => {
+  await page.hover('[data-token-row="tok_ink"]');
+  await page.click('[data-token-row="tok_ink"] button[aria-label="Edit color token"]');
+  await page.waitForSelector('[data-token-editor-panel="1"]');
+};
+const setTokenHex = async (hex) => {
+  const input = page.locator('[data-token-editor-panel="1"] [data-hex-input="token-color-default"]');
+  await input.click({ clickCount: 3 });
+  await input.fill(hex);
+  await input.press("Enter");
+  await page.waitForTimeout(150);
+};
+
+await openTokenEditor();
+await setTokenHex("#FF0000");
+check("token color edit previews on the canvas before Save", (await tokenValue()) === "#ff0000" && (await rectFill()) === "#ff0000", `token=${await tokenValue()} fill=${await rectFill()}`);
+await page.click('[data-token-editor-panel="1"] button:has-text("Cancel")');
+await page.waitForTimeout(200);
+check("Cancel reverts the canvas preview", (await tokenValue()) === "#111111" && (await rectFill()) === "#111111", `token=${await tokenValue()} fill=${await rectFill()}`);
+
+await openTokenEditor();
+await setTokenHex("#00FF00");
+await page.click('[data-token-editor-panel="1"] [data-token-save="1"]');
+await page.waitForTimeout(200);
+check("Save commits the previewed token color", (await tokenValue()) === "#00ff00" && (await rectFill()) === "#00ff00", `token=${await tokenValue()} fill=${await rectFill()}`);
+await page.evaluate(() => window.__FISH_BRIDGE__.undo());
+await page.waitForTimeout(200);
+check("one undo reverts the saved token edit", (await tokenValue()) === "#111111" && (await rectFill()) === "#111111", `token=${await tokenValue()} fill=${await rectFill()}`);
+await page.evaluate(() => window.__FISH_BRIDGE__.redo());
+await page.waitForTimeout(200);
+check("redo restores the saved token edit", (await tokenValue()) === "#00ff00", `token=${await tokenValue()}`);
 
 console.log(`\n${results.filter(Boolean).length}/${results.length} checks passed`);
 if (errors.length) console.log(`pageErrors:\n  ${errors.join("\n  ")}`);

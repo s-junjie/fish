@@ -19,6 +19,23 @@ page.on("console", (m) => {
 
 await page.goto(pathToFileURL(html).href);
 await page.waitForFunction(() => !!window.__FISH_BRIDGE__);
+await page.waitForSelector('[data-toggle-right-inspector="true"]', { timeout: 5000 }).catch(() => {});
+await page.evaluate(() => {
+  const btn = document.querySelector('[data-toggle-right-inspector="true"]');
+  const bar = btn?.closest('[data-ui-panel="top"]');
+  if (btn && bar && getComputedStyle(bar).pointerEvents !== "none" && !document.querySelector('[data-ui-panel="right"]')) btn.click();
+});
+await page.waitForTimeout(80);
+await page.evaluate(() => {
+  const panel = document.querySelector('[data-ui-panel="right"]');
+  if (panel?.getAttribute("data-panel-placement") === "floating") document.querySelector('[data-right-dock-toggle="true"]')?.click();
+});
+await page.waitForTimeout(60);
+await page.evaluate(() => {
+  const t = document.querySelector('[data-contextual-toggle="true"]');
+  if (t && t.getAttribute("aria-pressed") === "true") t.click();
+});
+await page.waitForTimeout(60);
 
 const PNG =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
@@ -109,7 +126,7 @@ const docState = () =>
   });
 
 const openAssets = async () => {
-  await page.click('[data-testid="panel-tab-assets"]');
+  await page.click('[data-toggle-left-assets="true"]');
   await page.waitForSelector('[data-asset-page="__doc__"]');
   await page.waitForTimeout(250);
 };
@@ -171,7 +188,7 @@ await page.click('[data-asset-view-toggle] button[title="List view"]');
 await page.waitForTimeout(200);
 check("the toggle switches to a list", await page.getAttribute("[data-asset-scroll]", "data-asset-view"), "list");
 
-await page.click('[data-testid="panel-tab-layers"]');
+await page.click('[data-toggle-left-layers="true"]');
 await page.waitForTimeout(200);
 await openAssets();
 check("the chosen view survives closing the panel", await page.getAttribute("[data-asset-scroll]", "data-asset-view"), "list");

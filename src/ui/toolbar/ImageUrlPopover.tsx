@@ -71,7 +71,7 @@ export function ImageUrlPopover({
   const dialogTitle = title || t("toolbar.insertImageUrl");
   const inputPlaceholder = placeholder || t("toolbar.imageUrlPlaceholder");
 
-  const fieldClass = `w-full px-2 rounded-ctl border border-rule bg-inset text-ink placeholder:text-ink-muted focus:outline-none focus:border-brand disabled:opacity-50 mb-2 ${
+  const fieldClass = `w-full px-2 rounded-ctl border border-rule bg-inset text-ink placeholder:text-ink-muted focus:outline-none focus:border-rule-strong disabled:opacity-50 mb-2 ${
     multiline ? "h-[62px] py-1.5 text-code resize-none" : "h-[24px] text-ui"
   }`;
 
@@ -101,7 +101,7 @@ export function ImageUrlPopover({
       ref={popoverHost}
       role="dialog"
       aria-label={dialogTitle}
-      className={`absolute bottom-11 left-0 z-50 rounded-pill border border-rule-strong bg-surface p-2.5 shadow-popover ${
+      className={`absolute bottom-11 left-0 z-50 rounded-popover bg-panel p-2.5 shadow-popover ${
         multiline ? "w-[320px]" : "min-w-[260px]"
       }`}
     >

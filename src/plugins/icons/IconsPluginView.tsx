@@ -115,7 +115,7 @@ export function IconsPluginView({ context }: IconsPluginViewProps) {
             if (e.isComposing || (e as any).keyCode === 229) return;
           }}
           placeholder={i18n.searchPlaceholder}
-          className="w-full h-[25px] pl-7 pr-2.5 bg-field text-ink placeholder:text-ink-muted text-ui rounded-ctl border border-rule focus:outline-none focus:border-brand font-sans"
+          className="w-full h-[25px] pl-7 pr-2.5 bg-field text-ink placeholder:text-ink-muted text-ui rounded-ctl border border-rule focus:outline-none focus:border-rule-strong font-sans"
         />
       </form>
 
@@ -148,7 +148,7 @@ export function IconsPluginView({ context }: IconsPluginViewProps) {
       <div className="relative flex-1 min-h-[220px] overflow-y-auto border border-rule rounded-ctl p-1.5 bg-inset">
         {loading ? (
           <div className="py-12 flex flex-col items-center justify-center gap-2 text-ink-muted text-ui">
-            <SpinnerGlyph size={16} className="animate-spin text-brand" />
+            <SpinnerGlyph size={16} className="animate-spin text-brand-strong" />
             <span>{i18n.searching}</span>
           </div>
         ) : results.length === 0 ? (

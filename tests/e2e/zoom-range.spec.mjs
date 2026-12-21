@@ -85,6 +85,23 @@ page.on("console", (m) => {
 
 await page.goto(pathToFileURL(docPath).href);
 await page.waitForFunction(() => !!window.__FISH_BRIDGE__);
+await page.waitForSelector('[data-toggle-right-inspector="true"]', { timeout: 5000 }).catch(() => {});
+await page.evaluate(() => {
+  const btn = document.querySelector('[data-toggle-right-inspector="true"]');
+  const bar = btn?.closest('[data-ui-panel="top"]');
+  if (btn && bar && getComputedStyle(bar).pointerEvents !== "none" && !document.querySelector('[data-ui-panel="right"]')) btn.click();
+});
+await page.waitForTimeout(80);
+await page.evaluate(() => {
+  const panel = document.querySelector('[data-ui-panel="right"]');
+  if (panel?.getAttribute("data-panel-placement") === "floating") document.querySelector('[data-right-dock-toggle="true"]')?.click();
+});
+await page.waitForTimeout(60);
+await page.evaluate(() => {
+  const t = document.querySelector('[data-contextual-toggle="true"]');
+  if (t && t.getAttribute("aria-pressed") === "true") t.click();
+});
+await page.waitForTimeout(60);
 
 const settle = () => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
 
@@ -212,14 +229,14 @@ check("the readout names the opening zoom", await readPercent(), "80%");
 
 // ---- 2b. the readout sits inside chrome, not over it ----------------------
 // It has been a bottom-left pill, a full-width status strip, the inspector's
-// footer and now the title bar's right side. Which chrome is incidental;
+// footer and the title bar's right side. Which chrome is incidental;
 // the claim is containment, because being carried by a measured chrome box is
 // what makes overlap impossible rather than merely unlikely — and what keeps
 // the box visible to `unobstructedArea`, so a fit never frames a layer under
 // the readout either.
 const [panelBox, zoomBox] = await page.evaluate(() => {
-  const p = document.querySelector('[data-ui-panel="top"]').getBoundingClientRect();
-  const z = document.querySelector('[data-zoom-bar] [data-zoom-control="true"]').getBoundingClientRect();
+  const p = document.querySelector('[data-zoom-bar]').getBoundingClientRect();
+  const z = document.querySelector('[data-zoom-bar] [data-zoom-value="true"]').getBoundingClientRect();
   return [{ l: p.left, t: p.top, r: p.right, b: p.bottom }, { l: z.left, t: z.top, r: z.right, b: z.bottom }];
 });
 check(
@@ -228,10 +245,9 @@ check(
   true,
   `bar ${JSON.stringify(panelBox)} vs readout ${JSON.stringify(zoomBox)}`
 );
-// Being anchored is one thing; FITTING inside is another. The title bar is 48px
-// and the buttons are the 26px `iconLg` box — the cluster carries no vertical
-// padding of its own, because one pixel of it spills past the edge it is
-// supposed to be carried by.
+// Being anchored is one thing; FITTING inside is another. The controls pill
+// carries the 28px readout with a little vertical padding, so nothing spills
+// past the edge that is supposed to carry it.
 check(
   "and it fits inside that bar's height rather than spilling past it",
   panelBox.b >= zoomBox.b && zoomBox.t >= panelBox.t,
@@ -239,7 +255,7 @@ check(
   `bar bottom ${panelBox.b}, readout bottom ${zoomBox.b}`
 );
 
-// ---- 3. `2` frames the selection, WITH OR WITHOUT SHIFT --------------------
+// ---- 3. `Z` frames the selection -------------------------------------------
 // TWO layers, and the union is the claim: a frame that used one element's own box
 // instead of the union would still look right while framing a single layer.
 await page.click('[data-layer-row="zr_r1"]');
@@ -253,13 +269,12 @@ await settle();
 const chosen = await page.evaluate(() => window.__FISH_BRIDGE__.getSelectedIds().sort());
 check("both layers are selected", chosen, ["zr_r1", "zr_r2"]);
 
-// `Shift+2` is Figma's spelling and the only one that reaches this command: a bare
-// digit sets the selection's opacity (`useShortcuts.ts:384`), so pressing `2` here
-// would repaint the layers instead of framing them.
+// A bare digit sets the selection's opacity, so pressing `2` here would repaint
+// the layers instead of framing them. `Z` is the binding that frames the selection.
 const beforeBare = await readZoom();
 await press("2");
 check("a bare digit sets opacity, so the view does not move", await readZoom(), beforeBare);
-await press("Shift+2");
+await press("z");
 const sel = await Promise.all([boxOf("zr_r1"), boxOf("zr_r2")]);
 const selBox = {
   left: Math.min(sel[0].left, sel[1].left),
@@ -273,7 +288,7 @@ const framedH = selBox.bottom - selBox.top;
 const centredX = Math.abs((selBox.left + selBox.right) / 2 - (area.left + area.right) / 2) <= 2;
 const centredY = Math.abs((selBox.top + selBox.bottom) / 2 - (area.top + area.bottom) / 2) <= 2;
 check(
-  "Shift+2 centres the SELECTION in the uncovered area",
+  "Z centres the SELECTION in the uncovered area",
   centredX && centredY,
   true,
   `selection centre (${((selBox.left + selBox.right) / 2).toFixed(1)}, ${((selBox.top + selBox.bottom) / 2).toFixed(1)}) vs area centre (${((area.left + area.right) / 2).toFixed(1)}, ${((area.top + area.bottom) / 2).toFixed(1)})`
@@ -291,14 +306,14 @@ check(
   `slack ${Math.min(area.right - area.left - framedW, area.bottom - area.top - framedH).toFixed(1)}, expected ${FIT_MARGIN * 2}`
 );
 
-// The Shift spelling is Figma's, so dropping it would break muscle memory; both
-// must reach the same command.
+// The menu and the key must reach the same command: after a pinch, Z returns to
+// the same fit the menu produced.
 const fitted = await readZoom();
 await pinch(6);
 await settle();
 check("a pinch really did move it off the fit", (await readZoom()) !== fitted, true, `fit ${fitted}, after pinch ${await readZoom()}`);
-await press("Shift+2");
-check("and Shift+2 frames the same selection", await readZoom(), fitted);
+await press("z");
+check("and Z frames the same selection", await readZoom(), fitted);
 
 // With nothing selected there is no box to frame, and the view must not move on
 // a guess — an unexpected jump is worse than a key that does nothing.
@@ -345,11 +360,13 @@ for (let i = 0; i < 3; i++) {
 }
 check("- walks it back down", down, [16, 8, 4]);
 
-// The title bar's two buttons are the same commands, not a second ladder of their own.
-await page.click('[data-zoom-bar] [data-zoom-in="true"]');
+// The zoom menu's two buttons are the same commands, not a second ladder of their own.
+await page.click('[data-zoom-value="true"]');
+await page.click('[data-zoom-in="true"]');
 await settle();
-check("the title bar's + runs the same command", await readZoom(), 8);
-await page.click('[data-zoom-bar] [data-zoom-out="true"]');
+check("the zoom menu's + runs the same command", await readZoom(), 8);
+await page.click('[data-zoom-value="true"]');
+await page.click('[data-zoom-out="true"]');
 await settle();
 check("and its − runs the other one", await readZoom(), 4);
 

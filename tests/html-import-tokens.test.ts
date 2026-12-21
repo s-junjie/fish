@@ -6,7 +6,7 @@ import {
   customPropertiesOf,
   tokenNameOf,
   type CustomPropertyTable
-} from "../src/core/import/html-tokens";
+} from "../src/plugins/_shared/html-import/html-tokens";
 import type { ColorToken, NumberToken } from "../src/core/dsl/types";
 
 /** A stand-in for one stylesheet rule: only the three members the scan reads. */

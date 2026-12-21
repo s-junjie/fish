@@ -16,7 +16,7 @@ export interface PresentHudProps {
 export function PresentHud({ index, total, visible, touch, canPrev, canNext, onPrev, onNext }: PresentHudProps) {
   return (
     <div className={chromeClusterClass("bottom-right", visible)} onClick={(e: MouseEvent) => e.stopPropagation()}>
-      <div className="flex items-center gap-1.5 rounded-full bg-panel/90 px-2 py-1 shadow-modal backdrop-blur border border-rule/40">
+      <div className="flex items-center gap-0.5 rounded-dock bg-panel px-1.5 py-1 shadow-popover">
         <button
           type="button"
           aria-label={t("present.prev")}
@@ -30,7 +30,7 @@ export function PresentHud({ index, total, visible, touch, canPrev, canNext, onP
           <ChevronLeft size={14} />
         </button>
 
-        <span data-present-counter="true" className="px-2 text-row tabular-nums font-medium text-ink">
+        <span data-present-counter="true" className="px-2 font-mono text-row tabular-nums text-ink">
           {index + 1} / {total}
         </span>
 

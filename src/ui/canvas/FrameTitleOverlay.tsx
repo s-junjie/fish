@@ -166,8 +166,15 @@ export function FrameTitleOverlay({
   const startFrameId = getActivePage(ctx.docRef.current).startFrameId;
   const [startDrag, setStartDrag] = useState<StartDragState | null>(null);
   const cleanupRef = useRef<(() => void) | null>(null);
+  const titlesHostRef = useRef<SVGGElement | null>(null);
 
-  const titlesHost = useRefEffect<SVGGElement>(() => () => cleanupRef.current?.());
+  const titlesHost = useRefEffect<SVGGElement>((el) => {
+    titlesHostRef.current = el;
+    return () => {
+      if (titlesHostRef.current === el) titlesHostRef.current = null;
+      cleanupRef.current?.();
+    };
+  });
 
   const beginStartDrag = (e: MouseEvent, el: DesignElement) => {
     if (e.button !== 0 || !ctx.onSetStartFrame) return;
@@ -175,11 +182,29 @@ export function FrameTitleOverlay({
     e.preventDefault();
     cleanupRef.current?.();
 
+    const titlesNode = titlesHostRef.current;
+    const stageNode = titlesNode?.closest?.("[data-stage-transform]") as SVGGElement | null;
+    const ctm = typeof stageNode?.getScreenCTM === "function" ? stageNode.getScreenCTM() : null;
+
     const targets: ScreenTarget[] = overlayFrames(getActivePage(ctx.docRef.current).children)
       .map((frame) => {
         const node = document.querySelector(`[data-element-id="${CSS.escape(frame.id)}"]`);
-        if (!node) return null;
-        return { id: frame.id, box: frame.bounds, rect: node.getBoundingClientRect() };
+        if (node) {
+          return { id: frame.id, box: frame.bounds, rect: node.getBoundingClientRect() };
+        }
+        if (ctm) {
+          const b = frame.bounds;
+          const left = ctm.a * b.x + ctm.e;
+          const top = ctm.d * b.y + ctm.f;
+          const width = b.width * ctm.a;
+          const height = b.height * ctm.d;
+          const rect =
+            typeof DOMRect !== "undefined"
+              ? new DOMRect(left, top, width, height)
+              : ({ left, top, right: left + width, bottom: top + height, width, height, x: left, y: top, toJSON: () => ({}) } as DOMRect);
+          return { id: frame.id, box: b, rect };
+        }
+        return null;
       })
       .filter((target): target is ScreenTarget => target !== null);
 

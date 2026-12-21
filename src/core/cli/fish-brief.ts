@@ -1,149 +1,12 @@
+import "../plugins/install-host-bridge";
 import fs from "node:fs";
 import path from "node:path";
 import { readDocument } from "./doc-source";
 import { normalizeDesignDocument } from "../dsl/normalize";
-import { parseLenientJson } from "../dsl/lenient-json";
-import { countElements, flattenElements } from "../geometry/tree-ops";
-import { declaresFallback, splitFontStack } from "../font-stack";
-import { getActivePage } from "../dsl/document-ops";
-import type { TextElement } from "../dsl/types";
-import type { DesignDocument, DesignElement, ComponentOverride } from "../dsl/types";
+import { formatCanvasSizeLabel } from "../geometry/page-bounds";
+import { buildSceneBrief, reconDocument, type BriefOutlineNode, type Recon } from "../../plugins/_shared/agent-core/brief";
 
-
-type Recon = {
-  components: { id: string; name: string }[];
-  sets: { id: string; name: string; variants: number; properties: string[] }[];
-  styles: { id: string; name: string; styleType: string; bound: number }[];
-  styleGaps: { paint: number; text: number; stroke: number; effect: number };
-  tokenBound: { paint: number; text: number; stroke: number; effect: number };
-  tokens: { color: string[]; number: string[] };
-  assets: { id: string; name: string }[];
-  fonts: { family: string; weight?: number | string; src: boolean; fallback: boolean }[];
-  pages: number;
-  elements: number;
-};
-
-export function reconDocument(doc: DesignDocument): Recon {
-  const components: Recon["components"] = [];
-  const sets: Recon["sets"] = [];
-  const seen = new Set<string>();
-  const styleUse = new Map<string, number>();
-  const styleGaps: Recon["styleGaps"] = { paint: 0, text: 0, stroke: 0, effect: 0 };
-  const tokenBound: Recon["tokenBound"] = { paint: 0, text: 0, stroke: 0, effect: 0 };
-  const bound = (styleId: unknown) => {
-    if (typeof styleId === "string" && styleId) styleUse.set(styleId, (styleUse.get(styleId) ?? 0) + 1);
-  };
-  const paints = (v: unknown): boolean => Array.isArray(v) && v.length > 0;
-  const namesColorToken = (p: unknown): boolean => {
-    if (!p || typeof p !== "object") return false;
-    const paint = p as { tokenId?: unknown; stops?: unknown };
-    if (typeof paint.tokenId === "string" && paint.tokenId) return true;
-    return Array.isArray(paint.stops) && paint.stops.some(namesColorToken);
-  };
-  const hasBindings = (v: unknown): boolean =>
-    Boolean(v) && typeof v === "object" && Object.keys(v as object).length > 0;
-
-  const walk = (els: DesignElement[] | undefined) => {
-    for (const el of els ?? []) {
-      const any = el as unknown as Record<string, unknown>;
-      const id = String(any.id ?? "");
-      if (id && !seen.has(id)) {
-        seen.add(id);
-        if (any.type === "component") {
-          components.push({ id, name: String(any.name ?? "") });
-        } else if (any.type === "componentSet") {
-          const kids = (any.children ?? []) as Record<string, unknown>[];
-          const props = new Set<string>();
-          for (const k of kids) {
-            for (const p of Object.keys((k.variantProperties ?? {}) as Record<string, unknown>)) {
-              props.add(p);
-            }
-          }
-          sets.push({ id, name: String(any.name ?? ""), variants: kids.length, properties: [...props] });
-        }
-      }
-      bound(any.fillStyleId);
-      bound(any.strokeStyleId);
-      bound(any.effectStyleId);
-      if (any.type === "text") {
-        bound(any.textStyleId);
-        if (!any.textStyleId) {
-          if (hasBindings(any.tokenBindings)) tokenBound.text += 1;
-          else styleGaps.text += 1;
-        }
-      } else if (!any.fillStyleId && paints(any.fills)) {
-        if ((any.fills as unknown[]).some(namesColorToken)) tokenBound.paint += 1;
-        else styleGaps.paint += 1;
-      }
-      if (!any.strokeStyleId && paints(any.strokes)) {
-        const rows = any.strokes as { tokenId?: unknown; paint?: unknown }[];
-        if (rows.some((s) => (typeof s?.tokenId === "string" && s.tokenId) || namesColorToken(s?.paint))) {
-          tokenBound.stroke += 1;
-        } else {
-          styleGaps.stroke += 1;
-        }
-      }
-      if (!any.effectStyleId && paints(any.effects)) {
-        const rows = any.effects as { tokenId?: unknown; tokenBindings?: unknown }[];
-        if (rows.some((e) => (typeof e?.tokenId === "string" && e.tokenId) || hasBindings(e?.tokenBindings))) {
-          tokenBound.effect += 1;
-        } else {
-          styleGaps.effect += 1;
-        }
-      }
-      for (const o of (any.overrides as ComponentOverride[] | undefined) ?? []) {
-        if (o.property.endsWith("StyleId") && typeof o.value === "string") bound(o.value);
-      }
-      walk((any.children as DesignElement[] | undefined) ?? undefined);
-    }
-  };
-
-  for (const p of doc.pages ?? []) walk(p.children);
-
-  const styles: Recon["styles"] = (doc.styles ?? []).map((s) => ({
-    id: s.id,
-    name: String(s.name ?? ""),
-    styleType: s.styleType,
-    bound: styleUse.get(s.id) ?? 0
-  }));
-  const tokens: Recon["tokens"] = { color: [], number: [] };
-  for (const t of doc.tokens ?? []) (t.type === "color" ? tokens.color : tokens.number).push(t.name);
-
-  const fallbackFamilies = familiesWithFallback(doc);
-
-  return {
-    components,
-    sets,
-    styles,
-    styleGaps,
-    tokenBound,
-    tokens,
-    assets: (doc.assets ?? []).map((a) => ({ id: a.id, name: a.name })),
-    fonts: (doc.fonts ?? []).map((f) => ({
-      family: f.family,
-      ...(f.weight !== undefined ? { weight: f.weight } : {}),
-      src: Boolean(f.src),
-      fallback: declaresFallback(f.family) || splitFontStack(f.family).some((n) => fallbackFamilies.has(n.toLowerCase()))
-    })),
-    pages: doc.pages?.length || 1,
-    elements: countElements(doc)
-  };
-}
-
-function familiesWithFallback(doc: DesignDocument): Set<string> {
-  const out = new Set<string>();
-  const roots = doc.pages?.length ? doc.pages.flatMap((page) => page.children ?? []) : getActivePage(doc).children ?? [];
-  for (const el of flattenElements(roots)) {
-    if (el.type !== "text") continue;
-    const text = el as TextElement;
-    const stacks = [text.style?.fontFamily, ...(text.spans ?? []).map((span) => span?.style?.fontFamily)];
-    for (const stack of stacks) {
-      if (!declaresFallback(stack)) continue;
-      for (const name of splitFontStack(stack)) out.add(name.toLowerCase());
-    }
-  }
-  return out;
-}
+export { reconDocument };
 
 const INTENT_FILE = ["intent.md", "INTENT.md"] as const;
 
@@ -236,7 +99,18 @@ export function contextReport(ctx: ProjectContext, mode: "new" | "doc"): string 
   return lines.join("\n");
 }
 
-export function brief(file: string | null, opts: { json: boolean }): number {
+function formatOutline(nodes: BriefOutlineNode[], indent = "    "): string[] {
+  const lines: string[] = [];
+  for (const n of nodes) {
+    const label = n.name ? ` "${n.name}"` : "";
+    const kids = n.childCount ? ` (${n.childCount} child${n.childCount === 1 ? "" : "ren"})` : "";
+    lines.push(`${indent}${n.id} [${n.type}]${label} ${n.x},${n.y} ${n.width}×${n.height}${kids}`);
+    if (n.children?.length) lines.push(...formatOutline(n.children, `${indent}  `));
+  }
+  return lines;
+}
+
+export function brief(file: string | null, opts: { json: boolean; outline?: boolean; depth?: number }): number {
   if (!file) {
     const ctx = projectContext(process.cwd());
     if (opts.json) {
@@ -256,23 +130,25 @@ export function brief(file: string | null, opts: { json: boolean }): number {
 
   const { document } = normalizeDesignDocument(value);
   const r = reconDocument(document);
+  const outlineDepth = opts.depth && Number.isFinite(opts.depth) ? Math.max(1, Math.min(6, Math.floor(opts.depth))) : 2;
+  const outline = opts.outline ? buildSceneBrief(document, { maxDepth: outlineDepth }).outline : undefined;
   const context: ProjectContext = {
     intent: findContextFile(src.file, INTENT_FILE),
     material: readMaterial(path.dirname(path.resolve(src.file)))
   };
 
   if (opts.json) {
-    console.log(JSON.stringify({ file: src.file, recon: r, ...context }, null, 2));
+    console.log(JSON.stringify({ file: src.file, recon: r, ...(outline ? { outline } : {}), ...context }, null, 2));
     return 0;
   }
 
-  console.log(`${src.file}\n  v${document.version} · canvas ${document.canvas?.width}×${document.canvas?.height} · ${r.elements} elements · ${r.pages} page(s)`);
+  console.log(`${src.file}\n  v${document.version} · ${formatCanvasSizeLabel(document.canvas)} · ${r.elements} elements · ${r.pages} page(s)`);
   console.log("\n  already here — reuse before rebuilding");
   const line = (label: string, body: string) =>
     console.log(`    ${label.padEnd(15)}${body}`);
-  line("components", r.components.length ? r.components.map((c) => c.name || c.id).join(", ") : "none");
+  line("components", r.components.length ? r.components.map((c) => `${c.name || c.id} (${c.uses})`).join(", ") : "none");
   for (const s of r.sets) {
-    line("  in set", `${s.name || s.id} — ${s.variants} variants${s.properties.length ? ` (${s.properties.join(", ")})` : ""}`);
+    line("  in set", `${s.name || s.id} (${s.uses}) — ${s.variants} variants${s.properties.length ? ` (${s.properties.join(", ")})` : ""}`);
   }
   for (const kind of ["paint", "text", "effect", "stroke"]) {
     const entries = r.styles.filter((s) => s.styleType === kind);
@@ -316,6 +192,12 @@ export function brief(file: string | null, opts: { json: boolean }): number {
         })()
       : "none"
   );
+
+  if (outline) {
+    console.log(`\n  outline (depth ${outlineDepth})`);
+    if (outline.length === 0) console.log("    (empty page)");
+    else for (const row of formatOutline(outline)) console.log(row);
+  }
 
   console.log(contextReport(context, "doc"));
   return 0;

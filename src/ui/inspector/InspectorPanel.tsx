@@ -3,7 +3,6 @@ import { mergeRefs, useRefEffect } from "../hooks/lifecycle";
 import { setPickerOpen } from "../hooks/picker-focus";
 import { useDismiss } from "../hooks/useDismiss";
 import { memo } from "../memo";
-import { tabClass } from "../panel-tabs-style";
 import { AutoLayoutFields, BaseElement, DesignElement, DesignDocument, ElementType, HandleMirroring, InstanceElement, Paint, TextElement, VectorNetwork } from "../../core/dsl/types";
 import { getActivePage, updateActivePageElements } from "../../core/dsl/document-ops";
 import { layoutOf } from "../../core/dsl/layout-flat";
@@ -75,7 +74,9 @@ import { HtmlEmbedSection } from "./HtmlEmbedSection";
 import { BooleanSection } from "./BooleanSection";
 import { ScaleAnchor, DEFAULT_SCALE_ANCHOR } from "../../core/interactions/scale-ops";
 import { t } from "../../i18n";
-import { TITLE_BAR_HEIGHT } from "../toolbar/titlebar-layout";
+import type { PluginHostContext } from "../../core/plugins/plugin-contract";
+import { DockedAgentTab } from "../plugins/AgentPanelHost";
+import { InspectorPanelShell } from "./InspectorPanelShell";
 import {
   Contrast,
   SquaresUnite,
@@ -96,6 +97,7 @@ const noop = () => { };
 
 export interface InspectorPanelProps {
   hidden?: boolean;
+  dragHidden?: boolean;
   doc: DesignDocument;
   setDoc: (updater: (d: DesignDocument) => DesignDocument) => void;
   docRef: { current: DesignDocument };
@@ -140,10 +142,13 @@ onHint?: (message: string) => void;
 activeTextSelection?: ActiveTextRange | null;
   editingState?: ElementEditState;
   onChangeEditingState?: (state: ElementEditState) => void;
+  agentDocked?: boolean;
+  agentContext?: PluginHostContext;
 }
 
 function InspectorPanelBase({
   hidden = false,
+  dragHidden = false,
   doc,
   setDoc,
   docRef,
@@ -187,7 +192,9 @@ function InspectorPanelBase({
   onExitPathEdit,
   activeTextSelection,
   editingState = "default",
-  onChangeEditingState
+  onChangeEditingState,
+  agentDocked = false,
+  agentContext
 }: InspectorPanelProps) {
   const [booleanMenuOpen, setBooleanMenuOpen] = useState(false);
   const [themeMenuOpen, setThemeMenuOpen] = useState(false);
@@ -354,7 +361,7 @@ const colorModeSummary = currentThemeModeName || t("tokens.inheritedTheme", { na
             }`}
         >
           <span className="truncate">{t("tokens.inheritedTheme", { name: inheritedName })}</span>
-          {!current && <Check size={12} className="shrink-0 ml-1 text-brand group-hover:text-brand-ink" />}
+          {!current && <Check size={12} className="shrink-0 ml-1 text-brand-strong" />}
         </button>
 
         {modes.map((mode) => {
@@ -368,7 +375,7 @@ const colorModeSummary = currentThemeModeName || t("tokens.inheritedTheme", { na
                 }`}
             >
               <span className="truncate">{mode.name}</span>
-              {isSelected && <Check size={12} className="shrink-0 ml-1 text-brand group-hover:text-brand-ink" />}
+              {isSelected && <Check size={12} className="shrink-0 ml-1 text-brand-strong" />}
             </button>
           );
         })}
@@ -377,34 +384,13 @@ const colorModeSummary = currentThemeModeName || t("tokens.inheritedTheme", { na
   };
 
   return (
-    <div
-      data-ui-panel="right"
-      data-field-tab-scope="inspector"
-      data-inspector-activity="true"
-      style={{ top: TITLE_BAR_HEIGHT }}
-      className={`absolute right-0 bottom-0 w-72 bg-panel border-l border-rule flex flex-col z-20 shrink-0 text-ui overflow-hidden transition-transform duration-slide ease-slide ${hidden ? "translate-x-full" : "translate-x-0"
-        }`}
+    <InspectorPanelShell
+      hidden={hidden}
+      dragHidden={dragHidden}
+      tab={tab}
+      agentDocked={agentDocked}
+      onChangeTab={changeTab}
     >
-      <div className="h-10 px-2.5 border-b border-rule flex items-stretch gap-1 pt-2 shrink-0 bg-panel">
-        <button
-          type="button"
-          data-testid="inspector-tab-design"
-          onClick={() => changeTab("design")}
-          title={t("properties.tabDesign")}
-          className={tabClass(tab === "design")}
-        >
-          {t("properties.tabDesign")}
-        </button>
-        <button
-          type="button"
-          data-testid="inspector-tab-prototype"
-          onClick={() => changeTab("prototype")}
-          title={t("prototype.tab")}
-          className={tabClass(tab === "prototype")}
-        >
-          {t("prototype.tab")}
-        </button>
-      </div>
 
       {tab === "design" && selectedElements.length > 0 && (
         <>
@@ -432,7 +418,7 @@ const colorModeSummary = currentThemeModeName || t("tokens.inheritedTheme", { na
                   onMutate((el) => ({ ...el, isMask: !cur }), true);
                 }}
                 className={`p-1.5 rounded-ctl transition-colors ${primarySelected?.isMask
-                  ? "bg-brand-wash text-brand"
+                  ? "bg-brand-wash text-brand-strong"
                   : "hover:bg-raised text-ink-dim hover:text-ink"
                   }`}
                 title={primarySelected?.isMask ? t("mask.remove") : t("mask.use")}
@@ -511,7 +497,7 @@ const colorModeSummary = currentThemeModeName || t("tokens.inheritedTheme", { na
                     data-testid="container-theme-toggle"
                     onClick={() => setThemeMenuOpen((prev) => !prev)}
                     className={`p-1.5 rounded-ctl transition-colors ${currentThemeMode || currentNumberMode
-                      ? "bg-brand-wash text-brand"
+                      ? "bg-brand-wash text-brand-strong"
                       : "hover:bg-raised text-ink-dim hover:text-ink"
                       }`}
                     title={
@@ -577,7 +563,7 @@ const colorModeSummary = currentThemeModeName || t("tokens.inheritedTheme", { na
         </>
       )}
 
-      {tab === "prototype" ? (
+      {tab === "prototype" && (
         <div className="px-3 pt-1 pb-4 flex-1 overflow-y-auto space-y-2">
           <PrototypeBackgroundSection
             doc={doc}
@@ -586,7 +572,7 @@ const colorModeSummary = currentThemeModeName || t("tokens.inheritedTheme", { na
             onDragEnd={onDragEnd}
           />
 
-          <FlowSection doc={doc} setDoc={setDoc} />
+          <FlowSection doc={doc} setDoc={setDoc} onCommitSnapshot={onCommitSnapshot} />
 
           {selectedElements.length > 0 && (
             <>
@@ -613,7 +599,8 @@ const colorModeSummary = currentThemeModeName || t("tokens.inheritedTheme", { na
             </>
           )}
         </div>
-      ) : (
+      )}
+      {tab === "design" && (
         <div className="px-3 pt-1 pb-4 flex-1 overflow-y-auto space-y-2">
           {isScaleToolActive && (
             <ScaleSection
@@ -921,6 +908,7 @@ const colorModeSummary = currentThemeModeName || t("tokens.inheritedTheme", { na
               <DesignSystemSection
                 doc={doc}
                 docRef={docRef}
+                setDoc={setDoc}
                 commitSnapshot={onCommitSnapshot}
                 isTableOpen={tokensTableOpen}
                 onToggleTable={() => setTokensTableOpen((prev) => !prev)}
@@ -929,6 +917,8 @@ const colorModeSummary = currentThemeModeName || t("tokens.inheritedTheme", { na
           )}
         </div>
       )}
+
+      {agentDocked && agentContext && <DockedAgentTab active={tab === "agent"} context={agentContext} />}
 
       <TokensTablePanel
         doc={doc}
@@ -941,7 +931,7 @@ const colorModeSummary = currentThemeModeName || t("tokens.inheritedTheme", { na
         onClose={() => setTokensTableOpen(false)}
       />
 
-    </div>
+    </InspectorPanelShell>
   );
 }
 
@@ -951,6 +941,7 @@ export function inspectorPanelPropsEqual(
 ): boolean {
   return (
     prev.hidden === next.hidden &&
+    prev.dragHidden === next.dragHidden &&
     prev.doc === next.doc &&
     prev.tab === next.tab &&
     prev.selectedElements === next.selectedElements &&
@@ -969,7 +960,9 @@ export function inspectorPanelPropsEqual(
     prev.selectedVertexIds === next.selectedVertexIds &&
     prev.selectedRegionIdxs === next.selectedRegionIdxs &&
     prev.activeTextSelection === next.activeTextSelection &&
-    prev.editingState === next.editingState
+    prev.editingState === next.editingState &&
+    prev.agentDocked === next.agentDocked &&
+    prev.agentContext === next.agentContext
   );
 }
 

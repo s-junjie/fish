@@ -1,4 +1,4 @@
-import { useState, useCallback } from "preact/hooks";
+import { useState, useCallback, useRef } from "preact/hooks";
 import { useHostLifecycle } from "./lifecycle";
 import {
   loadInitialComments,
@@ -12,19 +12,17 @@ import type {
   CommentTarget,
   CommentMessage
 } from "../../core/comments/types";
-import { createEmptyCommentsDocument, normalizeCommentsDocument } from "../../core/comments/types";
-import { computeRelativeOffset } from "../../core/comments/anchor";
-import { computeParentOrigin } from "../../core/geometry/tree-coords";
-import { elementWorldAABB } from "../../core/geometry/tree-hit";
+import { AI_AUTHOR, createEmptyCommentsDocument, normalizeCommentsDocument } from "../../core/comments/types";
+import { computeRelativeOffset, resolveElementWorldBox } from "../../core/comments/anchor";
 import type { DesignDocument, DesignElement } from "../../core/dsl/types";
 import { getActivePage } from "../../core/dsl/document-ops";
 
 const USER_AUTHOR = { id: "user", name: "User", role: "user" as const };
 
-function makeMessage(content: string): CommentMessage {
+function makeMessage(content: string, asAi = false): CommentMessage {
   return {
     id: `msg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-    author: USER_AUTHOR,
+    author: asAi ? AI_AUTHOR : USER_AUTHOR,
     content,
     createdAt: new Date().toISOString()
   };
@@ -41,9 +39,12 @@ export function useComments(
   });
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
   const [draftTarget, setDraftTarget] = useState<CommentTarget | null>(null);
+  const commentsRef = useRef(comments);
+  commentsRef.current = comments;
 
   const updateComments = useCallback(
     (next: FishCommentsDocument) => {
+      commentsRef.current = next;
       setComments(next);
       setActiveComments(next);
       onPersist?.();
@@ -55,9 +56,7 @@ export function useComments(
 
   const handleCommentAtElement = useCallback(
     (el: DesignElement, worldPoint: { x: number; y: number }) => {
-      const page = getActivePage(docRef.current);
-      const parentOrigin = computeParentOrigin(page.children, el.id);
-      const worldBox = elementWorldAABB(el, parentOrigin.x, parentOrigin.y);
+      const worldBox = resolveElementWorldBox(docRef.current, el);
       const offset = computeRelativeOffset(worldPoint, worldBox);
       setDraftTarget({
         elementId: el.id,
@@ -93,48 +92,61 @@ export function useComments(
         messages: [makeMessage(content)]
       };
       updateComments({
-        ...comments,
-        threads: [...comments.threads, newThread]
+        ...commentsRef.current,
+        threads: [...commentsRef.current.threads, newThread]
       });
       setDraftTarget(null);
       setActiveThreadId(null);
     },
-    [comments, docRef, updateComments]
+    [docRef, updateComments]
   );
 
   const handleReplyComment = useCallback(
-    (threadId: string, content: string) => {
+    (threadId: string, content: string, asAi = false) => {
       updateComments({
-        ...comments,
-        threads: comments.threads.map((t) =>
+        ...commentsRef.current,
+        threads: commentsRef.current.threads.map((t) =>
           t.id === threadId
-            ? { ...t, updatedAt: new Date().toISOString(), messages: [...t.messages, makeMessage(content)] }
+            ? { ...t, updatedAt: new Date().toISOString(), messages: [...t.messages, makeMessage(content, asAi)] }
             : t
         )
       });
       setActiveThreadId((curr) => (curr === threadId ? null : curr));
     },
-    [comments, updateComments]
+    [updateComments]
   );
 
   const setStatus = useCallback(
     (threadId: string, status: CommentThread["status"]) => {
       updateComments({
-        ...comments,
-        threads: comments.threads.map((t) =>
+        ...commentsRef.current,
+        threads: commentsRef.current.threads.map((t) =>
           t.id === threadId ? { ...t, status, updatedAt: new Date().toISOString() } : t
         )
       });
     },
-    [comments, updateComments]
+    [updateComments]
   );
 
   const handleResolveComment = useCallback(
-    (threadId: string) => {
-      setStatus(threadId, "resolved");
+    (threadId: string, replyContent?: string, asAi = false) => {
+      const now = new Date().toISOString();
+      updateComments({
+        ...commentsRef.current,
+        threads: commentsRef.current.threads.map((t) =>
+          t.id === threadId
+            ? {
+                ...t,
+                status: "resolved",
+                updatedAt: now,
+                messages: replyContent ? [...t.messages, makeMessage(replyContent, asAi)] : t.messages
+              }
+            : t
+        )
+      });
       setActiveThreadId((curr) => (curr === threadId ? null : curr));
     },
-    [setStatus]
+    [updateComments]
   );
 
   const handleReopenComment = useCallback(
@@ -145,25 +157,25 @@ export function useComments(
   const handleMoveComment = useCallback(
     (threadId: string, target: CommentTarget) => {
       updateComments({
-        ...comments,
-        threads: comments.threads.map((t) =>
+        ...commentsRef.current,
+        threads: commentsRef.current.threads.map((t) =>
           t.id === threadId ? { ...t, target, updatedAt: new Date().toISOString() } : t
         )
       });
     },
-    [comments, updateComments]
+    [updateComments]
   );
 
   const handleDeleteComment = useCallback(
     (threadId: string) => {
       noteCommentDeleted(threadId);
       updateComments({
-        ...comments,
-        threads: comments.threads.filter((t) => t.id !== threadId)
+        ...commentsRef.current,
+        threads: commentsRef.current.threads.filter((t) => t.id !== threadId)
       });
       if (activeThreadId === threadId) setActiveThreadId(null);
     },
-    [comments, activeThreadId, updateComments]
+    [activeThreadId, updateComments]
   );
 
   const replaceComments = useCallback(

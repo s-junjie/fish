@@ -15,13 +15,25 @@ export function reportRepairs(
 ): number {
   const includeInfo = options?.info ?? true;
   let lossy = 0;
+  const info = new Map<string, { path: string; count: number }>();
   for (const repair of repairs) {
     if (repair.severity === "info") {
-      if (includeInfo) console.error(`note: ${repair.path} — ${repair.message}`);
+      const existing = info.get(repair.message);
+      if (existing) existing.count += 1;
+      else info.set(repair.message, { path: repair.path, count: 1 });
       continue;
     }
     lossy++;
     console.error(`error: ${repair.path} — ${repair.message}`);
+  }
+  if (includeInfo) {
+    for (const [message, entry] of info) {
+      console.error(
+        entry.count > 1
+          ? `note: ${message} (${entry.count} repairs)`
+          : `note: ${entry.path} — ${message}`
+      );
+    }
   }
   if (lossy > 0) {
     console.error(

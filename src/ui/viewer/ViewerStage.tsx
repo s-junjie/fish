@@ -3,6 +3,7 @@ import { useMemo } from "preact/hooks";
 import type { DesignDocument, DesignElement, Page } from "../../core/dsl/types";
 import { DEFAULT_CANVAS_BACKGROUND } from "../../core/dsl/defaults";
 import type { ViewportBox } from "../../core/geometry/cull";
+import { hasExplicitCanvasSize } from "../../core/geometry/page-bounds";
 import { DocumentStage } from "../canvas/DocumentStage";
 import { pageNeedsBackdropSafeStage } from "../canvas/stage-transform-mode";
 import type { ViewerCamera } from "./viewer-camera";
@@ -32,6 +33,7 @@ export function ViewerStage({
 }: ViewerStageProps) {
   const needsGroup = useMemo(() => pageNeedsBackdropSafeStage(elements), [elements]);
   const canvas = page.canvas ?? docRef.current.canvas;
+  const explicitCanvas = hasExplicitCanvasSize(canvas);
   const surface = canvas?.background?.type === "solid" ? canvas.background.color : null;
   const background = surface ?? DEFAULT_CANVAS_BACKGROUND;
 
@@ -49,7 +51,7 @@ export function ViewerStage({
       style={{
         touchAction: "none",
         cursor: panning ? "grabbing" : "grab",
-        ...(surface ? { backgroundColor: surface } : {})
+        ...(surface ? { backgroundColor: surface } : !explicitCanvas ? { backgroundColor: background } : {})
       }}
       className="absolute inset-0 overflow-hidden bg-panel select-none"
     >
@@ -65,13 +67,15 @@ export function ViewerStage({
         }}
       >
         <g transform={stageTransform} data-stage-transform="true">
-          <rect
-            x={0}
-            y={0}
-            width={canvas?.width ?? 1920}
-            height={canvas?.height ?? 1080}
-            fill={background}
-          />
+          {explicitCanvas && (
+            <rect
+              x={0}
+              y={0}
+              width={canvas.width}
+              height={canvas.height}
+              fill={background}
+            />
+          )}
           {!suspended && viewportBox && (
             <DocumentStage
               elements={elements}

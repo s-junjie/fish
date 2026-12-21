@@ -21,11 +21,13 @@ export function Switch({
       title={title}
       disabled={disabled}
       onClick={() => onChange(!checked)}
-      className="relative h-4 w-7 flex-none rounded-[1px] bg-rule-strong ring-1 ring-inset ring-rule-strong hover:ring-ink-muted transition-colors duration-micro ease-snap cursor-default disabled:opacity-50"
+      className={`relative h-[20px] w-[36px] flex-none rounded-full transition-colors duration-base ease-snap cursor-default disabled:opacity-50 ${
+        checked ? "bg-brand" : "bg-field-active"
+      }`}
     >
       <span
-        className={`absolute top-[2px] h-3 w-3 rounded-[1px] transition-[left,background-color] duration-micro ease-snap ${
-          checked ? "left-[14px] bg-brand" : "left-[2px] bg-ink-muted"
+        className={`fish-switch-thumb absolute top-[2px] left-[2px] h-[16px] w-[16px] rounded-full transition-transform duration-base ease-snap ${
+          checked ? "translate-x-[16px]" : "translate-x-0"
         }`}
       />
     </button>

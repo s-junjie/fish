@@ -34,6 +34,72 @@ export function isSvg(file: File | Blob): boolean {
   return (file as File).type === "image/svg+xml" || /\.svg$/i.test((file as File).name ?? "");
 }
 
+const HEIC_BRANDS = new Set(["heic", "heix", "hevc", "hevx", "heim", "heis", "mif1", "msf1"]);
+
+export async function isHeic(file: File | Blob): Promise<boolean> {
+  const type = ((file as File).type || "").toLowerCase();
+  if (type === "image/heic" || type === "image/heif" || type === "image/heic-sequence" || type === "image/heif-sequence") {
+    return true;
+  }
+  const name = (file as File).name || "";
+  if (/\.(heic|heif)$/i.test(name)) return true;
+  try {
+    const bytes = new Uint8Array(await file.slice(0, 16).arrayBuffer());
+    if (bytes.length >= 12) {
+      const ascii = (at: number, len: number) => {
+        let s = "";
+        for (let i = 0; i < len; i++) s += String.fromCharCode(bytes[at + i]);
+        return s;
+      };
+      if (ascii(4, 4) === "ftyp" && HEIC_BRANDS.has(ascii(8, 4).toLowerCase())) {
+        return true;
+      }
+    }
+  } catch {
+  }
+  return false;
+}
+
+async function convertHeicViaDevServer(file: File | Blob): Promise<Blob | null> {
+  if (typeof fetch !== "function" || typeof location === "undefined") return null;
+  if (location.protocol !== "http:" && location.protocol !== "https:") return null;
+  try {
+    const res = await fetch("/__fish_heic_decode", {
+      method: "POST",
+      headers: { "Content-Type": "application/octet-stream" },
+      body: file
+    });
+    if (!res.ok) return null;
+    const ct = (res.headers.get("content-type") || "").toLowerCase();
+    if (!ct.startsWith("image/")) return null;
+    return await res.blob();
+  } catch {
+    return null;
+  }
+}
+
+async function convertHeicViaCdn(file: File | Blob): Promise<Blob | null> {
+  if (typeof window === "undefined") return null;
+  try {
+    const url = "https://esm.sh/heic-to@1.1.11";
+    const mod = (await import(/* @vite-ignore */ url)) as {
+      heicTo?: (opts: { blob: Blob; type: string; quality?: number }) => Promise<Blob>;
+    };
+    if (typeof mod?.heicTo !== "function") return null;
+    return await mod.heicTo({ blob: file, type: "image/jpeg", quality: 0.92 });
+  } catch {
+    return null;
+  }
+}
+
+async function decodeHeicFallback(file: File | Blob): Promise<Blob> {
+  const viaServer = await convertHeicViaDevServer(file);
+  if (viaServer) return viaServer;
+  const viaCdn = await convertHeicViaCdn(file);
+  if (viaCdn) return viaCdn;
+  throw new Error("HEIC decoding is not supported in this browser offline; try Safari or convert to JPEG/PNG.");
+}
+
 export async function detectModernFormat(file: File | Blob): Promise<"image/avif" | "image/webp" | null> {
   const type = (file as File).type || "";
   if (type === "image/avif") return "image/avif";
@@ -109,7 +175,8 @@ async function decodeWithElement(file: File | Blob): Promise<DecodedImage> {
   }
 }
 
-async function decodeToBitmap(file: File | Blob): Promise<DecodedImage> {
+async function decodeNative(file: File | Blob): Promise<DecodedImage> {
+  let bitmapError: unknown = null;
   if (typeof createImageBitmap === "function") {
     try {
       const bitmap = await createImageBitmap(file);
@@ -120,10 +187,26 @@ async function decodeToBitmap(file: File | Blob): Promise<DecodedImage> {
         close: () => bitmap.close()
       };
     } catch (err) {
-      if (!isSvg(file)) throw err;
+      bitmapError = err;
+      if (!isSvg(file) && typeof Image === "undefined") throw err;
     }
   }
-  return decodeWithElement(file);
+  if (typeof Image !== "undefined" && typeof URL !== "undefined" && typeof URL.createObjectURL === "function") {
+    return decodeWithElement(file);
+  }
+  throw bitmapError ?? new Error("Failed to decode image data");
+}
+
+async function decodeToBitmap(file: File | Blob): Promise<DecodedImage> {
+  try {
+    return await decodeNative(file);
+  } catch (err) {
+    if (await isHeic(file)) {
+      const converted = await decodeHeicFallback(file);
+      return decodeNative(converted);
+    }
+    throw err;
+  }
 }
 
 
@@ -482,7 +565,7 @@ export function isImageUrl(text: string): boolean {
     return false;
   }
   return (
-    /\.(png|jpe?g|webp|svg|gif|avif|bmp|ico)(\?.*)?$/i.test(trimmed) ||
+    /\.(png|jpe?g|webp|svg|gif|avif|heic|heif|bmp|ico)(\?.*)?$/i.test(trimmed) ||
     /(images\.|img\.|photos\.|upload|asset|\/image\/|\/images\/|\/photo\/|\/photos\/)/i.test(trimmed)
   );
 }

@@ -14,14 +14,14 @@ export function CommentsRail({ hidden = false, onExit, ...panel }: CommentsRailP
     <div
       data-ui-panel="right"
       data-comment-rail="true"
-      style={{ top: TITLE_BAR_HEIGHT }}
-      className={`absolute right-0 bottom-0 w-72 bg-panel border-l border-rule flex flex-col z-20 shrink-0 text-ui overflow-hidden transition-transform duration-slide ease-slide ${
-        hidden ? "translate-x-full" : "translate-x-0"
+      style={{ top: 0, paddingTop: TITLE_BAR_HEIGHT + 12 }}
+      className={`fixed right-0 bottom-0 w-72 bg-surface border-l border-rule flex flex-col z-20 shrink-0 text-ui overflow-hidden transition-[transform,opacity] duration-slide ease-slide ${
+        hidden ? "translate-x-full opacity-0 pointer-events-none" : "translate-x-0 opacity-100"
       }`}
     >
-      <div className="h-10 px-2.5 border-b border-rule flex items-center justify-between gap-2 shrink-0 bg-panel">
+      <div className="h-10 px-3 border-b border-rule flex items-center justify-between gap-2 shrink-0">
         <span className="font-sans text-displaySm text-ink flex items-center gap-1.5 min-w-0">
-          <MessageSquare size={12} className="text-brand shrink-0" />
+          <MessageSquare size={12} className="text-brand-strong shrink-0" />
           <span className="truncate">{t("comments.tab")}</span>
         </span>
         <Button

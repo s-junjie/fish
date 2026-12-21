@@ -129,7 +129,7 @@ export function StyleListView({
                     >
                       <Edit2 size={11} />
                     </Button>
-                    {isBound && <Check size={12} className="text-brand shrink-0" />}
+                    {isBound && <Check size={12} className="text-brand-strong shrink-0" />}
                   </>
                 }
               />

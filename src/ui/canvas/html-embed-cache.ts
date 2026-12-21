@@ -1,4 +1,4 @@
-import { injectSnapshotHelper } from "../../core/interactions/html-embed-snapshot";
+import { injectSnapshotHelper, injectZoomGuard } from "../../core/interactions/html-embed-snapshot";
 import { isHtmlSourceRef } from "../../core/interactions/html-embed-loader";
 import type { HtmlEmbedElement } from "../../core/dsl/types";
 
@@ -6,6 +6,7 @@ const MAX_INJECTED = 4;
 const MAX_PROBES = 32;
 
 const injected = new Map<string, string>();
+const zoomGuarded = new Map<string, string>();
 const probes = new Map<string, boolean>();
 
 export function embedSourceKey(el: Pick<HtmlEmbedElement, "srcdoc">): string | null {
@@ -37,7 +38,22 @@ export function injectedSrcdoc(id: string, source: string, key: string | null): 
   return out;
 }
 
+export function zoomGuardedSrcdoc(id: string, source: string, key: string | null): string {
+  const cacheKey = key ? `${id}\u0000${key}` : "";
+  const cached = cacheKey ? zoomGuarded.get(cacheKey) : undefined;
+  if (cached !== undefined) return cached;
+  const out = injectZoomGuard(source, id);
+  if (!cacheKey) return out;
+  if (zoomGuarded.size >= MAX_INJECTED) {
+    const oldest = zoomGuarded.keys().next().value;
+    if (oldest !== undefined) zoomGuarded.delete(oldest);
+  }
+  zoomGuarded.set(cacheKey, out);
+  return out;
+}
+
 export function clearHtmlEmbedCaches(): void {
   injected.clear();
+  zoomGuarded.clear();
   probes.clear();
 }

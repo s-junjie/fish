@@ -6,7 +6,6 @@ import { Select } from "./Select";
 import { AdjustRows } from "./inspector/AdjustRows";
 import { t } from "../i18n";
 import { Image as ImageIcon, ImageUp } from "lucide-react";
-import { PAINT_SWATCH_CHECKER } from "./inspector/paint-row-style";
 import { Button } from "./Button";
 import { displayUriFor } from "../core/assets/asset-url";
 
@@ -74,8 +73,8 @@ export function ImagePaintBody({
 
       <div
         data-image-preview="1"
-        className="w-full h-24 shrink-0 rounded-ctl border border-rule-strong overflow-hidden"
-        style={{ backgroundImage: PAINT_SWATCH_CHECKER.backgroundImage, backgroundSize: "12px 12px" }}
+        className="w-full h-24 shrink-0 fish-checker rounded-ctl border border-rule-strong overflow-hidden"
+        style={{ backgroundSize: "12px 12px" }}
       >
         {src ? (
 

@@ -3,9 +3,9 @@ import { normalizeDesignDocument } from "../src/core/dsl/normalize";
 import { relayoutDocumentTree } from "../src/core/layout/auto-layout";
 import { applyOps } from "../src/core/ops/apply-ops";
 import { strokeDashAttrs } from "../src/core/geometry/stroke-utils";
-import { layoutPadding } from "../src/core/import/html-layout";
-import { spacingBindingsOf } from "../src/core/import/html-elements";
-import { visualStyleOf } from "../src/core/import/html-style";
+import { layoutPadding } from "../src/plugins/_shared/html-import/html-layout";
+import { spacingBindingsOf } from "../src/plugins/_shared/html-import/html-elements";
+import { visualStyleOf } from "../src/plugins/_shared/html-import/html-style";
 import type { DesignDocument, FrameElement } from "../src/core/dsl/types";
 
 function layoutDoc(children: unknown[]) {

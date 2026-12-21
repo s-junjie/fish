@@ -34,6 +34,7 @@ import { createMultiResizeGesture } from "./canvas-gestures/multi-resize-gesture
 import { createDragApply, DuplicateUndo, type SnapCandidateCache } from "./canvas-gestures/drag-apply";
 import { createCanvasHover } from "./canvas-gestures/canvas-hover";
 import { commitCreatedShape } from "./canvas-gestures/shape-creation";
+import { activeMediaId } from "../workspace-state";
 
 interface UseCanvasGesturesOptions {
   docRef: { current: DesignDocument };
@@ -353,6 +354,16 @@ export function useCanvasGestures({
         dropSlotRef.current = null;
         dropSlotParentRef.current = null;
         endDragGesture();
+
+        if (!hasMovedBeyondThreshold.current && draggedIds.size === 1) {
+          const onlyId = Array.from(draggedIds)[0];
+          const onlyEl = onlyId ? findElementById(currentElements, onlyId) : null;
+          if (onlyEl && (onlyEl.type === "html" || onlyEl.type === "video")) {
+            activeMediaId.value = onlyEl.id;
+          }
+        } else if (hasMovedBeyondThreshold.current) {
+          activeMediaId.value = null;
+        }
       }
 
       endCanvasPan();
@@ -543,7 +554,7 @@ export function useCanvasGestures({
     setMeasurement(null);
   };
 
-  const { handleCanvasMouseMove } = createCanvasHover({
+  const { handleCanvasMouseMove: rawCanvasMouseMove } = createCanvasHover({
     docRef,
     zoom,
     zoomRef,
@@ -571,6 +582,14 @@ export function useCanvasGestures({
     shapeDrawStart,
     shapeDrawCurrent
   });
+
+  const handleCanvasMouseMove = (e: MouseEvent) => {
+    if (isDraggingElements.current && typeof e.buttons === "number" && (e.buttons & 1) === 0) {
+      mouseUpRef.current(e);
+      return;
+    }
+    rawCanvasMouseMove(e);
+  };
 
   const handleCanvasClick = () => {
     if (isPanMode) return;

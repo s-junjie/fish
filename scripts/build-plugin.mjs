@@ -55,6 +55,20 @@ const hostOnly = {
   }
 };
 
+const rawMdPlugin = {
+  name: "raw-md-loader",
+  setup(build) {
+    build.onResolve({ filter: /\.md\?raw$/ }, (args) => ({
+      path: path.resolve(args.resolveDir, args.path.replace(/\?raw$/, "")),
+      namespace: "raw-md"
+    }));
+    build.onLoad({ filter: /.*/, namespace: "raw-md" }, (args) => ({
+      contents: fs.readFileSync(args.path, "utf8"),
+      loader: "text"
+    }));
+  }
+};
+
 async function buildOne(name) {
   const meta = readMetadata(name);
   const entry = path.join(PLUGIN_DIR, name, "index.tsx");
@@ -73,7 +87,7 @@ async function buildOne(name) {
     jsxImportSource: "preact",
     splitting: false,
     logLevel: "silent",
-    plugins: [hostOnly]
+    plugins: [hostOnly, rawMdPlugin]
   });
 
   const code = result.outputFiles[0].contents;
@@ -87,6 +101,8 @@ async function buildOne(name) {
     hostApi: meta.hostApi,
     sha256: crypto.createHash("sha256").update(code).digest("hex"),
     bytes: code.length,
+    ...(meta.slot !== undefined ? { slot: meta.slot } : {}),
+    ...(meta.placement !== undefined ? { placement: meta.placement } : {}),
     ...(meta.width !== undefined ? { width: meta.width } : {}),
     ...(meta.height !== undefined ? { height: meta.height } : {}),
     ...(meta.minWidth !== undefined ? { minWidth: meta.minWidth } : {}),

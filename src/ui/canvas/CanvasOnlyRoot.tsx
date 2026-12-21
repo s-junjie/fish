@@ -1,6 +1,6 @@
-import { useMemo, useRef, useState } from "preact/hooks";
+import { useCallback, useMemo, useRef, useState } from "preact/hooks";
 import { useRefEffect } from "../hooks/lifecycle";
-import { getActivePage } from "../../core/dsl/document-ops";
+import { getActivePage, withActivePage } from "../../core/dsl/document-ops";
 import { flattenElements } from "../../core/geometry/tree-ops";
 import { useBlockBrowserZoom } from "../hooks/useBlockBrowserZoom";
 import { useEditorStore } from "../hooks/useEditorStore";
@@ -19,13 +19,17 @@ const EMBED_VIEWPORT = { zoom: 1, pan: { x: 0, y: 0 } };
 
 export function CanvasOnlyRoot({ readOnly }: CanvasOnlyRootProps) {
   useBlockBrowserZoom();
-  const { store, doc, docRef, commitSnapshot, undo, redo } = useEditorStore();
+  const { store, doc, docRef, setDoc, commitSnapshot, undo, redo } = useEditorStore();
   useReadOnlyLock(store, readOnly);
 useFontStatusSync(doc);
 
   const canvasContainerRef = useRef<HTMLDivElement>(null);
   const canvasTextInputRef = useRef<HTMLTextAreaElement>(null);
-  const [headlessOrigin, reportHost] = useHeadlessReport(doc, docRef);
+  const switchPage = useCallback(
+    (pageId: string) => setDoc((prev) => withActivePage(prev, pageId)),
+    [setDoc]
+  );
+  const [headlessOrigin, reportHost] = useHeadlessReport(doc, docRef, switchPage);
   const canvasHost = useRefEffect<HTMLDivElement>((el) => {
     canvasContainerRef.current = el;
     reportHost(el);

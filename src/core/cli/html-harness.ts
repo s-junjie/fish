@@ -1,6 +1,6 @@
-
-import { importHtmlDocument } from "../import/html-import";
-import { DEFAULT_VIEWPORT_HEIGHT, DEFAULT_VIEWPORT_WIDTH, type ImportResult } from "../import/html-types";
+import "../plugins/install-host-bridge";
+import { importHtmlDocument } from "../../plugins/_shared/html-import/html-import";
+import { DEFAULT_VIEWPORT_HEIGHT, DEFAULT_VIEWPORT_WIDTH, type ImportResult } from "../../plugins/_shared/html-import/html-types";
 
 export interface HarnessResult {
   elements: ImportResult["elements"];

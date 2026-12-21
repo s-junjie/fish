@@ -10,9 +10,10 @@ import { Section } from "./SectionHeader";
 interface FlowSectionProps {
   doc: DesignDocument;
   setDoc: (updater: (d: DesignDocument) => DesignDocument) => void;
+  onCommitSnapshot?: (newDoc: DesignDocument) => void;
 }
 
-export function FlowSection({ doc, setDoc }: FlowSectionProps) {
+export function FlowSection({ doc, setDoc, onCommitSnapshot }: FlowSectionProps) {
   const activePage = getActivePage(doc);
   const slides = presentationFrames(doc, activePage).filter((f) => f.id !== PAGE_FRAME_ID);
   const current = activePage.startFrameId ?? "";
@@ -29,11 +30,11 @@ export function FlowSection({ doc, setDoc }: FlowSectionProps) {
           value={slides.some((s) => s.id === current) ? current : ""}
           aria-label={t("prototype.startFrame")}
           onChange={(value) => {
-            setDoc((prev) =>
-              updateActivePage(prev, () => ({
-                startFrameId: value ? value : undefined
-              }))
-            );
+            const next = updateActivePage(doc, () => ({
+              startFrameId: value ? value : undefined
+            }));
+            if (onCommitSnapshot) onCommitSnapshot(next);
+            else setDoc(() => next);
           }}
         >
           <option value="">{t("prototype.autoStart")}</option>

@@ -268,6 +268,30 @@ describe("validateDocument", () => {
     expect(diags[0].elementId).toBe("stray");
   });
 
+  it("downgrades outside children to info when the parent clips them", () => {
+    const inner = pathEl("stray", 900, 900, 50, 50, "M 0 0 L 50 50");
+    const parent = { ...frame("card", 10, 10, 200, 200, [inner]), overflow: "hidden" as const };
+    const diags = validateDocument(doc([parent]));
+    expect(diags).toHaveLength(1);
+    expect(diags[0].level).toBe("info");
+  });
+
+  it("ignores children below the viewport of a scrolling parent on that axis", () => {
+    const inner = pathEl("below", 0, 240, 100, 50, "M 0 0 L 100 0");
+    const parent = {
+      ...frame("list", 10, 10, 200, 200, [inner]),
+      overflowX: "hidden" as const,
+      overflowY: "auto" as const
+    };
+    expect(validateDocument(doc([parent]))).toHaveLength(0);
+    const sideways = pathEl("sideways", 400, 0, 50, 50, "M 0 0 L 50 50");
+    const horizontal = validateDocument(
+      doc([{ ...frame("list", 10, 10, 200, 200, [sideways]), overflowX: "hidden" as const, overflowY: "auto" as const }])
+    );
+    expect(horizontal).toHaveLength(1);
+    expect(horizontal[0].level).toBe("info");
+  });
+
   it("does not flag overlapping children when there is no text collision", () => {
     const inner = textEl("ok", 20, 20, 100, 20, "hello", 12);
     const parent = frame("card", 10, 10, 200, 200, [inner]);

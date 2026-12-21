@@ -142,6 +142,11 @@ export function setTextMeasurer(next: TextMeasurer | null): void {
   invalidateMeasurements();
 }
 
+export function textMeasurementMode(): "dom" | "estimate" {
+  if (injected) return "dom";
+  return typeof document !== "undefined" ? "dom" : "estimate";
+}
+
 export function clearTextMeasureCache(): void {
   invalidateMeasurements();
 }

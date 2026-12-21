@@ -18,8 +18,8 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { readFigmaBundle } from "../src/core/import/figma-bundle";
-import { parseFigmaExport } from "../src/core/import/figma-export";
+import { readFigmaBundle } from "../src/plugins/importer/figma/figma-bundle";
+import { parseFigmaExport } from "../src/plugins/importer/figma/figma-export";
 import { loadPluginContext } from "./helpers/figma-plugin-runtime";
 
 type Any = Record<string, any>;
@@ -209,6 +209,33 @@ function archiveBytes(posted: Any[]): Uint8Array {
   return out;
 }
 
+/** The zip the UI half assembles from the streaming bundle messages. */
+function streamedZipBlob(posted: Any[]): Blob {
+  const { exports } = loadPluginContext("bundle.js");
+  const createBundleReceiver = exports.createBundleReceiver as () => {
+    begin(m: Any): void;
+    entryBegin(m: Any): void;
+    entryChunk(m: Any): void;
+    entryEnd(): void;
+    textBegin(m: Any): void;
+    textChunk(m: Any): void;
+    textEnd(): void;
+    finish(): { parts: Uint8Array[]; size: number; entries: number };
+  };
+  const receiver = createBundleReceiver();
+  for (const msg of posted) {
+    if (msg.type === "bundle-begin") receiver.begin(msg);
+    else if (msg.type === "bundle-entry-begin") receiver.entryBegin(msg);
+    else if (msg.type === "bundle-entry-chunk") receiver.entryChunk(msg);
+    else if (msg.type === "bundle-entry-end") receiver.entryEnd();
+    else if (msg.type === "bundle-text-begin") receiver.textBegin(msg);
+    else if (msg.type === "bundle-text-chunk") receiver.textChunk(msg);
+    else if (msg.type === "bundle-text-end") receiver.textEnd();
+  }
+  const built = receiver.finish();
+  return new Blob(built.parts as BlobPart[], { type: "application/zip" });
+}
+
 /** The text the UI half decodes off the transport — what the clipboard would get. */
 const copyText = (posted: Any[]): string => new TextDecoder().decode(archiveBytes(posted));
 
@@ -251,9 +278,10 @@ describe("the sandbox export", () => {
   it("still resolves an instance's master through the container walk", async () => {
     const posted = await exportScope(world(), "page");
     const exported = posted.find((m) => m.type === "exported");
-    expect(exported).toBeTruthy();
-    const chunks = posted.filter((m) => m.type === "archive-chunk");
-    expect(chunks.length).toBeGreaterThan(0);
+    expect(exported).toMatchObject({ type: "exported", streamed: true });
+    const bundle = await readFigmaBundle(streamedZipBlob(posted));
+    const card = (bundle.manifest as Any).document.children[0].children[0];
+    expect(card.children[0].componentId).toBe("0:11-master");
   });
 
   it("declares the video fills it cannot read, root rectangle included", async () => {
@@ -355,7 +383,7 @@ describe("the clipboard copy", () => {
     const fromFile = await exportScope(world(), "page", true);
     const fromCopy = await copyScope(world(), "page");
 
-    const bundle = await readFigmaBundle(new Blob([archiveBytes(fromFile) as BlobPart]));
+    const bundle = await readFigmaBundle(streamedZipBlob(fromFile));
     const copy = copiedEnvelope(fromCopy);
 
     expect((bundle.manifest as Any).document).toEqual(copy.document);
@@ -428,5 +456,134 @@ describe("the clipboard copy", () => {
     expect(after.length).toBeGreaterThan(before);
     // The re-sent pieces still assemble into the same text.
     expect(copyText(posted)).toContain("fish.figma.export");
+  });
+});
+
+describe("streaming export & memory guards", () => {
+  it("streams multi-chunk images and surrogate-pair JSON with ack backpressure", async () => {
+    const emojiPage = page("0:1", "🎨 Deck 🚀", [
+      container("0:10", "✨ Card 😀🎉", [photoFrame("0:13")])
+    ]);
+    const posted: Any[] = [];
+    const ackTypes = new Set(["bundle-entry-chunk", "bundle-entry-end", "bundle-text-chunk", "bundle-text-end"]);
+    let acks = 0;
+    const ui: Any = {
+      onmessage: async (_m: Any) => {},
+      postMessage: (m: Any) => {
+        if (m === undefined) return;
+        posted.push(m);
+        if (ackTypes.has(m.type)) {
+          acks += 1;
+          queueMicrotask(() => {
+            void ui.onmessage({ type: "bundle-ack" });
+          });
+        }
+      }
+    };
+    const figma: Any = {
+      apiVersion: "1.0.0",
+      editorType: "figma",
+      mixed: Symbol("figma.mixed"),
+      root: { id: "0:0", name: "🚀 File", type: "DOCUMENT", children: [emojiPage] },
+      currentPage: emojiPage,
+      loadAllPagesAsync: async () => {},
+      getImageByHash: (hash: string) =>
+        hash === PHOTO_HASH ? { getBytesAsync: async () => PHOTO_BYTES } : null,
+      showUI: () => {},
+      ui,
+      closePlugin: () => {}
+    };
+    const { sandbox } = loadPluginContext("plugin.js", { figma, __html__: "<html></html>" });
+    sandbox.STREAM_CHUNK = 4;
+    sandbox.TEXT_CHUNK = 17;
+
+    await ui.onmessage({ type: "export", scope: "page", images: true, ack: true });
+
+    expect(acks).toBeGreaterThan(4);
+    expect(posted.filter((m) => m.type === "bundle-entry-chunk").length).toBeGreaterThan(1);
+    expect(posted.filter((m) => m.type === "bundle-text-chunk").length).toBeGreaterThan(1);
+    expect(posted.some((m) => m.type === "exported" && m.streamed === true)).toBe(true);
+
+    const bundle = await readFigmaBundle(streamedZipBlob(posted));
+    expect((bundle.manifest as Any).document.name).toBe("🚀 File");
+    expect((bundle.manifest as Any).document.children[0].name).toBe("🎨 Deck 🚀");
+    expect((bundle.manifest as Any).document.children[0].children[0].name).toBe("✨ Card 😀🎉");
+    expect(new Uint8Array(await (bundle.images.get(PHOTO_HASH) as Blob).arrayBuffer())).toEqual(PHOTO_BYTES);
+  });
+
+  it("does not call loadAllPagesAsync on startup or page export, only on Whole file export", async () => {
+    let loadedAll = 0;
+    const p1 = page("0:1", "Active", [leaf("0:10", "Box")]);
+    const p2: Any = {
+      id: "0:2",
+      name: "Unloaded",
+      type: "PAGE",
+      backgrounds: [],
+      get children() {
+        if (loadedAll === 0) throw new Error("Page not loaded in dynamic-page mode");
+        return [leaf("0:20", "Far")];
+      }
+    };
+    const posted: Any[] = [];
+    const ui = { onmessage: async (_m: Any) => {}, postMessage: (m: Any) => { if (m !== undefined) posted.push(m); } };
+    const figma: Any = {
+      apiVersion: "1.0.0",
+      editorType: "figma",
+      mixed: Symbol("figma.mixed"),
+      root: { id: "0:0", name: "Big File", type: "DOCUMENT", children: [p1, p2] },
+      currentPage: p1,
+      loadAllPagesAsync: async () => { loadedAll += 1; },
+      showUI: () => {},
+      ui,
+      closePlugin: () => {}
+    };
+    loadPluginContext("plugin.js", { figma, __html__: "<html></html>" });
+    await ui.onmessage({ type: "scopes" });
+
+    expect(loadedAll).toBe(0);
+    const scopesMsg = posted.find((m) => m.type === "scopes");
+    expect(scopesMsg?.scopes.find((s: Any) => s.id === "file")).toEqual({
+      id: "file",
+      unit: "layer",
+      count: null,
+      pages: 2,
+      empty: false
+    });
+
+    await ui.onmessage({ type: "export", scope: "page", images: false });
+    expect(loadedAll).toBe(0);
+
+    await ui.onmessage({ type: "export", scope: "file", images: false });
+    expect(loadedAll).toBe(1);
+    expect(posted.filter((m) => m.type === "failed")).toEqual([]);
+  });
+
+  it("aborts runCopy before reading images when base JSON already exceeds COPY_TEXT_LIMIT", async () => {
+    let imageReads = 0;
+    const p1 = page("0:1", "Screens", [photoFrame("0:13")]);
+    const posted: Any[] = [];
+    const ui = { onmessage: async (_m: Any) => {}, postMessage: (m: Any) => { if (m !== undefined) posted.push(m); } };
+    const figma: Any = {
+      apiVersion: "1.0.0",
+      editorType: "figma",
+      mixed: Symbol("figma.mixed"),
+      root: { id: "0:0", name: "Mock", type: "DOCUMENT", children: [p1] },
+      currentPage: p1,
+      getImageByHash: () => ({
+        getBytesAsync: async () => {
+          imageReads += 1;
+          return PHOTO_BYTES;
+        }
+      }),
+      showUI: () => {},
+      ui,
+      closePlugin: () => {}
+    };
+    const { sandbox } = loadPluginContext("plugin.js", { figma, __html__: "<html></html>" });
+    sandbox.COPY_TEXT_LIMIT = 10;
+
+    await ui.onmessage({ type: "copy", scope: "page", images: true });
+    expect(imageReads).toBe(0);
+    expect(posted.some((m) => m.type === "copy-too-big")).toBe(true);
   });
 });

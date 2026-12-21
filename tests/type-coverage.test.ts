@@ -83,7 +83,7 @@ const SURFACES: { union: string; members: readonly string[]; file: string; why: 
   {
     union: "BLEND_MODES",
     members: BLEND_MODES,
-    file: "src/core/import/figma-paint.ts",
+    file: "src/plugins/importer/figma/figma-paint.ts",
     why: "a blend mode with no mapping imports as normal, which is a silent fidelity loss"
   },
   {

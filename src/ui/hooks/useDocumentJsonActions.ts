@@ -28,7 +28,8 @@ interface DocumentJsonActions {
 
 export function useDocumentJsonActions(
   store: EditorStore,
-  flashSaveStatus: (message: string, kind?: SaveStatusKind) => void
+  flashSaveStatus: (message: string, kind?: SaveStatusKind) => void,
+  onHandoff?: (file: File, source: "figma" | "html") => void
 ): DocumentJsonActions {
   const [pendingImport, setPendingImport] = useState<PickedJson | null>(null);
 
@@ -80,20 +81,19 @@ export function useDocumentJsonActions(
     async (files: readonly File[]) => {
       const [file, ...rest] = files;
       if (!file) return;
-      const res = await readDroppedDocument(file, {
-        onProgress: (stage, done, total) => {
-          if (stage === "images" && total > 0)
-            flashSaveStatus(t("figmaImport.progressImages", { n: done, k: total }), "busy");
-        }
-      });
+      const res = await readDroppedDocument(file);
       if (!res.ok) {
         flashSaveStatus(res.message, "error");
         return;
       }
-      adopt({ ok: true, picked: res.picked });
+      if ("handoff" in res) {
+        onHandoff?.(res.handoff.file, res.handoff.source);
+      } else {
+        adopt({ ok: true, picked: res.picked });
+      }
       if (rest.length > 0) flashSaveStatus(t("documentJson.dropSingleOnly"));
     },
-    [adopt, flashSaveStatus]
+    [adopt, flashSaveStatus, onHandoff]
   );
 
 

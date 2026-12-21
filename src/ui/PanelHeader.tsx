@@ -8,17 +8,22 @@ export function PanelHeader({
   title,
   onClose,
   actions,
+  onPointerDown,
   className = "",
   titleClassName = ""
 }: {
   title: ComponentChildren;
   onClose?: () => void;
   actions?: ComponentChildren;
+  onPointerDown?: (e: PointerEvent) => void;
   className?: string;
   titleClassName?: string;
 }) {
   return (
-    <div className={`${ROW_SPREAD_CLASS} ${className}`.trim()}>
+    <div
+      onPointerDown={onPointerDown}
+      className={`${ROW_SPREAD_CLASS} ${onPointerDown ? "cursor-grab active:cursor-grabbing" : ""} ${className}`.trim()}
+    >
       <span className={`font-sans text-displaySm text-ink ${titleClassName}`.trim()}>{title}</span>
       {(actions || onClose) && (
         <div className={`${ROW_DENSE_CLASS} shrink-0`}>
@@ -31,7 +36,7 @@ export function PanelHeader({
               title={t("common.close")}
               aria-label={t("common.close")}
             >
-              <X size={12} />
+              <X size={13} />
             </Button>
           )}
         </div>

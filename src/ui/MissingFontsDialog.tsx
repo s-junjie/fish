@@ -123,11 +123,11 @@ export function MissingFontsDialog({ doc, commitSnapshot, selectedIds }: Missing
         if (e.target === e.currentTarget) close();
       }}
     >
-      <div className="bg-panel border border-rule rounded-panel shadow-modal w-full max-w-lg max-h-[85vh] flex flex-col text-ink animate-pop-in">
+      <div className="bg-panel rounded-panel shadow-modal w-full max-w-lg max-h-[85vh] flex flex-col text-ink animate-pop-in">
         <div className="flex items-center justify-between px-4 py-3 border-b border-rule">
           <div className="flex items-center gap-2">
             <AlertTriangle size={15} className="text-measure-coral shrink-0" />
-            <span className="font-sans font-semibold text-displaySm">{t("fonts.panelTitle")}</span>
+            <span className="font-sans text-displaySm">{t("fonts.panelTitle")}</span>
           </div>
           <Button
             size="icon"
@@ -205,7 +205,7 @@ export function MissingFontsDialog({ doc, commitSnapshot, selectedIds }: Missing
                               retryWebFont(entry.family);
                               refreshFontStatus(doc);
                             }}
-                            className="shrink-0 text-meta text-brand cursor-pointer hover:opacity-80"
+                            className="shrink-0 text-meta text-brand-strong cursor-pointer hover:opacity-80"
                           >
                             {t("fonts.retryAction")}
                           </button>

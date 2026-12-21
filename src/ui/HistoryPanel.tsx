@@ -133,9 +133,9 @@ export function HistoryPanel(props: HistoryPanelProps) {
     <div
       ref={mergeRefs(panelHost, keyHost)}
       data-history-panel="true"
-      style={{ top: TITLE_BAR_HEIGHT }}
-      className={`fixed right-0 bottom-0 w-72 bg-panel border-l border-rule z-50 flex flex-col transition-transform duration-slide ease-slide ${
-        hidden ? "translate-x-full" : "translate-x-0"
+      style={{ top: TITLE_BAR_HEIGHT + 16 }}
+      className={`fixed right-3 w-72 max-h-[calc(100vh-140px)] rounded-panel bg-panel shadow-popover z-50 flex flex-col overflow-hidden transition-[opacity,transform] duration-base ease-snap ${
+        hidden ? "opacity-0 scale-95 -translate-y-1 pointer-events-none" : "opacity-100 scale-100 translate-y-0"
       }`}
     >
       <div className="flex items-center justify-between px-4 py-3 border-b border-rule">

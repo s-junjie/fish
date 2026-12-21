@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseCssColor } from "../src/core/import/css-values";
+import { parseCssColor } from "../src/plugins/_shared/html-import/css-values";
 import { parseCssWideColor } from "../src/core/geometry/css-color-space";
 
 /**

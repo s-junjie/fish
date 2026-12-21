@@ -61,7 +61,7 @@ export function VariantMark({ size = 13, className = "", x, y }: MarkProps) {
 export function InstanceMark({ size = 13, className = "" }: MarkProps) {
   return (
     <Mark size={size} className={className}>
-      <path d="M7 2 12 7 7 12 2 7Z" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
+      <path d="M7 2 12 7 7 12 2 7Z" stroke="currentColor" strokeWidth="1.0" strokeLinejoin="round" />
     </Mark>
   );
 }

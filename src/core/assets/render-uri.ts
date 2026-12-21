@@ -7,6 +7,28 @@ const PROXY_TIERS = [256, 512, 1024, 2048] as const;
 const MAX_ENTRIES = 256;
 const RELEASE_SETTLE_MS = 1200;
 const BLOB_IDLE_MS = 3000;
+const MAX_DECODE_JOBS = 2;
+
+let activeDecodeJobs = 0;
+const decodeQueue: Array<() => void> = [];
+
+function scheduleDecodeJob<T>(job: () => Promise<T>): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const start = () => {
+      activeDecodeJobs += 1;
+      Promise.resolve()
+        .then(job)
+        .then(resolve, reject)
+        .finally(() => {
+          activeDecodeJobs -= 1;
+          const next = decodeQueue.shift();
+          if (next) next();
+        });
+    };
+    if (activeDecodeJobs < MAX_DECODE_JOBS) start();
+    else decodeQueue.push(start);
+  });
+}
 
 
 interface Entry {
@@ -176,6 +198,10 @@ function dropBlobLater(entry: Entry): void {
   if (entry.blobTimer !== null) clearTimeout(entry.blobTimer);
   entry.blobTimer = setTimeout(() => {
     entry.blobTimer = null;
+    if (entry.bakes.size > 0 || entry.probing || entry.sharing || entry.loading) {
+      dropBlobLater(entry);
+      return;
+    }
     entry.blob = null;
   }, BLOB_IDLE_MS);
 }
@@ -221,12 +247,11 @@ function checkBitmapOpaque(bitmap: ImageBitmap): boolean {
 }
 
 function isSynchronouslyOpaqueUri(uri: string): boolean {
-  const lower = uri.slice(0, 48).toLowerCase();
-  return (
-    lower.startsWith("data:image/jpeg") ||
-    lower.startsWith("data:image/jpg") ||
-    /\.(jpe?g)(?:[?#]|$)/i.test(uri)
-  );
+  const scheme = uri.slice(0, 32).toLowerCase();
+  if (scheme.startsWith("data:")) {
+    return scheme.startsWith("data:image/jpeg") || scheme.startsWith("data:image/jpg");
+  }
+  return /\.(jpe?g)(?:[?#]|$)/i.test(uri);
 }
 
 export function isAssetOpaque(uri: string): boolean {
@@ -239,9 +264,10 @@ export function isAssetOpaque(uri: string): boolean {
   const entry = entryFor(uri);
   if (entry.opaque !== null) return entry.opaque;
   if (entry.probing) return false;
+  if (entry.desired !== null && entry.desired !== "shared") return false;
   entry.probing = true;
   idle(() => {
-    void (async () => {
+    void scheduleDecodeJob(async () => {
       try {
         const blob = await loadBlob(entry);
         if (!blob) {
@@ -256,39 +282,58 @@ export function isAssetOpaque(uri: string): boolean {
         }
       } catch {
         entry.opaque = false;
-      } finally {
+      }
+    })
+      .catch(() => {
+        entry.opaque = false;
+      })
+      .finally(() => {
         entry.probing = false;
         notify();
-      }
-    })();
+      });
   });
   return false;
 }
 
-async function bakeTierBlobNow(entry: Entry, tier: number): Promise<Blob | null> {
-  const blob = await loadBlob(entry);
-  if (!blob) return null;
-  const bitmap = await createImageBitmap(blob);
-  try {
-    if (entry.opaque === null) {
-      entry.opaque = checkBitmapOpaque(bitmap);
-    }
-    const edge = Math.max(bitmap.width, bitmap.height);
-    if (edge <= tier) return null;
-    const ratio = tier / edge;
-    const width = Math.max(1, Math.round(bitmap.width * ratio));
-    const height = Math.max(1, Math.round(bitmap.height * ratio));
-    const canvas = new OffscreenCanvas(width, height);
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return null;
-    ctx.drawImage(bitmap, 0, 0, width, height);
-    const out = await canvas.convertToBlob({ type: "image/webp", quality: 0.82 });
-    if (entry.released) return out;
-    entry.tierBlobs.set(tier, out);
-    return out;
-  } finally {
-    bitmap.close?.();
+function largerTierBlob(entry: Entry, tier: number): Blob | undefined {
+  let best: Blob | undefined;
+  let bestTier = Number.POSITIVE_INFINITY;
+  for (const [size, blob] of entry.tierBlobs) {
+    if (size <= tier || size >= bestTier) continue;
+    bestTier = size;
+    best = blob;
   }
+  return best;
+}
+
+async function bakeTierBlobNow(entry: Entry, tier: number): Promise<Blob | null> {
+  return scheduleDecodeJob(async () => {
+    if (entry.released) return null;
+    const blob =
+      (entry.blob || entry.loading ? largerTierBlob(entry, tier) : undefined) ?? (await loadBlob(entry));
+    if (!blob) return null;
+    const bitmap = await createImageBitmap(blob);
+    try {
+      if (entry.opaque === null) {
+        entry.opaque = checkBitmapOpaque(bitmap);
+      }
+      const edge = Math.max(bitmap.width, bitmap.height);
+      if (edge <= tier) return null;
+      const ratio = tier / edge;
+      const width = Math.max(1, Math.round(bitmap.width * ratio));
+      const height = Math.max(1, Math.round(bitmap.height * ratio));
+      const canvas = new OffscreenCanvas(width, height);
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return null;
+      ctx.drawImage(bitmap, 0, 0, width, height);
+      const out = await canvas.convertToBlob({ type: "image/webp", quality: 0.82 });
+      if (entry.released) return out;
+      entry.tierBlobs.set(tier, out);
+      return out;
+    } finally {
+      bitmap.close?.();
+    }
+  });
 }
 
 function bakeTierBlob(entry: Entry, tier: number): Promise<Blob | null> {

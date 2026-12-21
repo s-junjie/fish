@@ -12,8 +12,8 @@ This file is the source table and the rules that apply to all of them. The DSL f
 | :-- | :-- | :-- | :-- | :-- |
 | `openverse` | CLI + UI | none | CC-licensed photography | remote URL, or bytes with `--embed` |
 | `lucide` / `ri` | CLI + UI | none | 24×24 interface icons | inline path geometry |
-| `wikimedia` | UI; CLI pending | none | architecture, places, encyclopedic subjects | remote URL, or bytes with `--embed` |
-| `pixabay` | UI; CLI pending | `PIXABAY_API_KEY` | stock photography | `largeImageURL` (1280px) |
+| `wikimedia` | CLI + UI | none | architecture, places, encyclopedic subjects | remote URL, or bytes with `--embed` |
+| `pixabay` | CLI + UI | `PIXABAY_API_KEY` | stock photography | `largeImageURL` (1280px) |
 
 When a source is marked “CLI pending”, use the app's panel for it rather than inventing a command. The table is the single place to update when the CLI source lands.
 

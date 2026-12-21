@@ -481,6 +481,33 @@ describe("repeat", () => {
     expect(kids[1].id).toBe("frond_1");
   });
 
+  it("folds local left/top inside a repeat parent without conflicting with x/y", () => {
+    const poster = { ...frame("poster"), x: 3200, y: 1700 } as DesignElement;
+    const { doc: next, outcomes } = stamp(doc([poster]), {
+      op: "repeat",
+      parentId: "poster",
+      over: [405, 420],
+      as: "x",
+      template: {
+        id: "bar_$i",
+        type: "rect",
+        name: "Bar",
+        left: "$x",
+        top: 928,
+        width: 4,
+        height: 26
+      }
+    });
+
+    expect(outcomes[0].ok).toBe(true);
+    const kids = childrenOf(next, "poster");
+    expect(kids).toHaveLength(2);
+    expect([kids[0].x, kids[0].y]).toEqual([405, 928]);
+    expect([kids[1].x, kids[1].y]).toEqual([420, 928]);
+    expect((kids[0] as unknown as Record<string, unknown>).left).toBeUndefined();
+    expect((kids[0] as unknown as Record<string, unknown>).top).toBeUndefined();
+  });
+
   it("keeps a whole-string token's native type — a number, not a string", () => {
     const { doc: next } = stamp(doc([]), {
       op: "repeat",

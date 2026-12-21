@@ -6,6 +6,7 @@ import { formatFieldNumber, roundFieldNumber } from "./field-number";
 import { MIXED_LABEL } from "./inspector/mixed";
 import { TokenTag } from "./TokenTag";
 import { t } from "../i18n";
+import { setScrubHud } from "./workspace-state";
 
 
 export const FIELD_BUTTON_CLASS =
@@ -13,7 +14,7 @@ export const FIELD_BUTTON_CLASS =
 
 
 export const TEXT_FIELD_CLASS =
-  "min-w-0 w-full h-[25px] px-[7px] bg-inset rounded-swatch text-row text-ink placeholder:text-ink-muted focus:outline-none ring-1 ring-inset ring-transparent focus:ring-brand";
+  "min-w-0 w-full h-[26px] px-2 bg-field hover:bg-field-active focus:bg-panel rounded-ctl text-row text-ink placeholder:text-ink-muted focus:outline-none ring-1 ring-inset ring-transparent focus:ring-rule-strong transition-colors duration-micro ease-snap";
 
 interface ScrubInputProps {
   label: ComponentChildren;
@@ -89,6 +90,8 @@ export function ScrubInput({
     if (disabled || mixed) return;
     const startX = e.clientX;
     const startNumber = value ?? defaultVal ?? 0;
+    const hudLabel = typeof label === "string" && label.trim() ? label.trim() : title || "";
+    const hudUnit = unit ?? "";
     let didDetach = false;
 
     onDragStart?.();
@@ -110,18 +113,22 @@ export function ScrubInput({
       }
       next = roundFieldNumber(next);
       setLocalVal(next);
+      if (hudLabel) setScrubHud({ label: hudLabel, value: `${formatFieldNumber(next)}${hudUnit}` });
       onChange(next, false);
     };
 
     const onUp = () => {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+      setScrubHud(null);
       setLocalVal(null);
       onDragEnd?.();
     };
 
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
   };
 
   const onTagPointerDown = (e: PointerEvent) => {
@@ -213,13 +220,13 @@ export function ScrubInput({
     return (
       <div
         title={title ?? `${tokenName} (${tokenValue})`}
-        className={`group flex items-center justify-between ${compact ? "h-5" : "h-[25px]"
-          } bg-inset rounded-swatch px-1 text-ui transition-colors ${className}`}
+        className={`group flex items-center justify-between ${compact ? "h-6" : "h-[26px]"
+          } bg-field hover:bg-field-active rounded-ctl ${compact ? "px-1" : "px-1.5"} text-ui transition-colors duration-micro ease-snap ${className}`}
       >
         {label ? (
           <span
             onPointerDown={onLabelPointerDown}
-            className={`flex-none flex items-center pl-1 pr-1 text-meta select-none text-ink-muted ${disabled || mixed ? "" : "cursor-ew-resize hover:text-ink transition-colors"
+            className={`flex-none flex items-center ${compact ? "pl-0.5 pr-0.5" : "pl-1 pr-1"} text-meta select-none text-ink-muted ${disabled || mixed ? "" : "cursor-ew-resize hover:text-ink transition-colors"
               }`}
           >
             {label}
@@ -228,7 +235,8 @@ export function ScrubInput({
         <div className="flex-1 min-w-0 flex items-center justify-end">
           <TokenTag
             name={tokenName}
-            value={tokenValue}
+            compact={compact}
+            value={compact ? undefined : tokenValue}
             title={title ?? `${tokenName} (${tokenValue})`}
             onPointerDown={onTagPointerDown}
             onClick={(e) => {
@@ -249,8 +257,8 @@ export function ScrubInput({
   return (
     <div
       title={title}
-      className={`group flex items-center ${compact ? "h-5" : "h-[25px]"
-        } ${className.includes("bg-") ? "" : "bg-inset"} rounded-swatch overflow-hidden text-ui ${className}`}
+      className={`group flex items-center ${compact ? "h-6" : "h-[26px]"
+        } ${className.includes("bg-") ? "" : "bg-field hover:bg-field-active focus-within:bg-panel focus-within:ring-1 focus-within:ring-inset focus-within:ring-rule-strong"} rounded-ctl overflow-hidden text-ui transition-colors duration-micro ease-snap ${className}`}
     >
       {label ? (
         <span
@@ -258,7 +266,7 @@ export function ScrubInput({
           onPointerDown={onLabelPointerDown}
           onMouseDown={(e) => e.preventDefault()}
           className={`flex-none flex items-center gap-1 ${compact ? "pl-1 pr-0.5" : "pl-[7px] pr-1"
-            } text-meta select-none text-ink-muted transition-colors duration-micro ease-snap ${disabled || mixed ? "opacity-50" : "hover:text-brand cursor-ew-resize"
+            } text-meta select-none text-ink-muted transition-colors duration-micro ease-snap ${disabled || mixed ? "opacity-50" : "hover:text-brand-strong cursor-ew-resize"
             }`}
         >
           {label}
@@ -314,7 +322,7 @@ export function ScrubInput({
           setLocalVal((e.target as HTMLInputElement).value);
         }}
         className={`min-w-0 w-full bg-transparent ${compact ? "pl-0.5 pr-1" : "pl-1 pr-[7px]"
-          } text-right tabular-nums text-ink placeholder:text-ink-muted focus:outline-none text-row ${disabled ? "opacity-50 cursor-not-allowed" : "cursor-text"
+          } text-right font-mono tabular-nums text-ink placeholder:text-ink-muted focus:outline-none text-row ${disabled ? "opacity-50 cursor-not-allowed" : "cursor-text"
           }`}
       />
       {onOpenTokenPicker ? (
@@ -323,7 +331,7 @@ export function ScrubInput({
           data-token-picker-trigger="1"
           title={t("tokens.pickNumber")}
           onClick={(e) => onOpenTokenPicker(e.currentTarget)}
-          className="flex-none p-1 rounded-swatch text-ink-dim hover:text-ink hover:bg-raised opacity-0 group-hover:opacity-100 focus:opacity-100 transition-all mr-0.5"
+          className="flex-none p-1 rounded-swatch text-ink-dim hover:text-ink hover:bg-raised opacity-0 group-hover:opacity-100 focus:opacity-100 transition-[opacity,background-color,color] duration-micro ease-snap mr-0.5"
         >
           <Tag size={10} />
         </button>

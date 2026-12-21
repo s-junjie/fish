@@ -20,11 +20,11 @@ interface SegmentedControlProps<T extends string | boolean> {
   rowProps?: Record<string, string>;
 }
 
-const TRACK_CLASS = "flex h-[25px] bg-field p-0.5 rounded-swatch ring-1 ring-inset ring-rule";
+const TRACK_CLASS = "flex h-7 bg-field p-0.5 rounded-ctl gap-0.5";
 const SEGMENT_CLASS =
-  "relative flex items-center justify-center gap-1 rounded-sm text-row transition-colors duration-micro ease-snap disabled:opacity-40 disabled:pointer-events-none";
-const SEGMENT_ACTIVE_CLASS = "bg-field-active text-ink";
-const SEGMENT_IDLE_CLASS = "text-ink-dim hover:text-ink";
+  "relative flex items-center justify-center gap-1 rounded-swatch font-sans text-tab cursor-default select-none transition-[background-color,color,box-shadow] duration-micro ease-snap active:scale-95 disabled:opacity-40 disabled:pointer-events-none";
+const SEGMENT_ACTIVE_CLASS = "fish-seg-active";
+const SEGMENT_IDLE_CLASS = "bg-transparent text-ink-dim hover:text-ink";
 
 const keepFocusOnPress = (e: MouseEvent) => e.preventDefault();
 
@@ -53,7 +53,7 @@ export function SegmentedControl<T extends string | boolean>({
               if (!itemDisabled) onChange(it.value);
             }}
             className={`${it.grow ? "flex-1 " : ""}${SEGMENT_CLASS} ${active ? SEGMENT_ACTIVE_CLASS : SEGMENT_IDLE_CLASS
-              } ${it.icon && !it.label ? "min-w-7" : "px-1.5"}`}
+              } ${it.icon && !it.label ? "min-w-7" : "px-2"}`}
           >
             {it.icon}
             {it.label}
@@ -106,7 +106,7 @@ export function ToggleGroup<T extends string>({
             onMouseDown={keepFocusOnPress}
             onClick={() => onToggle(it.value, !active)}
             className={`${it.grow ? "flex-1 " : ""}${SEGMENT_CLASS} ${active ? SEGMENT_ACTIVE_CLASS : SEGMENT_IDLE_CLASS
-              } ${it.icon && !it.label ? "min-w-7" : "px-1.5"}`}
+              } ${it.icon && !it.label ? "min-w-7" : "px-2"}`}
           >
             {it.icon}
             {it.label}

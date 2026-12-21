@@ -9,7 +9,7 @@ import { normalizeDesignDocument } from "../dsl/normalize";
 import { compactDocumentJson, documentJson } from "../document-json";
 import { injectDocumentBlock } from "./doc-source";
 import { LATEST_DOCUMENT_VERSION } from "../dsl/version";
-import { DEFAULT_VIEWPORT_HEIGHT, DEFAULT_VIEWPORT_WIDTH } from "../import/html-types";
+import { DEFAULT_VIEWPORT_HEIGHT, DEFAULT_VIEWPORT_WIDTH } from "../../plugins/_shared/html-import/html-types";
 import type { DesignDocument } from "../dsl/types";
 import type { HarnessResult } from "./html-harness";
 import { resolveTemplatePath } from "./template-path";

@@ -41,7 +41,7 @@ function ScaleRow({
       onClick={() => onSelect(mode)}
     >
       <span className="flex w-3.5 shrink-0 justify-center">
-        {on && <Check size={13} className="text-brand group-hover:text-brand-ink" />}
+        {on && <Check size={13} className="text-brand-strong" />}
       </span>
       <ScaleModeIcon mode={mode} />
       <span className="min-w-0 flex-1">{scaleLabel(mode)}</span>

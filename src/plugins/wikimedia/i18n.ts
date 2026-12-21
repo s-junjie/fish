@@ -20,17 +20,6 @@ const en: WikimediaPluginStrings = {
   throttled: "Too many requests — wait a moment and try again"
 };
 
-const zh: WikimediaPluginStrings = {
-  searchPlaceholder: "搜索维基共享资源图片（例如建筑、自然）...",
-  noResults: "没有匹配的图片",
-  searching: "正在搜索维基共享资源...",
-  inserted: "图片已放置到画布",
-  filled: "已填充到选中元素",
-  searchAction: "搜索",
-  searchFailed: "无法连接维基共享资源",
-  throttled: "请求过于频繁，请稍后重试"
-};
-
-export function getStrings(locale: string = "en"): WikimediaPluginStrings {
-  return locale.toLowerCase().startsWith("zh") ? zh : en;
+export function getStrings(_locale: string = "en"): WikimediaPluginStrings {
+  return en;
 }

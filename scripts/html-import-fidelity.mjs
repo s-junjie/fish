@@ -17,7 +17,7 @@ const SAMPLE = fs.readFileSync(path.resolve(file), "utf-8");
 
 const bundle = await esbuild.build({
   stdin: {
-    contents: `export { importHtmlDocument } from "./src/core/import/html-import";`,
+    contents: `import "./src/core/plugins/install-host-bridge";\nexport { importHtmlDocument } from "./src/plugins/_shared/html-import/html-import";`,
     resolveDir: root,
     sourcefile: "fidelity-entry.ts",
     loader: "ts"

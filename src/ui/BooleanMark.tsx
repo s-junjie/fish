@@ -12,12 +12,12 @@ export function BooleanMark({ op = "union", size = 13, className = "" }: Boolean
       {op === "subtract" ? (
         <>
           <path d="M2 2H9V5H5V9H2V2Z" fill="currentColor" />
-          <rect x="5" y="5" width="7" height="7" rx="0.8" stroke="currentColor" strokeWidth="1.2" opacity="0.6" />
+          <rect x="5" y="5" width="7" height="7" rx="0.8" stroke="currentColor" strokeWidth="1.0" opacity="0.6" />
         </>
       ) : op === "intersect" ? (
         <>
-          <rect x="2" y="2" width="7" height="7" rx="0.8" stroke="currentColor" strokeWidth="1.2" opacity="0.55" />
-          <rect x="5" y="5" width="7" height="7" rx="0.8" stroke="currentColor" strokeWidth="1.2" opacity="0.55" />
+          <rect x="2" y="2" width="7" height="7" rx="0.8" stroke="currentColor" strokeWidth="1.0" opacity="0.55" />
+          <rect x="5" y="5" width="7" height="7" rx="0.8" stroke="currentColor" strokeWidth="1.0" opacity="0.55" />
           <path d="M5 5H9V9H5V5Z" fill="currentColor" />
         </>
       ) : op === "exclude" ? (

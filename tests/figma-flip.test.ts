@@ -16,8 +16,8 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { importFigmaFile } from "../src/core/import/figma-import";
-import type { FigmaFileResponse } from "../src/core/import/figma-types";
+import { importFigmaFile } from "../src/plugins/importer/figma/figma-import";
+import type { FigmaFileResponse } from "../src/plugins/importer/figma/figma-types";
 import type { DesignElement } from "../src/core/dsl/types";
 
 /** `R(θ)·S(sx, sy)`, written the way Figma writes `relativeTransform`. */

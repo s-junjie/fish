@@ -440,6 +440,7 @@ export function StylePickerPopover({
           anchor={activePaintPicker.anchor}
           doc={doc ?? docRef?.current}
           docRef={docRef}
+          tokenBindable
           assets={doc?.assets ?? docRef?.current?.assets}
           onUploadImage={uploadImageIntoDraft}
           onGestureStart={startDraftGesture}

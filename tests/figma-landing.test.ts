@@ -1,11 +1,11 @@
 import { describe, it, expect } from "vitest";
 import { getActivePage } from "../src/core/dsl/document-ops";
-import { importFigmaFile } from "../src/core/import/figma-import";
-import { landFigmaImport } from "../src/core/import/figma-landing";
+import { importFigmaFile } from "../src/plugins/importer/figma/figma-import";
+import { landFigmaImport } from "../src/plugins/importer/figma/figma-landing";
 import { findMasterComponent } from "../src/core/interactions/component-inventory";
 import { LATEST_DOCUMENT_VERSION } from "../src/core/dsl/version";
 import type { DesignDocument, DesignElement, InstanceElement, Page, TextElement } from "../src/core/dsl/types";
-import type { FigmaFileResponse, FigmaNode } from "../src/core/import/figma-types";
+import type { FigmaFileResponse, FigmaNode } from "../src/plugins/importer/figma/figma-types";
 
 // ---------------------------------------------------------------------------
 // Fixtures

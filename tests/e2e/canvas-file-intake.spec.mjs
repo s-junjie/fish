@@ -22,6 +22,23 @@ page.on("console", (m) => {
 
 await page.goto(pathToFileURL(html).href);
 await page.waitForFunction(() => !!window.__FISH_BRIDGE__);
+await page.waitForSelector('[data-toggle-right-inspector="true"]', { timeout: 5000 }).catch(() => {});
+await page.evaluate(() => {
+  const btn = document.querySelector('[data-toggle-right-inspector="true"]');
+  const bar = btn?.closest('[data-ui-panel="top"]');
+  if (btn && bar && getComputedStyle(bar).pointerEvents !== "none" && !document.querySelector('[data-ui-panel="right"]')) btn.click();
+});
+await page.waitForTimeout(80);
+await page.evaluate(() => {
+  const panel = document.querySelector('[data-ui-panel="right"]');
+  if (panel?.getAttribute("data-panel-placement") === "floating") document.querySelector('[data-right-dock-toggle="true"]')?.click();
+});
+await page.waitForTimeout(60);
+await page.evaluate(() => {
+  const t = document.querySelector('[data-contextual-toggle="true"]');
+  if (t && t.getAttribute("aria-pressed") === "true") t.click();
+});
+await page.waitForTimeout(60);
 
 const workDir = fs.mkdtempSync(path.join(os.tmpdir(), "fish-drop-"));
 const pngPath = path.join(workDir, "chip.png");
@@ -147,7 +164,15 @@ check(
   3
 );
 
-await page.setInputFiles('input[name="media-file-html-import"]', htmlPath);
+const importerPlugin = (() => {
+  const manifest = JSON.parse(fs.readFileSync(path.resolve("src/plugins/importer/plugin.json"), "utf8"));
+  return path.resolve("dist-plugins", manifest.id, manifest.version, "plugin.js");
+})();
+await page.click('[data-tool="resources"]');
+await page.waitForSelector('input[name="resource-search"]');
+await page.setInputFiles('input[type="file"][name="resource-file"]', importerPlugin);
+await page.waitForSelector('[data-fish-plugin="fish.importer"]', { timeout: 15000 });
+await page.setInputFiles('[data-fish-plugin="fish.importer"] input[name="importer-file"]', htmlPath);
 await page.waitForTimeout(3500);
 const afterImport = await roots();
 check("importing an HTML page adds layers", afterImport.length > 3, true);

@@ -93,7 +93,7 @@ function TrackAxis({
                           data-stack-track-unit={isFr ? "fr" : "px"}
                           aria-expanded={openUnit === index}
                           onClick={() => setOpenUnit(openUnit === index ? null : index)}
-                          className="pl-[2px] pr-[6px] flex items-center gap-px text-meta text-ink-muted hover:text-brand cursor-default select-none"
+                          className="pl-[2px] pr-[6px] flex items-center gap-px text-meta text-ink-muted hover:text-brand-strong cursor-default select-none"
                         >
                           {isFr ? "fr" : "px"}
                           <ChevronDown size={9} />

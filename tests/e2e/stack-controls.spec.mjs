@@ -25,6 +25,23 @@ page.on("console", (m) => {
 
 await page.goto(pathToFileURL(html).href);
 await page.waitForFunction(() => !!window.__FISH_BRIDGE__);
+await page.waitForSelector('[data-toggle-right-inspector="true"]', { timeout: 5000 }).catch(() => {});
+await page.evaluate(() => {
+  const btn = document.querySelector('[data-toggle-right-inspector="true"]');
+  const bar = btn?.closest('[data-ui-panel="top"]');
+  if (btn && bar && getComputedStyle(bar).pointerEvents !== "none" && !document.querySelector('[data-ui-panel="right"]')) btn.click();
+});
+await page.waitForTimeout(80);
+await page.evaluate(() => {
+  const panel = document.querySelector('[data-ui-panel="right"]');
+  if (panel?.getAttribute("data-panel-placement") === "floating") document.querySelector('[data-right-dock-toggle="true"]')?.click();
+});
+await page.waitForTimeout(60);
+await page.evaluate(() => {
+  const t = document.querySelector('[data-contextual-toggle="true"]');
+  if (t && t.getAttribute("aria-pressed") === "true") t.click();
+});
+await page.waitForTimeout(60);
 
 const seed = () =>
   page.evaluate(() => {
@@ -176,6 +193,15 @@ for (const id of ["k1", "k2", "k3"]) {
   await page.mouse.move(pill.x, pill.y);
   await page.mouse.down();
   await page.mouse.move(pill.x + 40, pill.y, { steps: 8 });
+  await settle();
+  const gapLabel = await page.evaluate(() =>
+    [...document.querySelectorAll("text[data-spacing-label]")].map((n) => n.textContent)
+  );
+  check(
+    "gap drag labels the bands as Gap",
+    gapLabel.length > 0 && gapLabel.every((text) => /^Gap \d+$/.test(text)),
+    JSON.stringify(gapLabel)
+  );
   await page.mouse.up();
   await settle();
   const gap = await page.evaluate(() => {

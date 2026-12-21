@@ -107,7 +107,7 @@ export function PageSection({
             const next = e.relatedTarget as Node | null;
             if (!next || !listRef.current?.contains(next)) setDropSlot(null);
           }}
-          className="px-2 pb-2 space-y-0.5 max-h-48 overflow-y-auto"
+          className="px-2 pb-1 space-y-0.5 max-h-48 overflow-y-auto"
         >
           {pages.map((page) => {
             const isActive = page.id === activePageId;
@@ -159,12 +159,12 @@ export function PageSection({
                   onStartRenamePage?.(page.id);
                 }}
                 onContextMenu={(e) => handleContextMenu(e, page)}
-                className={`group relative flex items-center justify-between h-[26px] rounded-ctl text-ui transition-colors duration-micro ease-snap cursor-default ${
+                className={`group relative flex items-center justify-between h-[27px] rounded-ctl text-ui transition-colors duration-micro ease-snap cursor-default ${
                   isActive
                     ? "bg-selection text-ink"
                     : "text-ink-dim hover:text-ink hover:bg-raised"
                 }`}
-                style={{ paddingLeft: "22px", paddingRight: "10px" }}
+                style={{ paddingLeft: "12px", paddingRight: "8px" }}
               >
                 {slot && (
                   <div

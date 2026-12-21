@@ -52,7 +52,7 @@ export function FishLogo({ size = 18, className = "", lod, highlight }: FishLogo
               filter: drop-shadow(0 0 2px rgba(232, 163, 61, 0.85));
             }
             12.5%, 100% {
-              fill: #ECF3F8;
+              fill: rgb(var(--fish-ink));
               opacity: 0.9;
               filter: none;
             }
@@ -77,7 +77,7 @@ export function FishLogo({ size = 18, className = "", lod, highlight }: FishLogo
                 width={MARK.cell}
                 height={MARK.cell}
                 rx={MARK.rx}
-                className="fill-ink opacity-90"
+                className="fish-logo-dot"
               />
             );
           }
@@ -90,7 +90,7 @@ export function FishLogo({ size = 18, className = "", lod, highlight }: FishLogo
               width={MARK.cell}
               height={MARK.cell}
               rx={MARK.rx}
-              className="fill-ink opacity-90 fish-cell-marquee"
+              className="fish-logo-dot fish-cell-marquee"
               style={{ animationDelay: `${delayMs}ms` }}
             />
           );
@@ -104,7 +104,7 @@ export function FishLogo({ size = 18, className = "", lod, highlight }: FishLogo
             width={MARK.cell}
             height={MARK.cell}
             rx={MARK.rx}
-            className={cell.lit ? "fill-brand" : "fill-ink opacity-90"}
+            className={cell.lit ? "fill-brand" : "fish-logo-dot"}
           />
         );
       })}

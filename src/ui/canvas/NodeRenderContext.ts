@@ -23,6 +23,8 @@ export interface NodeRenderContext {
   worldBounds: Map<string, Rect>;
   dragOverFrameId: string | null;
   editingCanvasTextId: string | null;
+  interactiveMediaId?: string | null;
+  forwardEmbedZoom?: boolean;
   canvasTextDraft: string;
   defsPrefix?: string;
   uriRevision?: number;

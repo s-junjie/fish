@@ -1,5 +1,5 @@
 import { useState, useRef, useCallback } from "preact/hooks";
-import { ChevronDown, Check, Copy, Save, History, FileDown, FilePlus, FileUp, FileInput, AlertTriangle, ShieldCheck, RotateCcw, Lock, MonitorPlay } from "lucide-react";
+import { ChevronDown, Check, Copy, Save, FileDown, FileUp, FileInput, AlertTriangle, ShieldCheck, RotateCcw, Lock, MonitorPlay } from "lucide-react";
 import { t } from "../../i18n";
 import type { AutosaveStatus } from "../../core/persistence/autosave-controller";
 import { DEV_SHELL_MISSING } from "../../core/persistence/standalone-shell";
@@ -218,7 +218,7 @@ export function AutosaveBadge(props: AutosaveBadgeProps) {
         <div
           ref={mergeRefs(popoverHost, pickerHost)}
           data-autosave-popover="true"
-          className={`absolute left-1/2 -ml-36 top-full mt-1.5 w-72 origin-top ${POPOVER_SURFACE_CLASS} font-sans px-3 py-3.5 text-ui text-ink flex flex-col gap-3 animate-pop-in`}
+          className={`absolute left-0 top-full mt-2 w-72 origin-top-left ${POPOVER_SURFACE_CLASS} font-sans px-3 py-3.5 text-ui text-ink flex flex-col gap-3`}
         >
           <div className="flex items-start gap-2.5">
             {isConflict || errorStatus || unavailableStatus ? (
@@ -230,7 +230,7 @@ export function AutosaveBadge(props: AutosaveBadgeProps) {
             )}
             <div className="min-w-0 flex-1 space-y-1">
               <div className="flex items-center justify-between gap-3">
-                <div className="text-displaySm font-semibold text-ink leading-tight">
+                <div className="text-displaySm text-ink leading-tight">
                   {isConflict
                     ? t("autosave.statusPaused")
                     : errorStatus
@@ -271,7 +271,7 @@ export function AutosaveBadge(props: AutosaveBadgeProps) {
                     className="shrink-0 flex items-center gap-1 h-[22px] text-row text-ink-dim hover:text-ink px-2 rounded-ctl border border-rule hover:border-rule-strong hover:bg-field transition-colors"
                     title={t("autosave.copyPath")}
                   >
-                    {copied ? <Check size={10} className="text-brand" /> : <Copy size={10} />}
+                    {copied ? <Check size={10} className="text-brand-strong" /> : <Copy size={10} />}
                     <span>{copied ? t("autosave.pathCopied") : t("autosave.copyPath")}</span>
                   </button>
                 )}
@@ -309,7 +309,7 @@ export function AutosaveBadge(props: AutosaveBadgeProps) {
               block
               onClick={() => closeAfter(onActivateAutosave)}
             >
-              <span className="text-brand-ink font-medium">{t("autosave.activate")}</span>
+              <span>{t("autosave.activate")}</span>
             </Button>
           )}
 
@@ -366,7 +366,7 @@ export function AutosaveBadge(props: AutosaveBadgeProps) {
 
             <button onClick={handleExportJson} data-title-bar-export-json="true" className={`${MENU_ITEM_CLASS} justify-between`}>
               <div className={ROW_CLASS}>
-                {exported ? <Check size={13} className="text-brand" /> : <FileUp size={13} />}
+                {exported ? <Check size={13} className="text-brand-strong" /> : <FileUp size={13} />}
                 <span>{t("documentJson.exportAction")}</span>
               </div>
             </button>
@@ -391,22 +391,6 @@ export function AutosaveBadge(props: AutosaveBadgeProps) {
               <div className={ROW_CLASS}>
                 <RotateCcw size={13} />
                 <span>{t("autosave.startFromScratch")}</span>
-              </div>
-            </button>
-
-            <div className={MENU_SEPARATOR_CLASS} />
-
-            <button
-              onClick={() => {
-                setIsOpen(false);
-                onOpenHistory();
-              }}
-              data-title-bar-history="true"
-              className={`${MENU_ITEM_CLASS} justify-between`}
-            >
-              <div className={ROW_CLASS}>
-                <History size={13} />
-                <span>{t("history.title")}</span>
               </div>
             </button>
           </div>

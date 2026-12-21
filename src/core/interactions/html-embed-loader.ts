@@ -28,6 +28,40 @@ export function resolveHtmlSource(
   return doc.htmlSources?.[value.slice(HTML_REF_PREFIX.length)]?.text ?? "";
 }
 
+export function expandHtmlAssetRefs(
+  html: string,
+  doc: Pick<DesignDocument, "assets">,
+  resolveUri?: (uri: string, assetId: string) => string | undefined
+): string {
+  if (!html) return html;
+  const assets = doc.assets ?? [];
+  if (assets.length === 0) return html;
+  const byId = new Map<string, string>();
+  for (const a of assets) {
+    if (!a.id || !a.uri) continue;
+    const resolved = resolveUri ? resolveUri(a.uri, a.id) : a.uri;
+    if (resolved) byId.set(a.id, resolved);
+  }
+  if (byId.size === 0) return html;
+
+  let out = html.replace(/fish-asset:([A-Za-z0-9._-]+)/g, (match, id: string) => byId.get(id) ?? match);
+  out = out.replace(
+    /\b(src|poster|href)\s*=\s*(["'])([A-Za-z0-9._-]+)\2/gi,
+    (match, attr: string, quote: string, id: string) => {
+      const uri = byId.get(id);
+      return uri ? `${attr}=${quote}${uri}${quote}` : match;
+    }
+  );
+  out = out.replace(
+    /\burl\(\s*(["']?)([A-Za-z0-9._-]+)\1\s*\)/gi,
+    (match, quote: string, id: string) => {
+      const uri = byId.get(id);
+      return uri ? `url(${quote}${uri}${quote})` : match;
+    }
+  );
+  return out;
+}
+
 export function expandHtmlSourceRefs<T extends DesignElement>(
   doc: Pick<DesignDocument, "htmlSources">,
   el: T

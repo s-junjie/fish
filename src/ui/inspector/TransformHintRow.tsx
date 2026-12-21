@@ -37,7 +37,7 @@ export function TransformHintRow({
           <span aria-hidden="true" className={`shrink-0 ${MODIFIED_DOT_BASE_CLASS}`} />
           <span className="truncate text-ink-dim">{label}</span>
         </span>
-        <span className="shrink-0 tabular-nums text-brand">{readout}</span>
+        <span className="shrink-0 tabular-nums text-brand-strong">{readout}</span>
       </button>
       {!locked && (
         <Button

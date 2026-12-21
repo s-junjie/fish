@@ -138,7 +138,7 @@ export function IndependentCornersToggle({
       }}
 
       className={`p-1 rounded-ctl transition-colors ${
-        is4Corners ? "text-brand bg-brand-wash" : "text-ink-dim hover:text-ink hover:bg-raised"
+        is4Corners ? "text-brand-strong bg-brand-wash" : "text-ink-dim hover:text-ink hover:bg-raised"
       }`}
       title={is4Corners ? t("properties.singleCornerRadius") : t("properties.independentCorners")}
       aria-label={is4Corners ? t("properties.singleCornerRadius") : t("properties.independentCorners")}
@@ -251,7 +251,7 @@ export function CornerControls({
                   onDetachToken={
                     boundId
                       ? () => {
-                          onMutate((el) => unbindNumberTokenFromElement(el, prop));
+                          onMutate((el) => unbindNumberTokenFromElement(el, prop), true);
                         }
                       : undefined
                   }
@@ -293,13 +293,13 @@ export function CornerControls({
                 onMutate((el) => {
                   const prop = CORNER_TOKEN_PROPS[cornerPicker.corner];
                   return bindNumberTokenToElement(el, prop, tok.id, tok.value);
-                });
+                }, true);
               }}
               onDetach={() => {
                 onMutate((el) => {
                   const prop = CORNER_TOKEN_PROPS[cornerPicker.corner];
                   return unbindNumberTokenFromElement(el, prop);
-                });
+                }, true);
               }}
               onCommitSnapshot={onCommitSnapshot}
               onClose={() => setCornerPicker(null)}
@@ -319,7 +319,7 @@ export function CornerControls({
             onDetachToken={
               boundTokenId
                 ? () => {
-                    onMutate((el) => unbindNumberTokenFromElement(el, "borderRadius"));
+                    onMutate((el) => unbindNumberTokenFromElement(el, "borderRadius"), true);
                   }
                 : undefined
             }
@@ -339,10 +339,10 @@ export function CornerControls({
                 if (docRef && !docRef.current.tokens?.some((t) => t.id === tok.id)) {
                   docRef.current = addTokenToDoc(docRef.current, tok);
                 }
-                onMutate((el) => bindNumberTokenToElement(el, "borderRadius", tok.id, tok.value));
+                onMutate((el) => bindNumberTokenToElement(el, "borderRadius", tok.id, tok.value), true);
               }}
               onDetach={() => {
-                onMutate((el) => unbindNumberTokenFromElement(el, "borderRadius"));
+                onMutate((el) => unbindNumberTokenFromElement(el, "borderRadius"), true);
               }}
               onCommitSnapshot={onCommitSnapshot}
               onClose={() => setTokenPickerAnchor(null)}
@@ -370,7 +370,7 @@ export function CornerControls({
               data-corner-preset="ios"
               onClick={() => setSmoothing(IOS_SQUIRCLE, true)}
               title={t("properties.cornerSmoothingIos")}
-              className="flex-none pl-1 pr-[7px] text-unit text-ink-muted hover:text-brand transition-colors"
+              className="flex-none pl-1 pr-[7px] text-unit text-ink-muted hover:text-brand-strong transition-colors"
             >
               {t("properties.cornerSmoothingIos")}
             </button>

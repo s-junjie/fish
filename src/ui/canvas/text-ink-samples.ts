@@ -37,8 +37,8 @@ function trackingOf(container: Element): number {
   return Number.isFinite(spacing) ? spacing : 0;
 }
 
-function nodeOf(id: string): SVGGElement | null {
-  return document.querySelector(`[data-element-id="${CSS.escape(id)}"]`) as SVGGElement | null;
+function nodeOf(id: string, root: ParentNode = document): SVGGElement | null {
+  return root.querySelector(`[data-element-id="${CSS.escape(id)}"]`) as SVGGElement | null;
 }
 
 function groupCandidates(
@@ -95,7 +95,7 @@ function measureZoom(pairs: Array<{ measured: number; declared: number }>): numb
   return Number.isFinite(median) && median > 0 ? median : 1;
 }
 
-export function collectTextInk(doc: DesignDocument, rawDoc: unknown): InkCollection {
+export function collectTextInk(doc: DesignDocument, rawDoc: unknown, root: ParentNode = document): InkCollection {
   const samples: TextInkSample[] = [];
   const skipped: InkCollection["skipped"] = [];
   const sizes: Array<{ measured: number; declared: number }> = [];
@@ -125,7 +125,7 @@ export function collectTextInk(doc: DesignDocument, rawDoc: unknown): InkCollect
   const walk = (elements: DesignElement[]) => {
     for (const el of elements) {
       if (el.type === "text") {
-        const node = nodeOf(el.id);
+        const node = nodeOf(el.id, root);
         const foreign = node?.querySelector("foreignObject") ?? null;
         const container = (foreign?.firstElementChild ?? null) as HTMLElement | null;
         if (!node) {

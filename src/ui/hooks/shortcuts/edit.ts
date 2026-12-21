@@ -55,8 +55,19 @@ export const COPY_AS_PNG: KeyRule = {
   }
 };
 
+function hasSelectedDomText(): boolean {
+  if (typeof window === "undefined" || typeof window.getSelection !== "function") return false;
+  const sel = window.getSelection();
+  return Boolean(sel && !sel.isCollapsed && sel.toString().length > 0);
+}
+
 export const CLIPBOARD: KeyRule = {
-  when: (e) => isMod(e) && (letterOf(e) === "c" || letterOf(e) === "x" || letterOf(e) === "d"),
+  when: (e) => {
+    const k = letterOf(e);
+    if (!isMod(e) || (k !== "c" && k !== "x" && k !== "d")) return false;
+    if (k === "c" && hasSelectedDomText()) return false;
+    return true;
+  },
   run: (e) => {
     swallow(e);
     const k = letterOf(e);
@@ -100,7 +111,7 @@ export const ARROW_NUDGE: KeyRule = {
 };
 
 export const Z_ORDER: KeyRule = {
-  when: (e, ctx) => ctx.selectedIds.size > 0 && (e.code === "BracketRight" || e.code === "BracketLeft"),
+  when: (e, ctx) => !e.altKey && ctx.selectedIds.size > 0 && (e.code === "BracketRight" || e.code === "BracketLeft"),
   run: (e, ctx) => {
     e.preventDefault();
     if (refuseDerivedEdit(ctx.docRef.current, ctx.selectedIds, ctx.setHintMessage)) return true;

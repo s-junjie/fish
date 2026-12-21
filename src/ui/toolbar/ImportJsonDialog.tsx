@@ -55,9 +55,9 @@ export function ImportJsonDialog({
     >
       <div
         data-import-from-json="true"
-        className="bg-panel border border-rule rounded-panel shadow-modal p-5 w-full max-w-md flex flex-col gap-3.5 text-ink animate-pop-in"
+        className="bg-panel rounded-panel shadow-modal p-5 w-full max-w-md flex flex-col gap-3.5 text-ink animate-pop-in"
       >
-        <div className="flex items-center gap-2 text-brand text-displaySm">
+        <div className="flex items-center gap-2 text-brand-strong text-displaySm">
           <FileJson size={18} className="shrink-0" />
           <span>{t("documentJson.importTitle")}</span>
         </div>
@@ -129,7 +129,7 @@ function countIn(els: readonly DesignElement[] | undefined): number {
 function ParsedStatus({ summary, repairs }: { summary: { pages: number; elements: number }; repairs: number }) {
   return (
     <div className="flex items-center gap-2 text-row text-ink-dim">
-      <Check size={12} className="text-brand shrink-0" />
+      <Check size={12} className="text-brand-strong shrink-0" />
       <span>{t("documentJson.importSummary", { pages: summary.pages, elements: summary.elements })}</span>
       {repairs > 0 && <span className="text-ink-muted">{t("documentJson.replaceRepairs", { count: repairs })}</span>}
     </div>

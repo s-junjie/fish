@@ -11,10 +11,10 @@ import path from "node:path";
 const html = path.resolve(process.cwd(), process.argv[2] ?? "dist/index.html");
 const VIEW = { width: 1600, height: 1000 };
 /** 10.5px / 9.5px / ink / ink-dim — the row and meta steps of the scale. */
-const NAME_SIZE = "10.5px";
+const NAME_SIZE = "11px";
 const META_SIZE = "9.5px";
-const NAME_COLOR = "rgb(236, 243, 248)";
-const META_COLOR = "rgb(155, 164, 171)";
+const NAME_COLOR = "rgb(20, 23, 29)";
+const META_COLOR = "rgb(95, 102, 115)";
 
 const results = [];
 const check = (name, ok, detail = "") => {
@@ -32,6 +32,23 @@ page.on("console", (m) => {
 
 await page.goto(pathToFileURL(html).href);
 await page.waitForFunction(() => !!window.__FISH_BRIDGE__);
+await page.waitForSelector('[data-toggle-right-inspector="true"]', { timeout: 5000 }).catch(() => {});
+await page.evaluate(() => {
+  const btn = document.querySelector('[data-toggle-right-inspector="true"]');
+  const bar = btn?.closest('[data-ui-panel="top"]');
+  if (btn && bar && getComputedStyle(bar).pointerEvents !== "none" && !document.querySelector('[data-ui-panel="right"]')) btn.click();
+});
+await page.waitForTimeout(80);
+await page.evaluate(() => {
+  const panel = document.querySelector('[data-ui-panel="right"]');
+  if (panel?.getAttribute("data-panel-placement") === "floating") document.querySelector('[data-right-dock-toggle="true"]')?.click();
+});
+await page.waitForTimeout(60);
+await page.evaluate(() => {
+  const t = document.querySelector('[data-contextual-toggle="true"]');
+  if (t && t.getAttribute("aria-pressed") === "true") t.click();
+});
+await page.waitForTimeout(60);
 
 const edit = (id) =>
   page.evaluate((el) => {
@@ -50,7 +67,7 @@ const edit = (id) =>
 const openHistory = async () => {
   await page.click("[data-autosave-status]");
   await page.waitForTimeout(250);
-  await page.click("[data-title-bar-history]");
+  await page.click('[data-history-toggle="true"]');
   await page.waitForTimeout(350);
 };
 
@@ -108,10 +125,11 @@ const panelGeometry = await page.evaluate(() => {
   const panel = document.querySelector("[data-history-panel]");
   if (!panel) return null;
   const pr = panel.getBoundingClientRect();
-  return { panelBottom: Math.round(pr.bottom), viewportBottom: window.innerHeight };
+  const cs = getComputedStyle(panel);
+  return { right: Math.round(pr.right), top: Math.round(pr.top), radius: cs.borderRadius, vw: window.innerWidth };
 });
-check("the panel reaches the bottom edge now that the statusbar is gone",
-  panelGeometry !== null && panelGeometry.panelBottom === panelGeometry.viewportBottom,
+check("the panel floats at the top-right gutter as a rounded card",
+  panelGeometry !== null && panelGeometry.right === panelGeometry.vw - 12 && panelGeometry.top === 64 && panelGeometry.radius === "16px",
   JSON.stringify(panelGeometry));
 
 const first = list[0];
@@ -129,8 +147,8 @@ check("the metadata line carries the time and the size",
   first.meta);
 
 const labels = first.actions.map((a) => a.label);
-check("the row's only action is one 20px icon box",
-  first.actions.length === 1 && first.actions[0].h <= 20 && first.actions[0].w <= 20,
+check("the row's only action is one 24px icon box",
+  first.actions.length === 1 && first.actions[0].h <= 24 && first.actions[0].w <= 24,
   JSON.stringify(first.actions));
 check("that control is named for assistive tech",
   labels[0] === "Version actions", JSON.stringify(labels));
@@ -199,7 +217,7 @@ check("double-click opens a field in the name's own slot",
   field && field.focused && field.inputsInRow === 1 && field.size === NAME_SIZE,
   JSON.stringify(field));
 check("that field is the recessed well with the commit hairline",
-  field && field.bg === "rgb(10, 10, 10)" && field.border === "rgb(232, 163, 61)",
+  field && field.bg === "rgb(242, 243, 246)" && field.border === "rgb(232, 163, 61)",
   `bg ${field?.bg} border ${field?.border}`);
 check("renaming adds no extra row of controls",
   field && JSON.stringify(field.buttonsInRow) === JSON.stringify(labels),
@@ -363,7 +381,7 @@ const washSettled = await page
   .waitForFunction(
     () => {
       const row = document.querySelector("[data-history-row][data-previewing]");
-      return !!row && getComputedStyle(row).backgroundColor === "rgba(232, 163, 61, 0.12)";
+      return !!row && getComputedStyle(row).backgroundColor === "rgba(232, 163, 61, 0.13)";
     },
     { timeout: 2000 }
   )
@@ -417,21 +435,22 @@ const panelBox = () =>
     const el = document.querySelector("[data-history-panel]");
     if (!el) return null;
     const r = el.getBoundingClientRect();
-    return { left: Math.round(r.left), vw: window.innerWidth };
+    const cs = getComputedStyle(el);
+    return { left: Math.round(r.left), vw: window.innerWidth, opacity: cs.opacity, pe: cs.pointerEvents };
   });
 
 await page.keyboard.press("Tab");
 await page.waitForTimeout(400);
 const stowed = await panelBox();
-check("Tab slides the panel off with the rest of the chrome",
-  !!stowed && stowed.left >= stowed.vw, JSON.stringify(stowed));
+check("Tab fades the panel out with the rest of the chrome",
+  !!stowed && stowed.opacity === "0" && stowed.pe === "none", JSON.stringify(stowed));
 await probe("gate_stowed");
 check("without leaving history mode", !(await docState()).ids.includes("gate_stowed"));
 
 await page.keyboard.press("Tab");
 await page.waitForTimeout(400);
 const returned = await panelBox();
-check("and Tab brings it back", !!returned && returned.left < returned.vw, JSON.stringify(returned));
+check("and Tab brings it back", !!returned && returned.opacity === "1", JSON.stringify(returned));
 await probe("gate_returned");
 check("still read-only behind it", !(await docState()).ids.includes("gate_returned"));
 

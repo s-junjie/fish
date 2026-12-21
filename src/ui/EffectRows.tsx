@@ -207,14 +207,9 @@ export function EffectRows({
               data-effect-row={idx}
               onClick={() => setOpenIdx(isOpen ? null : idx)}
               title={edgeOnTilt ? t("tear.tiltDisabled") : undefined}
-              className={`${PAINT_ROW_CLASS} ${isOpen ? PAINT_ROW_RULE_OPEN : PAINT_ROW_RULE_IDLE} cursor-pointer ${disabled ? "opacity-50" : ""} ${dragUi?.fromUi === uiPos ? "opacity-40" : ""
+              className={`${PAINT_ROW_CLASS} overflow-hidden ${isOpen ? PAINT_ROW_RULE_OPEN : PAINT_ROW_RULE_IDLE} cursor-pointer ${disabled ? "opacity-50" : ""} ${dragUi?.fromUi === uiPos ? "opacity-40" : ""
                 }`.trim()}
             >
-              <PaintDropIndicator
-                active={!!dragUi && (dragUi.slot === uiPos || (uiPos === rows.length - 1 && dragUi.slot === rows.length))}
-                isLast={uiPos === rows.length - 1}
-              />
-
               {rows.length > 1 && (
                 <button
                   type="button"
@@ -272,6 +267,10 @@ export function EffectRows({
                 </Button>
               )}
             </div>
+            <PaintDropIndicator
+              active={!!dragUi && (dragUi.slot === uiPos || (uiPos === rows.length - 1 && dragUi.slot === rows.length))}
+              isLast={uiPos === rows.length - 1}
+            />
           </div>
         );
       })}

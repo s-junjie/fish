@@ -1,48 +1,53 @@
 import { memo } from "preact/compat";
 import { useState, useRef } from "preact/hooks";
-import { Fragment } from "preact";
-import type { ComponentType } from "preact";
 import {
-  MousePointer2,
-  Hand,
-  Square,
-  Circle,
-  Minus,
-  Frame,
-  Type,
-  ChevronDown,
-  MoveUpRight,
-  Hexagon,
-  Star,
-  Spline,
-  Image as ImageIcon,
-  Video as VideoIcon,
-  Scaling,
-  Link2,
-  Code,
-  ClipboardPaste,
-  FileInput,
   Blocks,
-  MessageSquare
+  ChevronDown,
+  Frame,
+  Hand,
+  Image as ImageIcon,
+  MousePointer2,
+  Scaling,
+  Type
 } from "lucide-react";
 import { SectionMark } from "../SectionMark";
 import { t } from "../../i18n";
 import type { NavToolType, ShapeToolType, ToolType } from "../../core/tools";
-import { Button } from "../Button";
+import {
+  CHROME_BAR_CLASS,
+  CHROME_CARET_CLASS,
+  CHROME_ICON,
+  CHROME_LABEL_CLASS,
+  CHROME_SEPARATOR_CLASS,
+  CHROME_SLOT_CLASS,
+  CHROME_STATE_ARMED,
+  CHROME_STATE_IDLE,
+  CHROME_STATE_OPEN
+} from "../chrome-style";
 import { useDismiss } from "../hooks/useDismiss";
 import { mergeRefs } from "../hooks/lifecycle";
 import { usePickerFocus } from "../hooks/picker-focus";
+import { useSignalValue } from "../hooks/useSignalValue";
 import {
-  MENU_ITEM_CLASS,
-  MENU_ITEM_ON_CLASS,
-  MENU_SEPARATOR_CLASS,
-  MENU_SHORTCUT_CLASS,
-  MENU_SURFACE_CLASS
-} from "../menu-style";
-
+  DEFAULT_RIGHT_WIDTH,
+  leftPanelOpen,
+  leftPanelPlacement,
+  leftPanelWidth,
+  rightPanelOpen,
+  rightPanelPlacement
+} from "../workspace-state";
 import { ImageUrlPopover } from "./ImageUrlPopover";
 import { ResourcesPopover } from "./ResourcesPopover";
-import { ROW_CLASS } from "../row-style";
+import {
+  FrameMenu,
+  MediaMenu,
+  NavMenu,
+  SHAPE_TOOLS,
+  ShapeMenu,
+  TextMenu,
+  type DockMenu,
+  type TextMenuItem
+} from "./dock-menus";
 import {
   MediaKey,
   MediaFileKey,
@@ -73,71 +78,12 @@ interface BottomToolbarProps {
   onHtmlFileSelect?: (file: File) => void;
   onHtmlUrlSelect?: (url: string, signal?: AbortSignal) => Promise<void> | void;
   onHtmlCodeSelect?: (code: string) => Promise<void> | void;
-  onHtmlImportSelect?: (file: File) => void;
-  onFigmaImportSelect?: (file: File) => void;
   onSetScaleTool?: () => void;
   onOpenPlugin?: (pluginId: string) => void;
+  agentOpen?: boolean;
+  onToggleAgent?: () => void;
   onExitPathEdit?: () => void;
 }
-
-const DOCK_SLOT_CLASS = "flex-none flex items-center justify-center h-[27px] w-[27px] rounded-dock-ctl";
-
-type DockIcon = ComponentType<{ size?: number; strokeWidth?: number }>;
-
-type DockMenu = "nav" | "frame" | "shape" | "text" | "media" | "resources";
-
-const SHAPE_TOOLS: Array<{ tool: ShapeToolType; Icon: DockIcon; labelKey: string; shortcut?: string }> = [
-  { tool: "rect", Icon: Square, labelKey: "toolbar.rect", shortcut: "R" },
-  { tool: "ellipse", Icon: Circle, labelKey: "toolbar.ellipse", shortcut: "O" },
-  { tool: "line", Icon: Minus, labelKey: "toolbar.line", shortcut: "L" },
-  { tool: "arrow", Icon: MoveUpRight, labelKey: "toolbar.arrow" },
-  { tool: "polygon", Icon: Hexagon, labelKey: "toolbar.polygon" },
-  { tool: "star", Icon: Star, labelKey: "toolbar.star" },
-  { tool: "path", Icon: Spline, labelKey: "toolbar.path", shortcut: "P" }
-];
-
-const NAV_TOOLS: Array<{ tool: NavToolType; Icon: DockIcon; labelKey: string; shortcut: string }> = [
-  { tool: "select", Icon: MousePointer2, labelKey: "toolbar.move", shortcut: "V" },
-  { tool: "hand", Icon: Hand, labelKey: "toolbar.hand", shortcut: "H" }
-];
-
-const FRAME_TOOLS: Array<{ tool: ToolType; Icon: DockIcon; labelKey: string; shortcut: string }> = [
-  { tool: "frame", Icon: Frame, labelKey: "toolbar.frame", shortcut: "F" },
-  { tool: "section", Icon: SectionMark, labelKey: "toolbar.section", shortcut: "S" }
-];
-
-const TEXT_ITEMS: Array<{
-  Icon: DockIcon;
-  labelKey: string;
-  tool: "text" | "text-on-path";
-  shortcut?: string;
-  armed?: boolean;
-}> = [
-  { Icon: Type, labelKey: "toolbar.text", tool: "text", shortcut: "T" },
-  { Icon: Spline, labelKey: "toolbar.textOnPath", tool: "text-on-path", armed: true }
-];
-
-const MEDIA_GROUPS: Array<
-  Array<{ Icon: DockIcon; labelKey: string; kind: "file" | "url"; key: MediaKey }>
-> = [
-  [
-    { Icon: ImageIcon, labelKey: "toolbar.placeImage", kind: "file", key: "image" },
-    { Icon: Link2, labelKey: "toolbar.placeImageUrl", kind: "url", key: "image" }
-  ],
-  [
-    { Icon: VideoIcon, labelKey: "toolbar.placeVideo", kind: "file", key: "video" },
-    { Icon: Link2, labelKey: "toolbar.placeVideoUrl", kind: "url", key: "video" }
-  ],
-  [
-    { Icon: ClipboardPaste, labelKey: "toolbar.placeHtml", kind: "file", key: "html" },
-    { Icon: Link2, labelKey: "toolbar.placeHtmlUrl", kind: "url", key: "html" },
-    { Icon: Code, labelKey: "toolbar.embedHtmlCode", kind: "url", key: "html-code" }
-  ],
-  [
-    { Icon: FileInput, labelKey: "toolbar.importHtml", kind: "file", key: "html-import" },
-    { Icon: FileInput, labelKey: "toolbar.importFigma", kind: "file", key: "figma-import" }
-  ]
-];
 
 export const BottomToolbar = memo(function BottomToolbar({
   hidden = false,
@@ -156,10 +102,10 @@ export const BottomToolbar = memo(function BottomToolbar({
   onHtmlFileSelect,
   onHtmlUrlSelect,
   onHtmlCodeSelect,
-  onHtmlImportSelect,
-  onFigmaImportSelect,
   onSetScaleTool,
   onOpenPlugin,
+  agentOpen = false,
+  onToggleAgent,
   onExitPathEdit
 }: BottomToolbarProps) {
   const [openMenu, setOpenMenu] = useState<DockMenu | null>(null);
@@ -168,8 +114,6 @@ export const BottomToolbar = memo(function BottomToolbar({
   const imageFileInputRef = useRef<HTMLInputElement>(null);
   const videoFileInputRef = useRef<HTMLInputElement>(null);
   const htmlFileInputRef = useRef<HTMLInputElement>(null);
-  const htmlImportInputRef = useRef<HTMLInputElement>(null);
-  const figmaImportInputRef = useRef<HTMLInputElement>(null);
 
   const navMenuRef = useRef<HTMLDivElement>(null);
   const navAnchorRef = useRef<HTMLDivElement>(null);
@@ -195,17 +139,13 @@ export const BottomToolbar = memo(function BottomToolbar({
   const fileInputs: Record<MediaFileKey, { current: HTMLInputElement | null }> = {
     image: imageFileInputRef,
     video: videoFileInputRef,
-    html: htmlFileInputRef,
-    "html-import": htmlImportInputRef,
-    "figma-import": figmaImportInputRef
+    html: htmlFileInputRef
   };
 
   const mediaFileSinks: Record<MediaFileKey, ((file: File) => void) | undefined> = {
     image: onImageFileSelect,
     video: onVideoFileSelect ?? onImageFileSelect,
-    html: onHtmlFileSelect,
-    "html-import": onHtmlImportSelect,
-    "figma-import": onFigmaImportSelect
+    html: onHtmlFileSelect
   };
 
   const mediaUrlSinks: Record<MediaUrlKey, (value: string, signal?: AbortSignal) => Promise<void> | void> = {
@@ -253,11 +193,6 @@ export const BottomToolbar = memo(function BottomToolbar({
     onExitPathEdit?.();
     if (item.kind === "file") {
       const fileKey = item.key as MediaFileKey;
-      if (fileKey === "figma-import") {
-        setHintMessage(t("toolbar.figmaPickerHint"));
-      } else if (fileKey === "html-import") {
-        setHintMessage(t("toolbar.htmlImportPickerHint"));
-      }
       const sink = mediaFileSinks[fileKey];
       if (sink) {
         pickMediaFile(fileKey, fileInputs[fileKey].current, sink);
@@ -271,7 +206,7 @@ export const BottomToolbar = memo(function BottomToolbar({
     setMediaPopover(item.key as MediaUrlKey);
   };
 
-  const runTextItem = (item: (typeof TEXT_ITEMS)[number]) => {
+  const runTextItem = (item: TextMenuItem) => {
     closeMenus();
     selectTool(item.tool);
     if (item.tool === "text-on-path") {
@@ -287,251 +222,183 @@ export const BottomToolbar = memo(function BottomToolbar({
   const ShapeIcon = SHAPE_TOOLS.find((s) => s.tool === currentShapeTool)?.Icon;
   const activeMediaPopover = mediaPopover ? mediaPopoverProps[mediaPopover] : null;
 
+  const leftOpen = useSignalValue(leftPanelOpen);
+  const leftPlacement = useSignalValue(leftPanelPlacement);
+  const leftW = useSignalValue(leftPanelWidth);
+  const rightOpen = useSignalValue(rightPanelOpen);
+  const rightPlacement = useSignalValue(rightPanelPlacement);
+  const dockLeftOffset = leftOpen && leftPlacement === "docked" ? leftW : 0;
+  const dockRightOffset = rightOpen && rightPlacement === "docked" ? DEFAULT_RIGHT_WIDTH : 0;
+  const dockCenter = `calc(${dockLeftOffset}px + (100vw - ${dockLeftOffset + dockRightOffset}px) / 2)`;
+  const navShortcut = currentNavTool === "select" ? "V" : "H";
+
   return (
     <div
       data-ui-panel="dock"
       role="toolbar"
       aria-label={t("toolbar.dock")}
-      className={`fixed bottom-5 left-1/2 -translate-x-1/2 flex items-center gap-0.5 bg-surface rounded-dock px-2 py-1 border border-rule-strong z-40 transition-[transform,opacity] duration-slide ease-slide ${hidden ? "translate-y-[200%] opacity-0 pointer-events-none" : "translate-y-0 opacity-100"
-        }`}
+      style={{ left: dockCenter }}
+      className={`fixed bottom-3 -translate-x-1/2 z-40 ${CHROME_BAR_CLASS} transition-[left,transform,opacity] duration-slide ease-slide ${
+        hidden ? "translate-y-4 opacity-0 pointer-events-none" : "translate-y-0 opacity-100"
+      }`}
     >
       <div ref={navAnchorRef} className="relative flex items-center">
         <button
+          type="button"
           onClick={() => (activeTool === "scale" ? triggerScaleTool() : selectTool(currentNavTool))}
           data-nav-tool="true"
           data-nav-icon={activeTool === "scale" ? "scale" : currentNavTool}
-          className={`${DOCK_SLOT_CLASS} transition-colors duration-micro ease-snap ${isNavActive
-            ? "bg-brand text-brand-ink font-medium"
-            : "text-ink-dim hover:text-ink"
-            }`}
-          title={navTitle(activeTool, currentNavTool)}
+          title={`${navTitle(activeTool, currentNavTool)}${activeTool !== "scale" ? ` (${navShortcut})` : ""}`}
+          className={`${CHROME_SLOT_CLASS} ${isNavActive ? CHROME_STATE_ARMED : CHROME_STATE_IDLE}`}
+          aria-label={navTitle(activeTool, currentNavTool)}
         >
-          {activeTool === "scale" ? <Scaling size={15} strokeWidth={isNavActive ? 2.1 : 2} /> : currentNavTool === "select" ? <MousePointer2 size={15} strokeWidth={isNavActive ? 2.1 : 2} /> : <Hand size={15} strokeWidth={isNavActive ? 2.1 : 2} />}
+          {activeTool === "scale" ? <Scaling size={CHROME_ICON} /> : currentNavTool === "select" ? <MousePointer2 size={CHROME_ICON} /> : <Hand size={CHROME_ICON} />}
         </button>
-        <Button
-          size="dock"
-          onClick={() => toggleMenu("nav")}
+        <button
+          type="button"
           data-nav-caret="true"
+          onClick={() => toggleMenu("nav")}
           title={t("toolbar.navMenu")}
           aria-label={t("toolbar.navMenu")}
+          aria-expanded={openMenu === "nav"}
+          className={`${CHROME_CARET_CLASS} ${openMenu === "nav" ? CHROME_STATE_OPEN : CHROME_STATE_IDLE}`}
         >
           <ChevronDown size={11} />
-        </Button>
+        </button>
 
         {openMenu === "nav" && (
-          <div ref={mergeRefs(navMenuHost, pickerHost)} data-nav-menu="true" className={`absolute bottom-11 left-0 ${MENU_SURFACE_CLASS}`}>
-            {NAV_TOOLS.map(({ tool, Icon, labelKey, shortcut }) => (
-              <button
-                key={tool}
-                data-nav-item={tool}
-                onClick={() => {
-                  setCurrentNavTool(tool);
-                  selectTool(tool);
-                  closeMenus();
-                }}
-                className={`${MENU_ITEM_CLASS} justify-between ${activeTool === tool ? MENU_ITEM_ON_CLASS : ""}`}
-              >
-                <div className={ROW_CLASS}>
-                  <Icon size={13} />
-                  <span>{t(labelKey)}</span>
-                </div>
-                <span className={MENU_SHORTCUT_CLASS}>{shortcut}</span>
-              </button>
-            ))}
-            <div className={MENU_SEPARATOR_CLASS} />
-            <button
-              onClick={() => {
-                triggerScaleTool();
-                closeMenus();
-              }}
-              data-scale-tool="true"
-              className={`${MENU_ITEM_CLASS} justify-between ${activeTool === "scale" ? MENU_ITEM_ON_CLASS : ""}`}
-              title={t("scale.leaveHint")}
-            >
-              <div className={ROW_CLASS}>
-                <Scaling size={13} />
-                <span>{t("scale.title")}</span>
-              </div>
-              <span className={MENU_SHORTCUT_CLASS}>K</span>
-            </button>
-          </div>
+          <NavMenu
+            hostRef={mergeRefs(navMenuHost, pickerHost)}
+            activeTool={activeTool}
+            onPick={(tool) => {
+              setCurrentNavTool(tool);
+              selectTool(tool);
+              closeMenus();
+            }}
+            onScale={() => {
+              triggerScaleTool();
+              closeMenus();
+            }}
+          />
         )}
       </div>
 
-      <div className="w-px h-4 bg-rule-strong mx-1.5" />
+      <div className={CHROME_SEPARATOR_CLASS} />
 
       <div ref={frameAnchorRef} className="relative flex items-center">
         <button
+          type="button"
           data-tool="frame"
           onClick={() => selectTool("frame")}
-          className={`${DOCK_SLOT_CLASS} transition-colors duration-micro ease-snap ${isFrameActive ? "bg-brand text-brand-ink font-medium" : "text-ink-dim hover:text-ink"
-            }`}
-          title={activeTool === "section" ? t("toolbar.section") : t("toolbar.frame")}
+          title={`${activeTool === "section" ? t("toolbar.section") : t("toolbar.frame")} (${activeTool === "section" ? "S" : "F"})`}
+          className={`${CHROME_SLOT_CLASS} ${isFrameActive ? CHROME_STATE_ARMED : CHROME_STATE_IDLE}`}
           aria-label={activeTool === "section" ? t("toolbar.section") : t("toolbar.frame")}
         >
-          <ActiveFrameIcon size={15} strokeWidth={isFrameActive ? 2.1 : 2} />
+          <ActiveFrameIcon size={CHROME_ICON} />
         </button>
-        <Button
-          size="dock"
+        <button
+          type="button"
           data-frame-caret="true"
           onClick={() => toggleMenu("frame")}
           title={t("toolbar.frameMenu")}
           aria-label={t("toolbar.frameMenu")}
+          aria-expanded={openMenu === "frame"}
+          className={`${CHROME_CARET_CLASS} ${openMenu === "frame" ? CHROME_STATE_OPEN : CHROME_STATE_IDLE}`}
         >
           <ChevronDown size={11} />
-        </Button>
+        </button>
 
         {openMenu === "frame" && (
-          <div ref={mergeRefs(frameMenuHost, pickerHost)} data-frame-menu="true" className={`absolute bottom-11 left-0 ${MENU_SURFACE_CLASS}`}>
-            {FRAME_TOOLS.map(({ tool, Icon, labelKey, shortcut }) => (
-              <button
-                key={tool}
-                data-frame-item={tool}
-                onClick={() => {
-                  selectTool(tool);
-                  closeMenus();
-                }}
-                className={`${MENU_ITEM_CLASS} justify-between ${activeTool === tool ? MENU_ITEM_ON_CLASS : ""}`}
-              >
-                <div className={ROW_CLASS}>
-                  <Icon size={13} />
-                  <span>{t(labelKey)}</span>
-                </div>
-                <span className={MENU_SHORTCUT_CLASS}>{shortcut}</span>
-              </button>
-            ))}
-          </div>
+          <FrameMenu
+            hostRef={mergeRefs(frameMenuHost, pickerHost)}
+            activeTool={activeTool}
+            onPick={(tool) => {
+              selectTool(tool);
+              closeMenus();
+            }}
+          />
         )}
       </div>
 
-      <div className="w-px h-4 bg-rule-strong mx-1.5" />
-
       <div ref={shapeAnchorRef} className="relative flex items-center">
         <button
+          type="button"
           data-tool="shape"
           onClick={() => selectTool(currentShapeTool)}
-          className={`${DOCK_SLOT_CLASS} transition-colors duration-micro ease-snap ${isShapeActive ? "bg-brand text-brand-ink font-medium" : "text-ink-dim hover:text-ink"
-            }`}
-          title={t("toolbar.shapeTool")}
+          title={`${t("toolbar.shapeTool")} (R)`}
+          className={`${CHROME_SLOT_CLASS} ${isShapeActive ? CHROME_STATE_ARMED : CHROME_STATE_IDLE}`}
           aria-label={t("toolbar.shapeTool")}
         >
-          {ShapeIcon && <ShapeIcon size={15} strokeWidth={isShapeActive ? 2.1 : 2} />}
+          {ShapeIcon && <ShapeIcon size={CHROME_ICON} />}
         </button>
-        <Button
-          size="dock"
+        <button
+          type="button"
           data-shape-caret="true"
           onClick={() => toggleMenu("shape")}
           title={t("toolbar.shapeMenu")}
           aria-label={t("toolbar.shapeMenu")}
+          aria-expanded={openMenu === "shape"}
+          className={`${CHROME_CARET_CLASS} ${openMenu === "shape" ? CHROME_STATE_OPEN : CHROME_STATE_IDLE}`}
         >
           <ChevronDown size={11} />
-        </Button>
+        </button>
 
         {openMenu === "shape" && (
-          <div ref={mergeRefs(shapeMenuHost, pickerHost)} className={`absolute bottom-11 left-0 ${MENU_SURFACE_CLASS}`}>
-            {SHAPE_TOOLS.map(({ tool, Icon, labelKey, shortcut }) => (
-              <button
-                key={tool}
-                data-shape-item={tool}
-                onClick={() => {
-                  setCurrentShapeTool(tool);
-                  selectTool(tool);
-                  closeMenus();
-                }}
-                className={`${MENU_ITEM_CLASS} justify-between`}
-              >
-                <div className={ROW_CLASS}>
-                  <Icon size={13} />
-                  <span>{t(labelKey)}</span>
-                </div>
-                {shortcut && <span className={MENU_SHORTCUT_CLASS}>{shortcut}</span>}
-              </button>
-            ))}
-          </div>
+          <ShapeMenu
+            hostRef={mergeRefs(shapeMenuHost, pickerHost)}
+            onPick={(tool) => {
+              setCurrentShapeTool(tool);
+              selectTool(tool);
+              closeMenus();
+            }}
+          />
         )}
       </div>
-
-      <div className="w-px h-4 bg-rule-strong mx-1.5" />
 
       <div ref={textAnchorRef} className="relative flex items-center">
         <button
+          type="button"
           onClick={() => selectTool("text")}
-          className={`${DOCK_SLOT_CLASS} transition-colors duration-micro ease-snap ${isTextActive ? "bg-brand text-brand-ink font-medium" : "text-ink-dim hover:text-ink"
-            }`}
-          title={t("toolbar.text")}
+          title={`${t("toolbar.text")} (T)`}
+          className={`${CHROME_SLOT_CLASS} ${isTextActive ? CHROME_STATE_ARMED : CHROME_STATE_IDLE}`}
           aria-label={t("toolbar.text")}
         >
-          <Type size={15} strokeWidth={isTextActive ? 2.1 : 2} />
+          <Type size={CHROME_ICON} />
         </button>
-        <Button
-          size="dock"
+        <button
+          type="button"
           onClick={() => toggleMenu("text")}
           title={t("toolbar.textMenu")}
           aria-label={t("toolbar.textMenu")}
+          aria-expanded={openMenu === "text"}
+          className={`${CHROME_CARET_CLASS} ${openMenu === "text" ? CHROME_STATE_OPEN : CHROME_STATE_IDLE}`}
         >
           <ChevronDown size={11} />
-        </Button>
+        </button>
 
         {openMenu === "text" && (
-          <div ref={mergeRefs(textMenuHost, pickerHost)} className={`absolute bottom-11 left-0 ${MENU_SURFACE_CLASS}`}>
-            {TEXT_ITEMS.map((item) => (
-              <button
-                key={item.tool}
-                onClick={() => runTextItem(item)}
-                className={`${MENU_ITEM_CLASS} ${item.shortcut ? "justify-between" : ""} ${item.armed && activeTool === item.tool ? MENU_ITEM_ON_CLASS : ""}`}
-              >
-                <div className={ROW_CLASS}>
-                  <item.Icon size={13} />
-                  <span>{t(item.labelKey)}</span>
-                </div>
-                {item.shortcut && <span className={MENU_SHORTCUT_CLASS}>{item.shortcut}</span>}
-              </button>
-            ))}
-          </div>
+          <TextMenu
+            hostRef={mergeRefs(textMenuHost, pickerHost)}
+            activeTool={activeTool}
+            onPick={runTextItem}
+          />
         )}
       </div>
 
-      <div className="w-px h-4 bg-rule-strong mx-1.5" />
-
       <div ref={mediaAnchorRef} className="relative flex items-center">
         <button
+          type="button"
           onClick={() => toggleMenu("media")}
-          className={`${DOCK_SLOT_CLASS} transition-colors duration-micro ease-snap ${openMenu === "media" ? "bg-raised text-ink" : "text-ink-dim hover:text-ink"
-            }`}
           title={t("toolbar.media")}
           aria-label={t("toolbar.media")}
+          aria-expanded={openMenu === "media"}
+          className={`${CHROME_SLOT_CLASS} ${openMenu === "media" ? CHROME_STATE_OPEN : CHROME_STATE_IDLE}`}
         >
-          <ImageIcon size={15} />
+          <ImageIcon size={CHROME_ICON} />
         </button>
-        <Button
-          size="dock"
-          onClick={() => toggleMenu("media")}
-          title={t("toolbar.mediaMenu")}
-          aria-label={t("toolbar.mediaMenu")}
-        >
-          <ChevronDown size={11} />
-        </Button>
 
         {openMenu === "media" && (
-          <div ref={mergeRefs(mediaMenuHost, pickerHost)} className={`absolute bottom-11 left-0 ${MENU_SURFACE_CLASS} min-w-[200px]`}>
-            {MEDIA_GROUPS.map((group, index) => (
-              <Fragment key={index}>
-                {index > 0 && <div className={MENU_SEPARATOR_CLASS} />}
-                {group.map((item) => (
-                  <button
-                    key={item.key + item.labelKey}
-                    onClick={() => runMedia(item)}
-                    className={`${MENU_ITEM_CLASS} justify-between`}
-                  >
-                    <div className={ROW_CLASS}>
-                      <item.Icon size={13} />
-                      <span>{t(item.labelKey)}</span>
-                    </div>
-                  </button>
-                ))}
-              </Fragment>
-            ))}
-          </div>
+          <MediaMenu hostRef={mergeRefs(mediaMenuHost, pickerHost)} onPick={runMedia} />
         )}
 
         {activeMediaPopover && (
@@ -548,32 +415,19 @@ export const BottomToolbar = memo(function BottomToolbar({
         )}
       </div>
 
-      <div className="w-px h-4 bg-rule-strong mx-1.5" />
-
-      <button
-        data-tool="comment"
-        onClick={() => selectTool("comment")}
-        className={`${DOCK_SLOT_CLASS} transition-colors duration-micro ease-snap ${
-          activeTool === "comment" ? "bg-brand text-brand-ink font-medium" : "text-ink-dim hover:text-ink"
-        }`}
-        title={`${t("toolbar.comment")} (C)`}
-        aria-label={`${t("toolbar.comment")} (C)`}
-      >
-        <MessageSquare size={15} />
-      </button>
-
-      <div className="w-px h-4 bg-rule-strong mx-1.5" />
+      <div className={CHROME_SEPARATOR_CLASS} />
 
       <div ref={resourcesAnchorRef} className="relative flex items-center">
         <button
+          type="button"
           data-tool="resources"
           onClick={() => toggleMenu("resources")}
-          className={`${DOCK_SLOT_CLASS} transition-colors duration-micro ease-snap ${openMenu === "resources" ? "bg-brand text-brand-ink font-medium" : "text-ink-dim hover:text-ink"
-            }`}
           title={t("toolbar.resources")}
           aria-label={t("toolbar.resources")}
+          aria-expanded={openMenu === "resources"}
+          className={`${CHROME_SLOT_CLASS} ${openMenu === "resources" ? CHROME_STATE_OPEN : CHROME_STATE_IDLE}`}
         >
-          <Blocks size={15} />
+          <Blocks size={CHROME_ICON} />
         </button>
 
         {openMenu === "resources" && (
@@ -588,6 +442,28 @@ export const BottomToolbar = memo(function BottomToolbar({
           />
         )}
       </div>
+
+      {onToggleAgent && (
+        <>
+          <div className={CHROME_SEPARATOR_CLASS} />
+          <button
+            type="button"
+            data-tool="agent"
+            data-agent-trigger="true"
+            aria-pressed={Boolean(agentOpen)}
+            onClick={() => {
+              onExitPathEdit?.();
+              closeMenus();
+              onToggleAgent();
+            }}
+            title={`${t("plugins.agentTitle")} (⌘K)`}
+            aria-label={`${t("plugins.agentTitle")} (⌘K)`}
+            className={`${CHROME_LABEL_CLASS} ${agentOpen ? CHROME_STATE_OPEN : CHROME_STATE_IDLE}`}
+          >
+            <span>{t("plugins.agentTitle")}</span>
+          </button>
+        </>
+      )}
 
       <div>
         {MEDIA_INPUTS.map(({ key, accept }) => (

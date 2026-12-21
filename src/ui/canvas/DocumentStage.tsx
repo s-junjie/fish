@@ -1,4 +1,5 @@
 import { useMemo, useState } from "preact/hooks";
+import { memo } from "../memo";
 import { AssetRef, DesignDocument, DesignElement, TextElement } from "../../core/dsl/types";
 import { ViewportBox } from "../../core/geometry/cull";
 import type { TextEditRange } from "../../core/interactions/text-spans";
@@ -54,7 +55,7 @@ const NO_IDS: Set<string> = new Set();
 const NO_REF: { current: HTMLTextAreaElement | null } = { current: null };
 const noop = () => { };
 
-export function DocumentStage({
+function DocumentStageBase({
   elements,
   allElements,
   docRef,
@@ -175,3 +176,30 @@ export function DocumentStage({
     </>
   );
 }
+
+function documentStagePropsEqual(prev: DocumentStageProps, next: DocumentStageProps): boolean {
+  return (
+    prev.elements === next.elements &&
+    prev.allElements === next.allElements &&
+    prev.zoom === next.zoom &&
+    prev.tiltGesture === next.tiltGesture &&
+    prev.viewportBox === next.viewportBox &&
+    prev.assets === next.assets &&
+    prev.selectedIds === next.selectedIds &&
+    prev.activeTool === next.activeTool &&
+    prev.dragOverFrameId === next.dragOverFrameId &&
+    prev.editingCanvasTextId === next.editingCanvasTextId &&
+    prev.canvasTextDraft === next.canvasTextDraft &&
+    prev.editingPathId === next.editingPathId &&
+    prev.booleanPreview === next.booleanPreview &&
+    prev.applyRuntimeStates === next.applyRuntimeStates &&
+    prev.frameTitles === next.frameTitles &&
+    prev.presentMode === next.presentMode &&
+    prev.startFrameTag === next.startFrameTag &&
+    prev.skipFrameTag === next.skipFrameTag &&
+    prev.defsPrefix === next.defsPrefix
+  );
+}
+
+export const DocumentStage = memo(DocumentStageBase, documentStagePropsEqual);
+

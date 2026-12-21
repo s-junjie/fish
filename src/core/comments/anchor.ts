@@ -1,10 +1,42 @@
 import { CommentTarget } from "./types";
+import type { DesignDocument, DesignElement } from "../dsl/types";
+import { getActivePage } from "../dsl/document-ops";
+import { findElementById } from "../geometry/tree-ops";
+import { elementWorldAABB } from "../geometry/tree-hit";
+import { resolvedRoute, worldOriginOf } from "../interactions/component-swap";
 
 export interface ElementBounds {
   x: number;
   y: number;
   width: number;
   height: number;
+}
+
+export interface ActivePageElementBounds extends ElementBounds {
+  name: string;
+  type: DesignElement["type"];
+}
+
+export function resolveElementWorldBox(doc: DesignDocument, el: DesignElement): ElementBounds {
+  const origin = worldOriginOf(doc, el);
+  return elementWorldAABB(el, origin.x, origin.y);
+}
+
+export function resolveActivePageElementBounds(
+  doc: DesignDocument,
+  elementId: string
+): ActivePageElementBounds | undefined {
+  const page = getActivePage(doc);
+  const stored = findElementById(page.children, elementId);
+  const route = stored ? null : resolvedRoute(doc, elementId);
+  const el =
+    stored ??
+    (route && route.length > 0 && findElementById(page.children, route[0].id)
+      ? route[route.length - 1]
+      : null);
+  if (!el) return undefined;
+  const box = resolveElementWorldBox(doc, el);
+  return { ...box, name: el.name ?? el.type, type: el.type };
 }
 
 export function computeRelativeOffset(

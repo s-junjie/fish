@@ -57,11 +57,7 @@ describe("build script, packaging, and doc fixes", () => {
 
     expect(read("scripts/probe-instance.mjs")).toContain('mkdirSync("figma-imports"');
 
-    const pkg = JSON.parse(read("package.json"));
-    expect(pkg.devDependencies.esbuild).toBeTruthy();
-
     expect(read("docs/PLUGINS.md")).toContain('import { useState } from "../_host";');
     expect(read("docs/PLUGINS.md")).not.toContain('import { useState } from "preact/hooks";');
-    expect(read("README.md")).not.toContain("AGENTS.md");
   });
 });

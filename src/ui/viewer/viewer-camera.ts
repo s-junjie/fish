@@ -1,6 +1,7 @@
 import type { Rect } from "../../core/geometry/bounds";
 import { fitRect } from "../../core/geometry/fit";
 import { calculateVisibleViewport, type ViewportBox } from "../../core/geometry/cull";
+import { EMPTY_CANVAS_FALLBACK, hasExplicitCanvasSize } from "../../core/geometry/page-bounds";
 import { clampZoom, MIN_ZOOM } from "../../core/geometry/viewport";
 
 
@@ -24,11 +25,14 @@ export function boardBounds(
   canvas: { width?: number; height?: number } | undefined,
   content: Rect | null
 ): Rect {
+  if (!hasExplicitCanvasSize(canvas)) {
+    return content ?? { x: 0, y: 0, width: EMPTY_CANVAS_FALLBACK.width, height: EMPTY_CANVAS_FALLBACK.height };
+  }
   const board: Rect = {
     x: 0,
     y: 0,
-    width: Math.max(1, canvas?.width ?? 1920),
-    height: Math.max(1, canvas?.height ?? 1080)
+    width: Math.max(1, canvas.width),
+    height: Math.max(1, canvas.height)
   };
   if (!content) return board;
   const minX = Math.min(board.x, content.x);

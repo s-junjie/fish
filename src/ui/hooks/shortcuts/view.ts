@@ -1,4 +1,4 @@
-import { isInputTarget, isMod, isPlain, letterOf, swallow } from "./guards";
+import { isInputTarget, isMod, isPlain, isUnchorded, letterOf, swallow } from "./guards";
 import type { KeyRule } from "./types";
 
 export const TOGGLE_UI: KeyRule = {
@@ -13,6 +13,46 @@ export const TOGGLE_UI: KeyRule = {
   }
 };
 
+export const TOGGLE_BOTH_PANELS: KeyRule = {
+  when: (e, ctx) =>
+    !ctx.presentation && isMod(e) && !e.altKey && !e.shiftKey && e.code === "Backslash",
+  run: (e, ctx) => {
+    swallow(e);
+    ctx.onToggleBothPanels?.();
+    return true;
+  }
+};
+
+export const TOGGLE_LEFT_PANEL: KeyRule = {
+  when: (e, ctx) =>
+    !ctx.presentation && isMod(e) && !e.altKey && !e.shiftKey && letterOf(e) === "l",
+  run: (e, ctx) => {
+    swallow(e);
+    ctx.onToggleLeftPanel?.();
+    return true;
+  }
+};
+
+export const TOGGLE_RIGHT_PANEL: KeyRule = {
+  when: (e, ctx) =>
+    !ctx.presentation && isMod(e) && !e.altKey && !e.shiftKey && letterOf(e) === "i",
+  run: (e, ctx) => {
+    swallow(e);
+    ctx.onToggleRightPanel?.();
+    return true;
+  }
+};
+
+export const TOGGLE_QUICK_PROPERTIES: KeyRule = {
+  when: (e, ctx) =>
+    !isInputTarget(e) && !ctx.presentation && isUnchorded(e) && letterOf(e) === "e",
+  run: (e, ctx) => {
+    swallow(e);
+    ctx.onToggleQuickProperties?.();
+    return true;
+  }
+};
+
 export const FIND_LAYERS: KeyRule = {
   when: (e, ctx) =>
     !ctx.presentation &&
@@ -23,6 +63,38 @@ export const FIND_LAYERS: KeyRule = {
   run: (e, ctx) => {
     swallow(e);
     ctx.onOpenLayerSearch?.();
+    return true;
+  }
+};
+
+export const TOGGLE_AGENT: KeyRule = {
+  when: (e, ctx) =>
+    !isInputTarget(e) &&
+    !ctx.presentation &&
+    !ctx.editingPathId &&
+    isMod(e) &&
+    !e.altKey &&
+    !e.shiftKey &&
+    letterOf(e) === "j",
+  run: (e, ctx) => {
+    swallow(e);
+    ctx.onToggleAgent?.();
+    return true;
+  }
+};
+
+export const QUICK_AGENT_PROMPT: KeyRule = {
+  when: (e, ctx) =>
+    !isInputTarget(e) &&
+    !ctx.presentation &&
+    !ctx.editingPathId &&
+    isMod(e) &&
+    !e.altKey &&
+    !e.shiftKey &&
+    letterOf(e) === "k",
+  run: (e, ctx) => {
+    swallow(e);
+    ctx.onQuickAgentPrompt?.();
     return true;
   }
 };
@@ -45,28 +117,17 @@ export const ZOOM_OUT: KeyRule = {
   }
 };
 
-const SHIFT_DIGIT_TARGETS = {
-  Digit0: "onZoomToActualSize",
-  Digit1: "onZoomToFit",
-  Digit2: "onZoomToSelection"
-} as const;
-
-export const ZOOM_SHIFT_DIGITS: KeyRule = {
-  when: (e) => {
-    if (!e.shiftKey || isMod(e) || e.altKey) return false;
-    const digit = /^(?:Digit|Numpad)([012])$/.exec(e.code);
-    return digit !== null;
-  },
+export const ZOOM_ACTUAL_MOD0: KeyRule = {
+  when: (e) => isMod(e) && !e.altKey && !e.shiftKey && (e.code === "Digit0" || e.code === "Numpad0"),
   run: (e, ctx) => {
-    const code = e.code.replace(/^Numpad/, "Digit") as keyof typeof SHIFT_DIGIT_TARGETS;
     swallow(e);
-    ctx.zoom()[SHIFT_DIGIT_TARGETS[code]]?.();
+    ctx.zoom().onZoomToActualSize?.();
     return true;
   }
 };
 
-export const ZOOM_ACTUAL_MOD0: KeyRule = {
-  when: (e) => isMod(e) && !e.altKey && !e.shiftKey && (e.code === "Digit0" || e.code === "Numpad0"),
+export const ZOOM_ACTUAL_SHIFT0: KeyRule = {
+  when: (e) => e.shiftKey && !isMod(e) && !e.altKey && (e.code === "Digit0" || e.code === "Numpad0"),
   run: (e, ctx) => {
     swallow(e);
     ctx.zoom().onZoomToActualSize?.();

@@ -1,7 +1,7 @@
 import { AssetRef, HtmlEmbedElement } from "../../core/dsl/types";
 import { formatCssCornerRadius } from "../../core/geometry/shape-path";
-import { htmlNameFromUrl, resolveHtmlSource } from "../../core/interactions/html-embed-loader";
-import { imageRenderUri } from "../../core/assets/render-uri";
+import { expandHtmlAssetRefs, htmlNameFromUrl, resolveHtmlSource } from "../../core/interactions/html-embed-loader";
+import { imageRenderUri, sourceUriFor } from "../../core/assets/render-uri";
 import { t } from "../../i18n";
 import {
   CANVAS_BADGE_SURFACE,
@@ -13,7 +13,7 @@ import { CANVAS_CHROME_TEXT } from "./canvas-text";
 import { imageDisplayScale } from "./device-scale";
 import { scopedDefId, scopedDefUrl } from "./defs-prefix";
 import { NodeRenderContext } from "./NodeRenderContext";
-import { drawsCanvas, embedSourceKey, injectedSrcdoc } from "./html-embed-cache";
+import { drawsCanvas, embedSourceKey, injectedSrcdoc, zoomGuardedSrcdoc } from "./html-embed-cache";
 
 export const HTML_EMBED_SANDBOX = "allow-scripts allow-forms allow-popups allow-modals";
 export const MIN_LIVE_HTML_ZOOM = 0.08;
@@ -70,33 +70,44 @@ export function SvgHtmlEmbedNode({
   const radiusStyle = formatCssCornerRadius(el.borderRadius, el.borderRadiusY, el.width, el.height);
 
   const isPresent = ctx.presentMode ?? ctx.frameTitles === false;
+  const isInteractive = isPresent || ctx.interactiveMediaId === el.id;
   const isSelectedHere = !isPresent && (isSelected ?? ctx.selectedIds.has(el.id));
   const hasSource = Boolean(el.src || el.srcdoc);
   const fitsLiveLod =
     isPresent ||
     (ctx.zoom >= MIN_LIVE_HTML_ZOOM &&
       Math.min(el.width, el.height) * ctx.zoom >= MIN_LIVE_HTML_SCREEN_PX);
-  const isMountLive = hasSource && fitsLiveLod && (isPresent || isSelectedHere || el.alwaysLive === true);
+  const isMountLive = hasSource && fitsLiveLod && (isInteractive || isSelectedHere || el.alwaysLive === true);
 
   const posterAsset = posterAssetOf(el, ctx);
-  const inline = isMountLive && !el.src ? resolveHtmlSource(ctx.docRef?.current ?? {}, el.srcdoc) : "";
+  const doc = ctx.docRef?.current;
+  const inlineRaw = isMountLive && !el.src ? resolveHtmlSource(doc ?? {}, el.srcdoc) : "";
+  const inline =
+    inlineRaw && doc
+      ? expandHtmlAssetRefs(inlineRaw, doc, (uri, id) => sourceUriFor(ctx.registry?.getAsset(id)?.uri ?? uri))
+      : inlineRaw;
   const inlineKey = inline ? embedSourceKey(el) : null;
+  const baseSrcdoc =
+    !isMountLive || el.src || !inline
+      ? ""
+      : posterAsset?.uri || !drawsCanvas(inline, inlineKey)
+        ? inline
+        : injectedSrcdoc(el.id, inline, inlineKey);
+  const finalSrcdoc =
+    baseSrcdoc && ctx.forwardEmbedZoom && !isPresent
+      ? zoomGuardedSrcdoc(el.id, baseSrcdoc, inlineKey)
+      : baseSrcdoc;
   const source: Record<string, string> | null = !isMountLive
     ? null
     : el.src
       ? { src: el.src }
-      : inline
-        ? {
-            srcdoc:
-              posterAsset?.uri || !drawsCanvas(inline, inlineKey)
-                ? inline
-                : injectedSrcdoc(el.id, inline, inlineKey)
-          }
+      : finalSrcdoc
+        ? { srcdoc: finalSrcdoc }
         : null;
 
   const releaseFrame = frameRef(el.id);
 
-  const pe = isPresent ? "auto" : "none";
+  const pe = isInteractive ? "auto" : "none";
   const commonStyle = { overflow: "hidden", borderRadius: radiusStyle, pointerEvents: pe } as const;
 
   const posterScale = imageDisplayScale(ctx.zoom);
@@ -117,8 +128,8 @@ export function SvgHtmlEmbedNode({
   return (
     <g
       transform={`translate(${el.x}, ${el.y})`}
-      onMouseDown={(e) => ctx.onElementMouseDown(e, el)}
-      onDblClick={onDoubleClick}
+      onMouseDown={isInteractive ? undefined : (e) => ctx.onElementMouseDown(e, el)}
+      onDblClick={isInteractive ? undefined : onDoubleClick}
     >
       {source ? (
         <foreignObject x={0} y={0} width={el.width} height={el.height} style={commonStyle}>
@@ -232,7 +243,7 @@ export function SvgHtmlEmbedNode({
         </>
       )}
 
-      {!isPresent && (
+      {!isInteractive && (
         <path
           d={shapeLocalD}
           fill="transparent"

@@ -5,8 +5,7 @@ import { t } from "../../i18n";
 import { MODIFIED_DOT_BASE_CLASS } from "../modified-dot";
 import { useSignalValue } from "../hooks/useSignalValue";
 
-export const LEADER_RULE_CLASS =
-  "flex-1 h-px bg-gradient-to-r from-rule-strong to-transparent";
+export const LEADER_RULE_CLASS = "flex-1";
 
 export const MICRO_LABEL_AXIS_CLASS = "translate-y-px";
 
@@ -53,7 +52,7 @@ export function SectionHeaderLabel({
       >
         {collapsed ? <ChevronRight size={11} /> : <ChevronDown size={11} />}
       </span>
-      <span className={`text-micro uppercase text-ink-muted ${MICRO_LABEL_AXIS_CLASS}`}>{label}</span>
+      <span className={`font-sans text-tab font-semibold text-ink ${MICRO_LABEL_AXIS_CLASS}`}>{label}</span>
     </button>
   );
 }
@@ -77,7 +76,7 @@ function SectionHeaderRow({
 }) {
   return (
     <div
-      className={`relative flex items-center gap-2.5 pt-[15px] pb-[7px] select-none ${className}`.trim()}
+      className={`relative flex items-center gap-2 pt-3 pb-1.5 select-none ${className}`.trim()}
     >
       <SectionHeaderLabel
         label={label}
@@ -124,7 +123,7 @@ export function Section({
 } & Omit<JSX.HTMLAttributes<HTMLDivElement>, "id" | "title" | "children" | "className">) {
   const [collapsed, toggle] = useSectionCollapsed(id, defaultCollapsed);
   return (
-    <div ref={hostRef} className={className} {...rest}>
+    <div ref={hostRef} className={`${header ? "border-t border-rule first:border-t-0 pb-2.5 " : ""}${className}`.trim()} {...rest}>
       {header && (
         <SectionHeaderRow
           label={title}

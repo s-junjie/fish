@@ -4,6 +4,7 @@ import { elementHasStateOverrides } from "../../core/prototype/element-states";
 
 export interface LayerPanelBaseProps {
   hidden?: boolean;
+  dragHidden?: boolean;
   elements: DesignElement[];
   totalCount: number;
   selectedIds: Set<string>;
@@ -91,6 +92,7 @@ export function layerTreeEqual(a: DesignElement[], b: DesignElement[]): boolean 
 export function layerPanelPropsEqual(prev: LayerPanelBaseProps, next: LayerPanelBaseProps): boolean {
   if (
     prev.hidden !== next.hidden ||
+    prev.dragHidden !== next.dragHidden ||
     prev.activePageId !== next.activePageId ||
     !pagesEqual(prev.pages, next.pages) ||
     prev.totalCount !== next.totalCount ||

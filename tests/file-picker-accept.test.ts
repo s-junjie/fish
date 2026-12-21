@@ -162,17 +162,8 @@ describe("file picker accept lists", () => {
     expect(opts?.types?.[0]?.accept).toEqual({ "application/json": [".json"] });
   });
 
-  it("configures descriptive accept options for Figma plugin zip import", () => {
-    const opts = mediaPickerOptions("figma-import");
-    expect(opts.multiple).toBe(false);
-    expect(opts.types[0].description).toMatch(/Figma plugin exported zip file/i);
-    expect(opts.types[0].accept).toEqual({
-      "application/zip": [".zip"]
-    });
-  });
-
-  it("configures descriptive accept options for HTML import", () => {
-    const opts = mediaPickerOptions("html-import");
+  it("configures descriptive accept options for HTML place", () => {
+    const opts = mediaPickerOptions("html");
     expect(opts.multiple).toBe(false);
     expect(opts.types[0].description).toMatch(/HTML document/i);
     expect(opts.types[0].accept).toEqual({
@@ -182,18 +173,18 @@ describe("file picker accept lists", () => {
 
   it("pickMediaFile delegates to showOpenFilePicker and invokes callback with picked file", async () => {
     let capturedOpts: any;
-    const testFile = new File(["dummy"], "export.zip", { type: "application/zip" });
+    const testFile = new File(["<html></html>"], "page.html", { type: "text/html" });
     (globalThis as any).showOpenFilePicker = async (o: any) => {
       capturedOpts = o;
       return [{ getFile: async () => testFile }];
     };
 
     let deliveredFile: File | null = null;
-    await pickMediaFile("figma-import", null, (f) => {
+    await pickMediaFile("html", null, (f) => {
       deliveredFile = f;
     });
 
-    expect(capturedOpts?.types?.[0]?.description).toMatch(/Figma plugin/i);
+    expect(capturedOpts?.types?.[0]?.description).toMatch(/HTML document/i);
     expect(deliveredFile).toBe(testFile);
   });
 });

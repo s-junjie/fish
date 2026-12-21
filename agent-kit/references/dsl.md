@@ -1,6 +1,6 @@
 # FISH DSL Reference
 
-This reference is for agents authoring FISH single-file HTML documents (`*.fish.html`): the document model, tokens and styles, element primitives, CSS deltas, paint, typography, components, and the traps that do not announce themselves.
+This reference is for agents authoring FISH single-file HTML documents (`*.fish.html`): the Flat DSL authoring syntax, the stored JSON document model, tokens and styles, element primitives, CSS deltas, paint, typography, components, and the traps that do not announce themselves.
 
 ## Reference & Canonical Schema
 
@@ -32,6 +32,91 @@ Three layers, in order of authority:
   - `no-ink` — text box has content but renders no visible ink (`textPath` is skipped with reason; empty boxes are skipped).
   - **Tolerance**: defaults to `1px`; pass `--audit-tolerance N` (`0.25–16` canvas px) for graphic layouts.
 
+## Flat DSL
+
+Flat DSL is the default authoring syntax for FISH documents (`edit_canvas` tool calls, `.fish` files, `fish apply --dsl`, or stdin starting with `:root`, `@page`, `#id`, or `@rule`; fenced ```` ```fish ```` blocks are also accepted for legacy compatibility). It is a depth-1 block language: top-level blocks hold declarations with CSS-flavored property spellings and no nested JSON. The stored document stays canonical JSON (`design-doc`, dialect `0.1`).
+
+### Block forms
+
+| Form | Meaning |
+| :-- | :-- |
+| `:root { --bg: #0E0F14; --radius-card: 20px; }` | Create or update tokens: hex colors become color tokens, numbers and `px` values become number tokens. |
+| `:root[theme="dark"] { --bg: #08090D; }` | Write token mode overrides (`theme` or `mode` attribute). |
+| `#id <type> "Layer Name" { ... }` | Create a new element. The type is required; the quoted name is optional. |
+| `#id <type> "Name" in #parent at 0 { ... }` | Create inside a parent (at an optional index), or use `at (x, y)` for free coordinates or `side-by-side` for canvas flow. |
+| `#id { color: var(--ink); }` | Patch an existing element. A bare `#id` block never creates a new element. |
+| `#a, #b { padding: 16px; }` | Patch several existing elements with the same declarations. |
+| `children: #a, #b;` | Order children inside a parent block (forward references resolve topologically). Equivalent to `parent: #parent;` plus optional `index: N;` on the child. |
+
+Element types accepted in a creation block: `frame`, `text`, `rect`, `ellipse`, `polygon`, `star`, `path`, `line`, `arrow`, `icon`, `photo`, `video`, `html`, `component`, `instance`, `boolean`. (`componentSet` containers are created via `@variant`, not directly as a `#id componentSet` block.)
+
+Use `#"my node/1"` when an element id contains characters outside `[A-Za-z0-9_$:-]`.
+
+### At-rules
+
+| At-rule | Meaning |
+| :-- | :-- |
+| `@page "Page 2";` | Scope all following blocks to an existing page by id or exact name. It never creates a page; omit it for the active page. `pageId` on `edit_canvas` (or ` ```fish page="Page 2" ` on legacy fenced blocks) sets the initial page scope. |
+| `@add-page "Components" [as #page_components];` | Create a new empty page and scope all following blocks to it (the active viewport page is unchanged). Fails when a page with that name or id already exists, and is available as the `add-page` op. |
+| `@remove #a, #b;` | Remove elements. |
+| `@move #a in #parent at 0;` | Move an element to a parent and optional index. |
+| `@duplicate #a x 3 in #parent;` | Duplicate an element (`x N` optional, default 1). |
+| `@component #a;` | Turn an element into a component master. |
+| `@extract #source as #master [to "Components"];` | Clone an existing element to a master (creating the target page if absent) and atomically replace it in place with an instance inheriting parent, index, size, and placement. |
+| `@swap #old [with #new] of #master { override "slot" prop: val; }` | Atomically replace an existing element with an instance of `#master` inheriting parent, index, size, and placement; rolls back on override error. |
+| `@variant #btn State=Hover;` | Create a component variant. |
+| `@boolean subtract #out "Name" from #a, #b;` | Boolean operation (`union`, `subtract`, `intersect`, `exclude`). |
+| `@instance #i of #component in #parent { override "slot" content: "Save"; }` | Instantiate a component (also accepts `at N`, `at (x, y)`, `side-by-side`); `override "<path>" <prop>: <value>;` patches a slot or nested target (`"slot/child"`). |
+| `@replace #id <type> "Name" [in #parent] { ... }` | Replace an existing element keeping its id (idempotent: inserts if `#id` does not yet exist). |
+| `@wrap flex|grid [direction=row|column] [columns=N] [gap=N] [padding=N] #a, #b;` | Wrap sibling elements into one new flex/grid frame (`columns` applies to `grid`). |
+| `@repeat count=N as=item in #parent { #item_$i <type> { ... } }` | Repeat one template block; `$i` and `$item` interpolate (`over=["A","B"]` instead of `count=N`). |
+| `@reset #instance;` | Clear overrides on an instance. |
+| `@detach #instance;` | Expand an instance into a plain frame. |
+| `@add-variant #variant Property;` | Add a new variant to the set from an existing variant. |
+| `@ops [ { "op": "...", ... } ];` | Escape hatch: apply a non-empty low-level JSON op array directly (e.g. `insert-html`, or any op not yet given flat syntax). |
+
+### Declarations and values
+
+- Declarations end with `;` or a newline; commas belong inside value lists (`children: #a, #b;`, `font-family: Inter, sans-serif;`, gradients, shadows).
+- Property values use CSS spellings and pass through the normalizer: `display: flex` / `grid`, `flex-direction`, `gap`, `padding`, `background`, `color`, `border`, `border-radius`, `box-shadow`, `font-size`, `letter-spacing`, `opacity`, `width: fill;`, `height: fit-content;`, `var(--token)`.
+- `font: 600 15px/1.2 Inter, sans-serif;` expands shorthands into font style/weight/size/line-height/family (Flat DSL only; `oblique` folds to `italic`, and explicit longhands win).
+- Clearing: `background: none;` → no fills, `border: none;` → no strokes, `box-shadow: none;` → no effects, `<prop>: unset;` removes a stored property. `display: none;` hides the element while preserving its auto layout.
+- Complex values such as `effects: [{"type":"liquid-glass"}];` or `network` take strict double-quoted inline JSON.
+- The agent host commits valid blocks and reports failures with block line numbers and hints; partial execution keeps successful sibling blocks.
+- `@ops [ ... ];` accepts any published low-level op array when no flat form exists (`insert-html`, query-based `batch-patch`, nested `@repeat` templates, or `position` on `@move`/`@duplicate`); prefer flat syntax for routine authoring.
+
+### Example
+
+```css
+@page "Page 1";
+
+:root {
+  --bg: #0E0F14;
+  --ink: #F5F6FA;
+  --accent: #FF9F0A;
+}
+
+#alarm frame "Alarm Screen" side-by-side {
+  width: 390px;
+  height: 844px;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  overflow: hidden;
+  children: #hdr, #ico;
+}
+
+#hdr text "Title" {
+  content: "9:41";
+  font: 600 48px/1 Inter, sans-serif;
+  color: var(--ink);
+  width: max-content;
+}
+
+#ico icon "Sun" { icon: lucide:sun; size: 20px; color: var(--accent); }
+#hdr { color: var(--accent); }
+```
+
 ## Document Structure
 
 FISH documents encapsulate state in a single JSON block:
@@ -41,7 +126,7 @@ FISH documents encapsulate state in a single JSON block:
 {
   "version": "0.1",
   "name": "My Design",
-  "canvas": { "width": 1920, "height": 1080, "background": { "type": "solid", "color": "#0D0D0D" } },
+  "canvas": { "unit": "px", "background": { "type": "solid", "color": "#0D0D0D" } },
   "pages": [{ "id": "page_1", "name": "Page 1", "children": [...] }],
   "activePageId": "page_1"
 }
@@ -49,6 +134,7 @@ FISH documents encapsulate state in a single JSON block:
 ```
 
 - **Dialect**: `"version": "0.1"` is required.
+- **Canvas bounds**: Infinite by default — omit `canvas.width` and `canvas.height` (and `pages[].canvas.width`/`height`) so exports, previews, and camera fit follow the visible content bounds. Declare both positive `width` and `height` (e.g. `{ "width": 1920, "height": 1080, "unit": "px", "background": ... }`) only for fixed-size decks, posters, or bounded artboards; incomplete or non-positive dimensions are ignored with a `canvas` repair.
 - **Variables & Math**: `variables: { "--color": "#FFF" }` resolves `var(--color, fallback)` — and `var(--token-name)` also falls back to matching `doc.tokens[]` entries (`variables` takes precedence). Inside a bindable token slot, a whole-value `var(--token-name)` binds live (`tokenId` / `tokenBindings`) just like `$token-name`; inside compound `calc()` or non-bindable slots, `var(--token-name)` substitutes the token's value for the node's active mode at load/op time. Length values support px, bare numbers, `rem` (16px), and constant `calc()` / `min()` / `max()` / `clamp()`.
   This `variables` table is **authoring-time substitution only** when not backed by `doc.tokens[]`. For reusable, mode-aware values across edits, declare them in [Design Tokens & Styles](#design-tokens--styles).
 - **Pages**: A page holds its tree in `children`, and that is the only place it lives: `pages: [{ id, name, canvas, children }]` + `activePageId`.
@@ -259,12 +345,12 @@ Explicit sizing is declared via `sizing: { width?, height? }` (or `width` / `hei
 - **Frames are not text**: a content-driven size is only computed by an Auto-Layout parent's layout pass. On a `frame` / `component` with no `display: "flex" | "grid"`, `sizing: { width: "fit-content" }` does nothing — the element keeps its authored pixel box, and one authored without `width` / `height` stays `0×0` with a `check` warning. Give the frame explicit pixel sizes, or give it Auto-Layout so the hug has something to compute it.
 
 ### What CSS has and this dialect does not
-- **Positioning / flow**: `margin: auto`, normal flow, `float`, `position: fixed` / `sticky`, `z-index`.
+- **Positioning / flow**: `margin: auto` on the flex main axis or a single side (paired cross-axis `margin: "0 auto"` folds to `align-self: "center"`), normal flow, `float`, `position: fixed` / `sticky`, `z-index`.
 - **Flex / Grid**: `row-reverse` / `column-reverse` / `wrap-reverse`, `flex-basis`, `flex-shrink`, `flex-flow`, `order`, `grid-template-areas`, `grid-template` / `grid` shorthands, `%` / `auto` / `min-content` / `max-content` grid tracks, `justify-items` / `justify-self`. (`place-items`, `place-content` and a row's baseline alignment are supported.)
 - **Units**: viewport units (`vw` / `vh`), `em` (except `line-height` and `letter-spacing`, where `em` and `%` convert to multiplier / `em`), and `%` on spacing/coordinates/font-size. Box sizes (`width`, `height`, `min-*`, `max-*`) and `border-radius` support `px`, `rem`, `%`, and `calc()` / `min()` / `max()` / `clamp()`; `rem` also works on `x`/`y`/`gap`/`padding`/`margin`/`font-size`/`line-height`/`box-shadow`.
 - **Paint / background**: `background-size`, `background-position`, `background-repeat`, `mask-image`, `clip-path`, `object-position` (use an image fill's `focalPoint` / `crop`). (`background-image` is supported for CSS gradients and registered `url(<assetId>)`.)
 - **Box decoration**: `outline` (use a `strokes` layer). `outline` in this dialect is a text glyph's own geometry, so a CSS ring on a shape is reported and dropped rather than silently ignored.
-- **Text / CSS features**: `font` shorthand, `text-decoration-line`, `text-decoration-color`, `word-spacing`, `text-indent`, `word-break`, `oblique`, pseudo-elements, media queries, `scroll-snap` (use `scroll-behavior: "fixed" | "sticky"` on children of an overflowing container instead of CSS `position: fixed / sticky`).
+- **Text / CSS features**: `font` shorthand in stored JSON (Flat DSL expands it before normalization), `text-decoration-line`, `text-decoration-color`, `word-spacing`, `text-indent`, `word-break`, `oblique` (folded to `italic` in Flat DSL / HTML import), pseudo-elements, media queries, `scroll-snap` (use `scroll-behavior: "fixed" | "sticky"` on children of an overflowing container instead of CSS `position: fixed / sticky`).
 
 ### What this dialect has and CSS does not
 `component` / `variant` / `instance` with restricted `overrides`, `cornerSmoothing` (squircle), text on a path, `ellipse` arcs (`sweep` / `startAngle` / `innerRadius` / `gap`), `polygon` / `star` primitives, `masonry` grid, `angular-gradient` / `diamond-gradient`, liquid glass, procedurally generated edge breaks (`tear`: torn, scallop, zigzag), paint-only visual offsets/scales (`offsetX` / `offsetY` / `scaleX` / `scaleY`), slide transitions, multi-page documents, sibling masking, per-element `mix-blend-mode` + per-layer `blendMode` + `opacity`, a scroll position (`scroll-x` / `scroll-y`, which CSS keeps as DOM state rather than as a property).
@@ -415,14 +501,16 @@ Saved `layoutGuide` styles (`doc.styles[]`, `guides: LayoutGuide[]`) copy by val
 ## Components & Instances
 
 - **When to use**: if the same structure appears more than once (button, card, nav item, list row, badge), make it a master and place instances. Duplicating the frame is a copy, not a system: a later change costs N edits instead of one.
+- **Flat DSL**: `@add-page "Components";` creates and scopes the master page; `@component #btn;` promotes a frame to a master; `@instance #btn_save of #btn in #bar { override "label" content: "Save"; }` places an instance with sparse overrides; `@variant` / `@add-variant` build variant sets; `@reset #inst;` and `@detach #inst;` clear overrides or expand an instance.
 - **Masters**: Defined as `type: "component"` (or grouped inside `componentSet` with `variantProperties`).
-- **Where a master lives**: a master is a canvas element and paints where it sits, so put every master on one dedicated page (`Components`, last) and exclude that page from visual grading with `check --skip-page` — see `workflow.md` §3 "Where masters live". Instances resolve across pages; the page a master sits on is a placement choice, not a scope.
+- **Where a master lives**: a master is a canvas element and paints where it sits, so put every master on one dedicated page (`Components`, last) and exclude that page from visual grading with `check --skip-page` (instances resolve across pages; the page a master sits on is a placement choice, not a scope). Create and enter that page in one step with `@add-page "Components";` — following blocks are scoped to it while the active viewport page stays where it was — then define masters there and `@page` back to the screen page for instances.
 - **Instances**: `type: "instance"`, referencing master via `componentId`. Overrides apply sparsely to master nodes.
 - **Instance Element vs. Overrides**: An instance is a first-class canvas element in its own right. Transforms (`rotate`, `scale`, `transform`), placement (`x`, `y`, `position`), opacity, and instance-level styling (`fills`, `strokes`, `border-radius`, `overflow`, `instanceScale`) belong directly on the instance element itself (e.g. `{ type: "instance", componentId: "icon-arrow", rotate: "90deg" }`). By contrast, `overrides[]` targets specific child layers inside the master component.
 - **Instance Box**: An instance carries its own `width` / `height`. An OMITTED axis is copied from the master at load; an explicit `0` stays `0` and paints no background, stroke or padding (only its children show). Use `sizeOverride: true` when the instance must keep a box that differs from the master.
 - **Hugging & Stretchable Masters**: If the master's axis is `fit-content` / `max-content`, the instance re-derives that axis from content and IGNORES its stored number. Pin a different instance size with `sizeOverride: true` (or declare that axis's `sizing` on the instance). When an instance must stretch horizontally or vertically inside an Auto-Layout parent (`sizing: { width: "fill" }` or `align-items: "stretch"`) and its children (like a progress bar fill or fluid card header) must stretch with it, give the **master itself** `display: "flex"` with child `sizing: { width: "fill" }`; a free-placed master (no `display`) scales only its outer box while leaving fixed-pixel children behind. This is how one master serves Standard / Tall / Responsive instances without a second master.
 - **Overrides are sparse**: override only what differs inside the master (text, image, fill); leave everything else inherited. Child geometry inside the master (coordinates, rotation) is locked to preserve component integrity. A reset (`reset-instance`) is cheaper than maintaining a near-copy.
 - **Allowed Overrides**: `overrides[].property` is restricted to: `content`, `style`, `spans`, `fills`, `strokes`, `effects`, `adjust`, `border-radius`, `cornerSmoothing`, `mix-blend-mode`, `interactions`, `visibility`, `opacity`, `fillEnabled`, `assetId`, `locked`, `overflow`, `componentId`, `fillStyleId`, `strokeStyleId`, `textStyleId`, `effectStyleId`, `tokenBindings`, `themeMode`, `numberMode`, `scroll-x`, `scroll-y`, `scroll-behavior` (camelCase aliases accepted on input).
+- **Swappable Icon Slots**: `icon` is not an overridable property on a resolved path. To swap icons per instance, make each icon a small master component (e.g. `#ic_sun component ...`), place an `@instance` of it inside the parent master, and override `componentId` on that slot.
 - Presence dictates inheritance: an absent property inherits master changes; an explicitly defined property (e.g. `fills: []`) overrides. The box follows the same rule at load — an omitted axis is copied from the master, an explicit `0` is kept.
 - **Capability boundaries** — three, and each one answers "no" rather than doing something approximate:
   - **A master must live in the same document.** `componentId` has to name a `type: "component"` node (a `componentSet` member counts). A dangling id, or one pointing at a `frame`, paints a dashed empty box; `fish check` reports it. There is no cross-file reference, because the file has to stand alone.

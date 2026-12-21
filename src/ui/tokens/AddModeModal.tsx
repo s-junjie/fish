@@ -44,7 +44,7 @@ export function AddModeModal({ isOpen, onClose, onAdd }: AddModeModalProps) {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="bg-panel border border-rule-strong rounded-panel shadow-modal p-4 w-full max-w-sm flex flex-col gap-3.5 text-ink animate-pop-in">
+      <div className="bg-panel rounded-panel shadow-modal p-4 w-full max-w-sm flex flex-col gap-3.5 text-ink animate-pop-in">
         <div className="flex items-center justify-between">
           <span className="text-ui font-medium text-ink">{t("tokens.addModeTitle")}</span>
           <button

@@ -240,7 +240,7 @@ export function StrokeSection({
     ) : null;
 
   const strokeWidth = (idx: number, stroke: Stroke) => (
-    <div className={`${boundStrokeWidthToken ? "w-28" : "w-16"} shrink-0 transition-all`}>
+    <div className={`${boundStrokeWidthToken ? "w-28" : "w-16"} shrink-0 transition-[width]`}>
       <ScrubInput
         compact
         label={
@@ -476,6 +476,7 @@ export function StrokeSection({
           anchor={open.anchor}
           doc={docRef.current}
           docRef={docRef}
+          tokenBindable
           tabs={STROKE_PAINT_TABS}
           onChange={(next, discrete) => {
             if (primarySelected) {

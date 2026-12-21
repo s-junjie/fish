@@ -19,6 +19,7 @@ import { clipsContent } from "../../core/dsl/overflow";
 import { getShapeLocalPath } from "../../core/geometry/gradient-utils";
 import { isNeutralColorFilter } from "../../core/dsl/color-filter";
 import { isContainer } from "../../core/geometry/tree-ops";
+import { isSectionElement } from "../../core/geometry/tree-query";
 import { childScrollOffset } from "../../core/geometry/scroll-bounds";
 import {
   resolveInstanceBox,
@@ -62,8 +63,9 @@ import { SvgHtmlEmbedNode } from "./SvgHtmlEmbedNode";
 import { SvgTextNode } from "./SvgTextNode";
 import { EdgeShell } from "./EdgeLayer";
 import { selectionTouchesSubtree } from "./selection-scope";
+import { paintsBackdrop } from "./backdrop-lod";
 import { paintsTilt3d, tiltFlatTransform } from "./tilt-lod";
-import { subtreeHasTilt3d, subtreeReadsZoom } from "./zoom-lod";
+import { subtreeHasTilt3d, subtreeZoomLodChanged } from "./zoom-lod";
 import { isContainerFillOccluded, isSiblingOccluded } from "./fill-occlusion";
 
 export function areSvgNodePropsEqual(prev: SvgNodeProps, next: SvgNodeProps): boolean {
@@ -92,9 +94,12 @@ export function areSvgNodePropsEqual(prev: SvgNodeProps, next: SvgNodeProps): bo
   if (prev.ctx.numberMode !== next.ctx.numberMode) return false;
   if (prev.ctx.activeTool !== next.ctx.activeTool) return false;
   if (prev.ctx.presentMode !== next.ctx.presentMode) return false;
-  if (prev.ctx.zoom !== next.ctx.zoom && subtreeReadsZoom(next.el, next.ctx)) return false;
+  if (prev.ctx.zoom !== next.ctx.zoom && subtreeZoomLodChanged(next.el, prev.ctx.zoom, next.ctx.zoom, next.ctx)) return false;
   if (prev.el.type === "boolean" && prev.ctx.booleanPreview !== next.ctx.booleanPreview) return false;
   if (prev.ctx.tiltGesture !== next.ctx.tiltGesture && subtreeHasTilt3d(next.el)) return false;
+  if (isSectionElement(next.el) && !areViewportBoxesEqual(prev.ctx.viewportBox, next.ctx.viewportBox)) {
+    return false;
+  }
   if (prev.el.type === "instance") {
     const prevInst = prev.el as InstanceElement;
     const nextInst = next.el as InstanceElement;
@@ -483,7 +488,7 @@ export function SvgNodeRenderer({
               >
                 {(() => {
                   if (!hasScroll) {
-                    return renderNodeList(children, themeCtx, false, defsPrefix);
+                    return renderNodeList(children, themeCtx, false, defsPrefix, isSectionElement(el));
                   }
                   const hasPinned = children.some((c) => {
                     const { offsetX, offsetY } = childScrollOffset(c, el as any, sx, sy);
@@ -639,7 +644,10 @@ export function SvgNodeRenderer({
   const followParentAttr =
     (el as BaseElement).followParentState || instanceMaster?.followParentState ? "true" : undefined;
 
-  if (hasBackdrop) {
+  const mountBackdropFo =
+    hasBackdrop && (isPresent || !ctx.viewportBox || paintsBackdrop(el.width, el.height, ctx.zoom));
+
+  if (mountBackdropFo) {
     return (
       <g
         key={el.id}
@@ -708,10 +716,19 @@ function isZeroAlphaMask(el: DesignElement): boolean {
   return fills.length > 0 && fills.every((f) => typeof f.opacity === "number" && f.opacity <= 0);
 }
 
-function isCulledTopLevel(el: DesignElement, ctx: NodeRenderContext, isSelected: boolean, isMaskStencil: boolean): boolean {
+function isCulledItem(
+  el: DesignElement,
+  ctx: NodeRenderContext,
+  isSelected: boolean,
+  isMaskStencil: boolean,
+  checkSubtreeSelection = false
+): boolean {
   if (!ctx.viewportBox) return false;
   if (isSelected || isMaskStencil) return false;
   if ((el as TextElement).onPath?.pathId) return false;
+  if (checkSubtreeSelection && ctx.selectedIds.size > 0 && selectionTouchesSubtree(el, ctx.selectedIds)) {
+    return false;
+  }
   const box = ctx.worldBounds.get(el.id);
   if (!box) return false;
   return !isElementInViewport(box, ctx.viewportBox);
@@ -732,7 +749,8 @@ export function renderNodeList(
   list: DesignElement[],
   ctx: NodeRenderContext,
   isTopLevel = false,
-  defsPrefix = ""
+  defsPrefix = "",
+  cullChildren = false
 ): preact.VNode[] {
   const titles =
     isTopLevel && ctx.frameTitles !== false
@@ -780,11 +798,12 @@ export function renderNodeList(
     const resolveListAssetUri = (assetId: string): string | undefined =>
       (ctx.registry ? ctx.registry.getAsset(assetId) : ctx.docRef.current.assets?.find((a) => a.id === assetId))?.uri;
 
+    const shouldCull = isTopLevel || cullChildren;
     const renderedItems: preact.VNode[] = [];
     for (let i = 0; i < grp.items.length; i++) {
       const item = grp.items[i];
       const isSelected = ctx.selectedIds.has(item.id);
-      if (isTopLevel && isCulledTopLevel(item, ctx, isSelected, false)) continue;
+      if (shouldCull && isCulledItem(item, ctx, isSelected, false, cullChildren || isSectionElement(item))) continue;
       if (!isSelected && i + 1 < grp.items.length && isSiblingOccluded(item, grp.items, resolveListAssetUri, i + 1)) {
         continue;
       }
@@ -822,7 +841,7 @@ export function renderNodeList(
   const titled = list.filter(
     (item) =>
       titles.has(item.id) &&
-      !isCulledTopLevel(item, ctx, ctx.selectedIds.has(item.id), false)
+      !isCulledItem(item, ctx, ctx.selectedIds.has(item.id), false, isSectionElement(item))
   );
   if (titled.length === 0) return rendered;
   return [

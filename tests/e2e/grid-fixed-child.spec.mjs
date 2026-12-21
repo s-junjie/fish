@@ -46,6 +46,23 @@ page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
 
 await page.goto(pathToFileURL(html).href);
 await page.waitForFunction(() => !!window.__FISH_BRIDGE__);
+await page.waitForSelector('[data-toggle-right-inspector="true"]', { timeout: 5000 }).catch(() => {});
+await page.evaluate(() => {
+  const btn = document.querySelector('[data-toggle-right-inspector="true"]');
+  const bar = btn?.closest('[data-ui-panel="top"]');
+  if (btn && bar && getComputedStyle(bar).pointerEvents !== "none" && !document.querySelector('[data-ui-panel="right"]')) btn.click();
+});
+await page.waitForTimeout(80);
+await page.evaluate(() => {
+  const panel = document.querySelector('[data-ui-panel="right"]');
+  if (panel?.getAttribute("data-panel-placement") === "floating") document.querySelector('[data-right-dock-toggle="true"]')?.click();
+});
+await page.waitForTimeout(60);
+await page.evaluate(() => {
+  const t = document.querySelector('[data-contextual-toggle="true"]');
+  if (t && t.getAttribute("aria-pressed") === "true") t.click();
+});
+await page.waitForTimeout(60);
 await page.evaluate((elements) => {
   const bridge = window.__FISH_BRIDGE__;
   const base = bridge.getDoc();
@@ -84,7 +101,7 @@ const painted = async (id, ref) =>
     return { width: Math.round(b.width / zoom), height: Math.round(b.height / zoom) };
   }, { id, refId: ref.id, refWidth: ref.width });
 const setField = async (label, value) => {
-  const field = page.locator(`[data-scrub-field="${label}"]`);
+  const field = page.locator(`[data-ui-panel="right"] [data-scrub-field="${label}"]`);
   await field.fill(String(value));
   await field.press("Enter");
   await settle();
@@ -115,8 +132,8 @@ check("and `fill` is the box it always was", fill0.width === 150 && fill0.height
 // ------------------------------------------------------------------ the W field
 await select("open");
 check("the W field is live for a child the cell is stretching",
-  await page.locator('[data-scrub-field="W"]').isEnabled(),
-  `shows ${await page.locator('[data-scrub-field="W"]').inputValue()}`);
+  await page.locator('[data-ui-panel="right"] [data-scrub-field="W"]').isEnabled(),
+  `shows ${await page.locator('[data-ui-panel="right"] [data-scrub-field="W"]').inputValue()}`);
 await setField("W", 60);
 const open1 = await docEl("open");
 check("typing a width PINS it — the cell no longer takes it back",
@@ -125,7 +142,7 @@ check("typing a width PINS it — the cell no longer takes it back",
 
 // -------------------------------------------------------------------- the menu
 await select("fill");
-await page.locator('[data-scrub-field="W"]').locator("xpath=following-sibling::button").click();
+await page.locator('[data-ui-panel="right"] [data-scrub-field="W"]').locator("xpath=following-sibling::button").click();
 await page.waitForTimeout(200);
 await page.getByText("Fixed", { exact: true }).first().click();
 await settle();

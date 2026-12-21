@@ -26,6 +26,23 @@ page.on("console", (m) => {
 });
 await page.goto(pathToFileURL(html).href);
 await page.waitForFunction(() => !!window.__FISH_BRIDGE__);
+await page.waitForSelector('[data-toggle-right-inspector="true"]', { timeout: 5000 }).catch(() => {});
+await page.evaluate(() => {
+  const btn = document.querySelector('[data-toggle-right-inspector="true"]');
+  const bar = btn?.closest('[data-ui-panel="top"]');
+  if (btn && bar && getComputedStyle(bar).pointerEvents !== "none" && !document.querySelector('[data-ui-panel="right"]')) btn.click();
+});
+await page.waitForTimeout(80);
+await page.evaluate(() => {
+  const panel = document.querySelector('[data-ui-panel="right"]');
+  if (panel?.getAttribute("data-panel-placement") === "floating") document.querySelector('[data-right-dock-toggle="true"]')?.click();
+});
+await page.waitForTimeout(60);
+await page.evaluate(() => {
+  const t = document.querySelector('[data-contextual-toggle="true"]');
+  if (t && t.getAttribute("aria-pressed") === "true") t.click();
+});
+await page.waitForTimeout(60);
 
 const settle = () => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
 
@@ -48,7 +65,7 @@ const overlay = () => page.locator("[data-selection-overlay]").count();
 check("the overlay is up with a selection and an idle panel", await overlay(), 1);
 
 // --- editing a value stands it down ---------------------------------------
-const widthField = page.locator('[data-scrub-field="W"]');
+const widthField = page.locator('[data-ui-panel="right"] [data-scrub-field="W"]');
 await widthField.click();
 await settle();
 check("focusing the width field stands the overlay down", await overlay(), 0);
@@ -135,7 +152,7 @@ await page.evaluate(() => window.__FISH_BRIDGE__.selectElement("a"));
 await settle();
 
 // --- and a canvas press restores it immediately ----------------------------
-await page.locator('[data-scrub-field="W"]').click();
+await page.locator('[data-ui-panel="right"] [data-scrub-field="W"]').click();
 await settle();
 check("editing stands it down again", await overlay(), 0);
 await page.mouse.click(view.left + view.panX + 900 * view.zoom, view.top + view.panY + 620 * view.zoom);

@@ -1,4 +1,4 @@
-import { paintFromBackgroundImage, backgroundLayers, parseFilterValue } from "../../import/css-values";
+import { paintFromBackgroundImage, backgroundLayers, parseFilterValue } from "./css-values";
 import { shadowToEffect, normalizeBoxShadow, takeTextShadow } from "./effects-authored";
 
 export interface AuthoredNormalizeHooks {

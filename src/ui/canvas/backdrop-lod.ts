@@ -18,14 +18,18 @@ export function paintsBackdrop(worldWidth: number, worldHeight: number, zoom: nu
   return Math.max(devW, devH) <= MAX_DEVICE_TEXTURE_PX && devW * devH <= MAX_BACKDROP_DEVICE_AREA;
 }
 
-export function applyBackdropLod(root: ParentNode, zoom: number): void {
-  for (const div of root.querySelectorAll<HTMLElement>(`[${BACKDROP_CHAIN_ATTR}]`)) {
+export const GESTURE_BACKDROP_SUSPEND_LIMIT = 6;
+
+export function applyBackdropLod(root: ParentNode, zoom: number, gesturing = false): void {
+  const nodes = root.querySelectorAll<HTMLElement>(`[${BACKDROP_CHAIN_ATTR}]`);
+  const suspendAll = gesturing && nodes.length > GESTURE_BACKDROP_SUSPEND_LIMIT;
+  for (const div of nodes) {
     const box = div.parentElement;
     const width = Number(box?.getAttribute("width"));
     const height = Number(box?.getAttribute("height"));
     const authored = div.getAttribute(BACKDROP_CHAIN_ATTR);
     if (!authored || !Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) continue;
-    const paint = paintsBackdrop(width, height, zoom);
+    const paint = !suspendAll && paintsBackdrop(width, height, zoom);
     const painted = div.style.backdropFilter !== "none";
     if (paint === painted) continue;
     const next = paint ? authored : "none";

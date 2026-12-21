@@ -41,6 +41,7 @@ function materializePaintTokens(
   paint: Paint,
   resolve: (tokenId: string) => string | undefined
 ): Paint {
+  if (!paint || typeof paint !== "object") return paint;
   if (paint.type === "solid") {
     if (!paint.tokenId) return paint;
     const color = resolve(paint.tokenId);

@@ -3,6 +3,7 @@ import { useHostLifecycle } from "./lifecycle";
 import type { Rect } from "../../core/geometry/bounds";
 import { fitRect } from "../../core/geometry/fit";
 import { clampZoom, wheelZoomFactor, zoomStep, MIN_ZOOM, MAX_ZOOM, visibleRectOf, centerInRect } from "../../core/geometry/viewport";
+import { publishCamera } from "../../core/engine/camera-bus";
 
 const FIT_MARGIN = 48;
 
@@ -22,6 +23,7 @@ export function useCanvasViewport() {
 
   const pendingRef = useRef<Camera | null>(null);
   const frameRef = useRef(0);
+  const settleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const zoomRef = useRef(zoom);
   const panRef = useRef(pan);
@@ -44,6 +46,14 @@ export function useCanvasViewport() {
       pendingRef.current = next;
       zoomRef.current = next.zoom;
       panRef.current = next.pan;
+      publishCamera({ panX: next.pan.x, panY: next.pan.y, zoom: next.zoom }, true);
+      if (settleTimerRef.current !== null) clearTimeout(settleTimerRef.current);
+      settleTimerRef.current = setTimeout(() => {
+        settleTimerRef.current = null;
+        if (!isDraggingCanvas.current) {
+          publishCamera({ panX: panRef.current.x, panY: panRef.current.y, zoom: zoomRef.current }, false);
+        }
+      }, 120);
       if (frameRef.current) return;
       frameRef.current =
         typeof requestAnimationFrame === "function"
@@ -59,14 +69,23 @@ export function useCanvasViewport() {
   );
 
   const commitCamera = useCallback((next: Camera) => {
+    if (settleTimerRef.current !== null) {
+      clearTimeout(settleTimerRef.current);
+      settleTimerRef.current = null;
+    }
     pendingRef.current = null;
     zoomRef.current = next.zoom;
     panRef.current = next.pan;
+    publishCamera({ panX: next.pan.x, panY: next.pan.y, zoom: next.zoom }, false);
     setZoom(next.zoom);
     setPan(next.pan);
   }, []);
 
   useHostLifecycle(() => () => {
+    if (settleTimerRef.current !== null) {
+      clearTimeout(settleTimerRef.current);
+      settleTimerRef.current = null;
+    }
     if (frameRef.current) {
       if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(frameRef.current);
       else clearTimeout(frameRef.current);
@@ -131,6 +150,7 @@ export function useCanvasViewport() {
     isDraggingCanvas.current = false;
     setIsCanvasPanning(false);
     flushPending();
+    publishCamera({ panX: panRef.current.x, panY: panRef.current.y, zoom: zoomRef.current }, false);
   };
 
   const unobstructedArea = useCallback((): Rect => {

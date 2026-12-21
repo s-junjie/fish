@@ -249,7 +249,7 @@ describe("WP-4 Boolean UI, icons, inspector, ungroup & layers", () => {
       />
     );
     expect(html).toContain("boolean-op-control");
-    expect(html).not.toContain("bg-field-active");
+    expect(html).not.toMatch(/(?<!:)bg-field-active\b/);
   });
 
   it("CornerControls renders uniform radius for BooleanElement and hides AutoLayout/Scroll/Fit controls", () => {

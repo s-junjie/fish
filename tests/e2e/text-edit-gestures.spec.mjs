@@ -56,6 +56,23 @@ page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
 
 await page.goto(pathToFileURL(html).href);
 await page.waitForFunction(() => !!window.__FISH_BRIDGE__ && !!window.__fish);
+await page.waitForSelector('[data-toggle-right-inspector="true"]', { timeout: 5000 }).catch(() => {});
+await page.evaluate(() => {
+  const btn = document.querySelector('[data-toggle-right-inspector="true"]');
+  const bar = btn?.closest('[data-ui-panel="top"]');
+  if (btn && bar && getComputedStyle(bar).pointerEvents !== "none" && !document.querySelector('[data-ui-panel="right"]')) btn.click();
+});
+await page.waitForTimeout(120);
+await page.evaluate(() => {
+  const panel = document.querySelector('[data-ui-panel="right"]');
+  if (panel?.getAttribute("data-panel-placement") === "floating") document.querySelector('[data-right-dock-toggle="true"]')?.click();
+});
+await page.waitForTimeout(60);
+await page.evaluate(() => {
+  const t = document.querySelector('[data-contextual-toggle="true"]');
+  if (t && t.getAttribute("aria-pressed") === "true") t.click();
+});
+await page.waitForTimeout(60);
 await page.evaluate((doc) => {
   const base = window.__FISH_BRIDGE__.getDoc();
   window.__FISH_BRIDGE__.applyDoc(
@@ -144,8 +161,8 @@ check(
 // A range is an editing concept. A stray one used to be reported to the
 // inspector as a live run, sending the next panel write into the span path —
 // the size typed below has to land on the ELEMENT.
-await page.fill('[data-scrub-field="Size"]', "26");
-await page.locator('[data-scrub-field="Size"]').press("Enter");
+await page.fill('[data-ui-panel="right"] [data-scrub-field="Size"]', "26");
+await page.locator('[data-ui-panel="right"] [data-scrub-field="Size"]').press("Enter");
 await page.waitForTimeout(250);
 const afterPanelWrite = await page.evaluate(() => {
   const doc = window.__FISH_BRIDGE__.getDoc();

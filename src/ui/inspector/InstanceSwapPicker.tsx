@@ -116,7 +116,7 @@ export function InstanceSwapPicker({
           ref={mergeRefs(panelHost, pickerHost)}
           data-swap-picker="true"
           role="dialog"
-          className={`absolute left-0 right-0 top-full mt-1 overflow-hidden shadow-popover ${POPOVER_SURFACE_CLASS}`}
+          className={`absolute left-0 right-0 top-full mt-1 overflow-hidden p-1.5 ${POPOVER_SURFACE_CLASS}`}
         >
           <div className="flex items-center gap-1.5 px-2 py-1.5 border-b border-rule-strong">
             <Search size={12} className="text-ink-dim shrink-0" />
@@ -166,7 +166,7 @@ export function InstanceSwapPicker({
                     ) : null}
                     <span className="truncate">{o.label}</span>
                   </span>
-                  {isSelected && <Check size={12} className="text-brand shrink-0" />}
+                  {isSelected && <Check size={12} className="text-brand-strong shrink-0" />}
                 </button>
               );
             })}

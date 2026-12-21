@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { Paint } from "../src/core/dsl/types";
-import { borderWidthsOf, textStyleOf, visualStyleOf } from "../src/core/import/html-style";
-import { horizontalAlignOf, inlineMergeable } from "../src/core/import/html-text";
-import { parseObjectPosition } from "../src/core/import/css-values";
+import { borderWidthsOf, textStyleOf, visualStyleOf } from "../src/plugins/_shared/html-import/html-style";
+import { horizontalAlignOf, inlineMergeable } from "../src/plugins/_shared/html-import/html-text";
+import { parseObjectPosition } from "../src/plugins/_shared/html-import/css-values";
 import { clipsContent, overflowAxes } from "../src/core/dsl/overflow";
 
 /**

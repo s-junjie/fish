@@ -10,10 +10,9 @@ import { nextTerminalFreeTrigger } from "../core/dsl/interactions";
 import type { ViewportBox } from "../core/geometry/cull";
 import { TITLE_BAR_HEIGHT } from "./toolbar/titlebar-layout";
 import { t } from "../i18n";
-import { AppNotices } from "./AppNotices";
+import { TopNoticeStack } from "./TopNoticeStack";
 import { FileMismatchDialog } from "./toolbar/FileMismatchDialog";
 import { ImportJsonDialog } from "./toolbar/ImportJsonDialog";
-import { ImportProgressDialog } from "./toolbar/ImportProgressDialog";
 import { HistoryPanel } from "./HistoryPanel";
 import { MissingFontsDialog } from "./MissingFontsDialog";
 import { LayerPanel } from "./LayerPanel";
@@ -24,23 +23,32 @@ import { CommentsRail } from "./comments/CommentsRail";
 import { ContextMenu } from "./context-menu/ContextMenu";
 import { InspectorPanel } from "./inspector/InspectorPanel";
 import { BottomToolbar } from "./toolbar/BottomToolbar";
+import { BottomControlsPill } from "./toolbar/BottomControlsPill";
+import { ContextualHud } from "./canvas-hud/ContextualHud";
+import { GlobalTooltip } from "./GlobalTooltip";
+import { canvasElementDragging } from "./workspace-state";
 import { PresentOverlay } from "./present/PresentOverlay";
 import { TitleBar } from "./toolbar/TitleBar";
-import { FloatingPluginPanel } from "./plugins/FloatingPluginPanel";
-import { PluginBoundary } from "./plugins/PluginBoundary";
-import { pluginList } from "../core/plugins/store";
-import { closePluginPanel, openPluginPanel, pluginRuntime } from "./plugins/plugin-runtime";
-import { Button } from "./Button";
-import { SegmentedControl } from "./SegmentedControl";
-import { ColorField } from "./ColorField";
-import { PAINT_SWATCH_CHECKER } from "./inspector/paint-row-style";
-import { injectPluginStyles } from "../core/plugins/plugin-styles";
-import { getLanguage } from "../i18n";
+import { PluginPanelsLayer } from "./plugins/PluginPanelsLayer";
+import { QuickPromptBar } from "./plugins/QuickPromptBar";
+import { usePluginContexts } from "./plugins/usePluginContexts";
+import type { PluginCommentsBridge, PluginTransactionHandle } from "../core/plugins/plugin-contract";
+import {
+  agentPanelOpen,
+  agentPendingHandoff,
+  consumeAgentHandoff,
+  consumeHandoff,
+  openAgentPanel,
+  openPluginPanel,
+  pendingHandoff,
+  quickPromptOpen,
+  toggleAgentPanel
+} from "./plugins/plugin-runtime";
 import { useUpdateStatus } from "./hooks/useUpdateStatus";
 import { useHostLifecycle } from "./hooks/lifecycle";
 import { useSignalValue } from "./hooks/useSignalValue";
 import { MutateContext, MutateSelected } from "./inspector/mutate-channel";
-import type { InspectorTab } from "./inspector/inspector-tab";
+import { inspectorTab as inspectorTabSignal, type InspectorTab } from "./inspector/inspector-tab";
 import { requestInteractionEdit } from "./inspector/interaction-edit-request";
 import { StylePreviewContext, useStylePreviewController } from "./inspector/style-preview-channel";
 import type { AlignmentType } from "../core/interactions/alignment";
@@ -48,8 +56,6 @@ import type { BooleanOp } from "../core/geometry/boolean-ops";
 import type { SmartSelectionInfo } from "../core/geometry/smart-selection";
 import type { FramePreset } from "../core/frame-presets";
 import type { useAssetInsertion } from "./hooks/useAssetInsertion";
-import type { useHtmlImport, HtmlImportProgress } from "./hooks/useHtmlImport";
-import type { useFigmaImport } from "./hooks/useFigmaImport";
 import type { useComponentImport } from "./hooks/useComponentImport";
 import type { useLayerRowActions } from "./hooks/useLayerRowActions";
 import type { usePageManagement } from "./hooks/usePageManagement";
@@ -82,6 +88,10 @@ assetUsage: Map<string, number>;
   setDoc: (updater: DesignDocument | ((prev: DesignDocument) => DesignDocument)) => void;
 editingPathElement: PathElement | null;
   commitSnapshot: (doc: DesignDocument) => void;
+  undo: () => void;
+  redo: () => void;
+  beginTransaction: () => PluginTransactionHandle;
+  setPreviewDoc: (doc: DesignDocument | null) => void;
   startDragGesture: () => void;
   endDragGesture: () => void;
   gestureActive?: boolean;
@@ -104,7 +114,8 @@ export interface EditorViewportState {
   isPanMode: boolean;
   handleWheel: (e: any) => void;
   viewportBox: ViewportBox | null;
-dropTopLeft: (size: { width: number; height: number }) => { x: number; y: number };
+  dropTopLeft: (size: { width: number; height: number }) => { x: number; y: number };
+  focusElements: (elements: DesignElement[]) => void;
 }
 
 export interface EditorCommands {
@@ -127,11 +138,6 @@ handleZoomFit: () => void;
   handleInsertHtmlUrl: ReturnType<typeof useAssetInsertion>["insertHtmlUrl"];
   handleInsertHtmlFile: ReturnType<typeof useAssetInsertion>["insertHtmlFile"];
   handleInsertHtmlCode: ReturnType<typeof useAssetInsertion>["insertHtmlCode"];
-  handleImportHtmlFile: ReturnType<typeof useHtmlImport>["importHtmlFile"];
-pendingAssets: ReturnType<typeof useHtmlImport>["pendingAssets"];
-  handleAttachAssetFolder: ReturnType<typeof useHtmlImport>["attachAssetFolder"];
-  handleDismissAssetFolder: ReturnType<typeof useHtmlImport>["dismissPendingAssets"];
-  handleImportFigmaExport: ReturnType<typeof useFigmaImport>["importFigmaExport"];
   handleOnPathTextBounds: (id: string, box: { x: number; y: number; width: number; height: number }) => void;
 handleCreateFramePreset: (preset: FramePreset) => void;
 }
@@ -184,17 +190,21 @@ smart: ReturnType<typeof useSmartSelectionGesture> & { smartSelection: SmartSele
   pages: EditorPageCommands;
   menu: EditorContextMenuState;
 mutate: MutateSelected;
-  htmlImportProgress?: HtmlImportProgress | null;
   commentsOverlayProps?: CommentsOverlayProps | null;
   commentsPanelProps?: CommentsPanelProps | null;
+  commentsBridge?: PluginCommentsBridge;
 commentsOpen?: boolean;
 onRecover?: () => void;
 }
 
 export function EditorShell(p: EditorShellProps) {
-  const { file, documentJson, hint, tool, inline, present, mutate, gestures, htmlImportProgress } = p;
+  const { file, documentJson, hint, tool, inline, present, mutate, gestures } = p;
   const { isUiVisible, is4Corners, setIs4Corners, morphLines, setMorphLines } = p.ui;
-  const [inspectorTab, setInspectorTab] = useState<InspectorTab>("design");
+  const inspectorTab = useSignalValue(inspectorTabSignal);
+  const handleInspectorTabChange = useCallback((next: InspectorTab) => {
+    if (next === "agent") openAgentPanel();
+    else inspectorTabSignal.value = next;
+  }, []);
   const [hoveredPair, setHoveredPair] = useState<{ forId: string | undefined; pairId: string | null } | null>(null);
   const [elementState, setElementState] = useState<{ id: string | undefined; state: "default" | "hover" | "pressed" }>({
     id: undefined,
@@ -297,7 +307,8 @@ const stylePreview = useStylePreviewController(docRef, setDoc);
     isPanMode,
     handleWheel,
     viewportBox,
-    dropTopLeft
+    dropTopLeft,
+    focusElements
   } = p.viewport;
 
   const scrollCommitTimerRef = useRef<number | null>(null);
@@ -306,8 +317,33 @@ const stylePreview = useStylePreviewController(docRef, setDoc);
     if (scrollCommitTimerRef.current !== null) clearTimeout(scrollCommitTimerRef.current);
   });
 
+  const pageWheelNeedsHitTest = useMemo(() => {
+    const stack: DesignElement[] = [...activePage.children];
+    while (stack.length > 0) {
+      const el = stack.pop()!;
+      if (el.type === "html") return true;
+      const ov = (el as { overflow?: string }).overflow;
+      const ovx = (el as { overflowX?: string }).overflowX;
+      const ovy = (el as { overflowY?: string }).overflowY;
+      if (
+        ov === "auto" ||
+        ov === "scroll" ||
+        ovx === "auto" ||
+        ovx === "scroll" ||
+        ovy === "auto" ||
+        ovy === "scroll"
+      ) {
+        return true;
+      }
+      if ("children" in el && Array.isArray(el.children)) {
+        for (let i = 0; i < el.children.length; i++) stack.push(el.children[i]);
+      }
+    }
+    return false;
+  }, [activePage.children]);
+
   const handleCanvasWheel = useCallback((e: WheelEvent) => {
-    if (e.ctrlKey || e.metaKey) {
+    if (e.ctrlKey || e.metaKey || !pageWheelNeedsHitTest) {
       handleWheel(e);
       return;
     }
@@ -392,7 +428,7 @@ const hit = findElementAtPoint(page.children, worldX, worldY, { includeLocked: t
     }
 
     handleWheel(e);
-  }, [handleWheel, canvasContainerRef, pan, zoom, docRef, setDoc, commitSnapshot]);
+  }, [handleWheel, pageWheelNeedsHitTest, canvasContainerRef, pan, zoom, docRef, setDoc, commitSnapshot]);
   const {
     dragOverFrameId,
     dropSlot,
@@ -423,6 +459,7 @@ const hit = findElementAtPoint(page.children, worldX, worldY, { includeLocked: t
     isGapDragActive,
     swapDropBox,
     handleGapDragStart,
+    handlePaddingDragStart,
     handleTidySpacing,
     handleDotDragStart
   } = p.smart;
@@ -476,12 +513,15 @@ const hit = findElementAtPoint(page.children, worldX, worldY, { includeLocked: t
     openPageContextMenu
   } = p.menu;
 
-  const [activePluginId, setActivePluginId] = useState<string | null>(null);
+  const handoff = useSignalValue(pendingHandoff);
+  const agentOpen = useSignalValue(agentPanelOpen);
+  const agentHandoff = useSignalValue(agentPendingHandoff);
+  const quickPrompt = useSignalValue(quickPromptOpen);
+  const isCanvasDragging = useSignalValue(canvasElementDragging);
+  const [inspectorCollapsed, setInspectorCollapsed] = useState(false);
   const commentsMode = Boolean(p.commentsOpen && p.commentsPanelProps);
-  const runtime = useSignalValue(pluginRuntime);
-  const installedPlugins = useSignalValue(pluginList);
-  const openPluginId =
-    activePluginId && installedPlugins.items.some((m) => m.id === activePluginId) ? activePluginId : null;
+  const agentDocked = false;
+  const rightRailVisible = !commentsMode;
 
   const handleInsertImageUrlToolbar = useCallback(
     (url: string, signal?: AbortSignal) => handleInsertImageUrl(url, undefined, undefined, signal),
@@ -500,28 +540,28 @@ const hit = findElementAtPoint(page.children, worldX, worldY, { includeLocked: t
     [handleInsertHtmlCode]
   );
   const handleOpenPluginToolbar = useCallback((pluginId: string) => {
-    setActivePluginId(pluginId);
     openPluginPanel(pluginId);
   }, []);
-  const locale = getLanguage();
-  const pluginContext = useMemo(
-    () => ({
-      ui: {
-        Button,
-        SegmentedControl,
-        ColorField,
-        checkerboardStyle: PAINT_SWATCH_CHECKER,
-        injectStyles: injectPluginStyles
-      },
-      docRef,
-      primarySelected: primarySelected || null,
-      commitSnapshot,
-      notify: hint.showHint,
-      locale,
-      dropTopLeft
-    }),
-    [docRef, primarySelected, commitSnapshot, hint.showHint, locale, dropTopLeft]
-  );
+  const { pluginContext, agentContext } = usePluginContexts({
+    docRef,
+    canvasContainerRef,
+    primarySelected: primarySelected || null,
+    selectedIds,
+    commitSnapshot,
+    undo: p.docState.undo,
+    redo: p.docState.redo,
+    beginTransaction: p.docState.beginTransaction,
+    setPreviewDoc: p.docState.setPreviewDoc,
+    setSelectedIds,
+    focusElements,
+    notify: hint.showHint,
+    dropTopLeft,
+    commentsBridge: p.commentsBridge,
+    handoff,
+    consumeHandoff,
+    agentHandoff,
+    consumeAgentHandoff
+  });
 
   return (
     <MutateContext.Provider value={mutate}>
@@ -546,21 +586,22 @@ const hit = findElementAtPoint(page.children, worldX, worldY, { includeLocked: t
           onSaveReadOnly={file.triggerSaveAsReadOnly}
           onSavePresentation={file.triggerSaveAsPresentation}
           onNewFile={file.triggerNewFile}
-          onOpenHistory={file.openHistory}
+          onOpenHistory={() => (file.showHistory ? file.closeHistory() : file.openHistory())}
+          historyOpen={file.showHistory}
+          commentsActive={tool.activeTool === "comment"}
+          onComment={() => {
+            inline.exitPathEdit();
+            tool.setActiveTool(tool.activeTool === "comment" ? "select" : "comment");
+          }}
           onExportJson={documentJson.exportJson}
           onImportJson={documentJson.openImport}
           onImportFromFile={documentJson.importFromFile}
           canUseFilePicker={documentJson.canUseFilePicker}
           onPresent={present.start}
-          zoom={zoom}
-          onZoomIn={handleZoomIn}
-          onZoomOut={handleZoomOut}
-          onZoomFit={handleZoomFit}
-          onZoomActualSize={handleZoomActualSize}
           updates={updates}
         />
 
-        <AppNotices
+        <TopNoticeStack
           pendingRecovery={file.pendingRecovery}
           onRecover={p.onRecover}
           openedName={file.openedName}
@@ -568,15 +609,13 @@ const hit = findElementAtPoint(page.children, worldX, worldY, { includeLocked: t
           hintMessage={hint.hintMessage}
           onHintDismiss={hint.dismissHint}
           busyMessage={hint.busyMessage}
+          saveStatus={file.saveStatus}
           historyOpen={file.showHistory}
           fileConflict={file.fileConflict}
           fileUpdated={file.fileUpdated}
           onLoadFromDisk={file.loadFromDisk}
           onKeepMine={file.keepMine}
           onDismissFileUpdated={file.dismissFileUpdated}
-          pendingAssets={p.commands.pendingAssets}
-          onAttachAssetFolder={p.commands.handleAttachAssetFolder}
-          onDismissAssetFolder={p.commands.handleDismissAssetFolder}
           commitSnapshot={commitSnapshot}
           setPendingRecovery={file.setPendingRecovery}
           controllerRef={file.controllerRef}
@@ -606,20 +645,11 @@ onRetry={() => {
           />
         )}
 
-        {htmlImportProgress && (
-          <ImportProgressDialog
-            name={htmlImportProgress.name}
-            stage={htmlImportProgress.stage}
-            percent={htmlImportProgress.percent}
-            onCancel={htmlImportProgress.onCancel}
-          />
-        )}
-
         <MissingFontsDialog doc={doc} commitSnapshot={commitSnapshot} selectedIds={selectedIds} />
 
         {file.showHistory && (
           <HistoryPanel versions={file.versions}
-            hidden={!isUiVisible}
+            hidden={!isUiVisible || isCanvasDragging}
             previewingId={file.previewingId}
             onPreview={file.previewVersion}
             onExitPreview={file.exitPreview}
@@ -639,6 +669,7 @@ onRestore={(id) =>
 
         <LayerPanel
           hidden={!isUiVisible}
+          dragHidden={isCanvasDragging}
           elements={activePage.children}
           totalCount={allElements.length}
           selectedIds={selectedIds}
@@ -703,6 +734,7 @@ onRestore={(id) =>
           morphHighlightId={hoverPairId}
           swapDropBox={swapDropBox}
           onGapDragStart={handleGapDragStart}
+          onPaddingDragStart={handlePaddingDragStart}
           onTidySpacing={handleTidySpacing}
           onDotDragStart={handleDotDragStart}
           viewportBox={viewportBox}
@@ -794,12 +826,13 @@ onRestore={(id) =>
 
         <StylePreviewContext.Provider value={stylePreview}>
           <InspectorPanel
-            hidden={!isUiVisible || commentsMode}
+            hidden={!isUiVisible || commentsMode || file.showHistory}
+            dragHidden={isCanvasDragging}
             doc={doc}
             setDoc={setDoc}
             docRef={docRef}
             tab={inspectorTab}
-            onTabChange={setInspectorTab}
+            onTabChange={handleInspectorTabChange}
             selectedElements={selectedElements}
             primarySelected={primarySelected || null}
             selectedIds={selectedIds}
@@ -839,6 +872,8 @@ onRestore={(id) =>
             activeTextSelection={inline.activeTextSelection}
             editingState={editingElementState}
             onChangeEditingState={setEditingElementState}
+            agentDocked={agentDocked}
+            agentContext={agentContext}
           />
         </StylePreviewContext.Provider>
 
@@ -867,47 +902,56 @@ onRestore={(id) =>
           onHtmlFileSelect={handleInsertHtmlFile}
           onHtmlUrlSelect={handleInsertHtmlUrlToolbar}
           onHtmlCodeSelect={handleInsertHtmlCodeToolbar}
-          onHtmlImportSelect={p.commands.handleImportHtmlFile}
-          onFigmaImportSelect={p.commands.handleImportFigmaExport}
           onSetScaleTool={tool.scaleTool.toggle}
           onOpenPlugin={handleOpenPluginToolbar}
+          agentOpen={agentDocked ? agentOpen && inspectorTab === "agent" : agentOpen}
+          onToggleAgent={toggleAgentPanel}
           onExitPathEdit={inline.exitPathEdit}
         />
 
-        {(() => {
-          if (runtime.status === "idle" || !openPluginId) return null;
-          const manifest = runtime.status === "ready" ? runtime.manifest : null;
+        <GlobalTooltip />
 
-          return (
-            <FloatingPluginPanel
-              pluginId={openPluginId ?? undefined}
-              title={manifest?.name ?? t("plugins.loading")}
-              onClose={() => {
-                setActivePluginId(null);
-                closePluginPanel();
-              }}
-              width={manifest?.width}
-              height={manifest?.height}
-              minWidth={manifest?.minWidth}
-              minHeight={manifest?.minHeight}
-              resize={manifest?.resize ?? "none"}
-              attribution={manifest?.attribution}
-            >
-              {runtime.status === "ready" ? (
-                <PluginBoundary message={t("plugins.crashed")}>
-                  <runtime.mod.Component context={pluginContext} />
-                </PluginBoundary>
-              ) : runtime.status === "error" ? (
-                <div className="p-3 flex flex-col gap-1 font-sans">
-                  <div className="text-ui text-ink">{t("plugins.failed")}</div>
-                  <div className="text-micro text-ink-muted break-words">{runtime.error}</div>
-                </div>
-              ) : (
-                <div className="p-3 text-ui text-ink-muted font-sans">{t("plugins.loading")}</div>
-              )}
-            </FloatingPluginPanel>
-          );
-        })()}
+        {quickPrompt && <QuickPromptBar selectedIds={selectedIds} />}
+
+        <ContextualHud
+          visible={isUiVisible && inspectorTab !== "prototype" && !commentsMode && !editingPathElement && !isCanvasDragging && !present.active && !file.showHistory}
+          doc={doc}
+          docRef={docRef}
+          primarySelected={primarySelected || null}
+          selectedElements={selectedElements}
+          selectedIds={selectedIds}
+          multiBounds={multiBounds}
+          zoom={zoom}
+          pan={pan}
+          onMutate={mutate}
+          onCommitSnapshot={commitSnapshot}
+          onWriteDoc={(nextDoc, discrete) =>
+            discrete === false ? setDoc(() => nextDoc) : commitSnapshot(nextDoc)
+          }
+          onDragStart={startDragGesture}
+          onDragEnd={endDragGesture}
+        />
+
+        <BottomControlsPill
+          hidden={!isUiVisible || file.showHistory}
+          zoom={zoom}
+          onZoomIn={handleZoomIn}
+          onZoomOut={handleZoomOut}
+          onZoomFit={handleZoomFit}
+          onZoomActualSize={handleZoomActualSize}
+        />
+
+        <PluginPanelsLayer
+          isUiVisible={isUiVisible}
+          dragHidden={isCanvasDragging}
+          commentsMode={commentsMode}
+          rightRailVisible={rightRailVisible}
+          inspectorCollapsed={inspectorCollapsed}
+          onToggleInspector={() => setInspectorCollapsed((v) => !v)}
+          agentContext={agentContext}
+          pluginContext={pluginContext}
+          selectedIds={selectedIds}
+        />
 
         {present.active && (
           <PresentOverlay

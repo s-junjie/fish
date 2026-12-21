@@ -1,7 +1,10 @@
 import { Fragment } from "preact";
 import { useMemo } from "preact/hooks";
 import { getActivePage } from "../../core/dsl/document-ops";
-import { DesignDocument, DesignElement, Paint, RectElement, TextElement } from "../../core/dsl/types";
+import { DesignDocument, DesignElement, FrameElement, Paint, RectElement, TextElement } from "../../core/dsl/types";
+import { layoutOf } from "../../core/dsl/layout-flat";
+import type { PaddingSide } from "../../core/geometry/padding-handles";
+import { PaddingHandlesOverlay } from "./PaddingHandlesOverlay";
 import { cornerRadiiOf } from "../../core/geometry/shape-path";
 import { GuideLine } from "../../core/geometry/snap-guides";
 import { getRotateCursor, getScaleCursor } from "../../core/geometry/transforms";
@@ -17,6 +20,7 @@ import {
 } from "../hooks/gradient-edit";
 import { imageCropTarget } from "../hooks/image-crop-edit";
 import { lineEndpointHud as lineEndpointHudSignal } from "../hooks/line-endpoint-hud";
+import { activeMediaId } from "../workspace-state";
 import { useSignalValue } from "../hooks/useSignalValue";
 import { useFrameResizeModifier } from "../hooks/useFrameResizeModifier";
 import { buildGradientGizmo } from "./GradientGizmo";
@@ -74,9 +78,11 @@ interface SelectionOverlayProps {
   gapDragActive?: boolean;
   dropBox?: { x: number; y: number; width: number; height: number } | null;
   onGapDragStart?: (e: any, handleId: string) => void;
+  onPaddingDragStart?: (e: any, frameId: string, side: PaddingSide) => void;
   onTidySpacing?: (axis: "x" | "y") => void;
   onDotDragStart?: (e: any, dot: any) => void;
   onResizePointerDown: (e: any, type: ResizeHandleType, el: DesignElement) => void;
+  onElementMouseDown?: (e: any, el: DesignElement) => void;
 onMultiResizePointerDown?: (e: any, type: ResizeHandleType, ids: Set<string>) => void;
   onRotatePointerDown: (e: any, corner: RotateCorner, el: DesignElement, angleOffset: number) => void;
   onEndpointPointerDown: (e: any, el: DesignElement, which: "start" | "end") => void;
@@ -125,9 +131,11 @@ export function SelectionOverlay({
   gapDragActive,
   dropBox,
   onGapDragStart,
+  onPaddingDragStart,
   onTidySpacing,
   onDotDragStart,
   onResizePointerDown,
+  onElementMouseDown,
   onMultiResizePointerDown,
   onRotatePointerDown,
   onEndpointPointerDown,
@@ -163,8 +171,28 @@ const handleStroke = 1.5 / zoom;
   const gradientStopIndex = useSignalValue(gradientStopIndexSignal);
   const cropEdit = useSignalValue(imageCropTarget);
   const endpointHud = useSignalValue(lineEndpointHudSignal);
+  const activeMedia = useSignalValue(activeMediaId);
   const modifierHeld = useFrameResizeModifier();
   const frameResizeKey = frameResizeKeyProp ?? modifierHeld;
+  const paddingFrame =
+    !isEditingPath &&
+    !isEditingText &&
+    !hideSmart &&
+    !handlesHidden &&
+    !transformLocked &&
+    smartHoverActive &&
+    selectedElements.length === 1 &&
+    visibleSelected.length === 1 &&
+    isSelectingTool(activeTool as ToolType) &&
+    primarySelected &&
+    primarySelected.visible !== false &&
+    primarySelected.type === "frame" &&
+    primarySelected.locked !== true &&
+    layoutOf(primarySelected) != null &&
+    !(gradientEdit && gradientEdit.elId === primarySelected.id) &&
+    !(cropEdit && cropEdit.elId === primarySelected.id)
+      ? (primarySelected as FrameElement)
+      : null;
   return (
     <>
       {!isEditingPath && !isEditingText && visibleSelected.length > 0 && isSelectingTool(activeTool as ToolType) && (
@@ -344,12 +372,72 @@ const cornerCursor = (base: string) => {
           pointerEvents: "none"
         };
 
+        const isInteractiveMedia = el.type === "html" || el.type === "video";
+        const showMediaDragChrome =
+          isInteractiveMedia &&
+          activeMedia === el.id &&
+          !isEditingText &&
+          !transformHandlesHidden &&
+          !gradientTarget &&
+          !cropTarget &&
+          Boolean(onElementMouseDown);
+        const startMediaDrag = (e: any) => {
+          e.stopPropagation();
+          e.preventDefault();
+          onElementMouseDown?.(e, el);
+        };
+
         return (
           <g
             data-frame-resize={frameOnly ? "true" : undefined}
             transform={matrixToSvg(worldM)}
             strokeWidth={strokeW}
           >
+            {showMediaDragChrome && (
+              <>
+                <rect
+                  data-media-drag-border={el.id}
+                  x={worldX - 4 / zoom}
+                  y={worldY - 4 / zoom}
+                  width={el.width + 8 / zoom}
+                  height={el.height + 8 / zoom}
+                  fill="none"
+                  stroke="transparent"
+                  strokeWidth={12 / zoom}
+                  pointerEvents="stroke"
+                  style={{ cursor: "grab" }}
+                  onMouseDown={startMediaDrag}
+                />
+                <g
+                  data-media-drag-handle={el.id}
+                  role="button"
+                  aria-label={t("common.dragToMove")}
+                  transform={`translate(${worldX + el.width / 2}, ${worldY - 18 / zoom})`}
+                  style={{ cursor: "grab" }}
+                  onMouseDown={startMediaDrag}
+                >
+                  <title>{t("common.dragToMove")}</title>
+                  <rect
+                    x={-18 / zoom}
+                    y={-8 / zoom}
+                    width={36 / zoom}
+                    height={16 / zoom}
+                    rx={8 / zoom}
+                    ry={8 / zoom}
+                    fill={accentColor}
+                    stroke={CANVAS_ON_SELECT}
+                    strokeWidth={1 / zoom}
+                  />
+                  {[-6, 0, 6].map((dx) => (
+                    <Fragment key={`grip_${dx}`}>
+                      <circle cx={dx / zoom} cy={-2.2 / zoom} r={1.25 / zoom} fill={CANVAS_ON_SELECT} stroke="none" pointerEvents="none" />
+                      <circle cx={dx / zoom} cy={2.2 / zoom} r={1.25 / zoom} fill={CANVAS_ON_SELECT} stroke="none" pointerEvents="none" />
+                    </Fragment>
+                  ))}
+                </g>
+              </>
+            )}
+
             {!gradientTarget && !cropTarget && (tiltOutline ? (
               <polygon {...outlineProps} data-selection-tilt="true" points={tiltOutline} />
             ) : (
@@ -523,6 +611,15 @@ const inset = Math.min(Math.max(tl, 10 / zoom), Math.min(el.width, el.height) / 
           </g>
         );
       })()}
+
+      {paddingFrame && onPaddingDragStart && (
+        <PaddingHandlesOverlay
+          doc={doc}
+          frame={paddingFrame}
+          zoom={zoom}
+          onDragStart={onPaddingDragStart}
+        />
+      )}
 
       {visibleSelected.length > 1 && (
         <>

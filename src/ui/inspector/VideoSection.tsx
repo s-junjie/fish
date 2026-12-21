@@ -119,7 +119,7 @@ export function VideoSection({
       {isIframe ? (
         <div className="flex items-center justify-between p-1.5 bg-raised/50 rounded-ctl border border-rule">
           <div className="flex items-center gap-1.5 text-ink text-meta font-medium">
-            <Tv size={12} className="text-brand" />
+            <Tv size={12} className="text-brand-strong" />
             <span>{asset?.name || "Web Video"}</span>
           </div>
           <span className="text-micro font-mono text-ink-dim">Iframe</span>
@@ -157,7 +157,7 @@ export function VideoSection({
               type="button"
               onClick={() => onMutate((el) => ({ ...el, loop: (el as VideoElement).loop === false ? true : false }), true)}
               className={`p-1 rounded-ctl transition-colors duration-micro ease-snap ${
-                vel.loop !== false ? "text-brand bg-brand-wash font-medium" : "text-ink-muted hover:text-ink hover:bg-raised"
+                vel.loop !== false ? "text-brand-strong bg-brand-wash font-medium" : "text-ink-muted hover:text-ink hover:bg-raised"
               }`}
               title={t("video.loop")}
               aria-label={t("video.loop")}
@@ -169,7 +169,7 @@ export function VideoSection({
               type="button"
               onClick={() => onMutate((el) => ({ ...el, muted: (el as VideoElement).muted === false ? true : false }), true)}
               className={`p-1 rounded-ctl transition-colors duration-micro ease-snap ${
-                vel.muted !== false ? "text-brand bg-brand-wash font-medium" : "text-ink-muted hover:text-ink hover:bg-raised"
+                vel.muted !== false ? "text-brand-strong bg-brand-wash font-medium" : "text-ink-muted hover:text-ink hover:bg-raised"
               }`}
               title={t("video.muted")}
               aria-label={t("video.muted")}
@@ -187,11 +187,11 @@ export function VideoSection({
             size="text"
             onClick={handleEmbed}
             disabled={isEmbedding}
-            className="text-micro font-medium"
+            className="text-micro"
           >
             {isEmbedding ? (
               <>
-                <Loader2 size={10} className="animate-spin mr-1 text-brand" />
+                <Loader2 size={10} className="animate-spin mr-1 text-brand-strong" />
                 {t("video.embedding")}
               </>
             ) : (

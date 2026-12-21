@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { ruleMatches } from "../src/core/import/html-dom";
+import { ruleMatches } from "../src/plugins/_shared/html-import/html-dom";
 
 /**
  * `@media` and `@supports` both carry a `conditionText`, so reading the

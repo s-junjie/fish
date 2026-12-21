@@ -90,7 +90,7 @@ export function useStyleBindAction<S extends DesignStyle>({
       {...triggerProps}
       onClick={(e) => toggleFrom(e.currentTarget)}
       className={`p-0.5 rounded-ctl transition-colors cursor-default ${
-        bound ? "text-brand" : "text-ink-dim hover:text-ink"
+        bound ? "text-brand-strong" : "text-ink-dim hover:text-ink"
       }`}
       title={t(TRIGGER_TITLE[styleType] ?? "styles.createStyle")}
       aria-label={t(TRIGGER_TITLE[styleType] ?? "styles.createStyle")}

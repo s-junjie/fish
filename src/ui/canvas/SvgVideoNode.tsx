@@ -23,14 +23,15 @@ export function SvgVideoNode({
   const radiusStyle = formatCssCornerRadius(el.borderRadius, el.borderRadiusY, el.width, el.height);
   const isIframe = uri ? isIframeVideoUrl(uri) : false;
   const isPresent = ctx.presentMode ?? ctx.frameTitles === false;
-  const pe = isPresent ? "auto" : "none";
+  const isInteractive = isPresent || ctx.interactiveMediaId === el.id;
+  const pe = isInteractive ? "auto" : "none";
   const commonStyle = { overflow: "hidden", borderRadius: radiusStyle, pointerEvents: pe } as const;
 
   return (
     <g
       transform={`translate(${el.x}, ${el.y})`}
-      onMouseDown={(e) => ctx.onElementMouseDown(e, el)}
-      onDblClick={onDoubleClick}
+      onMouseDown={isInteractive ? undefined : (e) => ctx.onElementMouseDown(e, el)}
+      onDblClick={isInteractive ? undefined : onDoubleClick}
     >
       {uri ? (
         <foreignObject
@@ -92,7 +93,7 @@ export function SvgVideoNode({
           strokeWidth={1}
         />
       )}
-      {!isPresent && (
+      {!isInteractive && (
         <path
           d={shapeLocalD}
           fill="transparent"

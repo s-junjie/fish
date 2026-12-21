@@ -57,15 +57,15 @@ The kit is self-contained: Node plus a local browser for rendering. There is no 
 {{SKILL_REFERENCES_ONLINE}}
 
 - **`references/intake.md`** — *when the request is under-specified*: whether it needs an intake at all, the one message that asks goal / format / material, the `intent.md` written from the answer, and the exits when no answer comes.
-- **`references/workflow.md`** — *before the first write*: draft-first vs blueprint & polish, `compose` / `apply` ops, verification, comments loop, and the pre-flight checklist.
-- **`references/dsl.md`** — *before authoring or structurally editing JSON*: the document model, tokens and styles, element primitives, CSS deltas, paint, typography, components, and silent traps.
+- **`references/workflow.md`** — *before the first write*: draft-first vs blueprint & polish, Flat DSL authoring and low-level ops, verification, comments loop, and the pre-flight checklist.
+- **`references/dsl.md`** — *before authoring or structurally editing a document*: the Flat DSL authoring syntax first (`--topic syntax`), then the stored JSON document model, tokens and styles, element primitives, CSS deltas, paint, typography, components, and silent traps.
 - **`references/assets.md`** — *only when the job needs real photos or icons*: available sources, credentials, licences, link vs embedded bytes, and the image ceiling.
 
 None of the four is a prerequisite for asking the intake questions. Three of them are prerequisites for writing, and the answer decides which parts of them the build actually touches.
 
 Task routing: *answering comments (`comments pending/context`)?* Start with `workflow.md §7` and open `dsl.md` only for unfamiliar properties. *Starting a design, or asked for something the file does not already do?* Ask the intake round first (`intake.md` §3), then `workflow.md` + `dsl.md` once the answer is in. *Editing or answering a change to one?* `workflow.md` + `dsl.md`, and skip the intake — the document's brief already covers it.
 
-`tools/fish.schema.json` publishes one spelling per key — the CSS name where CSS has one, the DSL name where it does not. Aliases are not published; never author a second spelling. It is a large reference file: **never read it whole** — list definitions and keys with `./tools/fish schema`, search by keyword with `./tools/fish schema --find <word>`, expand a type with `./tools/fish schema <Definition>`, or look up one key with `./tools/fish schema <key>` (`--json` for a machine; element aliases resolve to the published spelling). `./tools/fish --help` is the command syntax, `./tools/fish check` is the executable truth. If this documentation and the engine disagree, the engine wins.
+`tools/fish.schema.json` publishes one spelling per key — the CSS name where CSS has one, the DSL name where it does not. Aliases are not published; never author a second spelling. It is a large reference file: **never read it whole** — list definitions and keys with `./tools/fish schema`, search by keyword with `./tools/fish schema --find <word>`, read one `dsl.md` topic with `./tools/fish schema --topic <syntax|tokens|elements|layout|guides|paint|effects|text|components|assets>`, expand a type with `./tools/fish schema <Definition>`, or look up one key with `./tools/fish schema <key>` (`--json` for a machine; element aliases resolve to the published spelling). `./tools/fish --help` is the command syntax, `./tools/fish check` is the executable truth. If this documentation and the engine disagree, the engine wins.
 
 ## Hard rules
 

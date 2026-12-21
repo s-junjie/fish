@@ -1,6 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import { writtenKeyOf, INPUT_ONLY_KEYS } from "../dsl/written-keys";
+import { DSL_GUIDE_TOPICS, parseDslSections } from "../../plugins/_shared/agent-core/dsl-sections";
+import { TERM_SYNONYMS } from "../../plugins/_shared/agent-core/schema-lookup";
+import { FLAT_DSL_GRAMMAR } from "../../plugins/_shared/agent-core/flat-dsl";
 
 type Property = Record<string, unknown>;
 type SchemaNode = Record<string, unknown> & {
@@ -26,9 +29,42 @@ type CatalogEntry = {
   pattern?: string;
   keys: string[];
 };
-export type SchemaOpts = { json: boolean; list?: boolean; find?: string };
+export type SchemaOpts = { json: boolean; list?: boolean; find?: string; topic?: string };
 
 const FILE = "fish.schema.json";
+
+function dslDocPath(script = process.argv[1]): string | null {
+  const dir = script ? path.dirname(script) : "";
+  const candidates = [
+    ...(script ? [path.join(dir, "..", "references", "dsl.md"), path.join(dir, "references", "dsl.md")] : []),
+    path.resolve("references", "dsl.md"),
+    path.resolve("agent-kit", "references", "dsl.md")
+  ];
+  return candidates.find((candidate) => fs.existsSync(candidate)) ?? null;
+}
+
+function runTopic(topic: string, json: boolean): number {
+  const docPath = dslDocPath();
+  if (!docPath) {
+    console.error("cannot find references/dsl.md beside the kit — re-install the kit");
+    return 1;
+  }
+  const key = topic.trim().toLowerCase();
+  const sections = parseDslSections(fs.readFileSync(docPath, "utf8"));
+  const content = sections.get(key as (typeof DSL_GUIDE_TOPICS)[number]);
+  if (!content) {
+    const msg = `unknown topic "${topic}". Available: ${DSL_GUIDE_TOPICS.join(", ")}`;
+    if (json) console.log(JSON.stringify({ ok: false, topic, available: DSL_GUIDE_TOPICS, error: msg }));
+    else console.error(msg);
+    return 2;
+  }
+  if (json) {
+    console.log(JSON.stringify({ ok: true, topic: key, content, ...(key === "syntax" ? { grammar: FLAT_DSL_GRAMMAR } : {}) }));
+  } else {
+    console.log(content);
+  }
+  return 0;
+}
 
 function schemaPath(script = process.argv[1]): string | null {
   const dir = script ? path.dirname(script) : "";
@@ -161,23 +197,32 @@ function runList(schema: JsonSchema, all: Match[], json: boolean): number {
 
 function findMatches(schema: JsonSchema, all: Match[], query: string) {
   const q = query.trim().toLowerCase();
+  const terms = [q, ...(TERM_SYNONYMS[q] ?? [])];
+  const anyMatches = (text: string) => terms.some((t) => text.includes(t));
   const defs = definitionEntries(schema).filter(([name, node]) => {
-    if (name.toLowerCase().includes(q)) return true;
-    if (typeof node.description === "string" && node.description.toLowerCase().includes(q)) return true;
-    if (Array.isArray(node.enum) && node.enum.some((v) => String(v).toLowerCase().includes(q))) return true;
+    if (anyMatches(name.toLowerCase())) return true;
+    if (typeof node.description === "string" && anyMatches(node.description.toLowerCase())) return true;
+    if (Array.isArray(node.enum) && node.enum.some((v) => anyMatches(String(v).toLowerCase()))) return true;
     return false;
   });
-  const keyHits: Match[] = [];
+  const exactKeyHits: Match[] = [];
+  const expandedKeyHits: Match[] = [];
   const textHits: Match[] = [];
   for (const entry of all) {
-    if (entry.key.toLowerCase().includes(q) || entry.definition.toLowerCase().includes(q)) {
-      keyHits.push(entry);
+    const keyLow = entry.key.toLowerCase();
+    const defLow = entry.definition.toLowerCase();
+    if (keyLow.includes(q) || defLow.includes(q)) {
+      exactKeyHits.push(entry);
+      continue;
+    }
+    if (anyMatches(keyLow) || anyMatches(defLow)) {
+      expandedKeyHits.push(entry);
       continue;
     }
     const text = JSON.stringify(entry.property).toLowerCase();
-    if (text.includes(q)) textHits.push(entry);
+    if (text.includes(q) || anyMatches(text)) textHits.push(entry);
   }
-  return { defs, matches: [...keyHits, ...textHits] };
+  return { defs, matches: [...exactKeyHits, ...expandedKeyHits, ...textHits] };
 }
 
 function runFind(schema: JsonSchema, all: Match[], query: string, json: boolean): number {
@@ -284,6 +329,8 @@ const DEF_ALIASES: Readonly<Record<string, string>> = {
 };
 
 export function schemaCommand(key: string, opts: SchemaOpts): number {
+  if (opts.topic !== undefined) return runTopic(opts.topic, opts.json);
+
   const file = schemaPath();
   if (!file) {
     console.error(`cannot find ${FILE} beside tools/fish — re-install the kit`);

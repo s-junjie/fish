@@ -4,7 +4,7 @@ import path from "node:path";
 
 // Two claims about the zoom keys, both of which are only true together:
 //
-//   1. `Shift+1` frames every VISIBLE layer inside the part of the canvas the
+//   1. `Z` frames every VISIBLE layer inside the part of the canvas the
 //      floating panels leave uncovered — the canvas is full-bleed, so "fits" and
 //      "fits without sitting under the inspector" are different claims
 //   2. `Shift+0` sits at 1:1 with the middle of that area held still
@@ -41,6 +41,13 @@ page.on("console", (m) => {
 
 await page.goto(pathToFileURL(html).href);
 await page.waitForFunction(() => !!window.__FISH_BRIDGE__);
+await page.waitForSelector('[data-toggle-right-inspector="true"]', { timeout: 5000 }).catch(() => {});
+await page.evaluate(() => {
+  const btn = document.querySelector('[data-toggle-right-inspector="true"]');
+  const bar = btn?.closest('[data-ui-panel="top"]');
+  if (btn && bar && getComputedStyle(bar).pointerEvents !== "none" && !document.querySelector('[data-ui-panel="right"]')) btn.click();
+});
+await page.waitForTimeout(80);
 await page.evaluate((elements) => {
   const bridge = window.__FISH_BRIDGE__;
   const base = bridge.getDoc();
@@ -125,8 +132,8 @@ check("both fixture layers render", seeded === 2, `rendered=${seeded}`);
 const initial = await view();
 check("the canvas opens zoom-to-fit at 0.8", Math.abs(initial.zoom - 0.8) < 1e-6, `zoom=${initial.zoom}`);
 
-// ---- 1. Shift + 1 ----------------------------------------------------------
-await page.keyboard.press("Shift+1");
+// ---- 1. Z ------------------------------------------------------------------
+await page.keyboard.press("z");
 await idle();
 
 const area = await uncovered();
@@ -142,7 +149,7 @@ const content = {
 const overlaps = (r, c) => Math.min(r.right, c.right) > Math.max(r.left, c.left) && Math.min(r.bottom, c.bottom) > Math.max(r.top, c.top);
 const covered = (await chromeRects()).filter((r) => overlaps(r, content));
 check(
-  "Shift+1 frames the layers clear of every panel",
+  "Z frames the layers clear of every panel",
   covered.length === 0,
   covered.length ? `overlaps ${covered.map((r) => r.side).join(", ")}` : `content=${JSON.stringify(content)}`
 );
@@ -163,6 +170,35 @@ check(
   Math.abs(tightest - FIT_MARGIN * 2) <= 2,
   `leftoverX=${leftoverX.toFixed(1)} leftoverY=${leftoverY.toFixed(1)} expected=${FIT_MARGIN * 2}`
 );
+
+await page.click('[data-layer-row="z_a"]');
+await idle();
+await page.keyboard.press("z");
+await idle();
+const selectedA = await boxOf("z_a");
+const selectedArea = await uncovered();
+check(
+  "Z frames the selection when one exists",
+  Math.abs((selectedA.left + selectedA.right) / 2 - (selectedArea.left + selectedArea.right) / 2) <= 2 &&
+    Math.abs((selectedA.top + selectedA.bottom) / 2 - (selectedArea.top + selectedArea.bottom) / 2) <= 2,
+  `A centre ${(selectedA.left + selectedA.right) / 2},${(selectedA.top + selectedA.bottom) / 2} vs area centre ${(selectedArea.left + selectedArea.right) / 2},${(selectedArea.top + selectedArea.bottom) / 2}`
+);
+
+await page.click('[data-zoom-value="true"]');
+await page.click('[data-zoom-fit="true"]');
+await idle();
+const menuA = await boxOf("z_a");
+check(
+  "the Zoom to fit menu item produces the same frame as Z",
+  Math.abs(menuA.left - selectedA.left) <= 1 &&
+    Math.abs(menuA.top - selectedA.top) <= 1 &&
+    Math.abs(menuA.width - selectedA.width) <= 1 &&
+    Math.abs(menuA.height - selectedA.height) <= 1,
+  `Z ${JSON.stringify(selectedA)} vs menu ${JSON.stringify(menuA)}`
+);
+
+await page.click('[data-contextual-toggle="true"]');
+await idle();
 
 // ---- 2. Shift + 0 ----------------------------------------------------------
 const focusX = (area.left + area.right) / 2;
@@ -192,7 +228,7 @@ check(
 // ---- 3. a hidden layer is not part of what "fit" frames --------------------
 await page.click('[data-layer-eye="z_b"]');
 await idle();
-await page.keyboard.press("Shift+1");
+await page.keyboard.press("z");
 await idle();
 
 // A is the only visible layer left, so framing it means its own centre is the
@@ -202,17 +238,17 @@ const focused = await worldAt(
   (await uncovered()).top + ((await uncovered()).bottom - (await uncovered()).top) / 2
 );
 check(
-  "Shift+1 frames the visible layers only: a hidden one does not drag the box",
+  "Z frames the visible layers only: a hidden one does not drag the box",
   Math.abs(focused.x - A_W / 2) <= 2 && Math.abs(focused.y - A_H / 2) <= 2,
   `area centre is at world (${focused.x.toFixed(1)}, ${focused.y.toFixed(1)}), A centre is (${A_W / 2}, ${A_H / 2})`
 );
 
 // ---- 4. a text field keeps the keyboard ------------------------------------
-// Every zoom key is also reachable as an ordinary character, and `1` / `2` / `+` /
-// `-` are reachable WITHOUT Shift, so a field holding the keyboard is the only
-// thing between typing a number into a name and moving the view. A leaked binding
-// here would be invisible in every other assertion here and would corrupt a
-// rename, so the whole set is pressed, not just the two the claim was written for.
+// Every zoom key is also reachable as an ordinary character, and `z` / digits /
+// `+` / `-` are plain keys, so a field holding the keyboard is the only thing
+// between typing into a name and moving the view. A leaked binding here would be
+// invisible in every other assertion here and would corrupt a rename, so the
+// whole set is pressed, not just the two the claim was written for.
 const beforeTyping = await view();
 await page.dblclick('[data-layer-row="z_a"]');
 await page.waitForTimeout(250);
@@ -221,7 +257,7 @@ const editing = await page.evaluate(() => {
   return el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA") ? el.tagName : null;
 });
 if (editing) {
-  const typed = ["Shift+0", "Shift+1", "Shift+2", "1", "2", "+", "-"];
+  const typed = ["Shift+0", "z", "1", "2", "+", "-"];
   for (const keys of typed) {
     await page.keyboard.press(keys);
   }
@@ -237,7 +273,7 @@ if (editing) {
   const fieldValue = await page.evaluate(() => (document.activeElement ? document.activeElement.value : ""));
   check(
     "and every one of those keys reached the field instead of being eaten",
-    [...new Set("012+-")].every((c) => fieldValue.includes(c)),
+    [...new Set("012+-z")].every((c) => fieldValue.includes(c)),
     `value=${JSON.stringify(fieldValue)}`
   );
   await page.keyboard.press("Escape");

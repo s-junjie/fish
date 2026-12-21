@@ -25,9 +25,8 @@ export default {
         micro: ["9px", { lineHeight: "1", letterSpacing: "0.18em", fontWeight: "600" }],
         ui: ["12px", { lineHeight: "1.45" }],
         readout: ["12px", { lineHeight: "1.2", letterSpacing: "-0.02em" }],
-        display: ["15px", { lineHeight: "1.2", letterSpacing: "-0.01em", fontWeight: "600" }],
         displaySm: ["13px", { lineHeight: "1.2", letterSpacing: "-0.01em", fontWeight: "600" }],
-        row: ["10.5px", { lineHeight: "1.3", letterSpacing: "-0.01em" }],
+        row: ["11px", { lineHeight: "1.3", letterSpacing: "-0.005em" }],
         tab: ["11px", { lineHeight: "1.3", letterSpacing: "0.02em" }],
         unit: ["8.5px", { lineHeight: "1", letterSpacing: "0.04em" }],
         code: ["10px", { lineHeight: "1.2", letterSpacing: "0" }],
@@ -39,7 +38,7 @@ export default {
         panel: radius("panel"),
         ctl: radius("ctl"),
         swatch: radius("swatch"),
-        pill: radius("pill"),
+        popover: radius("popover"),
         dock: radius("dock"),
         "dock-ctl": radius("dock-ctl"),
       },
@@ -48,21 +47,24 @@ export default {
         panel: shadow("panel"),
         popover: shadow("popover"),
         modal: shadow("modal"),
+        brand: shadow("brand"),
       },
 
       transitionDuration: {
+        DEFAULT: duration("micro"),
         micro: duration("micro"),
         base: duration("base"),
         slide: duration("slide"),
       },
       transitionTimingFunction: {
+        DEFAULT: easing("snap"),
         snap: easing("snap"),
         slide: easing("slide"),
       },
       keyframes: {
         "pop-in": {
-          from: { opacity: "0", transform: "scale(.97)" },
-          to: { opacity: "1", transform: "scale(1)" },
+          from: { opacity: "0", transform: "scale(.96) translateY(5px)" },
+          to: { opacity: "1", transform: "scale(1) translateY(0)" },
         },
         "fade-in": { from: { opacity: "0" }, to: { opacity: "1" } },
         "pulse-soft": {
@@ -71,13 +73,16 @@ export default {
         },
       },
       animation: {
-        "pop-in": `pop-in ${duration("micro")} ${easing("snap")}`,
+        "pop-in": `pop-in ${duration("base")} ${easing("snap")}`,
         "fade-in": `fade-in ${duration("base")} ${easing("snap")}`,
         "pulse-soft": `pulse-soft ${duration("pulse")} ${easing("soft")} infinite`,
       },
 
       colors: {
         paper: color("paper"),
+        "present-void": color("present-void"),
+        tooltip: color("tooltip"),
+        "tooltip-ink": color("tooltip-ink"),
         panel: color("panel"),
         surface: color("surface"),
         raised: color("raised"),
@@ -92,6 +97,8 @@ export default {
         "swatch-ring": color("swatch-ring"),
 
         brand: color("brand"),
+        "brand-strong": color("brand-strong"),
+        "brand-icon": color("brand-icon"),
         "brand-wash": color("brand-wash"),
         "brand-ink": color("brand-ink"),
         "brand-ink-soft": color("brand-ink-soft"),
@@ -117,7 +124,10 @@ export default {
   },
   plugins: [
     ({ addBase }) => {
-      addBase({ ":root": cssVariables() });
+      addBase({
+        ":root": cssVariables(),
+        "[data-present-overlay]": cssVariables()
+      });
     }
   ],
 }

@@ -110,6 +110,24 @@ describe("backdrop LOD only gates on the backdrop's own box", () => {
   });
 });
 
+describe("backdrop LOD suspends heavy backdrop sets during active pan/zoom gestures", () => {
+  it("keeps backdrops painted during gestures when count is within the budget", () => {
+    const divs = Array.from({ length: 6 }, () => fakeDiv("blur(12px)", "160", "160"));
+    applyBackdropLod(rootOf(divs) as any, 1, true);
+    expect(divs.every((d) => d.style.backdropFilter === "blur(12px)")).toBe(true);
+  });
+
+  it("suspends backdrops during gestures above the budget and restores them on settle", () => {
+    const divs = Array.from({ length: 7 }, () => fakeDiv("blur(12px)", "160", "160"));
+    applyBackdropLod(rootOf(divs) as any, 1, true);
+    expect(divs.every((d) => d.style.backdropFilter === "none")).toBe(true);
+    expect(divs.every((d) => d.style["-webkit-backdrop-filter"] === "none")).toBe(true);
+
+    applyBackdropLod(rootOf(divs) as any, 1, false);
+    expect(divs.every((d) => d.style.backdropFilter === "blur(12px)")).toBe(true);
+  });
+});
+
 /**
  * The stub above is built with the attribute `applyBackdropLod` already looks
  * for, so it cannot see whether the renderer ever writes it — and nothing links

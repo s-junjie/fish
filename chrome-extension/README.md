@@ -30,8 +30,8 @@ A Chrome extension to capture any web element or entire page and paste directly 
 3. Choose:
    - **Pick Element**: Hover and click the target component on the page.
    - **Capture Full Page**: Copy the whole document layout.
-4. Open your FISH design document (e.g. `dist/index.html` or your `.fish.html` file).
-5. Press **`⌘V`** (`Ctrl+V` on Windows) to paste.
+4. Open your FISH design document (e.g. `dist/index.html` or your `.fish.html` file) and make sure the **Import** plugin (`fish.importer`) is installed from **Resources (`Shift+I`)**.
+5. Press **`⌘V`** (`Ctrl+V` on Windows) on the canvas (or inside the **Import** plugin panel) to paste.
 6. The captured element is converted into editable frames, text layers, vector rectangles, and styles!
 
 ---

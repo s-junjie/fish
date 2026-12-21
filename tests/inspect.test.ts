@@ -134,10 +134,12 @@ describe("what may be written on it", () => {
     expect(found.instance?.masterName).toBe("Button");
     const label = found.instance?.slots.find((s) => s.id === "label");
     const plate = found.instance?.slots.find((s) => s.id === "plate");
-    expect(label?.properties).toContain("content");
-    expect(plate?.properties).toContain("fills");
+    const labelProps = label?.properties ?? found.instance?.overridableByType?.[label!.type];
+    const plateProps = plate?.properties ?? found.instance?.overridableByType?.[plate!.type];
+    expect(labelProps).toContain("content");
+    expect(plateProps).toContain("fills");
     // `content` on a rect has no write branch, so it must not be offered.
-    expect(plate?.properties).not.toContain("content");
+    expect(plateProps).not.toContain("content");
     expect(found.instance?.slotsTotal).toBe(2);
   });
 

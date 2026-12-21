@@ -156,12 +156,12 @@ const COLOR_UTILITY =
 const THEME_SCALES = new Set([
   // fontSize — the type scale. Every step carries its own tracking, so a size
   // name is never interchangeable with a bare `text-[Npx]`.
-  "micro", "ui", "readout", "display", "displaySm",
+  "micro", "ui", "readout", "displaySm",
   "row", "tab", "unit", "code", "meta", "tag",
   // borderRadius
-  "panel", "ctl", "swatch", "pill", "dock", "dock-ctl",
+  "panel", "ctl", "swatch", "popover", "dock", "dock-ctl",
   // boxShadow
-  "popover", "modal",
+  "popover", "modal", "brand",
 ]);
 
 const NOT_A_COLOR = new RegExp(
@@ -239,6 +239,9 @@ const RADIUS_ALLOWED = new Set(["rounded-[1px]", "rounded-[inherit]"]);
 
 /** Bare `rounded` — Tailwind's default 4px, i.e. `rounded-ctl` written alone. */
 const BARE_RADIUS = /^rounded$/;
+
+/** Stock Tailwind radius utilities outside the token scale. */
+const STOCK_RADIUS = /^rounded-(?:sm|md|lg|xl|2xl|3xl|xs|none)$/;
 
 const STOCK_SHADOW = /^shadow-(?:sm|md|lg|xl|2xl|inner)$/;
 
@@ -562,6 +565,62 @@ describe("ui tokenization and i18n (AGENTS.md §3, §4)", () => {
         if (allowReason) return;
         const hits = [...code.matchAll(SVG_ATTR_EXPR_COLOUR)].map((m) => m[0]);
         expect(hits, `${rel}: a fallback branch of fill={…} needs a token too`).toEqual([]);
+      });
+
+      it("uses only theme radius tokens", () => {
+        if (allowReason) return;
+        const hits = classNameTokens(raw).map(stripVariants).filter((t) => STOCK_RADIUS.test(t));
+        expect(
+          [...new Set(hits)],
+          `${rel}: rounded-swatch / rounded-ctl / rounded-popover / rounded-panel / rounded-dock are the radius scale`
+        ).toEqual([]);
+      });
+
+      it("never stacks a border on a floating shadow", () => {
+        if (allowReason) return;
+        const hits: string[] = [];
+        for (const body of classNameBodies(raw)) {
+          const toks = body.split(/\s+/).map((t) => stripVariants(t.trim())).filter(Boolean);
+          const hasShadow = toks.some((t) => /^shadow-(?:panel|popover|modal)$/.test(t));
+          const hasBorder = toks.some((t) => /^border(?:-(?:rule|rule-strong|b|t|l|r))?$/.test(t));
+          if (hasShadow && hasBorder) hits.push(body.trim().slice(0, 90));
+        }
+        expect(
+          hits,
+          `${rel}: the shadow's 1px ring is the hairline — do not add a border to a floating surface`
+        ).toEqual([]);
+      });
+
+      it("does not override preset text weights", () => {
+        const hits: string[] = [];
+        for (const body of classNameBodies(raw)) {
+          const toks = body.split(/\s+/).map((t) => stripVariants(t.trim())).filter(Boolean);
+          if (
+            toks.some((t) => /^text-(?:micro|displaySm)$/.test(t)) &&
+            toks.some((t) => /^font-(?:medium|semibold|bold)$/.test(t))
+          ) {
+            hits.push(body.trim().slice(0, 90));
+          }
+        }
+        expect(
+          hits,
+          `${rel}: text-micro and text-displaySm already fix their weight at 600`
+        ).toEqual([]);
+      });
+
+      it("uses brand-strong for brand-toned text", () => {
+        const hits = classNameTokens(raw)
+          .map(stripVariants)
+          .filter((t) => /^text-brand(?:\/\d+)?$/.test(t));
+        expect(
+          [...new Set(hits)],
+          `${rel}: brand is a fill; text on surfaces uses brand-strong`
+        ).toEqual([]);
+      });
+
+      it("never animates every property", () => {
+        const hits = classNameTokens(raw).map(stripVariants).filter((t) => t === "transition-all");
+        expect([...new Set(hits)], `${rel}: name the transitioned properties`).toEqual([]);
       });
     });
   }

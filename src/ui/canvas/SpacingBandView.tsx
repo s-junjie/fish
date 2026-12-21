@@ -1,11 +1,12 @@
-import { SpacingBand } from "../../core/geometry/spacing-bands";
+import { SpacingBand, SpacingKind } from "../../core/geometry/spacing-bands";
+import { t } from "../../i18n";
 import { CANVAS_CORAL, CANVAS_MARGIN, CANVAS_ON_SELECT, withAlpha } from "./canvas-colors";
 import { CANVAS_CHROME_TEXT } from "./canvas-text";
 
 
 const MIN_THICKNESS = 2.5;
 
-export function SpacingBandView({ band, zoom }: { band: SpacingBand; zoom: number }) {
+export function SpacingBandView({ band, zoom, kind }: { band: SpacingBand; zoom: number; kind?: SpacingKind }) {
   const floor = MIN_THICKNESS / zoom;
   const w = Math.max(band.width, floor);
   const h = Math.max(band.height, floor);
@@ -13,8 +14,14 @@ export function SpacingBandView({ band, zoom }: { band: SpacingBand; zoom: numbe
   const y = band.cy - h / 2;
 
   const label = band.label;
+  const displayLabel =
+    kind === "padding"
+      ? `${t("stack.padding")} ${label}`
+      : kind === "gap"
+        ? `${t("stack.gap")} ${label}`
+        : label;
   const labelH = 13 / zoom;
-  const labelW = (label.length * 6 + 9) / zoom;
+  const labelW = (displayLabel.length * 6 + 9) / zoom;
   const strokeW = 1 / zoom;
   const isMargin = band.tone === "margin";
   const accent = isMargin ? CANVAS_MARGIN : CANVAS_CORAL;
@@ -56,7 +63,7 @@ export function SpacingBandView({ band, zoom }: { band: SpacingBand; zoom: numbe
           fontWeight={600}
           fill={CANVAS_ON_SELECT}
         >
-          {label}
+          {displayLabel}
         </text>
       </g>
     </g>

@@ -64,9 +64,9 @@ export function HtmlEmbedSection({ primarySelected, doc, onMutate }: HtmlEmbedSe
       <div className="flex items-center justify-between p-1.5 bg-raised/50 rounded-ctl border border-rule">
         <div className="flex items-center gap-1.5 text-ink text-meta font-medium min-w-0">
           {isUrl ? (
-            <Globe size={12} className="text-brand shrink-0" />
+            <Globe size={12} className="text-brand-strong shrink-0" />
           ) : (
-            <FileCode2 size={12} className="text-brand shrink-0" />
+            <FileCode2 size={12} className="text-brand-strong shrink-0" />
           )}
           <span className="truncate">{el.name || t("htmlEmbed.noSource")}</span>
         </div>
@@ -90,7 +90,7 @@ export function HtmlEmbedSection({ primarySelected, doc, onMutate }: HtmlEmbedSe
               if (e.key === "Enter") (e.target as HTMLInputElement).blur();
             }}
             className={`flex-1 min-w-0 h-[25px] px-[7px] bg-inset rounded-swatch text-row text-ink placeholder:text-ink-muted focus:outline-none ring-1 ring-inset ${
-              invalid ? "ring-measure-coral/70" : "ring-transparent focus:ring-brand"
+              invalid ? "ring-measure-coral/70" : "ring-transparent focus:ring-rule-strong"
             }`}
           />
           {}

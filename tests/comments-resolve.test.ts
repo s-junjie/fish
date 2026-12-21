@@ -299,7 +299,7 @@ describe("comments resolve behaviour", () => {
     render(null, root);
   });
 
-  it("renders a divider between comment and plugin/resources in BottomToolbar", () => {
+  it("keeps comment out of BottomToolbar while plugins and agent stay in it", () => {
     const root: any = makeNode(1, "DIV");
     render(
       h(BottomToolbar, {
@@ -310,24 +310,17 @@ describe("comments resolve behaviour", () => {
         currentShapeTool: "rect",
         setCurrentShapeTool: () => {},
         isCanvasPanning: false,
-        setHintMessage: () => {}
+        setHintMessage: () => {},
+        onOpenPlugin: () => {},
+        onToggleAgent: () => {}
       }),
       root
     );
 
-    const commentBtn = findByAttr(root, "data-tool", "comment")[0];
-    expect(commentBtn).toBeDefined();
-
-    // The divider is a sibling between comment and resources
-    const parent = commentBtn.parentNode;
-    const commentIndex = parent.childNodes.indexOf(commentBtn);
-    const divider = parent.childNodes[commentIndex + 1];
-
-    expect(divider.className).toContain("w-px");
-    expect(divider.className).toContain("bg-rule-strong");
-
-    const resourcesBtn = parent.childNodes[commentIndex + 2];
-    expect(findByAttr(resourcesBtn, "data-tool", "resources").length).toBe(1);
+    expect(findByAttr(root, "data-tool", "comment").length).toBe(0);
+    expect(findByAttr(root, "data-tool", "resources").length).toBe(1);
+    expect(findByAttr(root, "data-tool", "agent").length).toBe(1);
+    expect(findByAttr(root, "data-agent-trigger").length).toBe(1);
     render(null, root);
   });
 });

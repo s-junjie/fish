@@ -3,8 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 import zlib from "node:zlib";
 import { fileURLToPath } from "node:url";
-import { buildStoredZip, FISH_BUNDLE_MANIFEST } from "../src/core/import/figma-bundle.ts";
-import type { FigmaFileResponse } from "../src/core/import/figma-types.ts";
+import { buildStoredZip, FISH_BUNDLE_MANIFEST } from "../src/plugins/importer/figma/figma-bundle.ts";
+import type { FigmaFileResponse } from "../src/plugins/importer/figma/figma-types.ts";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const file = JSON.parse(fs.readFileSync(path.join(root, "scripts/fixtures/figma-sample-screen.json"), "utf8")) as FigmaFileResponse;

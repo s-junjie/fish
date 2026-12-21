@@ -94,7 +94,7 @@ export function EffectPanel({
       data-effect-panel="1"
       data-inspector-activity="true"
       style={placementStyle(pos, PANEL_WIDTH)}
-      className="fixed z-[60] bg-panel border border-rule-strong rounded-pill shadow-popover p-2.5 space-y-2.5 text-ui text-ink select-none animate-pop-in"
+      className="fixed z-[60] bg-panel rounded-popover shadow-popover p-2.5 space-y-2.5 text-ui text-ink select-none animate-pop-in"
     >
       <PanelHeader
         title={effectLabel(

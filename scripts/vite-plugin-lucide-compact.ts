@@ -87,6 +87,10 @@ export function lucideCompactPlugin(): Plugin {
       code += `  };\n`;
       code += `}\n\n`;
 
+      code += `const SHELL_ICON_NODES = {};\n`;
+      code += `globalThis.__FISH_SHELL_ICON_NODES__ = SHELL_ICON_NODES;\n\n`;
+
+      let idx = 0;
       for (const icon of Array.from(icons).sort()) {
         const file = exportMap.get(icon);
         if (!file) {
@@ -99,7 +103,12 @@ export function lucideCompactPlugin(): Plugin {
           delete cleanAttrs.key;
           return [tag, cleanAttrs];
         });
-        code += `export const ${icon} = createIcon(${JSON.stringify(nodes)});\n`;
+        const kebab = file.replace(/\.m?js$/, "");
+        const varName = `_n${idx}`;
+        idx += 1;
+        code += `const ${varName} = ${JSON.stringify(nodes)};\n`;
+        code += `SHELL_ICON_NODES[${JSON.stringify(kebab)}] = ${varName};\n`;
+        code += `export const ${icon} = createIcon(${varName});\n`;
       }
       return code;
     },

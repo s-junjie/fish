@@ -1,12 +1,10 @@
-import { type DesignDocument, type DesignElement, type Effect, type InstanceElement } from "../../core/dsl/types";
+import { type DesignDocument, type DesignElement } from "../../core/dsl/types";
 import { getActivePage } from "../../core/dsl/document-ops";
 import { elementAABB } from "../../core/geometry/element-bounds";
 import { transformBoundsToAABB, type Rect } from "../../core/geometry/bounds";
-import { findMasterComponent } from "../../core/interactions/component-inventory";
-import { resolveInstanceBox } from "../../core/interactions/instance-inherit";
+import { effectsReach, resolvePageExportBounds } from "../../core/geometry/page-bounds";
 import { worldMatrixOf } from "../../core/interactions/component-swap";
 import { measureElement } from "../../core/measure";
-import { dropShadowReach } from "../canvas/shadow-lod";
 import type { ExportBounds } from "../../core/export";
 
 export function exportBounds(
@@ -14,12 +12,12 @@ export function exportBounds(
   selected: readonly DesignElement[]
 ): ExportBounds {
   if (selected.length === 0) {
-    const canvas = getActivePage(doc).canvas || doc.canvas;
+    const resolved = resolvePageExportBounds(doc, getActivePage(doc), { includeEffects: true });
     return {
-      x: 0,
-      y: 0,
-      width: Math.max(1, Math.round(canvas.width ?? 1080)),
-      height: Math.max(1, Math.round(canvas.height ?? 1080))
+      x: resolved.x,
+      y: resolved.y,
+      width: Math.max(1, Math.round(resolved.width)),
+      height: Math.max(1, Math.round(resolved.height))
     };
   }
 
@@ -62,25 +60,6 @@ export function exportBounds(
     width: Math.max(1, Math.round(maxX - minX)),
     height: Math.max(1, Math.round(maxY - minY))
   };
-}
-
-function paintedEffects(doc: DesignDocument, el: DesignElement): Effect[] {
-  if (el.type !== "instance") return el.effects ?? [];
-  const master = el.componentId ? findMasterComponent(doc, el.componentId) : null;
-  return master ? resolveInstanceBox(el as InstanceElement, master).effects : el.effects ?? [];
-}
-
-function effectsReach(doc: DesignDocument, el: DesignElement): number {
-  let reach = 0;
-  for (const ef of paintedEffects(doc, el)) {
-    if (!ef || ef.enabled === false) continue;
-    if (ef.type === "drop-shadow") {
-      reach = Math.max(reach, dropShadowReach(ef));
-    } else if (ef.type === "layer-blur") {
-      reach = Math.max(reach, Math.max(0, ef.blur ?? 0) * 3);
-    }
-  }
-  return reach;
 }
 
 function tiltProjectedSize(el: DesignElement): { w: number; h: number } | null {

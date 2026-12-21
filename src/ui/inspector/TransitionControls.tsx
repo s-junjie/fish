@@ -11,7 +11,7 @@ import { t } from "../../i18n";
 import { ROW_TIGHT_CLASS } from "../row-style";
 
 function TransitionIcon({ kind }: { kind: SlideTransition }) {
-  const stroke = { stroke: "currentColor", strokeWidth: 1.3, fill: "none" } as const;
+  const stroke = { stroke: "currentColor", strokeWidth: 1.17, fill: "none" } as const;
   const round = { strokeLinecap: "round", strokeLinejoin: "round" } as const;
   switch (kind) {
     case "none":
@@ -62,7 +62,7 @@ const DIRECTIONS = [
 
 const arrow = (d: string) => (
   <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
-    <path d={d} stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
+    <path d={d} stroke="currentColor" strokeWidth="1.17" strokeLinecap="round" strokeLinejoin="round" />
   </svg>
 );
 

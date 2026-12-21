@@ -261,7 +261,7 @@ export function InteractionPanel({
       data-interaction-panel="1"
       data-inspector-activity="true"
       style={placementStyle(pos, PANEL_WIDTH)}
-      className="fixed z-[60] bg-panel border border-rule-strong rounded-pill shadow-popover p-2.5 space-y-2.5 text-ui text-ink select-none animate-pop-in"
+      className="fixed z-[60] bg-panel rounded-popover shadow-popover p-2.5 space-y-2.5 text-ui text-ink select-none animate-pop-in"
     >
       <PanelHeader
         title={t("interactions.editTitle")}
@@ -336,7 +336,7 @@ export function InteractionPanel({
         </div>
 
         {deadRow && (
-          <p data-interaction-dead-row="true" className="text-meta text-brand">
+          <p data-interaction-dead-row="true" className="text-meta text-brand-strong">
             {t("interactions.deadRowHint")}
           </p>
         )}
@@ -544,7 +544,7 @@ export function InteractionPanel({
                   if (e.isComposing || (e as unknown as { keyCode: number }).keyCode === 229) return;
                   if (e.key === "Enter") (e.target as HTMLInputElement).blur();
                 }}
-                className={`flex-1 min-w-0 h-[25px] px-[7px] bg-inset rounded-swatch text-row text-ink placeholder:text-ink-muted focus:outline-none ring-1 ring-inset ${urlInvalid ? "ring-measure-coral/70" : "ring-transparent focus:ring-brand"
+                className={`flex-1 min-w-0 h-[25px] px-[7px] bg-inset rounded-swatch text-row text-ink placeholder:text-ink-muted focus:outline-none ring-1 ring-inset ${urlInvalid ? "ring-measure-coral/70" : "ring-transparent focus:ring-rule-strong"
                   }`}
               />
             </div>

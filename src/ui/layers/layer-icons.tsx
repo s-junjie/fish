@@ -22,7 +22,7 @@ import { SectionMark } from "../SectionMark";
 
 export function getElementIcon(el: DesignElement, size = 13, tone: "kind" | "neutral" = "kind") {
   const ink = tone === "neutral" ? "shrink-0" : "shrink-0 text-ink-dim";
-  const brand = tone === "neutral" ? ink : "shrink-0 text-brand";
+  const brand = tone === "neutral" ? ink : "shrink-0 text-brand-strong";
   const component = tone === "neutral" ? ink : "shrink-0 text-component";
 
   if (firstImagePaint(el as { fills?: PaintStack })) {
@@ -38,24 +38,24 @@ export function getElementIcon(el: DesignElement, size = 13, tone: "kind" | "neu
         if (flat.mode === "grid") {
           return (
             <svg width={size} height={size} viewBox="0 0 14 14" fill="none" className={brand}>
-              <rect x="1" y="1" width="12" height="12" rx="2.5" stroke="currentColor" strokeWidth="1.5" />
-              <line x1="1" y1="7" x2="13" y2="7" stroke="currentColor" strokeWidth="1.5" />
-              <line x1="7" y1="1" x2="7" y2="13" stroke="currentColor" strokeWidth="1.5" />
+              <rect x="1" y="1" width="12" height="12" rx="2.5" stroke="currentColor" strokeWidth="1.0" />
+              <line x1="1" y1="7" x2="13" y2="7" stroke="currentColor" strokeWidth="1.0" />
+              <line x1="7" y1="1" x2="7" y2="13" stroke="currentColor" strokeWidth="1.0" />
             </svg>
           );
         }
         if (flat.direction === "row") {
           return (
             <svg width={size} height={size} viewBox="0 0 14 14" fill="none" className={brand}>
-              <rect x="1" y="1" width="12" height="12" rx="2.5" stroke="currentColor" strokeWidth="1.5" />
-              <line x1="7" y1="1" x2="7" y2="13" stroke="currentColor" strokeWidth="1.5" />
+              <rect x="1" y="1" width="12" height="12" rx="2.5" stroke="currentColor" strokeWidth="1.0" />
+              <line x1="7" y1="1" x2="7" y2="13" stroke="currentColor" strokeWidth="1.0" />
             </svg>
           );
         }
         return (
           <svg width={size} height={size} viewBox="0 0 14 14" fill="none" className={brand}>
-            <rect x="1" y="1" width="12" height="12" rx="2.5" stroke="currentColor" strokeWidth="1.5" />
-            <line x1="1" y1="7" x2="13" y2="7" stroke="currentColor" strokeWidth="1.5" />
+            <rect x="1" y="1" width="12" height="12" rx="2.5" stroke="currentColor" strokeWidth="1.0" />
+            <line x1="1" y1="7" x2="13" y2="7" stroke="currentColor" strokeWidth="1.0" />
           </svg>
         );
       }

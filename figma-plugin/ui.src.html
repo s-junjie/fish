@@ -208,8 +208,14 @@
           }
           // A scope that spans several Figma pages arrives as several FISH pages,
           // and "114 layers" does not say that. One page needs no adjective.
-          const size = plural(one.count, one.unit);
-          el.textContent = one.pages > 1 ? `(${size}, ${plural(one.pages, "page")})` : `(${size})`;
+          // When dynamic pages have not been loaded yet, `count` is null and we
+          // show only the page count rather than forcing all pages into memory.
+          if (one.count == null) {
+            el.textContent = `(${plural(one.pages, "page")})`;
+          } else {
+            const size = plural(one.count, one.unit);
+            el.textContent = one.pages > 1 ? `(${size}, ${plural(one.pages, "page")})` : `(${size})`;
+          }
         }
         // A deck whose scopes are empty is a deck with no slides, and the Export
         // button should say so rather than failing on the press.
@@ -233,7 +239,7 @@
 
       $("export").addEventListener("click", () => {
         start("file");
-        post({ type: "export", scope, images: $("with-images").checked });
+        post({ type: "export", scope, images: $("with-images").checked, ack: true });
       });
 
       $("copy").addEventListener("click", () => {
@@ -259,6 +265,44 @@
             msg.stage === "components"
               ? `Finding each instance's original component — ${msg.done} of ${msg.total}`
               : `Reading images — ${msg.done} of ${msg.total}`;
+          return;
+        }
+        if (msg.type === "bundle-begin") {
+          bundleReceiver.begin(msg);
+          $("status").hidden = false;
+          paintBundleProgress();
+          return;
+        }
+        if (msg.type === "bundle-entry-begin") {
+          bundleReceiver.entryBegin(msg);
+          return;
+        }
+        if (msg.type === "bundle-entry-chunk") {
+          bundleReceiver.entryChunk(msg);
+          paintBundleProgress();
+          post({ type: "bundle-ack" });
+          return;
+        }
+        if (msg.type === "bundle-entry-end") {
+          bundleReceiver.entryEnd();
+          paintBundleProgress();
+          post({ type: "bundle-ack" });
+          return;
+        }
+        if (msg.type === "bundle-text-begin") {
+          bundleReceiver.textBegin(msg);
+          return;
+        }
+        if (msg.type === "bundle-text-chunk") {
+          bundleReceiver.textChunk(msg);
+          paintBundleProgress();
+          post({ type: "bundle-ack" });
+          return;
+        }
+        if (msg.type === "bundle-text-end") {
+          bundleReceiver.textEnd();
+          paintBundleProgress();
+          post({ type: "bundle-ack" });
           return;
         }
         if (msg.type === "archive-begin") {
@@ -303,6 +347,16 @@
 
       const mb = (n) => `${(n / 1048576).toFixed(1)} MB`;
       const receiver = createArchiveReceiver(post);
+      const bundleReceiver = createBundleReceiver();
+
+      const paintBundleProgress = () => {
+        const { bytes, entries, totalEntries } = bundleReceiver.received();
+        $("progress").hidden = false;
+        $("progress").max = totalEntries || 1;
+        $("progress").value = Math.min(entries, totalEntries || 1);
+        $("status").hidden = false;
+        $("status").textContent = `Writing the file — ${mb(bytes)} (${entries} of ${totalEntries || 1})`;
+      };
 
       const paintProgress = () => {
         const { bytes, total } = receiver.received();
@@ -320,6 +374,7 @@
 
       const fail = (message) => {
         receiver.reset();
+        bundleReceiver.reset();
         $("error").textContent = message;
         $("error").hidden = false;
         $("progress").hidden = true;
@@ -330,16 +385,29 @@
       };
 
       function finish(msg) {
-        const parts = receiver.exported(msg);
+        let parts;
+        let totalSize;
+        let receiptDetail;
 
-        // Not an error: the receiver asks for whatever is missing and the sandbox
-        // re-sends from there. Say so, because the bar going backwards looks like
-        // a hang otherwise.
-        if (!parts) {
-          const { bytes, total } = receiver.received();
-          $("status").hidden = false;
-          $("status").textContent = `One part did not arrive — asking again — ${mb(bytes)} of ${mb(total)}`;
-          return;
+        if (msg.streamed) {
+          const built = bundleReceiver.finish();
+          parts = built.parts;
+          totalSize = built.size;
+          receiptDetail = `${mb(totalSize)} · ${plural(built.entries, "file")} · ${plural(msg.images, "image")}`;
+        } else {
+          parts = receiver.exported(msg);
+
+          // Not an error: the receiver asks for whatever is missing and the sandbox
+          // re-sends from there. Say so, because the bar going backwards looks like
+          // a hang otherwise.
+          if (!parts) {
+            const { bytes, total } = receiver.received();
+            $("status").hidden = false;
+            $("status").textContent = `One part did not arrive — asking again — ${mb(bytes)} of ${mb(total)}`;
+            return;
+          }
+          totalSize = msg.size;
+          receiptDetail = `${mb(totalSize)} · ${plural(msg.parts, "part")} · ${plural(msg.images, "image")}`;
         }
 
         const blob = new Blob(parts, { type: "application/zip" });
@@ -358,11 +426,12 @@
         // Left on screen after the click: it is the receipt, and it is what tells
         // "the file is in your downloads" apart from "it silently did not".
         $("status").hidden = false;
-        $("status").textContent = `${mb(msg.size)} · ${plural(msg.parts, "part")} · ${plural(msg.images, "image")} — saved to your downloads`;
+        $("status").textContent = `${receiptDetail} — saved to your downloads`;
         busy = false;
         $("export").disabled = false;
         $("copy").disabled = false;
         receiver.reset();
+        bundleReceiver.reset();
         refresh();
       }
 

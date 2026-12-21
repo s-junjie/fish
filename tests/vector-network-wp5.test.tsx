@@ -388,7 +388,7 @@ describe("WP-5 VectorSection Inspector controls", () => {
 
     const doneBtn = findNodes(root, (n) => n.tagName === "BUTTON" && textOf(n) === "Done")[0];
     expect(doneBtn).toBeDefined();
-    expect(doneBtn.className).toContain("bg-brand");
+    expect(doneBtn.className).toContain("bg-ink");
 
     const moveBtn = findNodes(root, (n) => n.tagName === "BUTTON" && n.title === "Move (V)")[0];
     const moveSvg = findNodes(moveBtn, (n) => n.tagName === "SVG" || n.tagName === "svg")[0];

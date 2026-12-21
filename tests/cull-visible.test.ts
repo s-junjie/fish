@@ -124,4 +124,36 @@ describe("computeVisibleElementIds", () => {
     expect(moved.has("far_a")).toBe(true);
     expect(moved.has("near_a")).toBe(false);
   });
+
+  it("culls offscreen children inside a visible section while keeping onscreen and selected ones", () => {
+    const sectionTree: DesignElement[] = [
+      {
+        id: "sec",
+        type: "frame",
+        section: true,
+        x: 0,
+        y: 0,
+        width: 4000,
+        height: 10000,
+        children: [
+          frame("screen_top", 20, 20, [rect("top_rect", 10, 10)]),
+          frame("screen_bottom", 20, 8000, [rect("bot_rect", 10, 10)])
+        ]
+      } as DesignElement
+    ];
+    const sectionAll = flat(sectionTree);
+    const topVp: ViewportBox = { x: 0, y: 0, width: 600, height: 600 };
+
+    const visible = computeVisibleElementIds(sectionAll, topVp, new Set());
+    expect(visible.has("sec")).toBe(true);
+    expect(visible.has("screen_top")).toBe(true);
+    expect(visible.has("top_rect")).toBe(true);
+    expect(visible.has("screen_bottom")).toBe(false);
+    expect(visible.has("bot_rect")).toBe(false);
+
+    const withSelectedChild = computeVisibleElementIds(sectionAll, topVp, new Set(["bot_rect"]));
+    expect(withSelectedChild.has("sec")).toBe(true);
+    expect(withSelectedChild.has("screen_bottom")).toBe(true);
+    expect(withSelectedChild.has("bot_rect")).toBe(true);
+  });
 });

@@ -3,16 +3,21 @@ import type { PluginHostContext, PluginResizeMode, PluginAttribution } from "./p
 
 export const HOST_API_VERSION = "1";
 
+export type PluginSlot = "plugin" | "agent";
+export type PluginPlacement = "floating" | "dock-right";
+
 export interface PluginManifest {
   id: string;
   name: string;
   description: string;
   category: "plugin" | "asset";
-  icon: "scissors" | "sparkles" | "icons" | "image";
+  icon: "scissors" | "sparkles" | "icons" | "image" | "import";
   version: string;
   hostApi: string;
   sha256: string;
   bytes: number;
+  slot?: PluginSlot;
+  placement?: PluginPlacement;
   width?: number;
   height?: number;
   minWidth?: number;

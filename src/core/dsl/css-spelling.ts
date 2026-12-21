@@ -1,6 +1,8 @@
 import type { DesignElement } from "./types";
 import { overflowAxes, type OverflowFields } from "./overflow";
 import { REGISTRY_CSS_KEY_MAP } from "./property-runtime";
+import { OVERRIDABLE_PROPERTY_SPELLINGS } from "./constants";
+import type { OverridableProperty } from "./types";
 
 export const CSS_KEY_MAP: Readonly<Record<string, string>> = REGISTRY_CSS_KEY_MAP;
 
@@ -230,7 +232,12 @@ export function spellElement(el: Record<string, unknown>): Record<string, unknow
   if (Array.isArray(out.overrides)) {
     out.overrides = out.overrides.map((ov) =>
       isObject(ov) && typeof ov.property === "string"
-        ? { ...ov, property: spellPropKey(ov.property) }
+        ? {
+            ...ov,
+            property:
+              OVERRIDABLE_PROPERTY_SPELLINGS[ov.property as OverridableProperty] ??
+              spellPropKey(ov.property)
+          }
         : ov
     );
   }

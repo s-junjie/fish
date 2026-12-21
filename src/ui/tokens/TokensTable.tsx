@@ -218,7 +218,7 @@ export function TokensTable({
     <div ref={tableHost} className="flex-1 flex flex-col min-h-0 select-none">
       <div className="flex-1 overflow-auto min-h-0">
         <table className="min-w-full w-max text-left border-collapse">
-          <thead className="sticky top-0 z-20 bg-surface border-b border-rule text-micro font-medium uppercase tracking-wider text-ink-muted">
+          <thead className="sticky top-0 z-20 bg-surface border-b border-rule text-micro uppercase tracking-wider text-ink-muted">
             <tr>
               <th
                 className="sticky left-0 top-0 z-30 bg-surface border-r border-rule px-3 py-2 shrink-0 relative group/th"
@@ -255,7 +255,7 @@ export function TokensTable({
                   <button
                     type="button"
                     onClick={onAddMode}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-ctl text-micro font-medium text-ink-muted hover:text-ink hover:bg-raised transition-colors border border-dashed border-rule-strong hover:border-rule whitespace-nowrap"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-ctl text-micro text-ink-muted hover:text-ink hover:bg-raised transition-colors border border-dashed border-rule-strong hover:border-rule whitespace-nowrap"
                     title={t("tokens.addMode")}
                     aria-label={t("tokens.addMode")}
                   >

@@ -4,7 +4,7 @@ import { clipsContent, clipsAxes, resolveOverflow } from "../../core/dsl/overflo
 import { getShapeLocalPath, isGradientPaint } from "../../core/geometry/gradient-utils";
 import { GradientDef } from "./GradientDef";
 import { onRenderUriReady } from "../../core/assets/render-uri";
-import { isContainer } from "../../core/geometry/tree-ops";
+import { isContainer, findElementById } from "../../core/geometry/tree-ops";
 import { ViewportBox, computeVisibleElementIds } from "../../core/geometry/cull";
 import { rectToPathData } from "../../core/compile";
 import type { OnPathGuide } from "../../core/geometry/on-path";
@@ -256,7 +256,11 @@ export function CanvasDefs({ allElements, viewportBox, selectedIds, viewScale = 
     const guideTargetOf = (el: DesignElement): DesignElement | undefined => {
       if (el.type !== "text") return undefined;
       const pathId = (el as TextElement).onPath?.pathId;
-      return pathId ? byId.get(pathId) : undefined;
+      if (!pathId) return undefined;
+      return (
+        byId.get(pathId) ??
+        (docSnapshot ? findElementById(getActivePage(docSnapshot).children, pathId) ?? undefined : undefined)
+      );
     };
 
     const themeKeyFor = (el: DesignElement): string => {

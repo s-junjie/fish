@@ -68,13 +68,11 @@ function AssetCardView({
   const payload: AssetInsertPayload = { assetId: asset.id };
   const caption = isVideo && asset.duration ? formatDuration(asset.duration) : "";
   const dims = asset.width && asset.height ? `${Math.round(asset.width)}×${Math.round(asset.height)}` : "";
-  const tooltip = asset.credit ? `${asset.name} — ${t("assets.photoBy")} ${asset.credit.name}` : asset.name;
   const usageTitle = t(usage > 0 ? "assets.usedTimes" : "assets.unused", { count: usage });
 
   if (viewMode === "list") {
     return (
       <div
-        title={tooltip}
         draggable={true}
         onDragStart={(e) => dragPayload(e, payload)}
         onClick={() => onInsert?.(payload)}
@@ -126,7 +124,6 @@ function AssetCardView({
 
   return (
     <div
-      title={tooltip}
       draggable={true}
       onDragStart={(e) => dragPayload(e, payload)}
       onClick={() => onInsert?.(payload)}
@@ -153,7 +150,7 @@ function AssetCardView({
         {caption && (
           <span
             data-asset-video={asset.id}
-            className="absolute bottom-1 right-1 px-1 rounded-ctl bg-black/60 text-meta text-ink tabular-nums pointer-events-none"
+            className="absolute bottom-1 right-1 px-1 rounded-ctl bg-ink/85 text-meta text-panel tabular-nums pointer-events-none"
           >
             {caption}
           </span>
@@ -249,17 +246,6 @@ function ComponentCardView({
   const payload: AssetInsertPayload = { componentId: entry.id };
   const el = entry.el;
   const displayName = name ?? entry.name;
-  const variantLabel = entry.variantProperties
-    ? Object.entries(entry.variantProperties)
-        .map(([k, v]) => `${k}=${v}`)
-        .join(", ")
-    : "";
-  const tooltip =
-    count !== undefined
-      ? `${displayName} — ${t("assets.variantsCount", { count })}`
-      : variantLabel
-        ? `${entry.name} — ${variantLabel}`
-        : displayName;
   const bw = Math.max(1, el.width || 1);
   const bh = Math.max(1, el.height || 1);
   const defElements = useMemo(() => {
@@ -305,7 +291,6 @@ function ComponentCardView({
   if (viewMode === "list") {
     return (
       <div
-        title={tooltip}
         draggable={true}
         onDragStart={(e) => dragPayload(e, payload)}
         onClick={() => onInsert?.(payload)}
@@ -375,7 +360,6 @@ function ComponentCardView({
 
   return (
     <div
-      title={tooltip}
       draggable={true}
       onDragStart={(e) => dragPayload(e, payload)}
       onClick={() => onInsert?.(payload)}
@@ -393,7 +377,7 @@ function ComponentCardView({
               e.stopPropagation();
               onLocate(locateId ?? entry.id);
             }}
-            className="absolute top-1 right-1 flex items-center justify-center w-5 h-5 rounded-ctl bg-black/60 text-ink-dim opacity-0 group-hover:opacity-100 hover:text-ink cursor-default transition-opacity"
+            className="absolute top-1 right-1 flex items-center justify-center w-5 h-5 rounded-ctl bg-ink/85 text-panel opacity-0 group-hover:opacity-100 hover:bg-ink cursor-default transition-[opacity,background-color]"
           >
             <ExternalLink size={11} />
           </button>
@@ -408,7 +392,7 @@ function ComponentCardView({
               e.stopPropagation();
               onToggleVariants();
             }}
-            className="absolute bottom-1 left-1 flex items-center justify-center gap-1 h-5 px-1.5 rounded-ctl bg-black/60 text-ink-dim hover:text-ink cursor-default"
+            className="absolute bottom-1 left-1 flex items-center justify-center gap-1 h-5 px-1.5 rounded-ctl bg-ink/85 text-panel hover:bg-ink cursor-default transition-colors"
           >
             <span className="text-row leading-none">{expanded ? "▾" : "▸"}</span>
             {count !== undefined && (

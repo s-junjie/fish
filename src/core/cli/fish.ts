@@ -1,5 +1,6 @@
 
 
+import "../plugins/install-host-bridge";
 import fs from "node:fs";
 import { assetsCommand, compactCommand } from "./fish-assets";
 import { diffCommand } from "./fish-diff";
@@ -8,12 +9,13 @@ import { kitIdentityCheck, kitRootOf } from "./kit-identity";
 import { checkKitUpdate } from "./kit-update";
 import type { KitUpdate } from "./kit-update";
 import { brief } from "./fish-brief";
-import { inspect } from "./fish-inspect";
+import { queryCommand } from "./fish-query";
+import { dumpCommand, inspect } from "./fish-inspect";
 import { commentsCommand } from "./fish-comments";
 import { APP_VERSION } from "../version";
 import { auditToleranceOf } from "../export-request";
 import { check } from "./fish-check";
-import { apply } from "./fish-apply";
+import { applyAsync } from "./fish-apply";
 import { compose } from "./fish-compose";
 import { exportDocument } from "./fish-export";
 import { schemaCommand } from "./fish-schema";
@@ -84,6 +86,7 @@ function dispatch(argv: string[]): number | Promise<number> {
 
   const opts = {
     json: values.has("--json"),
+    check: values.has("--check"),
     strict: values.has("--strict"),
     geometry: values.has("--geometry"),
     audit: values.has("--audit"),
@@ -91,7 +94,19 @@ function dispatch(argv: string[]): number | Promise<number> {
     page: valueOf("--page"),
     skipPage: valueOf("--skip-page"),
     allPages: values.has("--all-pages"),
+    baseline: valueOf("--baseline"),
+    outline: values.has("--outline"),
+    depth: numberOf("--depth"),
+    type: valueOf("--type"),
+    parent: valueOf("--parent"),
+    direct: values.has("--direct"),
+    fill: valueOf("--fill"),
+    token: valueOf("--token"),
+    fontSize: numberOf("--font-size"),
+    topic: valueOf("--topic"),
     compact: values.has("--compact"),
+    dsl: values.has("--dsl"),
+    partial: values.has("--partial"),
     embed: values.has("--embed"),
     all: values.has("--all"),
     replace: values.has("--replace"),
@@ -129,11 +144,19 @@ function dispatch(argv: string[]): number | Promise<number> {
   }
 
   if (command === "brief") return brief(args[0] ?? null, opts);
+  if (command === "query") {
+    if (args.length < 1) return usage("query needs a document");
+    return queryCommand(args[0], opts);
+  }
   if (command === "inspect") {
     if (args.length < 2) return usage("inspect needs an element id and a document");
 
     const [first, second] = fs.existsSync(args[0]) ? [args[1], args[0]] : [args[0], args[1]];
-    return inspect(second, first, { json: opts.json, allSlots: opts.all });
+    return inspect(second, first, { json: opts.json, allSlots: opts.all, dsl: opts.dsl, depth: opts.depth });
+  }
+  if (command === "dump") {
+    if (args.length < 1) return usage("dump needs a document");
+    return dumpCommand(args[0], { page: opts.page, depth: opts.depth });
   }
   if (command === "compact") {
     if (args.length < 1) return usage("compact needs a document");
@@ -145,10 +168,11 @@ function dispatch(argv: string[]): number | Promise<number> {
   }
   if (command === "schema") {
     if (args.length > 1) return usage("schema takes at most one key or definition");
-    if (args.length > 0 && (opts.list || opts.find !== undefined)) {
-      return usage("pass either <key|Def>, --list, or --find WORD");
+    const modeCount = [args.length > 0, opts.list, opts.find !== undefined, opts.topic !== undefined].filter(Boolean).length;
+    if (modeCount > 1) {
+      return usage("pass either <key|Def>, --list, --find WORD, or --topic TOPIC");
     }
-    return schemaCommand(args[0] ?? "", { json: opts.json, list: opts.list, find: opts.find });
+    return schemaCommand(args[0] ?? "", { json: opts.json, list: opts.list, find: opts.find, topic: opts.topic });
   }
   if (command === "assets") {
     return assetsCommand(args, opts);
@@ -158,7 +182,7 @@ function dispatch(argv: string[]): number | Promise<number> {
   }
   if (command === "apply") {
     if (args.length < 2) return usage("apply needs ops and a document");
-    return apply(args[0], args[1], opts);
+    return applyAsync(args[0], args[1], opts);
   }
   if (command === "import") {
     if (args.length < 1) return usage("import needs a .html page");

@@ -679,7 +679,7 @@ export function resolveElementMargin(
         kind: "layout",
         path: `${opts.path}/margin`,
         message: inFlex
-          ? 'margin: "auto" on the main axis or a single side has no layout field; use justify-content on the flex container'
+          ? 'margin: "auto" on the main axis or a single side has no layout field; use justify-content on the flex container (e.g. "justify-content": "space-between")'
           : 'margin: "auto" needs a flex parent; treated as 0'
       });
     }

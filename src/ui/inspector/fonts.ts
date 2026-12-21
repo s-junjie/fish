@@ -93,12 +93,13 @@ export function buildFontOptions(
   return ordered;
 }
 
+export function isCurrentFontOption(option: FontOption, current: string): boolean {
+  if (option.id === current || option.label === current) return true;
+  const first = firstFamily(current);
+  return first !== "" && firstFamily(option.id) === first;
+}
+
 export function currentLabel(options: FontOption[], current: string): string {
-  const currentFirst = firstFamily(current);
-  const match = options.find((o) => {
-    if (o.id === current) return true;
-    if (o.label === current) return true;
-    return currentFirst !== "" && firstFamily(o.id) === currentFirst;
-  });
-  return match ? match.label : currentFirst || current;
+  const match = options.find((o) => isCurrentFontOption(o, current));
+  return match ? match.label : firstFamily(current) || current;
 }

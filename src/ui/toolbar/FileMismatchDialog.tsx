@@ -63,8 +63,8 @@ export function FileMismatchDialog({
         if (e.target === e.currentTarget) onDismiss();
       }}
     >
-      <div className="bg-panel border border-rule rounded-panel shadow-modal p-5 max-w-sm w-full flex flex-col gap-3.5 text-ink animate-pop-in">
-        <div className="flex items-center gap-2 text-brand text-displaySm">
+      <div className="bg-panel rounded-panel shadow-modal p-5 max-w-sm w-full flex flex-col gap-3.5 text-ink animate-pop-in">
+        <div className="flex items-center gap-2 text-brand-strong text-displaySm">
           <AlertTriangle size={18} className="shrink-0" />
           <span>{t("autosave.error")}</span>
         </div>
@@ -90,7 +90,7 @@ export function FileMismatchDialog({
                   className="shrink-0 flex items-center gap-1 text-ui text-ink-dim hover:text-ink px-1.5 py-0.5 rounded-ctl border border-rule hover:border-brand transition-colors"
                   title={t("autosave.copyPath")}
                 >
-                  {copied ? <Check size={10} className="text-brand" /> : <Copy size={10} />}
+                  {copied ? <Check size={10} className="text-brand-strong" /> : <Copy size={10} />}
                   <span>{copied ? t("autosave.pathCopied") : t("autosave.copyPath")}</span>
                 </button>
               </div>

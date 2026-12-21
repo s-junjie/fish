@@ -2,7 +2,7 @@ import { chromium } from "playwright";
 import { pathToFileURL } from "url";
 import path from "node:path";
 
-// The title bar claims the window's top edge, which puts it in `fitBounds`'s
+// The floating title bar overlays the canvas, which puts it in `fitBounds`'s
 // way: a fit asks `unobstructedArea`, which reads boxes off the DOM and gives up
 // only the edge each `[data-ui-panel]` declares. "top" did not exist before this
 // bar, so the claims worth making here are not "it renders" but "a fit sees it".
@@ -80,6 +80,23 @@ page.on("console", (m) => {
 
 await page.goto(pathToFileURL(html).href);
 await page.waitForFunction(() => !!window.__FISH_BRIDGE__);
+await page.waitForSelector('[data-toggle-right-inspector="true"]', { timeout: 5000 }).catch(() => {});
+await page.evaluate(() => {
+  const btn = document.querySelector('[data-toggle-right-inspector="true"]');
+  const bar = btn?.closest('[data-ui-panel="top"]');
+  if (btn && bar && getComputedStyle(bar).pointerEvents !== "none" && !document.querySelector('[data-ui-panel="right"]')) btn.click();
+});
+await page.waitForTimeout(80);
+await page.evaluate(() => {
+  const panel = document.querySelector('[data-ui-panel="right"]');
+  if (panel?.getAttribute("data-panel-placement") === "floating") document.querySelector('[data-right-dock-toggle="true"]')?.click();
+});
+await page.waitForTimeout(60);
+await page.evaluate(() => {
+  const t = document.querySelector('[data-contextual-toggle="true"]');
+  if (t && t.getAttribute("aria-pressed") === "true") t.click();
+});
+await page.waitForTimeout(60);
 await page.evaluate((elements) => {
   const bridge = window.__FISH_BRIDGE__;
   const base = bridge.getDoc();
@@ -111,7 +128,7 @@ const contentTop = () =>
 
 // ------------------------------------------------------------------ the bar
 const bar = await barBox();
-check("a title bar exists and spans the window", bar !== null && bar.top === 0 && bar.left === 0 && bar.width === VIEW.width, JSON.stringify(bar));
+check("a floating title bar exists at the top-left", bar !== null && bar.top >= 0 && bar.left >= 0 && bar.width > 0 && bar.width < VIEW.width, JSON.stringify(bar));
 check("it is anchored to the top edge for the viewport maths", (await page.evaluate(() => document.querySelector("[data-title-bar]")?.dataset.uiPanel)) === "top");
 
 // ------------------------------------------- it must not sit on the panels
@@ -122,13 +139,18 @@ check("it is anchored to the top edge for the viewport maths", (await page.evalu
 // Overlap is asserted geometrically AND by hit-testing, because a box that
 // merely intersects is not yet a click that fails.
 const panelTops = await page.evaluate(() =>
-  [...document.querySelectorAll('[data-ui-panel="left"], [data-ui-panel="right"]')].map((p) => ({
-    side: p.dataset.uiPanel,
-    top: p.getBoundingClientRect().top
-  }))
+  [...document.querySelectorAll('[data-ui-panel="left"], [data-ui-panel="right"]')].map((p) => {
+    const b = p.getBoundingClientRect();
+    return { side: p.dataset.uiPanel, left: b.left, right: b.right, top: b.top };
+  })
 );
 for (const p of panelTops) {
-  check(`the ${p.side} panel starts below the bar`, p.top >= (bar?.bottom ?? 0), `panel top ${p.top}, bar bottom ${bar?.bottom}`);
+  const overlapsX = p.left < (bar?.left ?? 0) + (bar?.width ?? 0) && p.right > (bar?.left ?? 0);
+  check(
+    `the ${p.side} panel clears the bar where they overlap`,
+    !overlapsX || p.top >= (bar?.bottom ?? 0),
+    `panel x ${p.left}–${p.right}, top ${p.top}, bar bottom ${bar?.bottom}`
+  );
 }
 
 const hitTargets = await page.evaluate(() => {
@@ -145,7 +167,7 @@ const hitTargets = await page.evaluate(() => {
   };
   return [
     probe('[data-testid="panel-tab-layers"]', "layer tab"),
-    probe('[data-testid="panel-tab-assets"]', "assets tab"),
+    probe('[data-testid="inspector-tab-design"]', "inspector design tab"),
     probe('[data-ui-panel="right"] [title]', "inspector header button"),
     probe("[data-autosave-status]", "autosave badge")
   ];
@@ -155,25 +177,33 @@ for (const h of hitTargets) {
 }
 
 // ------------------------------------------------------- what lives in it
-// The zoom cluster rides the bar's right side (fit · − · readout · +),
-// after the save status and before Present; updates moved to the left beside
-// the document name. The inspector's old footer is gone, so its absence is
-// asserted too.
-const zoomInBar = await page.evaluate(() => !!document.querySelector("[data-zoom-bar] [data-zoom-control]"));
-check("the bar carries the zoom readout", zoomInBar);
-const zoomInTopPanel = await page.evaluate(() => {
-  const panel = document.querySelector('[data-ui-panel="top"]');
-  const cluster = document.querySelector("[data-zoom-bar] [data-zoom-control]");
-  if (!panel || !cluster) return false;
-  return panel.contains(cluster);
+// The zoom readout lives in its own bottom-right control pill, separate from
+// the floating title bar; updates moved to the left beside the document name.
+// The inspector's old footer is gone, so its absence is asserted too.
+const zoomContained = await page.evaluate(() => {
+  const pill = document.querySelector("[data-zoom-bar]");
+  const readout = document.querySelector("[data-zoom-bar] [data-zoom-value]");
+  if (!pill || !readout) return false;
+  const p = pill.getBoundingClientRect();
+  const r = readout.getBoundingClientRect();
+  return r.left >= p.left && r.right <= p.right && r.top >= p.top && r.bottom <= p.bottom;
 });
-check("the cluster is inside the measured top panel, not floating over it", zoomInTopPanel);
+check("the zoom readout is contained by its floating control pill", zoomContained);
 const statusBarGone = await page.evaluate(() => !document.querySelector("[data-status-bar]"));
 check("the full-width status strip is gone", statusBarGone);
-const zoomInInspector = await page.evaluate(() => !!document.querySelector('[data-ui-panel="right"] [data-zoom-control]'));
+const zoomInInspector = await page.evaluate(() => !!document.querySelector('[data-ui-panel="right"] [data-zoom-value]'));
 check("the inspector no longer carries a zoom cluster", zoomInInspector === false);
-const presentInBar = await page.evaluate(() => !!document.querySelector("[data-title-bar] [data-present-button]"));
-check("the way into presentation sits in the bar", presentInBar);
+const presentRect = await page.evaluate(() => {
+  const n = document.querySelector("[data-present-button]");
+  if (!n) return null;
+  const b = n.getBoundingClientRect();
+  return { left: b.left, right: b.right, top: b.top };
+});
+check(
+  "the way into presentation sits in the top-right chrome",
+  presentRect !== null && presentRect.left > (bar?.left ?? 0) + (bar?.width ?? 0) && presentRect.right <= VIEW.width,
+  JSON.stringify(presentRect)
+);
 const autosaveInBar = await page.evaluate(() => !!document.querySelector("[data-autosave-status]"));
 check("autosave badge sits in the bar", autosaveInBar);
 
@@ -210,7 +240,7 @@ check(
 // FIT_MARGIN above the content either way, and 48px clears a 36px bar with or
 // without the "top" branch. Subtracting the bar off the top moves the area's
 // middle up by half the bar's height, which is the whole observable difference.
-await page.keyboard.press("Shift+1");
+await page.keyboard.press("z");
 await idle();
 const areaWithBar = await uncoveredArea();
 const fitted = await contentBox();
@@ -232,18 +262,18 @@ check("with chrome up, a fit frames content below the bar", fitted !== null && f
 await page.keyboard.press("Meta+.");
 await idle();
 const hiddenBar = await barBox();
-check("⌘. slides the bar off the top", hiddenBar !== null && hiddenBar.bottom <= 1, JSON.stringify(hiddenBar));
+check("⌘. slides the bar upward out of the fit area", hiddenBar !== null && hiddenBar.top < (bar?.top ?? 0), JSON.stringify(hiddenBar));
 
-await page.keyboard.press("Shift+1");
+await page.keyboard.press("z");
 await idle();
 const areaNoBar = await uncoveredArea();
 const fittedNoBar = await contentBox();
 const areaCentreNoBar = areaNoBar.y + areaNoBar.height / 2;
 const contentCentreNoBar = fittedNoBar ? fittedNoBar.top + fittedNoBar.height / 2 : NaN;
 check(
-  "with chrome down, every panel has given its strip back",
-  areaNoBar.height > areaWithBar.height && areaNoBar.y === 0,
-  `${areaWithBar.height} with bar -> ${areaNoBar.height} without, top ${areaNoBar.y}`
+  "with chrome down, the fit area follows the bar upward",
+  areaNoBar.height > areaWithBar.height && Math.abs(areaNoBar.y - (hiddenBar?.bottom ?? 0)) <= 1,
+  `${areaWithBar.height} with bar -> ${areaNoBar.height} without, top ${areaNoBar.y}, bar bottom ${hiddenBar?.bottom}`
 );
 check(
   "and the fit re-centres in the taller area",
@@ -251,9 +281,9 @@ check(
   `content centre ${contentCentreNoBar}, area centre ${areaCentreNoBar}`
 );
 check(
-  "the free fit lands at FIT_MARGIN, nothing else",
-  contentTop() !== null && Math.abs(await contentTop() - FIT_MARGIN) < 2,
-  `expected ~${FIT_MARGIN}, got ${await contentTop()}`
+  "the free fit lands at FIT_MARGIN below the hidden bar",
+  contentTop() !== null && Math.abs((await contentTop() ?? 0) - ((hiddenBar?.bottom ?? 0) + FIT_MARGIN)) < 2,
+  `expected ~${(hiddenBar?.bottom ?? 0) + FIT_MARGIN}, got ${await contentTop()}`
 );
 
 await page.keyboard.press("Meta+.");
@@ -262,7 +292,7 @@ await idle();
 // ------------------------------------------------------------------ history
 await page.click("[data-autosave-status]");
 await idle();
-await page.click("[data-title-bar-history]");
+await page.click("[data-history-toggle]");
 await idle();
 const historyOpen = await page.evaluate(() => !!document.querySelector("[data-history-panel]"));
 check("the history door opens its panel", historyOpen, `[data-history-panel] present: ${historyOpen}`);

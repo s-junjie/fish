@@ -14,7 +14,7 @@ import { useSignalValue } from "../hooks/useSignalValue";
 import { openMissingFonts } from "../missing-fonts";
 
 export const INDENT_PER_LEVEL = 12;
-export const BASE_PADDING = 8;
+export const BASE_PADDING = 6;
 
 export interface LayerRowProps {
   el: DesignElement;
@@ -50,6 +50,8 @@ export interface LayerRowProps {
     onDragOver: (e: DragEvent) => void;
     onDragLeave: () => void;
     onDrop: (e: DragEvent) => void;
+    onMouseEnter?: () => void;
+    onMouseLeave?: () => void;
   };
 }
 
@@ -145,6 +147,8 @@ const titleIfElided = (node: HTMLElement) => {
         onDrop={handlers.onDrop}
         onClick={handlers.onSelect}
         onContextMenu={handlers.onContextMenu}
+        onMouseEnter={handlers.onMouseEnter}
+        onMouseLeave={handlers.onMouseLeave}
         style={{ paddingLeft: `${depth * INDENT_PER_LEVEL + BASE_PADDING}px` }}
 className={`group relative flex items-center justify-between py-1.5 rounded-ctl text-row transition-colors duration-micro ease-snap cursor-default pr-1.5 ${rowSurface} ${el.visible === false ? "opacity-50" : ""
           }`}
@@ -167,7 +171,7 @@ className={`group relative flex items-center justify-between py-1.5 rounded-ctl 
             {isCollapsed ? <ChevronRight size={11} /> : <ChevronDown size={11} />}
           </button>
         ) : (
-          <span className="w-3.5 h-3.5 shrink-0" />
+          <span className={depth === 0 ? "w-1.5 h-3.5 shrink-0" : "w-3.5 h-3.5 shrink-0"} />
         )}
 
         <div className="flex items-center gap-1.5 truncate flex-1 min-w-0">
@@ -213,7 +217,7 @@ className={`group relative flex items-center justify-between py-1.5 rounded-ctl 
         </div>
 
         {el.isMask && (
-          <span className={`shrink-0 text-meta bg-brand-wash text-brand border border-brand/30 px-1 py-0.5 rounded-ctl ${marksYieldOnHover}`}>
+          <span className={`shrink-0 text-meta bg-brand-wash text-brand-strong border border-brand/30 px-1 py-0.5 rounded-ctl ${marksYieldOnHover}`}>
             Mask
           </span>
         )}
@@ -307,10 +311,10 @@ className={`group relative flex items-center justify-between py-1.5 rounded-ctl 
                   handlers.onOpenExternalMenu(e.currentTarget as HTMLElement);
                 }}
                 title={externalAsset.title}
-                className="flex items-center justify-center p-0.5 rounded-ctl text-ink-dim hover:text-ink hover:bg-raised transition-all duration-micro ease-snap cursor-default disabled:cursor-default mr-0.5"
+                className="flex items-center justify-center p-0.5 rounded-ctl text-ink-dim hover:text-ink hover:bg-raised transition-[opacity,background-color,color] duration-micro ease-snap cursor-default disabled:cursor-default mr-0.5"
               >
                 {isEmbedding ? (
-                  <Loader2 size={11} className="animate-spin text-brand" />
+                  <Loader2 size={11} className="animate-spin text-brand-strong" />
                 ) : (
                   <Globe size={11} />
                 )}

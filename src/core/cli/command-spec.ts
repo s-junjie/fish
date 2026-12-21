@@ -56,7 +56,8 @@ export const COMMANDS: CommandSpec[] = [
           on("--strict-assets"),
           of("--page", "--page <id>"),
           of("--skip-page", "--skip-page <id|name>"),
-          on("--all-pages")
+          on("--all-pages"),
+          of("--baseline", "--baseline <doc>")
         ]
       }
     ]
@@ -64,13 +65,40 @@ export const COMMANDS: CommandSpec[] = [
   {
     name: "brief",
     desc: "report the tokens, styles and assets the document carries — or, with no document yet, the intent record and material in the current working directory (cwd).",
-    forms: [{ head: `brief [${DOC}]`, flags: [on("--json")] }]
+    forms: [{ head: `brief [${DOC}]`, flags: [on("--outline"), of("--depth", "--depth N"), on("--json")] }]
+  },
+  {
+    name: "query",
+    desc: "find element IDs matching type, name pattern, parent, fill/token, font size, or text content.",
+    forms: [
+      {
+        head: `query ${DOC}`,
+        flags: [
+          of("--page", "--page <id>"),
+          of("--type", "--type <type,...>"),
+          of("--name", "--name <pattern>"),
+          of("--parent", "--parent <id>"),
+          on("--direct"),
+          of("--fill", "--fill <hex|$token>"),
+          of("--token", "--token <id|$name>"),
+          of("--font-size", "--font-size N"),
+          of("--text", "--text <substring>"),
+          of("--limit", "--limit N"),
+          on("--json")
+        ]
+      }
+    ]
   },
   {
     name: "inspect",
     desc: `report ONE element: the box it actually got, its effective style, its parents,
          and — for an instance — the slots its overrides may address.`,
-    forms: [{ head: `inspect <elementId> ${DOC}`, flags: [on("--all"), on("--json")] }]
+    forms: [{ head: `inspect <elementId> ${DOC}`, flags: [on("--all"), on("--dsl"), of("--depth", "--depth N"), on("--json")] }]
+  },
+  {
+    name: "dump",
+    desc: "export a document page as Flat DSL to stdout.",
+    forms: [{ head: `dump ${DOC}`, flags: [of("--page", "--page <id>"), of("--depth", "--depth N")] }]
   },
   {
     name: "compact",
@@ -84,8 +112,8 @@ export const COMMANDS: CommandSpec[] = [
   },
   {
     name: "schema",
-    desc: "list definitions/keys or look up one key or definition in tools/fish.schema.json (aliases resolve).",
-    forms: [{ head: "schema [key]", flags: [on("--list"), of("--find", "--find WORD"), on("--json")] }]
+    desc: "list definitions/keys, read a dsl.md topic (--topic syntax returns the Flat DSL grammar), or look up one key or definition in tools/fish.schema.json (aliases resolve).",
+    forms: [{ head: "schema [key]", flags: [on("--list"), of("--find", "--find WORD"), of("--topic", "--topic TOPIC"), on("--json")] }]
   },
   {
     name: "assets",
@@ -96,7 +124,7 @@ export const COMMANDS: CommandSpec[] = [
         head: "assets search <query>",
         verbs: ["search"],
         flags: [
-          of("--source", "--source openverse|lucide|ri"),
+          of("--source", "--source openverse|wikimedia|pixabay|lucide|ri"),
           of("--limit", "--limit N"),
           of("--size", "--size N"),
           of("--stroke-width", "--stroke-width N"),
@@ -147,11 +175,11 @@ export const COMMANDS: CommandSpec[] = [
   },
   {
     name: "apply",
-    desc: "run the macro-ops of the authoring guide against the document block, in place.",
+    desc: "run Flat DSL blocks (default) or low-level JSON ops against the document block; atomic by default, --partial commits valid blocks and reports failed/skipped ones with line numbers.",
     forms: [
       {
-        head: `apply <ops.json | '[{"op":"patch",...}]'> <doc.fish.html>`,
-        flags: [OUT, on("--compact"), on("--json")]
+        head: `apply <ops.fish | ops.json | -> <doc.fish.html>`,
+        flags: [OUT, on("--dsl"), on("--partial"), on("--compact"), on("--check"), on("--strict"), on("--strict-assets"), on("--embed"), on("--json")]
       }
     ]
   },

@@ -126,7 +126,7 @@ export function ImageSearchPanel({
               }
             }}
             placeholder={strings.searchPlaceholder}
-            className={`w-full h-[25px] pl-7 pr-2.5 ${inputClassName} text-ink placeholder:text-ink-muted text-ui rounded-ctl border border-rule focus:outline-none focus:border-brand font-sans`}
+            className={`w-full h-[25px] pl-7 pr-2.5 ${inputClassName} text-ink placeholder:text-ink-muted text-ui rounded-ctl border border-rule focus:outline-none focus:border-rule-strong font-sans`}
           />
         </div>
         <Button variant="primary" size="field" type="submit" disabled={loading}>
@@ -139,7 +139,7 @@ export function ImageSearchPanel({
       <div className="relative flex-1 min-h-[240px] overflow-y-auto border border-rule rounded-ctl p-1.5 bg-inset">
         {loading && results.length === 0 ? (
           <div className="py-16 flex flex-col items-center justify-center gap-2 text-ink-muted text-ui">
-            <SpinnerGlyph size={18} className="animate-spin text-brand" />
+            <SpinnerGlyph size={18} className="animate-spin text-brand-strong" />
             <span>{strings.searching}</span>
           </div>
         ) : error ? (
@@ -184,20 +184,20 @@ export function ImageSearchPanel({
                   {img.credit?.license && (
                     <span
                       title={highlightRestrictedLicence ? undefined : img.credit.license}
-                      className={`absolute top-1 right-1 px-1 py-px rounded-sm border border-rule-strong bg-panel text-tag pointer-events-none select-none ${licenceTone}`}
+                      className={`absolute top-1 right-1 px-1 py-px rounded-swatch border border-rule-strong bg-panel text-tag pointer-events-none select-none ${licenceTone}`}
                     >
                       {img.credit.license}
                     </span>
                   )}
                   <div className="absolute inset-x-0 bottom-0 p-1 bg-gradient-to-t from-paper/90 via-paper/50 to-transparent pointer-events-none select-none">
-                    <div className="text-micro text-ink truncate font-medium">{img.name}</div>
+                    <div className="text-micro text-ink truncate">{img.name}</div>
                     {img.credit?.name && (
                       <div className="text-micro text-ink-muted truncate">{img.credit.name}</div>
                     )}
                   </div>
                   {placingId === img.id && (
                     <div className="absolute inset-0 bg-surface/80 flex items-center justify-center">
-                      <SpinnerGlyph size={16} className="animate-spin text-brand" />
+                      <SpinnerGlyph size={16} className="animate-spin text-brand-strong" />
                     </div>
                   )}
                 </button>

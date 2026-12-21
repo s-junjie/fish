@@ -1,7 +1,53 @@
+import type { ComponentChildren } from "preact";
 import type { DesignDocument, DesignElement } from "../dsl/types";
+import type { FishCommentsDocument } from "../comments/types";
+import type { CheckReport } from "../check-report-core";
+import type { ExportOptions } from "../export";
 import type { Button } from "../../ui/Button";
 import type { SegmentedControl } from "../../ui/SegmentedControl";
 import type { ColorField } from "../../ui/ColorField";
+
+export interface PluginHandoffPlacement {
+  x?: number;
+  y?: number;
+  positionSize?: boolean;
+  focus?: boolean;
+  viewport?: { x: number; y: number; width: number; height: number };
+  containerId?: string | null;
+}
+
+export interface PluginHandoff {
+  id: number;
+  kind: "file" | "text" | "prompt";
+  file?: File;
+  text?: string;
+  source?: "figma" | "html";
+  placement?: PluginHandoffPlacement;
+  prompt?: string;
+  threadId?: string;
+  targetIds?: string[];
+  autoSend?: boolean;
+}
+
+export interface PluginTransactionHandle {
+  preview: (doc: DesignDocument) => void;
+  commit: (doc: DesignDocument) => void;
+  cancel: () => void;
+}
+
+export interface PluginCommentsBridge {
+  getDocument: () => FishCommentsDocument;
+  reply: (threadId: string, content: string, asAi?: boolean) => void;
+  resolve: (threadId: string, replyContent?: string, asAi?: boolean) => void;
+  replace?: (doc: FishCommentsDocument) => void;
+}
+
+export interface PluginHeaderControls {
+  onNewChat?: () => void;
+  onOpenSettings?: () => void;
+  settingsOpen?: boolean;
+  badge?: ComponentChildren;
+}
 
 export interface PluginHostContext {
   ui: {
@@ -13,10 +59,23 @@ export interface PluginHostContext {
   };
   docRef: { current: DesignDocument };
   primarySelected: DesignElement | null;
+  selectedIds?: ReadonlySet<string>;
   commitSnapshot: (doc: DesignDocument) => void;
+  undo?: () => void;
+  redo?: () => void;
+  beginTransaction?: () => PluginTransactionHandle;
+  setPreviewDoc?: (doc: DesignDocument | null) => void;
+  select: (ids: Set<string>) => void;
+  focusElements: (elements: DesignElement[]) => void;
   notify: (msg: string) => void;
   locale: string;
   dropTopLeft: (size: { width: number; height: number }) => { x: number; y: number };
+  handoff?: PluginHandoff | null;
+  consumeHandoff?: (id: number) => void;
+  checkLive?: (options?: { strict?: boolean; geometry?: boolean; ink?: boolean; strictAssets?: boolean }) => Promise<CheckReport>;
+  exportCanvasPng?: (options?: ExportOptions) => Promise<string | null>;
+  comments?: PluginCommentsBridge;
+  setHeaderControls?: (controls: PluginHeaderControls | null) => void;
 }
 
 export type PluginResizeMode = "none" | "vertical" | "horizontal" | "both";

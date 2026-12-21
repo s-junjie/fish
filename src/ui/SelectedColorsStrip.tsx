@@ -196,6 +196,7 @@ export function SelectedColorsStrip({
           anchor={editing.anchor}
           doc={docRef.current}
           docRef={docRef}
+          tokenBindable
           tabs={editingColor.kind === "pattern" ? PATTERN_EDIT_TABS : COLOR_TABS}
           assets={docRef.current.assets}
           onChange={(paint, discrete, cause) => apply(editingColor, paint, discrete, cause === "kind")}

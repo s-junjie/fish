@@ -1,10 +1,10 @@
 import type { ComponentChildren } from "preact";
 import { useState, useRef } from "preact/hooks";
 import { createPortal } from "preact/compat";
-import { Search, Scissors, Sparkles, Image, Package, Upload, Aperture, Film, Download } from "lucide-react";
+import { Search, Scissors, Sparkles, Image, Package, Upload, Aperture, Film, Download, Import } from "lucide-react";
 import { t } from "../../i18n";
 import { installPluginFile, installPluginOnline, pluginList as pluginListSignal, removePlugin } from "../../core/plugins/store";
-import { fetchPluginCatalog } from "../../core/plugins/catalog";
+import { fetchPluginCatalog, isNewerVersion } from "../../core/plugins/catalog";
 import type { PluginManifest } from "../../core/plugins/manifest";
 import { ContextMenu } from "../context-menu/ContextMenu";
 import { useDismiss } from "../hooks/useDismiss";
@@ -13,6 +13,7 @@ import { mergeRefs, useRefEffect } from "../hooks/lifecycle";
 import { useSignalValue } from "../hooks/useSignalValue";
 import { Button } from "../Button";
 import { SUB_LABEL_CLASS } from "../label-tier";
+import { AGENT_PLUGIN_ID, reloadInstalledPlugin, resetAgentRuntime } from "../plugins/plugin-runtime";
 
 interface ResourcesPopoverProps {
   onClose: () => void;
@@ -28,18 +29,6 @@ interface Row {
   manifest: PluginManifest;
   installed: boolean;
   updateAvailable?: PluginManifest;
-}
-
-function isNewerVersion(remote: string, installed: string): boolean {
-  const r = remote.split(".").map((x) => parseInt(x, 10) || 0);
-  const inst = installed.split(".").map((x) => parseInt(x, 10) || 0);
-  for (let i = 0; i < Math.max(r.length, inst.length); i++) {
-    const rv = r[i] ?? 0;
-    const iv = inst[i] ?? 0;
-    if (rv > iv) return true;
-    if (rv < iv) return false;
-  }
-  return false;
 }
 
 const MENU_INSIDE = "[data-plugin-menu]";
@@ -99,7 +88,7 @@ function PluginRow({ item, iconNode, installingId, onActivate, onContextMenu, on
             e.stopPropagation();
             void onOnlineInstall(e, actionManifest);
           }}
-          className={`flex items-center gap-1 shrink-0 ${item.installed ? "text-brand" : ""}`}
+          className={`flex items-center gap-1 shrink-0 ${item.installed ? "text-brand-strong" : ""}`}
           title={item.updateAvailable ? `v${item.manifest.version} → v${item.updateAvailable.version}` : undefined}
         >
           <Download size={12} className="flex-none" />
@@ -202,6 +191,7 @@ export function ResourcesPopover({ onClose, onOpenPlugin, anchorRef }: Resources
     setError(null);
     try {
       await installPluginOnline(manifest);
+      reloadInstalledPlugin(manifest.id);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -228,6 +218,8 @@ export function ResourcesPopover({ onClose, onOpenPlugin, anchorRef }: Resources
         return <Sparkles size={14} className="text-ink-dim group-hover:text-ink transition-colors" />;
       case "image":
         return <Image size={14} className="text-ink-dim group-hover:text-ink transition-colors" />;
+      case "import":
+        return <Import size={14} className="text-ink-dim group-hover:text-ink transition-colors" />;
       default:
         return <Package size={14} className="text-ink-dim group-hover:text-ink transition-colors" />;
     }
@@ -249,7 +241,7 @@ export function ResourcesPopover({ onClose, onOpenPlugin, anchorRef }: Resources
       />
       <div
         ref={mergeRefs(containerHost, catalogHost, pickerHost)}
-        className="w-96 bg-panel border border-rule-strong shadow-popover rounded-panel overflow-hidden flex flex-col font-sans select-none animate-pop-in"
+        className="w-96 rounded-popover bg-panel shadow-popover overflow-hidden flex flex-col font-sans select-none animate-pop-in"
       >
         {}
         <div className="p-2 border-b border-rule">
@@ -266,7 +258,7 @@ export function ResourcesPopover({ onClose, onOpenPlugin, anchorRef }: Resources
                 if (e.isComposing || (e as any).keyCode === 229) return;
               }}
               placeholder={t("resources.searchPlaceholder")}
-              className="w-full h-8 pl-8 pr-2.5 bg-field text-ink placeholder:text-ink-muted text-ui rounded-ctl border border-rule focus:outline-none focus:border-brand font-sans"
+              className="w-full h-8 pl-8 pr-2.5 bg-field text-ink placeholder:text-ink-muted text-ui rounded-ctl border border-rule focus:outline-none focus:border-rule-strong font-sans"
             />
           </div>
         </div>
@@ -354,6 +346,7 @@ export function ResourcesPopover({ onClose, onOpenPlugin, anchorRef }: Resources
                   id: "remove",
                   label: t("plugins.remove"),
                   onSelect: () => {
+                    if (menu.id === AGENT_PLUGIN_ID) resetAgentRuntime();
                     void removePlugin(menu.id);
                     setMenu(null);
                   }

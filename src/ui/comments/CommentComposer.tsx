@@ -21,7 +21,7 @@ export function CommentComposer({ targetLabel, value, onInput, onSubmit, onCance
   return (
     <div
       data-ui-panel="comment-composer"
-      className={`${POPOVER_SURFACE_CLASS} px-2.5 pt-2 pb-2.5 flex flex-col gap-2 font-sans text-ui text-ink`}
+      className={`${POPOVER_SURFACE_CLASS} p-2.5 flex flex-col gap-2 font-sans text-ui text-ink`}
       onClick={(e) => e.stopPropagation()}
     >
       <div data-comment-drag-handle="true" className="min-w-0 cursor-grab active:cursor-grabbing">

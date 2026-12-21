@@ -21,7 +21,7 @@ export function FieldDropdown({
     <div
       ref={hostRef}
       {...rest}
-      className={`absolute left-0 right-0 top-full mt-1 z-50 origin-top bg-panel border border-rule rounded-panel shadow-popover animate-pop-in ${padding} ${className}`.trim()}
+      className={`absolute left-0 right-0 top-full mt-1 z-50 origin-top rounded-popover bg-panel shadow-popover animate-pop-in ${padding} ${className}`.trim()}
     >
       {children}
     </div>

@@ -1,16 +1,18 @@
 import { useRef, useState } from "preact/hooks";
 import { getActivePage } from "../../core/dsl/document-ops";
-import { DesignDocument } from "../../core/dsl/types";
+import { DesignDocument, FrameElement } from "../../core/dsl/types";
 import { updateActivePageElements } from "../../core/dsl/document-ops";
 import { SmartSelectionInfo, SmartDotHandle } from "../../core/geometry/smart-selection";
-import { mapElements, isContainer } from "../../core/geometry/tree-ops";
+import { mapElements, isContainer, findElementById } from "../../core/geometry/tree-ops";
 import { applyAutoLayout } from "../../core/compile";
 import { layoutOf, withLayout } from "../../core/dsl/layout-flat";
 import { elementAABB } from "../../core/geometry/element-bounds";
 import { worldMatrixOf } from "../../core/interactions/component-swap";
 import { transformBoundsToAABB } from "../../core/geometry/bounds";
 import { tidySpacing } from "../../core/geometry/smart-spacing";
+import { addPaddingDelta, paddingDragDelta, paddingPair, type PaddingSide } from "../../core/geometry/padding-handles";
 import { applyAutoLayoutReorder, landingPlan, placeAt } from "./smart-drag-plan";
+import { beginSpacingScrub, endSpacingScrub } from "./spacing-scrub";
 
 interface UseSmartSelectionGestureOptions {
   docRef: { current: DesignDocument };
@@ -24,7 +26,7 @@ interface UseSmartSelectionGestureOptions {
   endDragGesture: () => void;
 }
 
-type SmartDragMode = "none" | "gap" | "dot";
+type SmartDragMode = "none" | "gap" | "dot" | "padding";
 
 export function useSmartSelectionGesture({
   docRef,
@@ -184,6 +186,75 @@ export function useSmartSelectionGesture({
       window.removeEventListener("pointerup", onPointerUp);
       setSmartDragMode("none");
       setSelectedIds(preservedIds);
+      endDragGesture();
+    };
+
+    window.addEventListener("pointermove", onPointerMove);
+    window.addEventListener("pointerup", onPointerUp);
+  };
+
+  const handlePaddingDragStart = (e: any, frameId: string, side: PaddingSide) => {
+    e.stopPropagation();
+    e.preventDefault();
+    const frame = findElementById(getActivePage(docRef.current).children, frameId);
+    if (!frame || frame.type !== "frame" || frame.locked === true) return;
+    const frameLayout = layoutOf(frame);
+    if (!frameLayout) return;
+
+    startDragGesture();
+    setSmartDragMode("padding");
+    let symmetric = Boolean(e.altKey);
+    beginSpacingScrub({
+      elementId: frameId,
+      kind: "padding",
+      sides: symmetric ? paddingPair(side) : [side]
+    });
+    const startClientX = e.clientX;
+    const startClientY = e.clientY;
+    const initialPadding = frameLayout.padding;
+
+    const onPointerMove = (evt: PointerEvent) => {
+      const nextSymmetric = Boolean(evt.altKey);
+      if (nextSymmetric !== symmetric) {
+        symmetric = nextSymmetric;
+        beginSpacingScrub({
+          elementId: frameId,
+          kind: "padding",
+          sides: symmetric ? paddingPair(side) : [side]
+        });
+      }
+      const dx = (evt.clientX - startClientX) / zoom;
+      const dy = (evt.clientY - startClientY) / zoom;
+      const delta = Math.round(paddingDragDelta(side, dx, dy));
+      const nextPadding = addPaddingDelta(initialPadding, side, delta, symmetric);
+
+      setDoc((prev) =>
+        updateActivePageElements(
+          prev,
+          mapElements(getActivePage(prev).children, (el) => {
+            if (el.id !== frameId || el.type !== "frame") return el;
+            const current = layoutOf(el);
+            if (!current) return el;
+            let tokenBindings = el.tokenBindings;
+            if (tokenBindings && "padding" in tokenBindings) {
+              const { padding: _padding, ...rest } = tokenBindings;
+              tokenBindings = Object.keys(rest).length > 0 ? rest : undefined;
+            }
+            const updated = withLayout(
+              { ...el, tokenBindings } as FrameElement,
+              { ...current, padding: nextPadding }
+            );
+            return applyAutoLayout(updated);
+          })
+        )
+      );
+    };
+
+    const onPointerUp = () => {
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerup", onPointerUp);
+      endSpacingScrub();
+      setSmartDragMode("none");
       endDragGesture();
     };
 
@@ -390,8 +461,10 @@ export function useSmartSelectionGesture({
   return {
     isSmartDragActive: smartDragMode !== "none",
     isGapDragActive: smartDragMode === "gap",
+    isPaddingDragActive: smartDragMode === "padding",
     swapDropBox,
     handleGapDragStart,
+    handlePaddingDragStart,
     handleTidySpacing,
     handleDotDragStart
   };

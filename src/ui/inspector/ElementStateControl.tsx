@@ -23,7 +23,7 @@ export function ElementStateControl({ state, overridden, onChange }: ElementStat
       aria-pressed={armed}
       onClick={() => onChange(armed ? "default" : "hover")}
       title={title}
-      className={`relative p-1.5 rounded-ctl transition-colors ${armed ? "bg-brand-wash text-brand" : "text-ink-dim hover:bg-raised hover:text-ink"}`}
+      className={`relative p-1.5 rounded-ctl transition-colors ${armed ? "bg-brand-wash text-brand-strong" : "text-ink-dim hover:bg-raised hover:text-ink"}`}
     >
       <MousePointerClick size={14} />
       {overridden && (

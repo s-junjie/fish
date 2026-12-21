@@ -51,6 +51,61 @@ export function injectSnapshotHelper(srcdoc: string, elementId = ""): string {
   return srcdoc + script;
 }
 
+function zoomGuardScript(elementId: string): string {
+  return `
+<script data-fish-helper="zoom-guard">
+(function() {
+  if (window.__fish_zoom_guard__) return;
+  window.__fish_zoom_guard__ = true;
+  var EID = ${JSON.stringify(elementId ?? "")};
+  window.addEventListener("wheel", function(e) {
+    if (!e.ctrlKey && !e.metaKey) return;
+    e.preventDefault();
+    try {
+      window.parent.postMessage({
+        type: "fish:embed-wheel",
+        id: EID,
+        deltaX: e.deltaX,
+        deltaY: e.deltaY,
+        deltaMode: e.deltaMode,
+        ctrlKey: e.ctrlKey,
+        metaKey: e.metaKey,
+        clientX: e.clientX,
+        clientY: e.clientY
+      }, "*");
+    } catch (_) {}
+  }, { passive: false, capture: true });
+  window.addEventListener("gesturestart", function(e) { e.preventDefault(); }, { passive: false, capture: true });
+  window.addEventListener("gesturechange", function(e) { e.preventDefault(); }, { passive: false, capture: true });
+  try {
+    window.parent.postMessage({ type: "fish:embed-ready", id: EID }, "*");
+  } catch (_) {}
+})();
+</script>
+`.trim();
+}
+
+export function injectZoomGuard(srcdoc: string, elementId = ""): string {
+  if (!srcdoc || srcdoc.includes('data-fish-helper="zoom-guard"')) return srcdoc;
+  const script = zoomGuardScript(elementId);
+  const headMatch = /<head\b[^>]*>/i.exec(srcdoc);
+  if (headMatch) {
+    const pos = headMatch.index + headMatch[0].length;
+    return srcdoc.slice(0, pos) + script + srcdoc.slice(pos);
+  }
+  const htmlMatch = /<html\b[^>]*>/i.exec(srcdoc);
+  if (htmlMatch) {
+    const pos = htmlMatch.index + htmlMatch[0].length;
+    return srcdoc.slice(0, pos) + script + srcdoc.slice(pos);
+  }
+  const doctypeMatch = /<!doctype\b[^>]*>/i.exec(srcdoc);
+  if (doctypeMatch) {
+    const pos = doctypeMatch.index + doctypeMatch[0].length;
+    return srcdoc.slice(0, pos) + script + srcdoc.slice(pos);
+  }
+  return script + srcdoc;
+}
+
 export function captureHeadlessSnapshot(
   srcdoc: string,
   width: number,

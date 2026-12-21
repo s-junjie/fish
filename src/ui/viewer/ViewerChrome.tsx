@@ -25,7 +25,7 @@ interface ViewerChromeProps {
   onPresent: () => void;
 }
 
-const PILL = "flex items-center gap-0.5 rounded-dock border border-rule-strong bg-surface/95 px-1.5 py-0.5 shadow-popover";
+const PILL = "flex items-center gap-0.5 rounded-dock bg-surface/95 px-1.5 py-0.5 shadow-popover";
 const SLOT = "flex h-11 w-11 items-center justify-center rounded-ctl text-ink-dim transition-colors duration-micro ease-snap active:bg-raised";
 const LABEL = "min-w-11 px-1 text-center text-readout text-ink tabular-nums";
 
@@ -60,7 +60,7 @@ export function ViewerChrome({
         style={{ paddingTop: "calc(12px + env(safe-area-inset-top))" }}
       >
         <div className="relative flex min-w-0 flex-col items-start">
-          <div className="pointer-events-auto max-w-[62vw] rounded-pill border border-rule-strong bg-surface/95 px-3 py-1.5 shadow-popover">
+          <div className="pointer-events-auto max-w-[62vw] rounded-popover bg-surface/95 px-3 py-1.5 shadow-popover">
             <div className="truncate text-ui text-ink-dim">{docName}</div>
             {multiPage ? (
               <button
@@ -99,7 +99,7 @@ export function ViewerChrome({
                   }}
                 >
                   <span className="flex w-3.5 shrink-0 justify-center">
-                    {index === pageIndex && <Check size={13} className="text-brand" />}
+                    {index === pageIndex && <Check size={13} className="text-brand-strong" />}
                   </span>
                   <span className={`min-w-0 flex-1 truncate ${index === pageIndex ? "text-ink" : "text-ink-dim"}`}>
                     {page.name}
@@ -113,7 +113,7 @@ export function ViewerChrome({
         {readOnly || !editorHref ? (
           <span
             data-viewer-read-only="true"
-            className="pointer-events-auto flex h-11 shrink-0 items-center gap-1.5 rounded-pill border border-rule-strong bg-surface/95 px-3 text-ui text-ink-dim shadow-popover"
+            className="pointer-events-auto flex h-11 shrink-0 items-center gap-1.5 rounded-popover bg-surface/95 px-3 text-ui text-ink-dim shadow-popover"
           >
             <Lock size={13} />
             {t("viewer.readOnly")}
@@ -121,7 +121,7 @@ export function ViewerChrome({
         ) : (
           <a
             href={editorHref}
-            className="pointer-events-auto flex h-11 shrink-0 items-center rounded-pill border border-rule-strong bg-surface/95 px-3 text-ui text-ink shadow-popover active:bg-raised"
+            className="pointer-events-auto flex h-11 shrink-0 items-center rounded-popover bg-surface/95 px-3 text-ui text-ink shadow-popover active:bg-raised"
           >
             {t("viewer.desktopMode")}
           </a>

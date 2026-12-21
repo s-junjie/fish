@@ -5,6 +5,7 @@ import { relayoutDocumentTree, resolveContentInsets, resolveDynamicLineHeight, g
 import { flattenElements, isContainer } from "./geometry/tree-ops";
 import { PAINT_TYPES as PAINT_TYPE_LIST } from "./dsl/schema-enums";
 import { layoutOf } from "./dsl/layout-flat";
+import { overflowAxes } from "./dsl/overflow";
 import { AXIS_DOWNGRADE_MESSAGES, resolveAxisDetail, type SizingAxis } from "./geometry/resolve-axis";
 import { hexToRgb, parseColorAlpha } from "./geometry/color-utils";
 import { getGradientStops } from "./geometry/gradient-utils";
@@ -17,6 +18,9 @@ import { computePathBounds, parsePathData } from "./geometry/path-data";
 import { compileVectorNetwork } from "./geometry/vector-network";
 import { compileBooleanElement } from "./geometry/boolean-compile";
 import { estimatedTextWidth } from "./geometry/text-advance";
+import { measureText, textMeasurementMode } from "./geometry/text-measure";
+import { textSpec } from "./layout/text-sizing";
+import { resolveInstanceContent } from "./interactions/instance-resolve";
 
 const PAINT_TYPES: ReadonlySet<string> = new Set(PAINT_TYPE_LIST);
 
@@ -28,15 +32,6 @@ function checkPaints(paints: Paint[] | undefined, elementId: string, out: Compil
   }
 }
 
-function estimateTextLines(content: string, fontSize: number, boxWidth: number): number {
-  const raw = content.split("\n");
-  let lines = 0;
-  for (const line of raw) {
-    const estWidth = estimatedTextWidth(line, fontSize);
-    lines += Math.max(1, Math.ceil(estWidth / Math.max(1, boxWidth)));
-  }
-  return lines;
-}
 
 function checkGridBox(el: DesignElement, out: CompileDiagnostic[]) {
   if (el.type !== "frame" && el.type !== "component") return;
@@ -187,17 +182,20 @@ function checkElement(
     el.height > 0
   ) {
     const fontSize = el.style?.fontSize || DEFAULT_FONT_SIZE;
-    const lines = estimateTextLines(el.content ?? "", fontSize, el.width);
-    const lineH = resolveDynamicLineHeight(
-      maxFontSizeOf({ ...el.style, fontFamily: el.style?.fontFamily ?? "", fontSize }, el.spans),
-      el.style?.lineHeight
+    const spec = textSpec(
+      { ...(el.style ?? { fontFamily: "", fontSize }), fontFamily: el.style?.fontFamily ?? "", fontSize },
+      (el as TextElement).spans
     );
-    if (lines * lineH > el.height + 1) {
+    const measuredHeight = measureText(el.content ?? "", spec, Math.max(1, el.width)).height;
+    if (measuredHeight > el.height + 1) {
+      const estimated = textMeasurementMode() === "estimate";
       out.push({
         level: "warning",
-        message: `Estimated text height ${Math.round(lines * lineH)}px exceeds element height ${el.height}px: the box is shorter than the block it holds, so the glyphs wrap or clip`,
+        message: estimated
+          ? `Estimated text height ${Math.round(measuredHeight)}px exceeds element height ${el.height}px: the box is shorter than the block it holds, so the glyphs wrap or clip`
+          : `Text block measures ${Math.round(measuredHeight)}px against element height ${el.height}px: the box is shorter than the block it holds, so the glyphs wrap or clip`,
         elementId: el.id,
-        hint: `set sizing.height: "fit-content" to measure the content, or raise "height" to ${Math.round(lines * lineH)}px`
+        hint: `set sizing.height: "fit-content" to measure the content, or raise "height" to ${Math.round(measuredHeight)}px`
       });
     }
   }
@@ -511,7 +509,8 @@ function walkSiblings(
   boxes: Map<string, PlacedBox>,
   inMaster = false,
   visual = true,
-  overlapAllowed = false
+  overlapAllowed = false,
+  masters?: ReadonlyMap<string, ComponentElement>
 ) {
   const painters: PainterSummary[] = [];
   for (let i = 0; i < siblings.length; i++) {
@@ -520,7 +519,7 @@ function walkSiblings(
       visual && (el.type === "text" || isContainer(el))
         ? backdropOver(painters, el, backdrop, boxes)
         : null;
-    walk(el, parent, out, elBackdrop, boxes, inMaster, visual, overlapAllowed);
+    walk(el, parent, out, elBackdrop, boxes, inMaster, visual, overlapAllowed, masters);
     if (visual) {
       const painter = summarizePainter(el, boxes);
       if (painter) painters.push(painter);
@@ -536,30 +535,56 @@ function walk(
   boxes: Map<string, PlacedBox> = new Map(),
   inMaster = false,
   visual = true,
-  overlapAllowed = false
+  overlapAllowed = false,
+  masters?: ReadonlyMap<string, ComponentElement>
 ) {
   if (parent && parent.type !== "boolean" && parent.width > 0 && parent.height > 0 && el.width > 0 && el.height > 0) {
     const isAutoLayout = layoutOf(parent)?.mode === "flex" || layoutOf(parent)?.mode === "grid";
     if (!isAutoLayout) {
-      const noOverlap =
-        el.x + el.width <= 0.5 ||
-        el.x >= parent.width - 0.5 ||
-        el.y + el.height <= 0.5 ||
-        el.y >= parent.height - 0.5;
-      if (noOverlap) {
-        const parentClips = (parent as { overflow?: string }).overflow === "hidden";
-        const parentAllowsOverlap = overlapAllowed || (parent as unknown as { overlap?: string }).overlap === "allowed";
-        out.push({
-          level: parentClips || parentAllowsOverlap ? "info" : "warning",
-          message: `Element "${el.name || el.id}" lies entirely outside its parent frame "${parent.name || parent.id}"`,
-          elementId: el.id
-        });
+      const outsideX = el.x + el.width <= 0.5 || el.x >= parent.width - 0.5;
+      const outsideY = el.y + el.height <= 0.5 || el.y >= parent.height - 0.5;
+      if (outsideX || outsideY) {
+        const overflow = overflowAxes(parent);
+        const scrolledOut = (outsideX && overflow.x === "auto") || (outsideY && overflow.y === "auto");
+        if (!scrolledOut) {
+          const parentClips = overflow.x !== "visible" || overflow.y !== "visible";
+          const parentAllowsOverlap = overlapAllowed || (parent as unknown as { overlap?: string }).overlap === "allowed";
+          out.push({
+            level: parentClips || parentAllowsOverlap ? "info" : "warning",
+            message: `Element "${el.name || el.id}" lies entirely outside its parent frame "${parent.name || parent.id}"`,
+            elementId: el.id
+          });
+        }
       }
     }
   }
   const overlapAllowedHere = overlapAllowed || (el as unknown as { overlap?: string }).overlap === "allowed";
   checkElement(el, parent, out, inMaster, visual);
   if (visual) checkInvisibleText(el, backdrop, out);
+  if (el.type === "instance" && visual && masters) {
+    const instance = el as InstanceElement;
+    const master = instance.componentId ? masters.get(instance.componentId) : undefined;
+    if (master) {
+      const resolved = resolveInstanceContent(instance, master);
+      if (resolved.children.length > 0) {
+        const synthetic = {
+          ...master,
+          id: instance.id,
+          name: instance.name ?? master.name,
+          type: "frame",
+          x: instance.x,
+          y: instance.y,
+          width: resolved.width,
+          height: resolved.height,
+          sizing: instance.sizing ?? master.sizing,
+          ...(instance.overflow !== undefined ? { overflow: instance.overflow } : {}),
+          children: resolved.children
+        } as unknown as ContainerElement;
+        checkOverlappingTextChildren(synthetic, out, false, overlapAllowedHere);
+        walkSiblings(resolved.children, synthetic, out, null, boxes, false, visual, overlapAllowedHere, masters);
+      }
+    }
+  }
   if (el.type === "boolean") {
     if (compileBooleanElement(el).isEmpty) {
       out.push({
@@ -569,7 +594,7 @@ function walk(
       });
     }
     for (const child of el.children ?? []) {
-      walk(child, el, out, null, boxes, inMaster, false, overlapAllowedHere);
+      walk(child, el, out, null, boxes, inMaster, false, overlapAllowedHere, masters);
     }
     return;
   }
@@ -581,7 +606,7 @@ function walk(
       (e) => (e?.type === "backdrop-blur" || e?.type === "liquid-glass") && e?.enabled !== false
     );
     const nextBackdrop = (hasFills && !own) || hasBackdropBlur ? null : (own ?? backdrop);
-    walkSiblings(el.children ?? [], el, out, nextBackdrop, boxes, inMaster || el.type === "component" || el.type === "componentSet", visual, overlapAllowedHere);
+    walkSiblings(el.children ?? [], el, out, nextBackdrop, boxes, inMaster || el.type === "component" || el.type === "componentSet", visual, overlapAllowedHere, masters);
   }
 }
 
@@ -691,12 +716,30 @@ export function validateDocument(
     });
   }
 
+  const emptyMasterInstances = new Map<string, number>();
+  for (const inst of instances) {
+    const instance = inst as InstanceElement;
+    if ((instance.overrides ?? []).length === 0) continue;
+    const master = componentById.get(instance.componentId);
+    if (!master || (master.children ?? []).length > 0) continue;
+    emptyMasterInstances.set(master.id, (emptyMasterInstances.get(master.id) ?? 0) + 1);
+  }
+  for (const [masterId, count] of emptyMasterInstances) {
+    const master = componentById.get(masterId);
+    if (!master) continue;
+    out.push({
+      level: "warning",
+      message: `Master "${master.name || master.id}" has no child nodes — ${count} instance(s) carry overrides that cannot resolve. Add nodes to the master before overriding them.`,
+      elementId: masterId
+    });
+  }
+
   for (const inst of instances) {
     const instance = inst as InstanceElement;
     const overrides = instance.overrides ?? [];
     if (overrides.length === 0) continue;
     const master = componentById.get(instance.componentId);
-    if (!master) continue;
+    if (!master || (master.children ?? []).length === 0) continue;
     const bad = overrides
       .map((override) => overrideProblem(master, override, doc))
       .filter((problem): problem is string => problem !== null);
@@ -753,7 +796,9 @@ export function validateDocument(
         canvasBackdropColor(page.canvas?.background) ?? null,
         layoutBoxes(children),
         false,
-        !skipVisual.has(page.id)
+        !skipVisual.has(page.id),
+        false,
+        componentById
       );
     }
   } else {
@@ -766,7 +811,7 @@ export function validateDocument(
       });
     }
     const children = getActivePage(doc).children ?? [];
-    walkSiblings(children, null, out, canvasBackdropColor(doc.canvas?.background) ?? null, layoutBoxes(children));
+    walkSiblings(children, null, out, canvasBackdropColor(doc.canvas?.background) ?? null, layoutBoxes(children), false, true, false, componentById);
   }
 
   out.push(...validateTokenRefs(doc));

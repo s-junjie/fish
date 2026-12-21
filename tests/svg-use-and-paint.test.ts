@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { resolveSvgPaint } from "../src/core/import/svg-paint";
-import { withExpandedSvgUses } from "../src/core/import/svg-use";
+import { resolveSvgPaint } from "../src/plugins/_shared/html-import/svg-paint";
+import { withExpandedSvgUses } from "../src/plugins/_shared/html-import/svg-use";
 
 interface AttrMap {
   [key: string]: string;

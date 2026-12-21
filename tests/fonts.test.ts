@@ -4,6 +4,7 @@ import {
   buildFontOptions,
   currentLabel,
   firstFamily,
+  isCurrentFontOption,
   localFamilyOption
 } from "../src/ui/inspector/fonts";
 
@@ -111,6 +112,24 @@ describe("localFamilyOption", () => {
     expect(localFamilyOption("PingFang SC").id).toBe("PingFang SC");
     expect(localFamilyOption("Comic Sans MS").id).toBe("Comic Sans MS");
     expect(localFamilyOption('Heavy "Impact" Cut').id).toBe('"Heavy \\"Impact\\" Cut"');
+  });
+});
+
+describe("isCurrentFontOption", () => {
+  it("matches a stored family stack against a preset entry", () => {
+    const options = buildFontOptions("Inter, sans-serif", ["Inter"]);
+    expect(isCurrentFontOption(options.find((o) => o.label === "Inter")!, "Inter, sans-serif")).toBe(true);
+  });
+
+  it("matches an exact local family", () => {
+    const options = buildFontOptions("PingFang SC", ["PingFang SC"]);
+    expect(isCurrentFontOption(options.find((o) => o.label === "PingFang SC")!, "PingFang SC")).toBe(true);
+  });
+
+  it("does not match an unrelated family or an empty value", () => {
+    const options = buildFontOptions("Inter", ["Inter"]);
+    expect(options.some((o) => isCurrentFontOption(o, "Georgia, serif"))).toBe(false);
+    expect(options.some((o) => isCurrentFontOption(o, ""))).toBe(false);
   });
 });
 

@@ -38,6 +38,23 @@ page.on("console", (m) => {
 
 await page.goto(pathToFileURL(html).href);
 await page.waitForFunction(() => !!window.__FISH_BRIDGE__);
+await page.waitForSelector('[data-toggle-right-inspector="true"]', { timeout: 5000 }).catch(() => {});
+await page.evaluate(() => {
+  const btn = document.querySelector('[data-toggle-right-inspector="true"]');
+  const bar = btn?.closest('[data-ui-panel="top"]');
+  if (btn && bar && getComputedStyle(bar).pointerEvents !== "none" && !document.querySelector('[data-ui-panel="right"]')) btn.click();
+});
+await page.waitForTimeout(80);
+await page.evaluate(() => {
+  const panel = document.querySelector('[data-ui-panel="right"]');
+  if (panel?.getAttribute("data-panel-placement") === "floating") document.querySelector('[data-right-dock-toggle="true"]')?.click();
+});
+await page.waitForTimeout(60);
+await page.evaluate(() => {
+  const t = document.querySelector('[data-contextual-toggle="true"]');
+  if (t && t.getAttribute("aria-pressed") === "true") t.click();
+});
+await page.waitForTimeout(60);
 await page.evaluate((elements) => {
   const bridge = window.__FISH_BRIDGE__;
   const base = bridge.getDoc();
@@ -73,7 +90,7 @@ check("it is named, not blank", !!row && row.text.length > 0, row ? `“${row.te
 check("its middle is the topmost thing at that point", !!row && row.hit, row ? `hit: ${row.hitTag}` : "");
 // MENU_ITEM_CLASS's own height, measured rather than read from the class: a row
 // that silently changed size is the change nothing else here would notice.
-check("it is a 26px menu row", !!row && Math.abs(row.height - 26) < 0.5, `height ${row?.height}`);
+check("it is a 30px menu row", !!row && Math.abs(row.height - 30) < 0.5, `height ${row?.height}`);
 
 // The rows around it act on this document's FILE; this one acts on its CONTENT.
 // Asserted by position rather than by a separator existing, because the separation
@@ -103,8 +120,8 @@ const order = await page.evaluate(() => {
   return { rows, index, prev: tag(index - 1), next: tag(index + 1), buttons: rows.filter((r) => r.startsWith("BUTTON")).length };
 });
 check(
-  "it sits alone between two rules, so it never reads as a neighbour of Save",
-  order !== null && order.index >= 0 && order.prev === "DIV" && order.next === "DIV",
+  "it sits after a rule at the end of the menu, so it never reads as a neighbour of Save",
+  order !== null && order.index === order.rows.length - 1 && order.prev === "DIV",
   JSON.stringify(order)
 );
 // Every row is a command this spec can name, or one of the rules between them.

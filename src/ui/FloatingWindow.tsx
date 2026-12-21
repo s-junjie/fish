@@ -1,5 +1,7 @@
 import { useRef, useState } from "preact/hooks";
+import { signal } from "@preact/signals";
 import { useRefEffect } from "./hooks/lifecycle";
+import { useSignalValue } from "./hooks/useSignalValue";
 import { createPortal } from "preact/compat";
 import type { ComponentChildren } from "preact";
 import { X } from "lucide-react";
@@ -26,12 +28,55 @@ export interface FloatingWindowProps {
   minHeight?: number;
   resize?: PluginResizeMode;
   zIndexClass?: string;
+  headerActions?: ComponentChildren;
+  headerBadge?: ComponentChildren;
+  hidden?: boolean;
+  storageKey?: string;
+}
+
+interface StoredWindowRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+function readStoredRect(storageKey?: string): StoredWindowRect | null {
+  if (!storageKey) return null;
+  try {
+    const raw = typeof localStorage !== "undefined" ? localStorage.getItem(storageKey) : null;
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<StoredWindowRect>;
+    if (
+      typeof parsed.x === "number" && Number.isFinite(parsed.x) &&
+      typeof parsed.y === "number" && Number.isFinite(parsed.y) &&
+      typeof parsed.width === "number" && Number.isFinite(parsed.width) &&
+      typeof parsed.height === "number" && Number.isFinite(parsed.height)
+    ) {
+      return parsed as StoredWindowRect;
+    }
+  } catch {
+  }
+  return null;
+}
+
+function writeStoredRect(storageKey: string | undefined, rect: StoredWindowRect): void {
+  if (!storageKey) return;
+  try {
+    if (typeof localStorage !== "undefined") {
+      localStorage.setItem(storageKey, JSON.stringify(rect));
+    }
+  } catch {
+  }
 }
 
 function getViewport(): WindowViewport {
   if (typeof window === "undefined") return { width: 1280, height: 800 };
   return { width: window.innerWidth, height: window.innerHeight };
 }
+
+let nextWindowId = 1;
+const focusedWindowId = signal<number | null>(null);
 
 export function FloatingWindow({
   title,
@@ -45,8 +90,19 @@ export function FloatingWindow({
   minWidth = 280,
   minHeight = 240,
   resize = "none",
-  zIndexClass = "z-[45]"
+  zIndexClass,
+  headerActions,
+  headerBadge,
+  hidden = false,
+  storageKey
 }: FloatingWindowProps) {
+  const winIdRef = useRef<number>(0);
+  if (winIdRef.current === 0) winIdRef.current = nextWindowId++;
+  const activeWinId = useSignalValue(focusedWindowId);
+  const isFocused = activeWinId === winIdRef.current;
+  const bringToFront = () => {
+    if (focusedWindowId.peek() !== winIdRef.current) focusedWindowId.value = winIdRef.current;
+  };
   const hasExplicitHeight = Boolean(height !== undefined || resize === "vertical" || resize === "both");
   const targetWidth = width || 340;
   const targetHeight = height || 480;
@@ -56,7 +112,18 @@ export function FloatingWindow({
     key: string;
     size: { width: number; height: number };
     pos: { x: number; y: number };
-  } | null>(null);
+  } | null>(() => {
+    const saved = readStoredRect(storageKey);
+    if (!saved) return null;
+    const vp = getViewport();
+    const clampedSize = clampWindowSize({ width: saved.width, height: saved.height }, vp, { minWidth, minHeight });
+    const clampedPos = clampWindowPosition(
+      { x: saved.x, y: saved.y },
+      { width: clampedSize.width, height: hasExplicitHeight ? clampedSize.height : undefined },
+      vp
+    );
+    return { key: targetKey, size: clampedSize, pos: clampedPos };
+  });
   const [resizeEpoch, setResizeEpoch] = useState(0);
   void resizeEpoch;
 
@@ -77,7 +144,7 @@ export function FloatingWindow({
     posRaw,
     { width: size.width, height: hasExplicitHeight ? size.height : undefined },
     getViewport(),
-    { fitHeight: hasExplicitHeight }
+    { fitHeight: edited ? false : hasExplicitHeight }
   );
 
   const posRef = useRef(pos);
@@ -86,6 +153,8 @@ export function FloatingWindow({
   sizeRef.current = size;
   const boundsRef = useRef({ minWidth, minHeight });
   boundsRef.current = { minWidth, minHeight };
+  const storageKeyRef = useRef(storageKey);
+  storageKeyRef.current = storageKey;
 
   const setPos = (next: { x: number; y: number }) => setEdited({ key: targetKey, size, pos: next });
 
@@ -106,26 +175,27 @@ export function FloatingWindow({
   });
 
   const rootHost = useRefEffect<HTMLDivElement>(() => {
+    if (!hidden) bringToFront();
     const onWindowResize = () => setResizeEpoch((n) => n + 1);
     window.addEventListener("resize", onWindowResize);
     return () => window.removeEventListener("resize", onWindowResize);
-  });
+  }, [hidden]);
 
   const bindGesture = () => {
     const onPointerMove = (e: PointerEvent) => {
       if (isDraggingRef.current) {
         const dx = e.clientX - dragStartRef.current.mouseX;
         const dy = e.clientY - dragStartRef.current.mouseY;
-        setPos(
-          clampWindowPosition(
-            {
-              x: dragStartRef.current.startX + dx,
-              y: dragStartRef.current.startY + dy
-            },
-            sizeRef.current,
-            getViewport()
-          )
+        const nextPos = clampWindowPosition(
+          {
+            x: dragStartRef.current.startX + dx,
+            y: dragStartRef.current.startY + dy
+          },
+          sizeRef.current,
+          getViewport()
         );
+        posRef.current = nextPos;
+        setPos(nextPos);
       } else if (isResizingRef.current) {
         const dx = e.clientX - resizeStartRef.current.mouseX;
         const dy = e.clientY - resizeStartRef.current.mouseY;
@@ -136,6 +206,8 @@ export function FloatingWindow({
           getViewport(),
           boundsRef.current
         );
+        posRef.current = { x: nextRect.x, y: nextRect.y };
+        sizeRef.current = { width: nextRect.width, height: nextRect.height };
         setEdited({
           key: targetKey,
           size: { width: nextRect.width, height: nextRect.height },
@@ -144,11 +216,20 @@ export function FloatingWindow({
       }
     };
     const endGesture = () => {
+      const movedOrResized = isDraggingRef.current || isResizingRef.current;
       isDraggingRef.current = false;
       isResizingRef.current = false;
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("pointerup", endGesture);
       window.removeEventListener("pointercancel", endGesture);
+      if (movedOrResized) {
+        writeStoredRect(storageKeyRef.current, {
+          x: posRef.current.x,
+          y: posRef.current.y,
+          width: sizeRef.current.width,
+          height: sizeRef.current.height
+        });
+      }
     };
     window.addEventListener("pointermove", onPointerMove);
     window.addEventListener("pointerup", endGesture);
@@ -196,33 +277,39 @@ export function FloatingWindow({
     <div
       ref={rootHost}
       data-floating-window="true"
+      onPointerDownCapture={bringToFront}
       style={{
         left: `${pos.x}px`,
         top: `${pos.y}px`,
         width: `${size.width}px`,
-        height: hasExplicitHeight ? `${size.height}px` : undefined
+        height: hasExplicitHeight ? `${size.height}px` : undefined,
+        ...(zIndexClass ? {} : { zIndex: isFocused ? 45 : 44 })
       }}
-      className={`fixed ${zIndexClass} bg-panel border border-rule-strong shadow-popover rounded-panel flex flex-col overflow-hidden font-sans select-none animate-pop-in`}
+      className={`fixed ${zIndexClass ?? ""} bg-panel shadow-popover rounded-panel flex flex-col overflow-hidden font-sans animate-pop-in ${hidden ? "hidden" : ""}`}
     >
       {}
       <div
         data-floating-window-header="true"
         onPointerDown={handleHeaderPointerDown}
-        className="flex items-center justify-between px-3 h-10 border-b border-rule cursor-move bg-surface text-ink font-sans flex-none gap-2"
+        className="flex items-center justify-between px-3 h-10 border-b border-rule cursor-grab active:cursor-grabbing bg-panel text-ink font-sans flex-none gap-2 select-none"
       >
         <div className="flex items-center gap-2 min-w-0">
           {icon}
-          <span className="text-ui font-medium truncate">{title}</span>
+          <span className="text-ui font-medium shrink-0 truncate">{title}</span>
+          {headerBadge}
         </div>
-        <button
-          type="button"
-          onClick={onClose}
-          className="flex items-center justify-center w-6 h-6 rounded-ctl text-ink-dim hover:text-ink hover:bg-raised transition-colors shrink-0"
-          title={t("common.close")}
-          aria-label={t("common.close")}
-        >
-          <X size={13} />
-        </button>
+        <div className="flex items-center gap-1 shrink-0">
+          {headerActions}
+          <button
+            type="button"
+            onClick={onClose}
+            className="flex items-center justify-center w-6 h-6 rounded-ctl text-ink-dim hover:text-ink hover:bg-raised transition-colors shrink-0"
+            title={t("common.close")}
+            aria-label={t("common.close")}
+          >
+            <X size={13} />
+          </button>
+        </div>
       </div>
 
       {}
@@ -299,18 +386,9 @@ export function FloatingWindow({
           <div
             data-resize-edge="se"
             onPointerDown={(e) => handleResizePointerDown(e, "se")}
-            className="absolute bottom-0 right-0 w-3.5 h-3.5 cursor-nwse-resize z-30 flex items-end justify-end p-0.5 select-none text-ink-muted/50 hover:text-ink transition-colors"
+            className="absolute bottom-0 right-0 w-3.5 h-3.5 cursor-nwse-resize z-30"
             aria-hidden="true"
-          >
-            <svg width="7" height="7" viewBox="0 0 7 7" fill="none" className="pointer-events-none">
-              <path
-                d="M6 1L1 6M6 3.5L3.5 6M6 6H6.01"
-                stroke="currentColor"
-                strokeWidth="1.2"
-                strokeLinecap="round"
-              />
-            </svg>
-          </div>
+          />
         </>
       )}
     </div>,

@@ -1,10 +1,11 @@
-
+import { useRef } from "preact/hooks";
 import { useRefEffect } from "./lifecycle";
 import type { DesignDocument } from "../../core/dsl/types";
 import { normalizeRuntimeDocument } from "../../core/dsl/normalize/runtime-document";
 import { parseLenientJson } from "../../core/dsl/lenient-json";
 import { findPage, getActivePage } from "../../core/dsl/document-ops";
 import { parseReportRequest, screenshotPlan } from "../../core/export-request";
+import { hasExplicitCanvasSize, resolvePageExportBounds } from "../../core/geometry/page-bounds";
 import { measureElement } from "../../core/measure";
 import { validateDocument } from "../../core/validate";
 import { laidOutDocument } from "../../core/layout-report";
@@ -40,13 +41,98 @@ function rawBlockDocument(): unknown {
   }
 }
 
+function writeReportScript(report: Record<string, unknown>): void {
+  let el = document.getElementById(REPORT_ID) as HTMLScriptElement | null;
+  if (!el) {
+    el = document.createElement("script");
+    el.id = REPORT_ID;
+    el.type = "application/json";
+    document.body.appendChild(el);
+  }
+  el.textContent = JSON.stringify(report).replace(/</g, "\\u003c");
+}
+
+function waitForPaint(): Promise<void> {
+  return new Promise((resolve) => {
+    const done = () => setTimeout(resolve, 20);
+    if (typeof requestAnimationFrame === "function") {
+      requestAnimationFrame(() => requestAnimationFrame(done));
+    } else {
+      done();
+    }
+  });
+}
+
+function measurePageInk(live: DesignDocument, rawDoc: unknown, fontsReady: boolean, auditTolerance?: number) {
+  const collection = collectTextInk(live, rawDoc);
+  const px = auditTolerance ?? DEFAULT_TOLERANCE.x;
+  const tolerance = scaledTolerance(collection, { x: px, y: px });
+  const findings = auditTextInk(collection.samples, tolerance);
+  return {
+    ok: !findings.some((f) => f.level === "error"),
+    fontsReady,
+    zoom: Math.round(collection.zoom * 1000) / 1000,
+    tolerance,
+    checked: collection.samples.length,
+    skipped: collection.skipped,
+    findings,
+    rules: [...AUDITED_RULES]
+  };
+}
+
 export function useHeadlessReport(
   doc: DesignDocument,
   docRef: Ref<DesignDocument>,
+  switchPage?: (pageId: string) => void
 ): [{ x: number; y: number } | null, (el: Element | null) => void] {
   const request = typeof window !== "undefined" ? parseReportRequest(window.location.search) : null;
+  const multiAuditStartedRef = useRef(false);
   const host = useRefEffect<Element>(() => {
     if (!request) return;
+
+    if (request.audit && request.auditPages && request.auditPages.length > 0 && switchPage) {
+      if (multiAuditStartedRef.current) return;
+      multiAuditStartedRef.current = true;
+      let cancelled = false;
+      const runBatchAudit = async () => {
+        const raw = rawBlockRepairs();
+        const rawDoc = rawBlockDocument();
+        const fontsReady = await fontsSettled();
+        const audits: Record<string, ReturnType<typeof measurePageInk>> = {};
+        const targets = request.auditPages!.includes("all")
+          ? (docRef.current.pages ?? []).map((p) => p.id)
+          : request.auditPages!;
+        for (const query of targets) {
+          if (cancelled) return;
+          const found = findPage(docRef.current, query);
+          if (!found) continue;
+          if (getActivePage(docRef.current).id !== found.id) {
+            switchPage(found.id);
+            await waitForPaint();
+          } else {
+            await waitForPaint();
+          }
+          if (cancelled) return;
+          const prepared = laidOutDocument(docRef.current, rawDoc);
+          audits[found.id] = measurePageInk(prepared.document, rawDoc, fontsReady, request.auditTolerance);
+        }
+        if (cancelled) return;
+        const current = docRef.current;
+        const page = getActivePage(current);
+        writeReportScript({
+          ok: !raw.parseError,
+          ...(raw.parseError ? { error: `the #design-doc block is not valid JSON — ${raw.parseError}` } : {}),
+          version: current.version,
+          page: { id: page.id, name: page.name },
+          repairs: raw.repairs,
+          audits
+        });
+      };
+      void runBatchAudit();
+      return () => {
+        cancelled = true;
+      };
+    }
 
     const publish = async () => {
       const current = docRef.current;
@@ -55,12 +141,13 @@ export function useHeadlessReport(
       const prepared = laidOutDocument(current, rawDoc);
       const live = prepared.document;
       const page = getActivePage(live);
-      const canvas = {
-        width: page.canvas?.width ?? live.canvas?.width ?? 0,
-        height: page.canvas?.height ?? live.canvas?.height ?? 0
-      };
+      const pageCanvas = page.canvas ?? live.canvas;
+      const canvas = hasExplicitCanvasSize(pageCanvas)
+        ? { width: pageCanvas.width, height: pageCanvas.height }
+        : {};
+      const pageBounds = resolvePageExportBounds(live, page);
       const scale = request.scale;
-      const wholePage = screenshotPlan(canvas.width, canvas.height, scale);
+      const wholePage = screenshotPlan(pageBounds.width, pageBounds.height, scale);
       const report: Record<string, unknown> = {
         ok: true,
         version: live.version,
@@ -69,6 +156,9 @@ export function useHeadlessReport(
         scale,
         window: wholePage.window,
         expected: wholePage.expected,
+        ...(!request.elementId && (pageBounds.x !== 0 || pageBounds.y !== 0)
+          ? { origin: `${pageBounds.x},${pageBounds.y}` }
+          : {}),
         repairs: raw.repairs,
         validate: validateDocument(live),
         ...(prepared.findings.length > 0 ? { layout: prepared.findings } : {})
@@ -79,11 +169,13 @@ export function useHeadlessReport(
         report.error = `the #design-doc block is not valid JSON — ${raw.parseError}`;
         delete report.window;
         delete report.expected;
+        delete report.origin;
       } else if (request.page && !findPage(current, request.page)) {
         report.ok = false;
         report.error = `no page matching "${request.page}" in this document`;
         delete report.window;
         delete report.expected;
+        delete report.origin;
       }
 
       if (request.elementId) {
@@ -110,36 +202,16 @@ export function useHeadlessReport(
 
       if (request.audit) {
         const fontsReady = await fontsSettled();
-        const collection = collectTextInk(live, rawDoc);
-        const px = request.auditTolerance ?? DEFAULT_TOLERANCE.x;
-        const tolerance = scaledTolerance(collection, { x: px, y: px });
-        const findings = auditTextInk(collection.samples, tolerance);
-        report.audit = {
-          ok: !findings.some((f) => f.level === "error"),
-          fontsReady,
-          zoom: Math.round(collection.zoom * 1000) / 1000,
-          tolerance,
-          checked: collection.samples.length,
-          skipped: collection.skipped,
-          findings,
-          rules: [...AUDITED_RULES]
-        };
+        report.audit = measurePageInk(live, rawDoc, fontsReady, request.auditTolerance);
       }
 
-      let el = document.getElementById(REPORT_ID) as HTMLScriptElement | null;
-      if (!el) {
-        el = document.createElement("script");
-        el.id = REPORT_ID;
-        el.type = "application/json";
-        document.body.appendChild(el);
-      }
-      el.textContent = JSON.stringify(report).replace(/</g, "\\u003c");
+      writeReportScript(report);
     };
 
     publish();
     const timer = setTimeout(publish, 400);
     return () => clearTimeout(timer);
-  }, [doc, request]);
+  }, [doc, request, switchPage]);
 
   return [request?.origin ?? null, host];
 }

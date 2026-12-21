@@ -1,0 +1,202 @@
+import type { DesignDocument } from "../../../core/dsl/types";
+import { deepEqual, findElementById, getActivePage } from "../../_host";
+import type { CompiledBlock } from "../../_shared/agent-core/flat-dsl";
+import { applyOps } from "../../_shared/agent-core/ops/apply-ops";
+import { collectTouchedIds, sandboxValidateCandidate } from "./sandbox-commit";
+
+export interface DslBlockResult {
+  blockId: string;
+  line: number;
+  ok: boolean;
+  skipped?: boolean;
+  ids?: string[];
+  property?: string;
+  error?: string;
+  hint?: string;
+  reason?: string;
+  warnings?: string[];
+}
+
+export interface SandboxDslResult {
+  ok: boolean;
+  doc: DesignDocument;
+  appliedIds: Set<string>;
+  results: DslBlockResult[];
+  appliedCount: number;
+  failedCount: number;
+  skippedCount: number;
+  warningsCount: number;
+  warnings: string[];
+}
+
+export interface SandboxDslOptions {
+  resolvePageId?: (page: string) => string | undefined;
+}
+
+function withActivePage(doc: DesignDocument, pageId: string | undefined): DesignDocument {
+  if (!pageId || doc.activePageId === pageId) return doc;
+  const exists = (doc.pages ?? []).some((p) => p.id === pageId);
+  return exists ? { ...doc, activePageId: pageId } : doc;
+}
+
+export function resolveDslPageId(doc: DesignDocument, pageRef: string | undefined): string | undefined {
+  if (!pageRef) return undefined;
+  const pages = doc.pages ?? [];
+  const byId = pages.find((p) => p.id === pageRef);
+  if (byId) return byId.id;
+  const exact = pages.find((p) => p.name === pageRef);
+  if (exact) return exact.id;
+  const ci = pages.find((p) => p.name.toLowerCase() === pageRef.toLowerCase());
+  return ci?.id;
+}
+
+export function sandboxApplyDslBlocks(
+  doc: DesignDocument,
+  blocks: readonly CompiledBlock[],
+  opts?: SandboxDslOptions
+): SandboxDslResult {
+  const originalActivePageId = doc.activePageId;
+  let workingDoc = doc;
+  const appliedIds = new Set<string>();
+  const failedCreatedIds = new Set<string>();
+  const results: DslBlockResult[] = [];
+  const allWarnings: string[] = [];
+  let warningsCount = 0;
+  const resolvePage = opts?.resolvePageId ?? ((ref: string) => resolveDslPageId(workingDoc, ref));
+
+  for (const block of blocks) {
+    const blockedBy = block.dependsOnIds.find((dep) => failedCreatedIds.has(dep));
+    if (blockedBy) {
+      for (const cid of block.createsIds) failedCreatedIds.add(cid);
+      results.push({
+        blockId: block.blockId,
+        line: block.line,
+        ok: false,
+        skipped: true,
+        reason: `depends on failed #${blockedBy}`
+      });
+      continue;
+    }
+
+    const scopedPageId = block.page ? resolvePage(block.page) : originalActivePageId;
+    if (block.page && !scopedPageId) {
+      for (const cid of block.createsIds) failedCreatedIds.add(cid);
+      const available = (workingDoc.pages ?? [])
+        .slice(0, 6)
+        .map((p) => `${p.name ?? p.id} (${p.id})`)
+        .join(", ");
+      results.push({
+        blockId: block.blockId,
+        line: block.line,
+        ok: false,
+        error: `no page matching "${block.page}"`,
+        hint: `@page only targets an existing page; available: ${available || "none"}. Omit @page to use the current page.`
+      });
+      continue;
+    }
+
+    const beforeBlock = withActivePage(workingDoc, scopedPageId);
+    const applied = applyOps(beforeBlock, block.ops);
+    const failedOutcome = applied.outcomes.find((o) => !o.ok);
+    if (failedOutcome) {
+      for (const cid of block.createsIds) failedCreatedIds.add(cid);
+      const hintMatch = /\(did you mean\s+([^?]+)\?\)|Hint:\s*(.+)$/i.exec(failedOutcome.detail);
+      const missingPatch =
+        block.kind === "patch" ? /^no element with id "([^"]+)"$/.exec(failedOutcome.detail) : null;
+      const strayMarginAuto = /margin: "auto"/.test(failedOutcome.detail);
+      results.push({
+        blockId: block.blockId,
+        line: block.line,
+        ok: false,
+        error: `${failedOutcome.op}: ${failedOutcome.detail}`,
+        ...(missingPatch
+          ? {
+              hint: `A bare #id { ... } block only patches existing elements; to create #${missingPatch[1]} add its type, e.g. #${missingPatch[1]} frame "Name" { ... } (or text/icon/rect/...)`
+            }
+          : strayMarginAuto
+            ? {
+                hint:
+                  "margin:auto on one side is unsupported; use justify-content on the flex container or a spacer, and parent the node at creation time via in #parent or parent: #parent;"
+              }
+            : hintMatch
+              ? { hint: (hintMatch[1] ?? hintMatch[2] ?? "").trim() }
+              : {})
+      });
+      continue;
+    }
+
+    const touched = collectTouchedIds(block.ops, applied.outcomes);
+    const validated = sandboxValidateCandidate(beforeBlock, applied.doc, touched);
+    if (!validated.ok) {
+      for (const cid of block.createsIds) failedCreatedIds.add(cid);
+      const firstFail = validated.failures[0];
+      const duplicateId = firstFail ? /^id "([^"]+)" is already used/.exec(firstFail.message) : null;
+      results.push({
+        blockId: block.blockId,
+        line: block.line,
+        ok: false,
+        ...(firstFail?.property ? { property: firstFail.property } : {}),
+        error: firstFail?.message ?? validated.errors[0]?.message ?? "validation failed",
+        ...(firstFail?.suggestion
+          ? { hint: `did you mean ${firstFail.suggestion}?` }
+          : duplicateId
+            ? { hint: `#${duplicateId[1]} already exists; use bare #${duplicateId[1]} { ... } to patch, or @replace #${duplicateId[1]} <type> { ... } to replace` }
+            : validated.errors[0]?.hint
+              ? { hint: validated.errors[0].hint }
+              : {})
+      });
+      continue;
+    }
+
+    const blockWarnings: string[] = [];
+    for (const o of applied.outcomes) {
+      if (
+        /matched master default|cannot take children|could not move|already match \(unchanged\)/i.test(o.detail)
+      ) {
+        blockWarnings.push(`${o.id ? `#${o.id}` : `#${block.blockId}`}: ${o.detail}`);
+      }
+    }
+    if (block.kind === "patch" && blockWarnings.length === 0) {
+      const beforeKids = getActivePage(beforeBlock).children;
+      const afterKids = getActivePage(validated.doc).children;
+      const unchanged =
+        touched.size > 0 &&
+        [...touched].every((id) => {
+          const prev = findElementById(beforeKids, id);
+          const next = findElementById(afterKids, id);
+          return prev !== undefined && next !== undefined && deepEqual(prev, next);
+        });
+      if (unchanged) {
+        blockWarnings.push(`#${block.blockId}: patch made no change (values already matched)`);
+      }
+    }
+    if (blockWarnings.length > 0) allWarnings.push(...blockWarnings);
+
+    workingDoc = withActivePage(validated.doc, originalActivePageId);
+    warningsCount += validated.warningsCount;
+    const ids = [...new Set([...block.createsIds, ...touched])];
+    for (const id of ids) appliedIds.add(id);
+    results.push({
+      blockId: block.blockId,
+      line: block.line,
+      ok: true,
+      ids,
+      ...(blockWarnings.length > 0 ? { warnings: blockWarnings } : {})
+    });
+  }
+
+  const appliedCount = results.filter((r) => r.ok).length;
+  const failedCount = results.filter((r) => !r.ok && !r.skipped).length;
+  const skippedCount = results.filter((r) => r.skipped).length;
+  return {
+    ok: failedCount === 0 && skippedCount === 0,
+    doc: workingDoc,
+    appliedIds,
+    results,
+    appliedCount,
+    failedCount,
+    skippedCount,
+    warningsCount,
+    warnings: allWarnings
+  };
+}

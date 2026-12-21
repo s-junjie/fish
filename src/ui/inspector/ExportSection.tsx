@@ -4,9 +4,8 @@ import { DesignDocument, DesignElement } from "../../core/dsl/types";
 import { getActivePage } from "../../core/dsl/document-ops";
 import { exportCanvasAsBlob, exportCanvasAsSvgBlob, ExportBounds } from "../../core/export";
 import { exportBounds } from "./export-bounds";
-import { exportNames, exportUnits, paintedElements } from "./export-units";
-import { elementAABB } from "../../core/geometry/element-bounds";
-import { worldOriginOf } from "../../core/interactions/component-swap";
+import { exportNames, exportUnits } from "./export-units";
+import { liveCanvasIsShort } from "../canvas/export-source";
 import { ExportMirror } from "../canvas/ExportMirror";
 import { t } from "../../i18n";
 import { Select } from "../Select";
@@ -16,7 +15,7 @@ import { ACTION_BUTTON_CLASS, ACTION_BAR_ON, ACTION_BAR_OFF } from "./action-bar
 import { ROW_CLASS } from "../row-style";
 import { useSettledValue } from "../hooks/useSettledValue";
 
-type ExportFormat = "png" | "svg" | "webp";
+type ExportFormat = "png" | "jpg" | "webp" | "svg";
 
 interface ExportSectionProps {
   doc: DesignDocument;
@@ -43,26 +42,6 @@ export function ExportSection({
     () => (units.length > 1 ? null : exportBounds(settledDoc, units)),
     [settledDoc, units]
   );
-
-  const liveCanvasIsShort = (crops: readonly ExportBounds[]): boolean => {
-    const live = canvasContainerRef.current?.querySelector("svg");
-    if (!live) return true;
-    const probes = paintedElements(getActivePage(doc).children).map((el) => {
-      const box = elementAABB(el);
-      const origin = worldOriginOf(doc, el);
-      return { id: el.id, x: box.x + origin.x, y: box.y + origin.y, width: box.width, height: box.height };
-    });
-    return crops.some((crop) =>
-      probes.some(
-        (p) =>
-          p.x <= crop.x + crop.width &&
-          p.x + p.width >= crop.x &&
-          p.y <= crop.y + crop.height &&
-          p.y + p.height >= crop.y &&
-          !live.querySelector(`[data-element-id="${CSS.escape(p.id)}"]`)
-      )
-    );
-  };
 
   const subtreeIds = (el: DesignElement): Set<string> => {
     const ids = new Set<string>();
@@ -99,7 +78,7 @@ export function ExportSection({
       const crops: ExportBounds[] =
         units.length > 0 ? units.map((unit) => exportBounds(doc, [unit])) : [exportBounds(doc, [])];
 
-      needsMirror = liveCanvasIsShort(crops);
+      needsMirror = liveCanvasIsShort(doc, canvasContainerRef.current, crops);
       let source: HTMLElement | null = canvasContainerRef.current;
       if (needsMirror) {
         flushSync(() => setMirrorMounted(true));
@@ -119,8 +98,12 @@ export function ExportSection({
                 doc,
                 source,
                 options,
-                format === "webp" ? "image/webp" : "image/png",
-                1.0
+                format === "webp"
+                  ? "image/webp"
+                  : format === "jpg"
+                    ? "image/jpeg"
+                    : "image/png",
+                format === "jpg" ? 0.92 : 1.0
               );
         download(blob, `${names[i]}${scale > 1 ? `@${scale}x` : ""}.${format}`);
       }
@@ -147,6 +130,7 @@ export function ExportSection({
       <div className={ROW_CLASS}>
         <Select value={format} onChange={(v) => setFormat(v as ExportFormat)}>
           <option value="png">PNG</option>
+          <option value="jpg">JPG</option>
           <option value="webp">WebP</option>
           <option value="svg">SVG</option>
         </Select>
@@ -169,6 +153,8 @@ export function ExportSection({
               ? t("properties.exportSvg")
               : format === "webp"
               ? t("properties.exportWebp")
+              : format === "jpg"
+              ? t("properties.exportJpg")
               : t("properties.exportPng")}
           </span>
         </button>

@@ -1,0 +1,522 @@
+import { useRef, useState } from "preact/hooks";
+import {
+  AlignCenter,
+  AlignLeft,
+  AlignRight,
+  AlignVerticalJustifyCenter,
+  AlignVerticalJustifyEnd,
+  AlignVerticalJustifyStart,
+  GapHorizontal,
+  GapVertical,
+  SquareRoundCorner,
+  X
+} from "lucide-react";
+import type {
+  ColorToken,
+  DesignDocument,
+  DesignElement,
+  TextElement,
+  TextStyle,
+  TextStyleDefinition
+} from "../../core/dsl/types";
+import { DEFAULT_FONT_FAMILY } from "../../core/font-stack";
+import { getActivePage, isBorderRadiusHolder, updateActivePageElements } from "../../core/dsl/document-ops";
+import { layoutOf } from "../../core/dsl/layout-flat";
+import { parseCornerRadii } from "../../core/geometry/rounded-box";
+import { isContainer } from "../../core/geometry/tree-ops";
+import {
+  bindNumberTokenToElement,
+  findNumberToken,
+  unbindNumberTokenFromElement
+} from "../../core/interactions/number-token-ops";
+import {
+  applyPaintToSelection,
+  collectSelectedColors,
+  selectedColorCss,
+  type SelectedColor
+} from "../../core/interactions/selected-colors";
+import { addTokenToDoc, unbindTextStyle } from "../../core/interactions/style-ops";
+import type { NumberTokenCategory } from "../../core/dsl/types";
+import { t } from "../../i18n";
+import { Button } from "../Button";
+import { ColorPanel } from "../ColorPanel";
+import { SegmentedControl } from "../SegmentedControl";
+import { ScrubInput } from "../ScrubInput";
+import { NumberTokenPicker } from "../inspector/NumberTokenPicker";
+import { StylePill } from "../inspector/StylePill";
+import { renderStylePreview } from "../inspector/StylePreview";
+import { TypographyFields } from "../inspector/typography-fields";
+import { PAINT_SWATCH_CLASS } from "../inspector/paint-row-style";
+import { useRefEffect } from "../hooks/lifecycle";
+import { useSignalValue } from "../hooks/useSignalValue";
+import { startPanelDrag } from "../panel-drag";
+import { COLOR_TABS, type PaintTab } from "../paint-kind";
+import {
+  DEFAULT_RIGHT_WIDTH,
+  contextualCardOpen,
+  contextualCardPos,
+  ctxScrubbing,
+  leftPanelOpen,
+  leftPanelPlacement,
+  leftPanelWidth,
+  rightPanelOpen,
+  rightPanelPlacement,
+  setContextualCardOpen,
+  setRightPanelOpen
+} from "../workspace-state";
+import { CTX_CARD_WIDTH, placeContextualCard, selectionScreenBox } from "./placement";
+
+interface ContextualHudProps {
+  visible: boolean;
+  doc: DesignDocument;
+  docRef: { current: DesignDocument };
+  primarySelected: DesignElement | null;
+  selectedElements: DesignElement[];
+  selectedIds: Set<string>;
+  multiBounds: { minX: number; minY: number; width: number; height: number } | null;
+  zoom: number;
+  pan: { x: number; y: number };
+  onMutate: (updater: (el: DesignElement) => DesignElement, commitImmediately?: boolean) => void;
+  onCommitSnapshot?: (newDoc: DesignDocument) => void;
+  onDragStart: () => void;
+  onDragEnd: () => void;
+  onWriteDoc: (newDoc: DesignDocument, discrete?: boolean) => void;
+}
+
+type TokenProp = "width" | "height" | "gap" | "borderRadius" | "fontSize" | "lineHeight" | "letterSpacing";
+
+const PATTERN_EDIT_TABS: PaintTab[] = [...COLOR_TABS, "pattern"];
+
+export function ContextualHud({
+  visible,
+  doc,
+  docRef,
+  primarySelected,
+  selectedElements,
+  selectedIds,
+  multiBounds,
+  zoom,
+  pan,
+  onMutate,
+  onCommitSnapshot,
+  onDragStart,
+  onDragEnd,
+  onWriteDoc
+}: ContextualHudProps) {
+  const cardOpen = useSignalValue(contextualCardOpen);
+  const customPos = useSignalValue(contextualCardPos);
+  const isScrubbing = useSignalValue(ctxScrubbing);
+  const leftOpen = useSignalValue(leftPanelOpen);
+  const leftPlacement = useSignalValue(leftPanelPlacement);
+  const leftWidth = useSignalValue(leftPanelWidth);
+  const rightOpen = useSignalValue(rightPanelOpen);
+  const rightPlacement = useSignalValue(rightPanelPlacement);
+  const [dragging, setDragging] = useState(false);
+  const [tokenPicker, setTokenPicker] = useState<{
+    prop: TokenProp;
+    category: NumberTokenCategory;
+    value: number;
+    anchor: HTMLElement;
+  } | null>(null);
+  const [editingColor, setEditingColor] = useState<{
+    elementId: string;
+    channel: string;
+    anchor: HTMLElement;
+  } | null>(null);
+  const ownerIdRef = useRef<string | null>(null);
+  if (ownerIdRef.current !== (primarySelected?.id ?? null)) {
+    ownerIdRef.current = primarySelected?.id ?? null;
+    if (customPos !== null) contextualCardPos.value = null;
+    if (tokenPicker) setTokenPicker(null);
+    if (editingColor) setEditingColor(null);
+  }
+  const [vp, setVp] = useState(() => ({
+    width: typeof window !== "undefined" ? window.innerWidth : 1280,
+    height: typeof window !== "undefined" ? window.innerHeight : 800
+  }));
+  const resizeHost = useRefEffect<HTMLDivElement>(() => {
+    const onResize = () => setVp({ width: window.innerWidth, height: window.innerHeight });
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  });
+
+  if (!visible || !cardOpen || selectedElements.length !== 1 || !primarySelected) return null;
+  const selection = selectionScreenBox(doc, primarySelected, multiBounds, zoom, pan);
+  if (!selection) return null;
+
+  const leftInset = leftOpen && leftPlacement === "docked" ? leftWidth : 12;
+  const rightInset = rightOpen && rightPlacement === "docked" ? DEFAULT_RIGHT_WIDTH : 0;
+
+  const autoPos = placeContextualCard(
+    selection,
+    vp,
+    { left: leftInset, right: rightInset }
+  );
+  const cardPos = customPos ?? autoPos;
+
+  const single = primarySelected;
+  const isComp =
+    single.type === "component" || single.type === "instance" || single.type === "componentSet";
+  const isText = single.type === "text";
+  const isFrame = isContainer(single);
+  const hasRadius = isBorderRadiusHolder(single);
+  const radiusVal = isBorderRadiusHolder(single) ? parseCornerRadii(single.borderRadius)[0] ?? 0 : 0;
+  const layout = isFrame ? layoutOf(single) : undefined;
+  const gapVal = layout?.gap ?? 0;
+  const isRowLayout = layout?.direction === "row";
+  const opacityVal = Math.round(((single.opacity ?? 1) as number) * 100);
+  const textEl = isText ? (single as TextElement) : null;
+  const textStyle = (textEl?.style ?? {}) as TextStyle;
+  const boundTextStyle = textEl
+    ? ((doc.styles || []).find(
+        (s) => s.id === textEl.textStyleId && s.styleType === "text"
+      ) as TextStyleDefinition | undefined)
+    : undefined;
+  const titleLabel =
+    selectedElements.length > 1
+      ? t("properties.selectedCount", { n: selectedIds.size })
+      : single.name || single.type || t("contextual.title");
+
+  const tokenName = (prop: TokenProp) => {
+    const id = single.tokenBindings?.[prop];
+    return id ? findNumberToken(doc.tokens ?? [], id)?.name : undefined;
+  };
+  const detachToken = (prop: TokenProp) =>
+    onMutate((el) => unbindNumberTokenFromElement(el, prop), true);
+  const openTokenPicker = (prop: TokenProp, category: NumberTokenCategory, value: number) =>
+    (anchor: HTMLElement) => setTokenPicker({ prop, category, value, anchor });
+
+  const colors = collectSelectedColors(doc, [single]);
+  const colorKey = (color: SelectedColor) => `${color.channel ?? "fill"}:${color.elementIds[0]}`;
+  const editingColorData = editingColor
+    ? colors.find(
+        (color) =>
+          (color.channel ?? "fill") === editingColor.channel &&
+          color.elementIds.includes(editingColor.elementId)
+      ) ?? null
+    : null;
+  const colorTitle = (color: SelectedColor): string => {
+    if (color.tokenId) {
+      const token = (doc.tokens ?? []).find(
+        (entry): entry is ColorToken => entry.type === "color" && entry.id === color.tokenId
+      );
+      return token ? token.name : t("tokens.missing");
+    }
+    return color.kind === "solid" ? color.hex.toUpperCase() : t(`selectedColors.kind.${color.kind}`);
+  };
+
+  const handleHeaderDrag = (e: PointerEvent) => {
+    setDragging(true);
+    startPanelDrag(e, {
+      enabled: true,
+      getStartPos: () => cardPos,
+      onMove: (pos, persist) => {
+        contextualCardPos.value = pos;
+        if (persist) setDragging(false);
+      }
+    });
+  };
+
+  const handleScrubStart = () => {
+    ctxScrubbing.value = true;
+    onDragStart();
+  };
+  const handleScrubEnd = () => {
+    ctxScrubbing.value = false;
+    onDragEnd();
+  };
+  const updateTextStyle = (patch: Partial<TextStyle>, commit = true) =>
+    onMutate(
+      (el) => (el.type === "text" ? { ...el, style: { ...el.style, ...patch } } : el),
+      commit
+    );
+
+  return (
+    <div
+      ref={resizeHost}
+      data-contextual-card="true"
+      style={{ left: `${cardPos.x}px`, top: `${cardPos.y}px`, width: `${CTX_CARD_WIDTH}px` }}
+      className={`fixed z-30 rounded-popover bg-panel p-3 flex flex-col gap-2 text-ui font-sans select-none animate-pop-in ${
+        isScrubbing ? "opacity-0 pointer-events-none" : "opacity-100"
+      } ${
+        dragging
+          ? "shadow-modal"
+          : "shadow-popover transition-[left,top,opacity,transform] duration-base ease-snap"
+      }`}
+    >
+      <div
+        onPointerDown={handleHeaderDrag}
+        className="flex items-center justify-between gap-1.5 cursor-grab active:cursor-grabbing"
+      >
+        <span className="font-sans text-displaySm text-ink truncate min-w-0">{titleLabel}</span>
+        <Button
+          size="icon"
+          type="button"
+          onClick={() => setContextualCardOpen(false)}
+          title={t("common.close")}
+          aria-label={t("common.close")}
+        >
+          <X size={13} />
+        </Button>
+      </div>
+
+      {!isText && !isComp && (
+        <div className="grid grid-cols-2 gap-1.5">
+          <ScrubInput
+            label="W"
+            compact
+            value={Math.round(single.width)}
+            min={1}
+            tokenName={tokenName("width")}
+            onDetachToken={() => detachToken("width")}
+            onOpenTokenPicker={openTokenPicker("width", "size", single.width)}
+            onDragStart={handleScrubStart}
+            onDragEnd={handleScrubEnd}
+            onChange={(val) => onMutate((el) => ({ ...el, width: Math.max(1, val) }))}
+          />
+          <ScrubInput
+            label="H"
+            compact
+            value={Math.round(single.height)}
+            min={1}
+            tokenName={tokenName("height")}
+            onDetachToken={() => detachToken("height")}
+            onOpenTokenPicker={openTokenPicker("height", "size", single.height)}
+            onDragStart={handleScrubStart}
+            onDragEnd={handleScrubEnd}
+            onChange={(val) => onMutate((el) => ({ ...el, height: Math.max(1, val) }))}
+          />
+        </div>
+      )}
+
+      {textEl && (
+        <>
+          {boundTextStyle && (
+            <StylePill
+              rowProps={{ "data-text-style-pill": boundTextStyle.id }}
+              styleName={boundTextStyle.name}
+              preview={renderStylePreview(boundTextStyle, "w-4 h-4")}
+              subtitle={`${boundTextStyle.style.fontFamily || DEFAULT_FONT_FAMILY} · ${boundTextStyle.style.fontSize || 16}px`}
+              onSelect={() => setRightPanelOpen(true)}
+              onUnlink={() =>
+                onMutate((el) => unbindTextStyle(el as TextElement, boundTextStyle) as DesignElement, true)
+              }
+              unlinkTitle={t("styles.detachStyle")}
+            />
+          )}
+          {!boundTextStyle && (
+            <TypographyFields
+              fontFamily={textStyle.fontFamily || DEFAULT_FONT_FAMILY}
+              fontWeight={textStyle.fontWeight ?? 400}
+              fontSize={textStyle.fontSize ?? 16}
+              lineHeight={textStyle.lineHeight}
+              letterSpacing={textStyle.letterSpacing ?? 0}
+              tokens={{
+                fontSize: {
+                  name: tokenName("fontSize"),
+                  onDetach: textEl.tokenBindings?.fontSize
+                    ? () => detachToken("fontSize")
+                    : undefined
+                },
+                lineHeight: {
+                  name: tokenName("lineHeight"),
+                  onDetach: textEl.tokenBindings?.lineHeight
+                    ? () => detachToken("lineHeight")
+                    : undefined
+                },
+                letterSpacing: {
+                  name: tokenName("letterSpacing"),
+                  onDetach: textEl.tokenBindings?.letterSpacing
+                    ? () => detachToken("letterSpacing")
+                    : undefined
+                }
+              }}
+              onOpenTokenPicker={(prop, anchor) =>
+                setTokenPicker({
+                  prop,
+                  category: "typography",
+                  value: prop === "fontSize" ? textStyle.fontSize : prop === "lineHeight" ? Number(textStyle.lineHeight ?? 0) : Number(textStyle.letterSpacing ?? 0),
+                  anchor
+                })
+              }
+              onDragStart={handleScrubStart}
+              onDragEnd={handleScrubEnd}
+              onChange={(patch, commit) => updateTextStyle(patch, commit)}
+            />
+          )}
+          <div className="grid grid-cols-2 gap-1.5">
+            <SegmentedControl
+              items={[
+                { value: "left" as const, icon: <AlignLeft size={12} />, title: t("alignText.left"), grow: true, attrs: { "aria-label": t("alignText.left") } },
+                { value: "center" as const, icon: <AlignCenter size={12} />, title: t("alignText.center"), grow: true, attrs: { "aria-label": t("alignText.center") } },
+                { value: "right" as const, icon: <AlignRight size={12} />, title: t("alignText.right"), grow: true, attrs: { "aria-label": t("alignText.right") } }
+              ]}
+              value={(textStyle.align ?? "left") as "left" | "center" | "right"}
+              onChange={(align) =>
+                onMutate(
+                  (el) => (el.type === "text" ? { ...el, style: { ...el.style, align } } : el),
+                  true
+                )
+              }
+            />
+            <SegmentedControl
+              items={[
+                { value: "top" as const, icon: <AlignVerticalJustifyStart size={12} />, title: t("alignText.top"), grow: true, attrs: { "aria-label": t("alignText.top") } },
+                { value: "middle" as const, icon: <AlignVerticalJustifyCenter size={12} />, title: t("alignText.middle"), grow: true, attrs: { "aria-label": t("alignText.middle") } },
+                { value: "bottom" as const, icon: <AlignVerticalJustifyEnd size={12} />, title: t("alignText.bottom"), grow: true, attrs: { "aria-label": t("alignText.bottom") } }
+              ]}
+              value={textStyle.verticalAlign ?? "top"}
+              onChange={(verticalAlign) =>
+                onMutate(
+                  (el) => (el.type === "text" ? { ...el, style: { ...el.style, verticalAlign } } : el),
+                  true
+                )
+              }
+            />
+          </div>
+          <ScrubInput
+            label="%"
+            title={t("contextual.opacity")}
+            compact
+            value={opacityVal}
+            min={0}
+            max={100}
+            onDragStart={handleScrubStart}
+            onDragEnd={handleScrubEnd}
+            onChange={(pct) => onMutate((el) => ({ ...el, opacity: pct / 100 }))}
+          />
+        </>
+      )}
+
+      {!isText && (
+        <div className="grid grid-cols-2 gap-1.5">
+          {layout ? (
+            <ScrubInput
+              label={
+                isRowLayout
+                  ? <GapHorizontal size={11} className="shrink-0" />
+                  : <GapVertical size={11} className="shrink-0" />
+              }
+              title={t("stack.gap")}
+              compact
+              value={Math.round(gapVal)}
+              min={0}
+              tokenName={tokenName("gap")}
+              onDetachToken={() => detachToken("gap")}
+              onOpenTokenPicker={openTokenPicker("gap", "spacing", gapVal)}
+              onDragStart={handleScrubStart}
+              onDragEnd={handleScrubEnd}
+              onChange={(val) => onMutate((el) => ({ ...el, gap: Math.max(0, val) }))}
+            />
+          ) : (
+            <ScrubInput
+              label="%"
+              title={t("contextual.opacity")}
+              compact
+              value={opacityVal}
+              min={0}
+              max={100}
+              onDragStart={handleScrubStart}
+              onDragEnd={handleScrubEnd}
+              onChange={(pct) => onMutate((el) => ({ ...el, opacity: pct / 100 }))}
+            />
+          )}
+          {hasRadius && (
+            <ScrubInput
+              label={<SquareRoundCorner size={11} className="shrink-0" />}
+              title={t("properties.cornerRadius")}
+              compact
+              value={Math.round(radiusVal)}
+              min={0}
+              tokenName={tokenName("borderRadius")}
+              onDetachToken={() => detachToken("borderRadius")}
+              onOpenTokenPicker={openTokenPicker("borderRadius", "radius", radiusVal)}
+              onDragStart={handleScrubStart}
+              onDragEnd={handleScrubEnd}
+              onChange={(val) => onMutate((el) => ({ ...el, borderRadius: Math.max(0, val) }))}
+            />
+          )}
+        </div>
+      )}
+
+      {colors.length > 0 && (
+        <div className="pt-1.5 border-t border-rule flex flex-wrap items-center gap-1.5">
+          {colors.map((color) => (
+            <button
+              key={colorKey(color)}
+              type="button"
+              data-selected-color-swatch={colorKey(color)}
+              onClick={(e) =>
+                setEditingColor({
+                  elementId: color.elementIds[0],
+                  channel: color.channel ?? "fill",
+                  anchor: e.currentTarget
+                })
+              }
+              title={colorTitle(color)}
+              aria-label={colorTitle(color)}
+              className={`${PAINT_SWATCH_CLASS} fish-checker cursor-pointer hover:ring-rule-strong transition-shadow`}
+            >
+              <span className="absolute inset-0" style={{ background: selectedColorCss(color) }} />
+            </button>
+          ))}
+        </div>
+      )}
+      {editingColor && editingColorData && (
+        <ColorPanel
+          title={editingColorData.channel === "stroke" ? t("paint.stroke") : t("paint.fill")}
+          paint={editingColorData.paint}
+          anchor={editingColor.anchor}
+          doc={doc}
+          docRef={docRef}
+          tabs={editingColorData.kind === "pattern" ? PATTERN_EDIT_TABS : COLOR_TABS}
+          tokenBindable
+          assets={doc.assets}
+          onGestureStart={onDragStart}
+          onGestureEnd={onDragEnd}
+          onChange={(paint, discrete, cause) => {
+            const page = getActivePage(docRef.current);
+            const nextElements = applyPaintToSelection(
+              docRef.current,
+              page.children,
+              editingColorData,
+              paint,
+              { allowKindChange: cause === "kind" }
+            );
+            if (nextElements === page.children) return;
+            onWriteDoc(updateActivePageElements(docRef.current, nextElements), discrete);
+          }}
+          onClose={() => setEditingColor(null)}
+        />
+      )}
+
+      {tokenPicker && (
+        <NumberTokenPicker
+          doc={doc}
+          docRef={docRef}
+          anchor={tokenPicker.anchor}
+          boundTokenId={single.tokenBindings?.[tokenPicker.prop]}
+          currentValue={tokenPicker.value}
+          category={tokenPicker.category}
+          onSelect={(tok) => {
+            if (!docRef.current.tokens?.some((entry) => entry.id === tok.id)) {
+              docRef.current = addTokenToDoc(docRef.current, tok);
+            }
+            onMutate(
+              (el) => bindNumberTokenToElement(el, tokenPicker.prop, tok.id, tok.value),
+              true
+            );
+            setTokenPicker(null);
+          }}
+          onDetach={() => {
+            detachToken(tokenPicker.prop);
+            setTokenPicker(null);
+          }}
+          onCommitSnapshot={onCommitSnapshot}
+          onClose={() => setTokenPicker(null)}
+        />
+      )}
+
+    </div>
+  );
+}

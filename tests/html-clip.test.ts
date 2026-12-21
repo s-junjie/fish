@@ -5,8 +5,8 @@ import {
   createHtmlClipPayload,
   isHtmlClipText,
   parseHtmlClip
-} from "../src/core/import/html-clip";
-import { importHtmlDocument } from "../src/core/import/html-import";
+} from "../src/plugins/_shared/html-import/html-clip";
+import { importHtmlDocument } from "../src/plugins/_shared/html-import/html-import";
 
 describe("html-clip transport format", () => {
   it("recognizes a valid JSON clip payload", () => {

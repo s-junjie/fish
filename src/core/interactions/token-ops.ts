@@ -79,7 +79,7 @@ const boundUses = (
 };
 
 const paintUses = (paint: Paint | undefined, tokenId: string): number => {
-  if (!paint) return 0;
+  if (!paint || typeof paint !== "object") return 0;
   const stops = "stops" in paint ? paint.stops : undefined;
   return boundUses(tokenId, paint.tokenId, stops);
 };

@@ -1,7 +1,7 @@
 import { flattenLayout, layoutOf } from "../src/core/dsl/layout-flat";
 import { getActivePage } from "../src/core/dsl/document-ops";
 import { describe, it, expect } from "vitest";
-import { childSizingFor, parseTrackList } from "../src/core/import/html-layout";
+import { childSizingFor, parseTrackList } from "../src/plugins/_shared/html-import/html-layout";
 import { normalizeDesignDocument } from "../src/core/dsl/normalize";
 import { FrameElement } from "../src/core/dsl/types";
 

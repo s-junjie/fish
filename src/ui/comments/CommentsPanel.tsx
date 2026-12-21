@@ -1,5 +1,5 @@
 import { useMemo, useState } from "preact/hooks";
-import { Check, Trash2, RotateCcw } from "lucide-react";
+import { Check, Sparkles, Trash2, RotateCcw } from "lucide-react";
 import { t } from "../../i18n";
 import { Button } from "../Button";
 import { SUB_LABEL_CLASS } from "../label-tier";
@@ -15,6 +15,7 @@ export interface CommentsPanelProps {
   activeThreadId?: string | null;
   onFocusThread: (threadId: string) => void;
   onResolve: (threadId: string) => void;
+  onSolveWithAi?: (threadId: string) => void;
   onReopen: (threadId: string) => void;
   onDelete: (threadId: string) => void;
 }
@@ -27,6 +28,7 @@ function ThreadRow({
   pageLabel,
   onFocus,
   onResolve,
+  onSolveWithAi,
   onReopen,
   onDelete
 }: {
@@ -35,6 +37,7 @@ function ThreadRow({
   pageLabel?: string;
   onFocus: () => void;
   onResolve: () => void;
+  onSolveWithAi?: () => void;
   onReopen: () => void;
   onDelete: () => void;
 }) {
@@ -82,18 +85,34 @@ function ThreadRow({
               <RotateCcw size={12} />
             </Button>
           ) : (
-            <Button
-              size="icon"
-              variant="ghost"
-              onClick={(e) => {
-                e.stopPropagation();
-                onResolve();
-              }}
-              title={t("comments.resolve")}
-              aria-label={t("comments.resolve")}
-            >
-              <Check size={12} />
-            </Button>
+            <>
+              {onSolveWithAi && (
+                <Button
+                  size="icon"
+                  variant="ghost"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onSolveWithAi();
+                  }}
+                  title={t("comments.solveWithAi")}
+                  aria-label={t("comments.solveWithAi")}
+                >
+                  <Sparkles size={12} />
+                </Button>
+              )}
+              <Button
+                size="icon"
+                variant="ghost"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onResolve();
+                }}
+                title={t("comments.resolve")}
+                aria-label={t("comments.resolve")}
+              >
+                <Check size={12} />
+              </Button>
+            </>
           )}
           <Button
             size="icon"
@@ -165,6 +184,7 @@ export function CommentsPanel({
   activeThreadId,
   onFocusThread,
   onResolve,
+  onSolveWithAi,
   onReopen,
   onDelete
 }: CommentsPanelProps) {
@@ -207,6 +227,7 @@ export function CommentsPanel({
               }
               onFocus={() => onFocusThread(thread.id)}
               onResolve={() => onResolve(thread.id)}
+              onSolveWithAi={onSolveWithAi ? () => onSolveWithAi(thread.id) : undefined}
               onReopen={() => onReopen(thread.id)}
               onDelete={() => onDelete(thread.id)}
             />

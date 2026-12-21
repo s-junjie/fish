@@ -14,7 +14,13 @@ import { createImageFillElement } from "../../core/dsl/image-fill";
 import { insertRemoteImage } from "../../core/plugins/remote-image";
 import { t } from "../../i18n";
 import type { AssetInsertPayload, AssetInsertResult } from "../../core/plugins/types";
-import type { HtmlFilePlacement } from "./useHtmlImport";
+
+export interface VectorImportPlacement {
+  x?: number;
+  y?: number;
+  positionSize?: boolean;
+  focus?: boolean;
+}
 
 interface AssetInsertionOptions {
   docRef: { current: DesignDocument };
@@ -22,7 +28,7 @@ interface AssetInsertionOptions {
   select: (ids: Set<string>) => void;
   showHint?: (message: string) => void;
   dropTopLeft: (size: { width: number; height: number }) => { x: number; y: number };
-  importVectorFile?: (file: File | Blob, placement?: HtmlFilePlacement) => unknown;
+  importVectorFile?: (file: File | Blob, placement?: VectorImportPlacement) => Promise<boolean> | boolean;
 }
 
 export function useAssetInsertion({
@@ -53,13 +59,13 @@ export function useAssetInsertion({
   const insertMediaFile = async (file: File | Blob, worldX?: number, worldY?: number) => {
     try {
       if (isSvg(file) && importVectorFile) {
-        await importVectorFile(file, {
+        const handled = await importVectorFile(file, {
           x: worldX,
           y: worldY,
-          positionForSize: dropTopLeft,
+          positionSize: true,
           focus: false
         });
-        return;
+        if (handled) return;
       }
       const res = isVideoFile(file)
         ? await loadVideoFromFile(file, 0, 0)
@@ -68,6 +74,7 @@ export function useAssetInsertion({
       placeMediaElement(deduped.element, worldX, worldY, deduped.asset);
     } catch (err) {
       console.error("Failed to insert media file:", err);
+      showHint?.(err instanceof Error ? err.message : "Failed to import media file");
     }
   };
 

@@ -1,60 +1,66 @@
 
 export const COLOR_TOKENS = {
-  paper: "#101010",
-  panel: "#181818",
-  surface: "#1E1E20",
-  raised: "#242428",
-  field: "#242424",
-  "field-active": "#343434",
-  inset: "#0A0A0A",
-  rule: "#242428",
-  "rule-strong": "#333338",
-  ink: { DEFAULT: "#ECF3F8", dim: "#9BA4AB", muted: "#666C70" },
-  "swatch-ring": "rgba(255,255,255,.16)",
+  paper: "#0E0F12",
+  "present-void": "#0E0F12",
+  tooltip: "#1A1B20",
+  "tooltip-ink": "#ECF3F8",
+  panel: "#1A1B20",
+  surface: "#1E1F24",
+  raised: "#262830",
+  field: "#292A2F",
+  "field-active": "#363840",
+  inset: "#292A2F",
+  rule: "#2B2D35",
+  "rule-strong": "#3B3E48",
+  ink: { DEFAULT: "#ECF3F8", dim: "#9BA4AB", muted: "#666D76" },
+  "swatch-ring": "rgba(255,255,255,.18)",
   brand: "#E8A33D",
-  "brand-wash": { from: "brand", alpha: 0.12 },
+  "brand-strong": "#E8A33D",
+  "brand-icon": "#E8A33D",
+  "brand-wash": { from: "brand", alpha: 0.14 },
   "brand-ink": "#2A1D08",
   "brand-ink-soft": "#503813",
-  "canvas-select": "#1B72FF",
+  "canvas-select": "#3B82F6",
   component: "#B794FF",
   coral: "#FF5353",
   "snap-pink": "#FF5353",
   "measure-coral": "#FF5353",
-  selection: { from: "brand", alpha: 0.12 },
+  selection: { from: "brand", alpha: 0.13 },
   "selection-hover": { from: "brand", alpha: 0.18 },
-  "selection-subtree": { from: "brand", alpha: 0.04 },
+  "selection-subtree": { from: "brand", alpha: 0.05 },
   "selection-solid": "#31291C",
   "selection-subtree-solid": "#201D19",
   "selection-subtree-hover-solid": "#44351F",
-  "paint-row-rule": "#242428",
-  "paint-row-rule-open": "#4A4A52"
+  "paint-row-rule": "#262830",
+  "paint-row-rule-open": "#4A4E5A"
 };
 
 export const RADIUS_TOKENS = {
-  panel: "9px",
-  ctl: "4px",
-  swatch: "3px",
-  pill: "6px",
-  dock: "14px",
-  "dock-ctl": "10px"
+  panel: "16px",
+  ctl: "8px",
+  swatch: "6px",
+  popover: "14px",
+  dock: "9999px",
+  "dock-ctl": "9999px"
 };
 
 export const SHADOW_TOKENS = {
-  panel: "0 1px 2px rgba(0,0,0,.4), 0 10px 28px rgba(0,0,0,.34)",
-  popover: "0 1px 2px rgba(0,0,0,.45), 0 12px 34px rgba(0,0,0,.46)",
-  modal: "0 2px 6px rgba(0,0,0,.5), 0 24px 60px rgba(0,0,0,.55)"
+  panel: "0 0 0 1px #2B2D35, 0 1px 2px rgba(0,0,0,.28), 0 4px 14px -2px rgba(0,0,0,.32)",
+  popover: "0 0 0 1px #2B2D35, 0 2px 6px rgba(0,0,0,.34), 0 10px 24px -4px rgba(0,0,0,.44)",
+  modal: "0 0 0 1px #2B2D35, 0 4px 12px rgba(0,0,0,.4), 0 18px 36px -6px rgba(0,0,0,.52)",
+  brand: "0 2px 10px rgba(232, 163, 61, 0.34)"
 };
 
 export const DURATION_TOKENS = {
-  micro: "120ms",
-  base: "180ms",
-  slide: "260ms",
+  micro: "140ms",
+  base: "240ms",
+  slide: "340ms",
   pulse: "1.4s"
 };
 
 export const EASING_TOKENS = {
-  snap: "cubic-bezier(.2, 0, 0, 1)",
-  slide: "cubic-bezier(.32, .72, 0, 1)",
+  snap: "cubic-bezier(.22, 1, .36, 1)",
+  slide: "cubic-bezier(.22, 1, .36, 1)",
   soft: "cubic-bezier(.4, 0, .6, 1)"
 };
 

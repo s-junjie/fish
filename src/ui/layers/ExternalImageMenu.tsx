@@ -73,7 +73,7 @@ export function ExternalImageMenu({
         className={MENU_ITEM_CLASS}
       >
         {isEmbedding ? (
-          <Loader2 size={13} className="animate-spin text-brand shrink-0" />
+          <Loader2 size={13} className="animate-spin text-brand-strong shrink-0" />
         ) : (
           <HardDriveDownload size={13} className="shrink-0" />
         )}

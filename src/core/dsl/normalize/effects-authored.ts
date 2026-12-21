@@ -1,5 +1,5 @@
 import type { Effect } from "../types";
-import { parseBoxShadows, type ParsedShadow } from "../../import/css-values";
+import { parseBoxShadows, type ParsedShadow } from "./css-values";
 
 export function shadowToEffect(sh: ParsedShadow): Effect {
   return {

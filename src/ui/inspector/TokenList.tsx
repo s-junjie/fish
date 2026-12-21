@@ -36,6 +36,7 @@ interface TokenListProps<T> {
   onOpen: (id: string, anchor: HTMLElement) => void;
   onNew: (anchor: HTMLElement) => void;
   editor?: ComponentChildren;
+  rootRef?: (el: HTMLDivElement | null) => void;
 }
 
 export function TokenList<T>({
@@ -55,7 +56,8 @@ export function TokenList<T>({
   onDelete,
   onOpen,
   onNew,
-  editor
+  editor,
+  rootRef
 }: TokenListProps<T>) {
   const listRef = useRef<HTMLDivElement | null>(null);
   const rows = tokens.map(row);
@@ -71,7 +73,7 @@ export function TokenList<T>({
   });
 
   return (
-    <div className="select-none" {...rootAttr}>
+    <div ref={rootRef} className="select-none" {...rootAttr}>
       <Section
         id={sectionId}
         title={sectionTitle}

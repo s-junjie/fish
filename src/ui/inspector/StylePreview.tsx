@@ -41,7 +41,7 @@ export function renderStylePreview(
     return (
       <GlyphTile className={sizeClass}>
         <div
-          className="w-2.5 h-2.5 rounded-xs border"
+          className="w-2.5 h-2.5 rounded-swatch border"
           style={{ borderColor: color || "currentColor", borderWidth: "1.5px" }}
         />
       </GlyphTile>

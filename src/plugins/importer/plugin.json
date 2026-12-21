@@ -1,0 +1,14 @@
+{
+  "id": "fish.importer",
+  "name": "Import",
+  "description": "Import Figma exports (.zip / .json / clipboard) and HTML pages into editable FISH layers",
+  "category": "plugin",
+  "icon": "import",
+  "version": "1.0.0",
+  "hostApi": "1",
+  "width": 340,
+  "height": 340,
+  "minWidth": 300,
+  "minHeight": 240,
+  "resize": "vertical"
+}

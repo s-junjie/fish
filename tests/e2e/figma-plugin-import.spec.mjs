@@ -80,6 +80,10 @@ const check = (name, ok, detail = "") => {
 const same = (name, actual, expected) =>
   check(name, JSON.stringify(actual) === JSON.stringify(expected), `actual=${JSON.stringify(actual)} expected=${JSON.stringify(expected)}`);
 
+const IMPORTER_PLUGIN = (() => {
+  const manifest = JSON.parse(fs.readFileSync(path.resolve("src/plugins/importer/plugin.json"), "utf8"));
+  return path.resolve("dist-plugins", manifest.id, manifest.version, "plugin.js");
+})();
 const BUNDLE = path.resolve("scripts/fixtures/figma-bundle-sample.zip");
 const exportPath = path.resolve("scratch/plugin-export-fixture.json");
 fs.mkdirSync(path.dirname(exportPath), { recursive: true });
@@ -109,26 +113,50 @@ await page.addInitScript(() => {
 
 await page.goto(pathToFileURL(html).href);
 await page.waitForFunction(() => !!window.__FISH_BRIDGE__);
+await page.waitForSelector('[data-toggle-right-inspector="true"]', { timeout: 5000 }).catch(() => {});
+await page.evaluate(() => {
+  const btn = document.querySelector('[data-toggle-right-inspector="true"]');
+  const bar = btn?.closest('[data-ui-panel="top"]');
+  if (btn && bar && getComputedStyle(bar).pointerEvents !== "none" && !document.querySelector('[data-ui-panel="right"]')) btn.click();
+});
+await page.waitForTimeout(80);
+await page.evaluate(() => {
+  const panel = document.querySelector('[data-ui-panel="right"]');
+  if (panel?.getAttribute("data-panel-placement") === "floating") document.querySelector('[data-right-dock-toggle="true"]')?.click();
+});
+await page.waitForTimeout(60);
+await page.evaluate(() => {
+  const t = document.querySelector('[data-contextual-toggle="true"]');
+  if (t && t.getAttribute("aria-pressed") === "true") t.click();
+});
+await page.waitForTimeout(60);
 
 check(
   "no credential field exists anywhere in the app",
   (await page.locator("#figma-import-key, #figma-import-token").count()) === 0
 );
 
-/**
- * Import a file the way a person does.
- *
- * The menu item opens the OS picker — there is no dialog in between — so
- * `filechooser` IS the interaction, and Playwright can only take it by asking for
- * the event around the click. `.setFiles` then hands over a real path on disk.
- */
+const installImporterPlugin = async () => {
+  if (!fs.existsSync(IMPORTER_PLUGIN)) {
+    throw new Error(`missing ${IMPORTER_PLUGIN} — run npm run plugin:build`);
+  }
+  await page.click('[data-tool="resources"]');
+  await page.waitForSelector('input[name="resource-search"]');
+  await page.setInputFiles('input[type="file"][name="resource-file"]', IMPORTER_PLUGIN);
+  await page.waitForSelector('[data-fish-plugin="fish.importer"]', { timeout: 15000 });
+};
+
+await installImporterPlugin();
+
 const importFile = async (file) => {
+  if ((await page.locator('[data-fish-plugin="fish.importer"]').count()) === 0) {
+    await page.click('[data-tool="resources"]');
+    await page.locator('div.cursor-pointer:has-text("Import")').first().click();
+    await page.waitForSelector('[data-fish-plugin="fish.importer"]', { timeout: 10000 });
+  }
   const [chooser] = await Promise.all([
     page.waitForEvent("filechooser"),
-    (async () => {
-      await page.getByTitle("Media tools").click();
-      await page.getByText("Import Figma File...").click();
-    })()
+    page.locator('[data-fish-plugin="fish.importer"] button').first().click()
   ]);
   await chooser.setFiles(file);
 };

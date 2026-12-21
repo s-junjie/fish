@@ -432,7 +432,7 @@ export function normalizeElementSizing(
       repairs.push({
         kind: "sizing",
         path: `${path}/sizing/${axis}`,
-        message: `not a sizing mode (${WIDTH_SIZING_MODES.join("/")}); a pixel size goes in the element's own ${axis}`
+        message: `not a sizing mode (${WIDTH_SIZING_MODES.join("/")}); a pixel size goes in the element's own ${axis} — write "${axis}": ${JSON.stringify(raw_)} instead of sizing.${axis}`
       });
     }
     for (const key of Object.keys(raw)) {

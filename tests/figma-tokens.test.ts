@@ -1,16 +1,16 @@
 import { describe, expect, it } from "vitest";
 import { loadCollect } from "./helpers/figma-plugin-runtime";
-import { categoryOf, createFigmaTokens } from "../src/core/import/figma-tokens";
-import { importFigmaFile } from "../src/core/import/figma-import";
-import { mapFigmaNode, type NodeWalkState } from "../src/core/import/figma-node";
-import { parseFigmaExport } from "../src/core/import/figma-export";
+import { categoryOf, createFigmaTokens } from "../src/plugins/importer/figma/figma-tokens";
+import { importFigmaFile } from "../src/plugins/importer/figma/figma-import";
+import { mapFigmaNode, type NodeWalkState } from "../src/plugins/importer/figma/figma-node";
+import { parseFigmaExport } from "../src/plugins/importer/figma/figma-export";
 import type {
   FigmaFileResponse,
   FigmaNode,
   FigmaVariable,
   FigmaVariableAlias,
   FigmaVariableCollection
-} from "../src/core/import/figma-types";
+} from "../src/plugins/importer/figma/figma-types";
 import type { ColorToken, NumberToken } from "../src/core/dsl/types";
 
 const solid = (r: number, g: number, b: number, a = 1) => ({ type: "SOLID", color: { r, g, b, a } });

@@ -181,7 +181,7 @@ export function TokenNameCell({
         <button
           type="button"
           onClick={onDelete}
-          className="opacity-0 group-hover:opacity-100 p-0.5 text-ink-muted hover:text-measure-coral transition-all rounded-ctl shrink-0"
+          className="opacity-0 group-hover:opacity-100 p-0.5 text-ink-muted hover:text-measure-coral transition-[opacity,color] duration-micro ease-snap rounded-ctl shrink-0"
           title={t("tokens.deleteAction")}
           aria-label={t("tokens.deleteAction")}
         >
@@ -223,12 +223,12 @@ export function TokenNameCell({
               if (e.key === "Escape") onCancelRename();
             }}
             onBlur={onCommitRename}
-            className="flex-1 min-w-0 h-6 px-1.5 text-row text-ink bg-inset rounded-swatch border border-rule focus:outline-none focus:border-brand"
+            className="flex-1 min-w-0 h-6 px-1.5 text-row text-ink bg-inset rounded-swatch border border-rule focus:outline-none focus:border-rule-strong"
           />
         ) : (
           <span
             onDblClick={onStartRename}
-            className="truncate text-row cursor-text text-ink hover:text-brand transition-colors"
+            className="truncate text-row cursor-text text-ink hover:text-brand-strong transition-colors"
             title={fullName}
           >
             {displayName}

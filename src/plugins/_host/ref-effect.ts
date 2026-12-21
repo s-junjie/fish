@@ -18,3 +18,9 @@ export function useRefEffect<T extends Element>(
     };
   }, deps);
 }
+
+export function focusOnMount(el: Element | null): void {
+  if (!(el instanceof HTMLElement)) return;
+  el.focus();
+  if (document.activeElement !== el) setTimeout(() => el.focus(), 0);
+}

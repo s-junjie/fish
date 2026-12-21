@@ -1,6 +1,6 @@
 import { t } from "../../i18n";
 
-export type MediaKey = "image" | "video" | "html" | "html-code" | "html-import" | "figma-import";
+export type MediaKey = "image" | "video" | "html" | "html-code";
 export type MediaFileKey = Exclude<MediaKey, "html-code">;
 export type MediaUrlKey = "image" | "video" | "html" | "html-code";
 
@@ -11,20 +11,6 @@ export interface MediaPickerConfig {
 }
 
 export const MEDIA_PICKER_CONFIGS: Record<MediaFileKey, MediaPickerConfig> = {
-  "figma-import": {
-    id: "fish-figma-import",
-    descriptionKey: "toolbar.figmaPickerDescription",
-    accept: {
-      "application/zip": [".zip"]
-    }
-  },
-  "html-import": {
-    id: "fish-html-import",
-    descriptionKey: "toolbar.htmlImportPickerDescription",
-    accept: {
-      "text/html": [".html", ".htm"]
-    }
-  },
   html: {
     id: "fish-html-place",
     descriptionKey: "toolbar.htmlPlacePickerDescription",
@@ -40,7 +26,10 @@ export const MEDIA_PICKER_CONFIGS: Record<MediaFileKey, MediaPickerConfig> = {
       "image/jpeg": [".jpg", ".jpeg"],
       "image/svg+xml": [".svg"],
       "image/webp": [".webp"],
-      "image/gif": [".gif"]
+      "image/gif": [".gif"],
+      "image/avif": [".avif"],
+      "image/heic": [".heic"],
+      "image/heif": [".heif"]
     }
   },
   video: {
@@ -56,11 +45,9 @@ export const MEDIA_PICKER_CONFIGS: Record<MediaFileKey, MediaPickerConfig> = {
 };
 
 export const MEDIA_INPUTS: Array<{ key: MediaFileKey; accept: string }> = [
-  { key: "image", accept: "image/*" },
+  { key: "image", accept: "image/*,.heic,.heif,.avif" },
   { key: "video", accept: "video/*,.mp4,.webm,.ogg,.mov,.m4v" },
-  { key: "html", accept: ".html,.htm" },
-  { key: "html-import", accept: ".html,.htm" },
-  { key: "figma-import", accept: ".zip,application/zip" }
+  { key: "html", accept: ".html,.htm" }
 ];
 
 export function mediaPickerOptions(key: MediaFileKey): {

@@ -1,0 +1,112 @@
+import { t } from "../../i18n";
+import type { PluginHostContext } from "../../core/plugins/plugin-contract";
+import { pluginList } from "../../core/plugins/store";
+import { useSignalValue } from "../hooks/useSignalValue";
+import { rightPanelOpen, rightPanelPlacement, DEFAULT_RIGHT_WIDTH } from "../workspace-state";
+import { AgentPanelHost } from "./AgentPanelHost";
+import { FloatingPluginPanel } from "./FloatingPluginPanel";
+import { PluginBoundary } from "./PluginBoundary";
+import {
+  AGENT_PLUGIN_ID,
+  activePluginId as activePluginSignal,
+  agentPanelOpen,
+  agentRuntime,
+  closeAgentPanel,
+  closePluginPanel,
+  pluginRuntime,
+  toggleAgentPlacement
+} from "./plugin-runtime";
+
+interface PluginPanelsLayerProps {
+  isUiVisible: boolean;
+  dragHidden?: boolean;
+  commentsMode: boolean;
+  rightRailVisible: boolean;
+  inspectorCollapsed: boolean;
+  onToggleInspector: () => void;
+  agentContext: PluginHostContext;
+  pluginContext: PluginHostContext;
+  selectedIds: Set<string>;
+}
+
+export function PluginPanelsLayer({
+  isUiVisible,
+  dragHidden = false,
+  commentsMode,
+  rightRailVisible,
+  inspectorCollapsed,
+  onToggleInspector,
+  agentContext,
+  pluginContext,
+  selectedIds
+}: PluginPanelsLayerProps) {
+  const activePlugin = useSignalValue(activePluginSignal);
+  const agentOpen = useSignalValue(agentPanelOpen);
+  const agentRuntimeState = useSignalValue(agentRuntime);
+  const runtime = useSignalValue(pluginRuntime);
+  const installedPlugins = useSignalValue(pluginList);
+  const rightOpen = useSignalValue(rightPanelOpen);
+  const rightPlacement = useSignalValue(rightPanelPlacement);
+
+  const openPluginId =
+    activePlugin && installedPlugins.items.some((m) => m.id === activePlugin) ? activePlugin : null;
+  const agentInstalled = installedPlugins.items.some((m) => m.id === AGENT_PLUGIN_ID);
+  const floatingVisible = isUiVisible && !dragHidden;
+  const rightRailOffset =
+    isUiVisible && (commentsMode || (rightRailVisible && rightOpen && rightPlacement === "docked"))
+      ? DEFAULT_RIGHT_WIDTH
+      : 0;
+
+  return (
+    <>
+      {agentOpen && (
+        <AgentPanelHost
+          visible
+          uiVisible={floatingVisible}
+          installed={agentInstalled}
+          runtime={agentRuntimeState}
+          placement="floating"
+          rightOffset={rightRailOffset}
+          inspectorCollapsed={inspectorCollapsed}
+          onToggleInspector={onToggleInspector}
+          onTogglePlacement={toggleAgentPlacement}
+          onClose={closeAgentPanel}
+          context={agentContext}
+        />
+      )}
+
+      {(() => {
+        if (runtime.status === "idle" || !openPluginId) return null;
+        const manifest = runtime.status === "ready" ? runtime.manifest : null;
+
+        return (
+          <FloatingPluginPanel
+            pluginId={openPluginId}
+            title={manifest?.name ?? t("plugins.loading")}
+            hidden={!floatingVisible}
+            onClose={() => closePluginPanel()}
+            width={manifest?.width}
+            height={manifest?.height}
+            minWidth={manifest?.minWidth}
+            minHeight={manifest?.minHeight}
+            resize={manifest?.resize ?? "none"}
+            attribution={manifest?.attribution}
+          >
+            {runtime.status === "ready" ? (
+              <PluginBoundary message={t("plugins.crashed")}>
+                <runtime.mod.Component context={pluginContext} />
+              </PluginBoundary>
+            ) : runtime.status === "error" ? (
+              <div className="p-3 flex flex-col gap-1 font-sans">
+                <div className="text-ui text-ink">{t("plugins.failed")}</div>
+                <div role="alert" className="text-row leading-snug text-measure-coral break-words">{runtime.error}</div>
+              </div>
+            ) : (
+              <div className="p-3 text-ui text-ink-muted font-sans">{t("plugins.loading")}</div>
+            )}
+          </FloatingPluginPanel>
+        );
+      })()}
+    </>
+  );
+}

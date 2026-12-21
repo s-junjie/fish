@@ -58,6 +58,34 @@ const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
 page.on("pageerror", (e) => pageErrors.push(String(e)));
 await page.goto(pathToFileURL(html).href);
 await page.waitForFunction(() => !!window.__FISH_BRIDGE__ && !!window.__fish);
+await page.waitForSelector('[data-toggle-right-inspector="true"]', { timeout: 5000 }).catch(() => {});
+await page.evaluate(() => {
+  const btn = document.querySelector('[data-toggle-right-inspector="true"]');
+  const bar = btn?.closest('[data-ui-panel="top"]');
+  if (btn && bar && getComputedStyle(bar).pointerEvents !== "none" && !document.querySelector('[data-ui-panel="right"]')) btn.click();
+});
+await page.waitForTimeout(120);
+await page.evaluate(() => {
+  const panel = document.querySelector('[data-ui-panel="right"]');
+  if (panel?.getAttribute("data-panel-placement") === "floating") document.querySelector('[data-right-dock-toggle="true"]')?.click();
+});
+await page.waitForTimeout(60);
+await page.evaluate(() => {
+  const t = document.querySelector('[data-contextual-toggle="true"]');
+  if (t && t.getAttribute("aria-pressed") === "true") t.click();
+});
+await page.waitForTimeout(60);
+
+const importerPlugin = (() => {
+  const manifest = JSON.parse(fs.readFileSync(path.resolve("src/plugins/importer/plugin.json"), "utf8"));
+  return path.resolve("dist-plugins", manifest.id, manifest.version, "plugin.js");
+})();
+await page.click('[data-tool="resources"]');
+await page.waitForSelector('input[name="resource-search"]');
+await page.setInputFiles('input[type="file"][name="resource-file"]', importerPlugin);
+await page.waitForSelector('[data-fish-plugin="fish.importer"]', { timeout: 15000 });
+const closePanel = page.locator('[data-floating-window="true"] button[title="Close"]');
+if (await closePanel.count()) await closePanel.first().click();
 
 // There is ONE door for both pictures and vectors: `.svg` is `image/*`, so the
 // media picker's image input is what an SVG arrives through, and `useAssetInsertion`
@@ -110,8 +138,13 @@ const readAll = () =>
 const imported = await readAll();
 
 const named = (fragment) => imported.filter((e) => String(e.name).includes(fragment));
-const firstColor = (e) => (e && Array.isArray(e.fills) && e.fills[0] ? e.fills[0].color : null);
-const strokeColor = (e) => (e && Array.isArray(e.strokes) && e.strokes[0] ? e.strokes[0].color : null);
+const paintColor = (p) => {
+  if (!p) return null;
+  if (Array.isArray(p.stops) && p.stops[0]) return p.stops[0].color;
+  return p.color ?? p.from ?? null;
+};
+const firstColor = (e) => (e && Array.isArray(e.fills) && e.fills[0] ? paintColor(e.fills[0]) : null);
+const strokeColor = (e) => (e && Array.isArray(e.strokes) && e.strokes[0] ? paintColor(e.strokes[0].paint ?? e.strokes[0]) : null);
 const hasImageFill = (e) => Array.isArray(e.fills) && e.fills.some((f) => f && f.type === "image");
 
 check("a bare .svg file produces elements", imported.length > 0, `${imported.length} element(s)`);
@@ -123,18 +156,18 @@ check(
   `${imported.filter(hasImageFill).length} image fill(s)`
 );
 check(
-  "a gradient-filled rect keeps some ink",
-  firstColor(named("svg / rect")[0]) === "#FF0000",
+  "a gradient-filled rect keeps its stops",
+  firstColor(named("svg / rect")[0])?.toLowerCase() === "#ff0000",
   String(firstColor(named("svg / rect")[0]))
 );
 check(
   "a gradient reached through href keeps its stops",
-  firstColor(named("svg / circle")[0]) === "#FF0000",
+  firstColor(named("svg / circle")[0])?.toLowerCase() === "#ff0000",
   String(firstColor(named("svg / circle")[0]))
 );
 check(
   "a gradient stroke falls back too",
-  strokeColor(named("svg / path")[0]) === "#FF0000",
+  strokeColor(named("svg / path")[0])?.toLowerCase() === "#ff0000",
   String(strokeColor(named("svg / path")[0]))
 );
 check("a well-formed polygon still imports", named("svg / polygon").length === 1, `${named("svg / polygon").length}`);
@@ -241,9 +274,9 @@ check(
 );
 const ink = texts.find((e) => e.content === "Ink");
 check(
-  "a gradient-filled <text> keeps some ink",
-  ink && ink.fillColor === "#FF0000",
-  ink ? String(ink.fillColor) : "missing"
+  "a gradient-filled <text> keeps its stops",
+  ink && Array.isArray(ink.fills) && String(paintColor(ink.fills[0])).toLowerCase() === "#ff0000",
+  ink ? JSON.stringify(ink.fills) : "missing"
 );
 check("no page errors after the text import", pageErrors.length === 0, pageErrors.join(" | "));
 

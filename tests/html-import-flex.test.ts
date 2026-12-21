@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { childSizingFor, layoutFor } from "../src/core/import/html-layout";
+import { childSizingFor, layoutFor } from "../src/plugins/_shared/html-import/html-layout";
 
 /**
  * The flex half of the importer, exercised through the two exported entry points

@@ -8,20 +8,20 @@ import {
   mapFigmaPaint,
   figmaBlendMode,
   mapFigmaStrokes
-} from "../src/core/import/figma-paint";
-import { importFigmaFile } from "../src/core/import/figma-import";
-import { extractFigmaRoot, shiftTree } from "../src/core/import/figma-document";
-import { mapFigmaAutoLayout, mapFigmaNode, type NodeWalkState } from "../src/core/import/figma-node";
+} from "../src/plugins/importer/figma/figma-paint";
+import { importFigmaFile } from "../src/plugins/importer/figma/figma-import";
+import { extractFigmaRoot, shiftTree } from "../src/plugins/importer/figma/figma-document";
+import { mapFigmaAutoLayout, mapFigmaNode, type NodeWalkState } from "../src/plugins/importer/figma/figma-node";
 import { sanitizeElementId } from "../src/core/id";
-import { figmaFillCrop, figmaFillIsTurned } from "../src/core/import/figma-image-fill";
-import { fillTextElement } from "../src/core/import/figma-text";
-import { blobsFromImageFills, collectFigmaImageRefs } from "../src/core/import/figma-assets";
+import { figmaFillCrop, figmaFillIsTurned } from "../src/plugins/importer/figma/figma-image-fill";
+import { fillTextElement } from "../src/plugins/importer/figma/figma-text";
+import { blobsFromImageFills, collectFigmaImageRefs } from "../src/plugins/importer/figma/figma-assets";
 import { normalizeDesignDocument } from "../src/core/dsl/normalize";
 import { normalizeTextDecoration } from "../src/core/dsl/text-decoration";
 import { imageCropPlacement } from "../src/core/geometry/image-crop";
 import type { AssetRef, DesignElement, ImagePaint, Page, Paint } from "../src/core/dsl/types";
 import { layoutOf } from "../src/core/dsl/layout-flat";
-import type { FigmaFileResponse, FigmaNode } from "../src/core/import/figma-types";
+import type { FigmaFileResponse, FigmaNode } from "../src/plugins/importer/figma/figma-types";
 
 const rgb = (r: number, g: number, b: number, a = 1) => ({ r, g, b, a });
 
@@ -2764,5 +2764,161 @@ describe("Figma BOOLEAN_OPERATION import", () => {
     expect(incompatible.state.usedIds.has("good-rect")).toBe(false);
     expect(incompatible.state.usedIds.has("bad-frame")).toBe(false);
     expect(incompatible.state.elementCount).toBe(1);
+  });
+});
+
+describe("Figma import fidelity regressions", () => {
+  it("separates promoted instance masters when child paths, images, or instance fills differ", async () => {
+    const iconInstance = (id: string, d: string, fillHex: { r: number; g: number; b: number }) => ({
+      id,
+      name: "StatusIcon",
+      type: "INSTANCE",
+      componentId: "52:188841",
+      absoluteBoundingBox: { x: 0, y: 0, width: 24, height: 24 },
+      fills: [{ type: "SOLID", color: fillHex }],
+      children: [
+        {
+          id: `${id}_vec`,
+          name: "Glyph",
+          type: "VECTOR",
+          absoluteBoundingBox: { x: 2, y: 2, width: 20, height: 20 },
+          fills: [{ type: "SOLID", color: rgb(1, 1, 1) }],
+          fillGeometry: [{ path: d, windingRule: "NONZERO" }]
+        }
+      ]
+    });
+
+    const json = sampleFile();
+    canvases(json)[0].children = [
+      iconInstance("K:200", "M0 0 H20 V20 H0 Z", rgb(0.1, 0.2, 0.3)),
+      iconInstance("K:201", "M0 10 L10 0 L20 10 L10 20 Z", rgb(0.1, 0.2, 0.3)),
+      iconInstance("K:202", "M0 0 H20 V20 H0 Z", rgb(0.9, 0.1, 0.1))
+    ] as FigmaNode[];
+
+    const result = await importFigmaFile(json as FigmaFileResponse);
+    const mastersPage = result.pages[result.pages.length - 1];
+    expect(mastersPage.children).toHaveLength(3);
+    const ids = result.elements.map((el) => (el as { componentId?: string }).componentId);
+    expect(new Set(ids).size).toBe(3);
+  });
+
+  it("preserves rotation on 1D vector geometry without reporting node:rotation", () => {
+    const { el, state } = walkOne({
+      id: "1:500",
+      name: "Divider",
+      type: "VECTOR",
+      absoluteBoundingBox: { x: 10, y: 20, width: 0, height: 80 },
+      size: { x: 80, y: 0 },
+      rotation: -90,
+      strokes: [{ type: "SOLID", color: rgb(0, 0, 0) }],
+      strokeWeight: 1,
+      strokeGeometry: [{ path: "M0 0 L80 0 L80 1 L0 1 Z" }]
+    });
+    expect(el?.type).toBe("path");
+    expect(el?.rotation).toBe(90);
+    expect(state.gaps.some((g) => g.property === "node:rotation")).toBe(false);
+  });
+
+  it("recovers bounds from visible children when a GROUP reports 0x0 absoluteBoundingBox", () => {
+    const { el, state } = walkOne({
+      id: "1:600",
+      name: "ZeroBoxGroup",
+      type: "GROUP",
+      absoluteBoundingBox: { x: 0, y: 0, width: 0, height: 0 },
+      children: [
+        {
+          id: "1:601",
+          name: "ChildA",
+          type: "RECTANGLE",
+          absoluteBoundingBox: { x: 20, y: 30, width: 40, height: 50 }
+        }
+      ]
+    });
+    expect(el).not.toBeNull();
+    expect(el).toMatchObject({ x: 20, y: 30, width: 40, height: 50 });
+    expect((el as { children?: DesignElement[] })?.children).toHaveLength(1);
+    expect(state.gaps.some((g) => g.property === "node:noBounds")).toBe(false);
+  });
+
+  it("treats mirrored/rotated GROUP as a pass-through container without double-flipping children", () => {
+    // Figma GROUP has no independent coordinate space: its children already store
+    // coordinates in the enclosing frame's space. Applying the group's mirror to the
+    // group element itself flips upright text backwards and double-flips mirrored arcs.
+    const { el } = walkOne({
+      id: "1:700",
+      name: "NOS",
+      type: "GROUP",
+      absoluteBoundingBox: { x: 100, y: 100, width: 294, height: 294 },
+      size: { x: 294, y: 294 },
+      rotation: 180,
+      relativeTransform: [
+        [-1, 0, 394],
+        [0, 1, 100]
+      ],
+      children: [
+        {
+          id: "1:701",
+          name: "72",
+          type: "TEXT",
+          absoluteBoundingBox: { x: 131, y: 217, width: 32, height: 28 },
+          size: { x: 32, y: 28 },
+          rotation: 0,
+          relativeTransform: [
+            [1, 0, 131],
+            [0, 1, 217]
+          ],
+          characters: "72",
+          style: { fontFamily: "Inter", fontSize: 24 }
+        },
+        {
+          id: "1:702",
+          name: "Arc",
+          type: "ELLIPSE",
+          absoluteBoundingBox: { x: 100, y: 100, width: 294, height: 294 },
+          size: { x: 294, y: 294 },
+          rotation: 180,
+          relativeTransform: [
+            [-1, 0, 394],
+            [0, 1, 100]
+          ],
+          arcData: {
+            startingAngle: 1.0471975511965976,
+            endingAngle: -1.0471975511965976,
+            innerRadius: 0.94
+          }
+        }
+      ]
+    });
+
+    expect(el).toMatchObject({ x: 100, y: 100, width: 294, height: 294 });
+    expect(el?.rotation).toBeUndefined();
+    expect(el?.flipY).toBeUndefined();
+    const children = (el as { children: DesignElement[] }).children;
+    expect(children[0]).toMatchObject({ x: 31, y: 117, width: 32, height: 28 });
+    expect(children[0].rotation).toBeUndefined();
+    expect(children[0].flipY).toBeUndefined();
+    expect(children[1]).toMatchObject({ x: 0, y: 0, width: 294, height: 294, rotation: 180, flipY: true });
+    expect((children[1] as { startAngle?: number }).startAngle).toBeCloseTo(30, 1);
+    expect((children[1] as { sweep?: number }).sweep).toBeCloseTo(120, 1);
+    expect((children[1] as { innerRadius?: number }).innerRadius).toBeCloseTo(0.94, 2);
+  });
+
+  it("normalizes negative-sweep ELLIPSE arcData so counterclockwise arcs do not invert into >180°", () => {
+    const { el } = walkOne({
+      id: "1:710",
+      name: "PowerGauge",
+      type: "ELLIPSE",
+      absoluteBoundingBox: { x: 0, y: 0, width: 294, height: 294 },
+      arcData: {
+        startingAngle: 0.068,
+        endingAngle: -0.592,
+        innerRadius: 0.94
+      }
+    });
+    expect(el?.type).toBe("ellipse");
+    const ellipse = el as { startAngle?: number; sweep?: number; innerRadius?: number };
+    expect(ellipse.sweep).toBeCloseTo((0.66 * 180) / Math.PI, 1);
+    expect(ellipse.startAngle).toBeCloseTo(((-0.592 * 180) / Math.PI) + 90, 1);
+    expect(ellipse.innerRadius).toBeCloseTo(0.94, 2);
   });
 });

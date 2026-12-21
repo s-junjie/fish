@@ -339,6 +339,7 @@ export function removeTokenFromDoc(doc: DesignDocument, tokenId: string): Design
   };
 
   const paintWithoutTokenId = (paint: Paint): Paint => {
+    if (!paint || typeof paint !== "object") return paint;
     const own = paint.tokenId === tokenId;
     const stops = "stops" in paint ? paint.stops : undefined;
     const boundStop = stops?.some((stop) => stop.tokenId === tokenId) ?? false;

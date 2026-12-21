@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { cssBlurFilter, cssLineHeight } from "../src/core/css-encode";
-import { parseFilterValue } from "../src/core/import/css-values";
+import { parseFilterValue } from "../src/plugins/_shared/html-import/css-values";
 import { resolveDynamicLineHeight } from "../src/core/compile";
 
 const blurRadiusFromCss = (sigma: number): number => parseFilterValue(`blur(${sigma}px)`).blur ?? 0;

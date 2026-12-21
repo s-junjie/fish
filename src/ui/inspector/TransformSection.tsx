@@ -292,7 +292,7 @@ export function TransformSection({
               onClick={() => handleFlip("h")}
               disabled={flipDisabled}
               className={`${FIELD_BUTTON_CLASS} bg-surface border-rule-strong ${
-                flipDisabled ? "opacity-50 cursor-not-allowed" : flipX.value ? "text-brand" : "text-ink-dim hover:text-ink"
+                flipDisabled ? "opacity-50 cursor-not-allowed" : flipX.value ? "text-brand-strong" : "text-ink-dim hover:text-ink"
               }`}
               title={flipHint("properties.flipHorizontal")}
               aria-label={t("properties.flipHorizontal")}
@@ -303,7 +303,7 @@ export function TransformSection({
               onClick={() => handleFlip("v")}
               disabled={flipDisabled}
               className={`${FIELD_BUTTON_CLASS} bg-surface border-rule-strong ${
-                flipDisabled ? "opacity-50 cursor-not-allowed" : flipY.value ? "text-brand" : "text-ink-dim hover:text-ink"
+                flipDisabled ? "opacity-50 cursor-not-allowed" : flipY.value ? "text-brand-strong" : "text-ink-dim hover:text-ink"
               }`}
               title={flipHint("properties.flipVertical")}
               aria-label={t("properties.flipVertical")}

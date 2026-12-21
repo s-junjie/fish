@@ -20,8 +20,7 @@ import { isImageUrl } from "../../core/interactions/image-loader";
 import { isVideoUrl, isVideoFile } from "../../core/interactions/video-loader";
 import { loadHtmlFromEmbedCode, loadHtmlFromUrl, parseEmbedCode } from "../../core/interactions/html-embed-loader";
 import { isFrameableUrl } from "../../core/dsl/html-source";
-import { isFigmaExportText } from "../../core/import/figma-export";
-import { isHtmlClipText } from "../../core/import/html-clip";
+import { isFigmaExportText, isHtmlClipText } from "../../core/import/paste-sniff";
 import { createComponentFromElement, detachInstance } from "../../core/interactions/component-ops";
 import { canCreateComponentHere } from "../../core/interactions/component-inventory";
 import { overrideDerivedNodes } from "../../core/interactions/instance-overrides";
@@ -62,6 +61,7 @@ import {
   refuseElementTree
 } from "../../core/import/import-limits";
 import { exportCanvasAsBlob, withPngDensity } from "../../core/export";
+import { withExportSource } from "../canvas/export-source";
 import { exportBounds } from "../inspector/export-bounds";
 import { refuseDerivedEdit as refuseDerivedSelection } from "./selection-guards";
 import { t } from "../../i18n";
@@ -326,11 +326,13 @@ if (embed) {
   pngCopyInFlightRef.current = true;
   liveOpts.current.onPngCopyProgress?.(true);
   try {
-    const rawBlob = await exportCanvasAsBlob(docRef.current, container, {
-      scale,
-      bounds,
-      allowedElementIds: allowedIds
-    });
+    const rawBlob = await withExportSource(docRef.current, docRef, container, [bounds], (source) =>
+      exportCanvasAsBlob(docRef.current, source, {
+        scale,
+        bounds,
+        allowedElementIds: allowedIds
+      })
+    );
     const blob = await withPngDensity(rawBlob, scale);
     lastPngCopyRef.current = {
       width: Math.max(1, Math.round(bounds.width * scale)),

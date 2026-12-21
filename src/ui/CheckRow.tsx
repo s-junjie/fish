@@ -36,11 +36,11 @@ export function CheckRow({
       <div
         className={`w-3.5 h-3.5 flex-none rounded-ctl border flex items-center justify-center transition-colors duration-micro ease-snap ${
           checked
-            ? "bg-brand border-brand text-brand-ink"
+            ? "bg-brand border-brand fish-brand-glyph"
             : "bg-surface border-rule-strong group-hover:border-rule text-transparent"
         }`}
       >
-        <Check size={10} strokeWidth={2.5} />
+        <Check size={10} strokeWidth={1.75} />
       </div>
       <span className={SUB_LABEL_CLASS}>{label}</span>
     </label>

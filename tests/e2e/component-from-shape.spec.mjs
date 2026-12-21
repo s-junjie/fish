@@ -27,6 +27,23 @@ page.on("console", (m) => {
 
 await page.goto(pathToFileURL(html).href);
 await page.waitForFunction(() => !!window.__FISH_BRIDGE__);
+await page.waitForSelector('[data-toggle-right-inspector="true"]', { timeout: 5000 }).catch(() => {});
+await page.evaluate(() => {
+  const btn = document.querySelector('[data-toggle-right-inspector="true"]');
+  const bar = btn?.closest('[data-ui-panel="top"]');
+  if (btn && bar && getComputedStyle(bar).pointerEvents !== "none" && !document.querySelector('[data-ui-panel="right"]')) btn.click();
+});
+await page.waitForTimeout(80);
+await page.evaluate(() => {
+  const panel = document.querySelector('[data-ui-panel="right"]');
+  if (panel?.getAttribute("data-panel-placement") === "floating") document.querySelector('[data-right-dock-toggle="true"]')?.click();
+});
+await page.waitForTimeout(60);
+await page.evaluate(() => {
+  const t = document.querySelector('[data-contextual-toggle="true"]');
+  if (t && t.getAttribute("aria-pressed") === "true") t.click();
+});
+await page.waitForTimeout(60);
 
 await page.evaluate(() => {
   const bridge = window.__FISH_BRIDGE__;
@@ -89,11 +106,11 @@ check("the seeded rect paints", Boolean(before), JSON.stringify(before));
 
 // --- inspector button path (the shape/text affordance) ----------------------
 await page.evaluate(() => window.__FISH_BRIDGE__.selectElement("r_fill"));
-await page.waitForSelector('button[title="Create Component (⌥⌘K)"]', { timeout: 5000 }).catch(() => null);
-const hasButton = await page.$('button[title="Create Component (⌥⌘K)"]');
+await page.waitForSelector('button[data-create-component="true"]', { timeout: 5000 }).catch(() => null);
+const hasButton = await page.$('button[data-create-component="true"]');
 check("a selected rect offers Create Component", Boolean(hasButton));
 
-await page.click('button[title="Create Component (⌥⌘K)"]');
+await page.click('button[data-create-component="true"]');
 await page.waitForTimeout(150);
 
 const card = activeElements(await getDoc())[0];
@@ -123,7 +140,7 @@ const textBefore = await boxOf("t_label");
 await page.evaluate(() => window.__FISH_BRIDGE__.selectElement("t_label"));
 // Waiting for the button to come back proves the selection reached the app —
 // otherwise the shortcut fires against the component selected a moment ago.
-await page.waitForSelector('button[title="Create Component (⌥⌘K)"]', { timeout: 5000 });
+await page.waitForSelector('button[data-create-component="true"]', { timeout: 10000 });
 await page.keyboard.press("Meta+Alt+KeyK");
 await page.waitForTimeout(200);
 
@@ -165,10 +182,10 @@ check("an instance paints the wrapped shape in its own box", sameBox(after, deri
 
 // --- the instance's own section still renders, next to the same button ------
 await page.evaluate(() => window.__FISH_BRIDGE__.selectElement("inst_probe"));
-await page.waitForSelector('button[title="Create Component (⌥⌘K)"]', { timeout: 5000 });
+await page.waitForSelector('button[data-create-component="true"]', { timeout: 10000 });
 check("an instance keeps its own section beside the button", Boolean(await page.$('button[title^="Detach Instance"]')));
 
-await page.click('button[title="Create Component (⌥⌘K)"]');
+await page.click('button[data-create-component="true"]');
 await page.waitForTimeout(150);
 const finalElements = activeElements(await getDoc());
 check(

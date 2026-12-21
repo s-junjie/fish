@@ -1,15 +1,9 @@
 import { pickedJsonFromRaw, type PickedJson } from "../persistence/json-file";
 import { readDocumentFromHtml } from "../persistence/container";
 import { describeImportRefusal, refuseFile } from "./import-limits";
-import { FigmaExportError, isFigmaPluginExport } from "./figma-export";
-import { figmaImportErrorMessage, readFigmaImportFile, type FigmaReadProgress } from "./figma-file-read";
-import { standaloneFigmaDocument } from "./figma-landing";
-import { withImportedDesignSystem } from "./imported-tokens";
-import { looksLikeZip } from "./figma-bundle";
 import { t } from "../../i18n";
 
-
-const MEDIA_EXTENSIONS = /\.(png|jpe?g|webp|svg|gif|mp4|webm|ogg|mov|m4v)$/i;
+const MEDIA_EXTENSIONS = /\.(png|jpe?g|webp|svg|gif|avif|heic|heif|mp4|webm|ogg|mov|m4v)$/i;
 
 const DOCUMENT_MIME = new Set([
   "application/json",
@@ -57,35 +51,42 @@ export function partitionDroppedFiles(files: readonly File[]): { media: File[]; 
   return { media, documents };
 }
 
-export type DroppedDocumentRead = { ok: true; picked: PickedJson } | { ok: false; message: string };
+export type DroppedDocumentRead =
+  | { ok: true; picked: PickedJson }
+  | { ok: true; handoff: { file: File; source: "figma" | "html" } }
+  | { ok: false; message: string };
 
-export interface DroppedDocumentOptions {
-  onProgress?: FigmaReadProgress;
-}
-
-export async function readDroppedDocument(file: File, options?: DroppedDocumentOptions): Promise<DroppedDocumentRead> {
+export async function readDroppedDocument(file: File): Promise<DroppedDocumentRead> {
   const oversize = refuseFile(file.size);
   if (oversize) return { ok: false, message: describeImportRefusal(oversize) };
 
-  try {
-    const head = new Uint8Array(await file.slice(0, 4).arrayBuffer());
-    if (looksLikeZip(head)) return await readAsFigma(file, undefined, options);
-
-    const text = await file.text();
-    if (text.trimStart().startsWith("<")) return readAsHtml(file, text);
-
-    let raw: unknown;
-    try {
-      raw = JSON.parse(text);
-    } catch {
-      return { ok: false, message: t("documentJson.dropUnsupported") };
-    }
-    if (isFigmaPluginExport(raw) || isForeignFigmaShape(raw)) return await readAsFigma(file, raw, options);
-    if (!looksLikeFishDocument(raw)) return { ok: false, message: t("documentJson.dropUnsupported") };
-    return { ok: true, picked: pickedJsonFromRaw(raw, file.name) };
-  } catch (err) {
-    return { ok: false, message: figmaImportErrorMessage(err) };
+  const head = new Uint8Array(await file.slice(0, 4).arrayBuffer());
+  if (looksLikeZipBytes(head)) {
+    return { ok: true, handoff: { file, source: "figma" } };
   }
+
+  const text = await file.text();
+  if (text.trimStart().startsWith("<")) return readAsHtml(file, text);
+
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    return { ok: false, message: t("documentJson.dropUnsupported") };
+  }
+  if (isFigmaPluginExportShape(raw) || isForeignFigmaShape(raw)) {
+    return { ok: true, handoff: { file, source: "figma" } };
+  }
+  if (!looksLikeFishDocument(raw)) return { ok: false, message: t("documentJson.dropUnsupported") };
+  return { ok: true, picked: pickedJsonFromRaw(raw, file.name) };
+}
+
+function looksLikeZipBytes(head: Uint8Array): boolean {
+  return head.length >= 4 && head[0] === 0x50 && head[1] === 0x4b && head[2] === 0x03 && head[3] === 0x04;
+}
+
+function isFigmaPluginExportShape(raw: unknown): boolean {
+  return Boolean(raw) && typeof raw === "object" && (raw as { format?: unknown }).format === "fish.figma.export";
 }
 
 function isForeignFigmaShape(raw: unknown): boolean {
@@ -100,30 +101,6 @@ function looksLikeFishDocument(raw: unknown): boolean {
 
 function readAsHtml(file: File, text: string): DroppedDocumentRead {
   const read = readDocumentFromHtml(text);
-  if (!read) return { ok: false, message: t("documentJson.dropUnsupported") };
-  return { ok: true, picked: { fileName: file.name, doc: read.document, repairs: read.repairs } };
-}
-
-async function readAsFigma(
-  file: File,
-  envelope: unknown,
-  options?: DroppedDocumentOptions
-): Promise<DroppedDocumentRead> {
-  try {
-    const { result } = await readFigmaImportFile(
-      file,
-      { styles: [], tokens: [] },
-      { envelope, onProgress: options?.onProgress }
-    );
-    const doc = standaloneFigmaDocument(result);
-    const picked: PickedJson = {
-      fileName: file.name,
-      doc: { ...doc, ...withImportedDesignSystem(doc, result.tokens) },
-      repairs: []
-    };
-    return { ok: true, picked };
-  } catch (err) {
-    if (err instanceof FigmaExportError) return { ok: false, message: err.message };
-    throw err;
-  }
+  if (read) return { ok: true, picked: { fileName: file.name, doc: read.document, repairs: read.repairs } };
+  return { ok: true, handoff: { file, source: "html" } };
 }

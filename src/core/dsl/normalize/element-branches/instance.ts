@@ -1,20 +1,74 @@
 import { CSS_KEY_MAP } from "../../css-spelling";
-import { OVERRIDABLE_PROPERTIES } from "../../constants";
+import { OVERRIDABLE_PROPERTIES, OVERRIDABLE_PROPERTY_BY_ALIAS } from "../../constants";
 import { normalizeInteractions } from "../../interactions";
+import { canonicalKey } from "../shared";
 import type { ComponentOverride, OverridableProperty } from "../../types";
 
-const CSS_TO_OVERRIDE_PROP: Readonly<Record<string, OverridableProperty>> = Object.fromEntries(
+const LEGACY_CSS_OVERRIDE_PROP: Readonly<Record<string, OverridableProperty>> = Object.fromEntries(
   Object.entries(CSS_KEY_MAP)
-    .filter(([, css]) => css !== "(flattened)")
+    .filter(([runtime, css]) => css !== "(flattened)" && (OVERRIDABLE_PROPERTIES as readonly string[]).includes(runtime))
     .map(([runtime, css]) => [css, runtime as OverridableProperty])
 );
+
+function overridePropertyOf(raw: string): OverridableProperty {
+  return OVERRIDABLE_PROPERTY_BY_ALIAS.get(canonicalKey(raw)) ?? LEGACY_CSS_OVERRIDE_PROP[raw] ?? (raw as OverridableProperty);
+}
 import { asBoolean, asNumber, isPlainObject, normalizeOverflow, normalizeScrollOffset } from "../shared";
 import { normalizeFillStack } from "../paint";
 import { applyNormalizedBorderRadius, normalizeStrokes } from "../stroke";
 import type { ElementBranch } from "./shared";
 
+const INSTANCE_FILL_KEYS = ["fills", "background", "backgroundColor", "background-color", "background-image", "color"] as const;
+
+const INSTANCE_STROKE_KEYS = [
+  "strokes",
+  "stroke",
+  "strokeWidth",
+  "stroke-width",
+  "border",
+  "borderColor",
+  "border-color",
+  "borderWidth",
+  "border-width",
+  "borderStyle",
+  "border-style",
+  "borderTop",
+  "border-top",
+  "borderRight",
+  "border-right",
+  "borderBottom",
+  "border-bottom",
+  "borderLeft",
+  "border-left",
+  "borderTopWidth",
+  "border-top-width",
+  "borderRightWidth",
+  "border-right-width",
+  "borderBottomWidth",
+  "border-bottom-width",
+  "borderLeftWidth",
+  "border-left-width",
+  "borderTopColor",
+  "border-top-color",
+  "borderRightColor",
+  "border-right-color",
+  "borderBottomColor",
+  "border-bottom-color",
+  "borderLeftColor",
+  "border-left-color",
+  "borderTopStyle",
+  "border-top-style",
+  "borderRightStyle",
+  "border-right-style",
+  "borderBottomStyle",
+  "border-bottom-style",
+  "borderLeftStyle",
+  "border-left-style"
+] as const;
+
 export const normalizeInstance: ElementBranch = ({ el, base, sizing, path, repairs, box, authoredHooks }) => {
-  base.componentId = typeof el.componentId === "string" ? el.componentId : "";
+  const rawCompId = typeof el.componentId === "string" ? el.componentId.trim() : "";
+  base.componentId = rawCompId.startsWith("#") ? rawCompId.slice(1) : rawCompId;
   if (Array.isArray(el.overrides)) {
     const validOverrides: ComponentOverride[] = [];
     el.overrides.forEach((ov: any, index: number) => {
@@ -28,12 +82,16 @@ export const normalizeInstance: ElementBranch = ({ el, base, sizing, path, repai
         return;
       }
       const rawProp = String(ov.property);
-      const property = (CSS_TO_OVERRIDE_PROP[rawProp] ?? rawProp) as OverridableProperty;
+      const property = overridePropertyOf(rawProp);
       if (!(OVERRIDABLE_PROPERTIES as readonly string[]).includes(property)) {
+        const iconHint =
+          rawProp.toLowerCase() === "icon"
+            ? ' (to swap icons per instance, put an icon component instance in the master and override "componentId")'
+            : "";
         repairs.push({
           kind: "dropped-property",
           path: `${path}/overrides/${index}/property`,
-          message: `override property ${JSON.stringify(ov.property)} on "${target}" is not one of ${OVERRIDABLE_PROPERTIES.length} overridable properties; dropped`
+          message: `override property ${JSON.stringify(ov.property)} on "${target}" is not one of ${OVERRIDABLE_PROPERTIES.length} overridable properties; dropped${iconHint}`
         });
         return;
       }
@@ -45,16 +103,19 @@ export const normalizeInstance: ElementBranch = ({ el, base, sizing, path, repai
         validOverrides.push({ targetId: target, property: "interactions", value: normalized.interactions ?? [] });
         return;
       }
+      if (property === "componentId" && typeof ov.value === "string" && ov.value.trim().startsWith("#")) {
+        validOverrides.push({ ...(ov as unknown as ComponentOverride), property, value: ov.value.trim().slice(1) });
+        return;
+      }
       validOverrides.push({ ...(ov as unknown as ComponentOverride), property });
     });
     base.overrides = validOverrides;
   }
 
-  if (el.fills !== undefined) {
+  if (INSTANCE_FILL_KEYS.some((key) => el[key] !== undefined)) {
     base.fills = normalizeFillStack(el, path, repairs, authoredHooks) || [];
   }
-  if (el.strokes !== undefined) {
-
+  if (INSTANCE_STROKE_KEYS.some((key) => el[key] !== undefined)) {
     base.strokes = normalizeStrokes(el, path, repairs) || [];
   }
 

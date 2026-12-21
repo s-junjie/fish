@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import fs from "fs";
 import path from "path";
+import { pathToFileURL } from "url";
 import { loadPlaywright } from "./lib/playwright-loader.mjs";
 
 const args = process.argv.slice(2);
@@ -19,8 +20,8 @@ const scale = Math.max(1, Math.min(4, Number(args[1]) || 1));
 const outPath = path.resolve(process.cwd(), args[2] || targetPath.replace(/\.html$/i, "") + (scale > 1 ? `@${scale}x.png` : ".png"));
 
 const htmlContent = fs.readFileSync(targetPath, "utf-8");
-let canvasWidth = 1920;
-let canvasHeight = 1080;
+let canvasWidth = null;
+let canvasHeight = null;
 
 const docMatch = htmlContent.match(/<script\s+id=["']design-doc["'][^>]*>([\s\S]*?)<\/script>/i);
 if (docMatch) {
@@ -28,8 +29,17 @@ if (docMatch) {
     const doc = JSON.parse(docMatch[1]);
     const page = (doc.pages || []).find((p) => p.id === doc.activePageId) || doc.pages?.[0];
     const canvas = page?.canvas || doc.canvas;
-    if (canvas?.width) canvasWidth = canvas.width;
-    if (canvas?.height) canvasHeight = canvas.height;
+    if (
+      typeof canvas?.width === "number" &&
+      Number.isFinite(canvas.width) &&
+      canvas.width > 0 &&
+      typeof canvas?.height === "number" &&
+      Number.isFinite(canvas.height) &&
+      canvas.height > 0
+    ) {
+      canvasWidth = Math.max(1, Math.round(canvas.width));
+      canvasHeight = Math.max(1, Math.round(canvas.height));
+    }
   } catch (e) {
   }
 }
@@ -37,15 +47,37 @@ if (docMatch) {
 async function capture() {
   const { chromium } = await loadPlaywright();
   const browser = await chromium.launch({ headless: true });
+  const baseUrl = pathToFileURL(targetPath).href;
   try {
+    let origin = "";
     const page = await browser.newPage({
-      viewport: { width: canvasWidth, height: canvasHeight },
+      viewport: { width: canvasWidth ?? 1280, height: canvasHeight ?? 720 },
       deviceScaleFactor: scale
     });
 
-    const fileUrl = `file://${targetPath}?view=canvas`;
-    await page.goto(fileUrl, { waitUntil: "networkidle" });
+    if (canvasWidth === null || canvasHeight === null) {
+      await page.goto(`${baseUrl}?view=canvas&report=1&scale=${scale}`, { waitUntil: "networkidle" });
+      await page.waitForSelector("#fish-report", { state: "attached", timeout: 5000 }).catch(() => {});
+      const report = await page.evaluate(() => {
+        const el = document.getElementById("fish-report");
+        if (!el?.textContent) return null;
+        try {
+          return JSON.parse(el.textContent);
+        } catch {
+          return null;
+        }
+      });
+      const winMatch = typeof report?.window === "string" ? /^(\d+)x(\d+)$/.exec(report.window) : null;
+      canvasWidth = winMatch ? Math.max(1, Number(winMatch[1])) : 1280;
+      canvasHeight = winMatch ? Math.max(1, Number(winMatch[2])) : 720;
+      if (typeof report?.origin === "string" && report.origin) {
+        origin = report.origin;
+      }
+      await page.setViewportSize({ width: canvasWidth, height: canvasHeight });
+    }
 
+    const originQuery = origin ? `&origin=${encodeURIComponent(origin)}` : "";
+    await page.goto(`${baseUrl}?view=canvas${originQuery}`, { waitUntil: "networkidle" });
     await page.waitForSelector("svg", { timeout: 5000 });
     await page.screenshot({ path: outPath, clip: { x: 0, y: 0, width: canvasWidth, height: canvasHeight } });
 

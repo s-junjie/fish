@@ -2,7 +2,7 @@
  * The two import doors must produce the SAME DOCUMENT.
  *
  * `plans/FIGMA_IMPORT_PLAN.md` §0: the mapping exists once, in
- * `src/core/import/figma-*.ts`, and the plugin only reshapes bytes on the way in.
+ * `src/plugins/importer/figma/figma-*.ts`, and the plugin only reshapes bytes on the way in.
  * That is a claim about two pieces of code agreeing, and the only honest way to
  * hold it is to run both and diff. Everything weaker — "it renders", "there are no
  * empty paths" — passes with a mapping that is subtly, silently different, which
@@ -12,14 +12,14 @@
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { importFigmaFile } from "../src/core/import/figma-import";
-import { isFigmaExportText, isFigmaPluginExport, parseFigmaExport, FigmaExportError } from "../src/core/import/figma-export";
-import { buildStoredZip, FISH_BUNDLE_MANIFEST, readFigmaBundle } from "../src/core/import/figma-bundle";
-import type { FigmaFileResponse } from "../src/core/import/figma-types";
+import { importFigmaFile } from "../src/plugins/importer/figma/figma-import";
+import { isFigmaExportText, isFigmaPluginExport, parseFigmaExport, FigmaExportError } from "../src/plugins/importer/figma/figma-export";
+import { buildStoredZip, FISH_BUNDLE_MANIFEST, readFigmaBundle } from "../src/plugins/importer/figma/figma-bundle";
+import type { FigmaFileResponse } from "../src/plugins/importer/figma/figma-types";
 import type { DesignElement } from "../src/core/dsl/types";
 import { loadCollect } from "./helpers/figma-plugin-runtime";
 import { toPluginGroups } from "./helpers/figma-plugin-nodes";
-import { collectFigmaImageRefs } from "../src/core/import/figma-assets";
+import { collectFigmaImageRefs } from "../src/plugins/importer/figma/figma-assets";
 import { presentationFrames } from "../src/core/presentation/frames";
 
 const ROOT = path.resolve(import.meta.dirname, "..");

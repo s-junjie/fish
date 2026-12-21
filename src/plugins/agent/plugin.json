@@ -1,0 +1,16 @@
+{
+  "id": "fish.agent",
+  "name": "AI Agent",
+  "description": "AI Agent for creating and refining canvas designs",
+  "category": "plugin",
+  "icon": "sparkles",
+  "version": "1.0.0",
+  "hostApi": "1",
+  "slot": "agent",
+  "placement": "floating",
+  "width": 356,
+  "height": 640,
+  "minWidth": 296,
+  "minHeight": 360,
+  "resize": "both"
+}

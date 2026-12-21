@@ -23,6 +23,7 @@ import {
   visibleRowWindow
 } from "./row-window";
 import { LayerRow, BASE_PADDING, INDENT_PER_LEVEL } from "./LayerRow";
+import { clearHoveredLayerId, setHoveredLayerId } from "./layer-hover";
 import { ExternalImageMenu } from "./ExternalImageMenu";
 import { useElementSize } from "../hooks/useElementSize";
 import { createRafCoalescer } from "../raf";
@@ -167,6 +168,7 @@ export function LayerTree({
   const selectedSubtree = useMemo(() => selectedSubtreeIds(elements, selectedIds), [elements, selectedIds]);
 
   const [viewport, viewportHost] = useElementSize<HTMLDivElement>();
+  const hoverHost = useRefEffect<HTMLDivElement>(() => () => clearHoveredLayerId());
   const win = visibleRowWindow(scrollTop, viewport.height);
 
   const scrollSinkRef = useRef<ReturnType<typeof createRafCoalescer<number>> | null>(null);
@@ -417,6 +419,7 @@ export function LayerTree({
             },
             onDragStart: (e) => {
               if (isDerived) return;
+              clearHoveredLayerId();
               const block = layerDragBlock(selectedIds, el.id);
               dragBlockRef.current = block;
               e.dataTransfer?.setData(LAYER_DRAG_MIME, JSON.stringify(block));
@@ -492,7 +495,9 @@ export function LayerTree({
               }
               dragBlockRef.current = null;
               setDragOverInfo(null);
-            }
+            },
+            onMouseEnter: () => setHoveredLayerId(el.id),
+            onMouseLeave: () => clearHoveredLayerId(el.id)
           }}
         />
 
@@ -517,7 +522,12 @@ export function LayerTree({
 
   return (
     <>
-      <div ref={mergeRefs(revealHost, viewportHost)} onScroll={onScroll} className="flex-1 overflow-auto p-2">
+      <div
+        ref={mergeRefs(revealHost, viewportHost, hoverHost)}
+        onScroll={onScroll}
+        onMouseLeave={() => clearHoveredLayerId()}
+        className="flex-1 overflow-auto p-2"
+      >
         {searchFilter && plan.roots.length === 0 ? (
           <div className="px-2 py-6 text-center text-row leading-snug text-ink-muted select-none">
             {t("layers.noSearchResults")}

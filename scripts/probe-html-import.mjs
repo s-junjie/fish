@@ -252,7 +252,8 @@ if (SAMPLE_WIDE === SAMPLE) throw new Error("the grid box in SAMPLE moved; crite
 const bundle = await esbuild.build({
   stdin: {
     contents: `
-      export { importHtmlDocument } from "./src/core/import/html-import";
+      import "./src/core/plugins/install-host-bridge";
+      export { importHtmlDocument } from "./src/plugins/_shared/html-import/html-import";
       export { normalizeDesignDocument } from "./src/core/dsl/normalize/document";
       export { applyAutoLayout } from "./src/core/compile";
     `,

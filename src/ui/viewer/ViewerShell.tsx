@@ -15,6 +15,7 @@ import { t } from "../../i18n";
 import { useElementSize } from "../hooks/useElementSize";
 import { openLinkInNewTab } from "../link-activation";
 import { PresentOverlay } from "../present/PresentOverlay";
+import { PRESENT_VOID_BG } from "../present/presentChrome";
 import { usePresentation } from "../present/usePresentation";
 import { isBrowserReservedKey, presentKey } from "../present/presentKeys";
 import { ViewerChrome } from "./ViewerChrome";
@@ -265,7 +266,11 @@ export function ViewerShell({ doc, docRef, readOnly = false, presentation = fals
   if (!page) return null;
 
   return (
-    <div ref={mergeRefs(deckKeysHost, autoplayHost)} className="fixed inset-0 overflow-hidden bg-paper select-none">
+    <div
+      ref={mergeRefs(deckKeysHost, autoplayHost)}
+      style={presentation ? { backgroundColor: PRESENT_VOID_BG } : undefined}
+      className={`fixed inset-0 overflow-hidden select-none ${presentation ? "" : "bg-paper"}`}
+    >
       <ViewerStage
         hostRef={stageHost}
         page={page}

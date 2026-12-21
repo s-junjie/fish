@@ -141,7 +141,7 @@ describe("one document, one text", () => {
           height: 100,
           overflow: "hidden",
           visibility: "visible",
-          children: [{ id: "p", type: "path", d: "M0 0L10 10Z", "fill-rule": "evenodd" }]
+          children: [{ id: "p", type: "path", d: "M0 0L10 10Z", width: 10, height: 10, "fill-rule": "evenodd" }]
         }
       ]
     });

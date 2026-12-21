@@ -21,8 +21,6 @@ export * from "./persistence/save-in-place";
 
 export function createEmptyDocument(): DesignDocument {
   const canvas: DesignDocument["canvas"] = {
-    width: 1920,
-    height: 1080,
     unit: "px",
     background: { type: "solid", color: DEFAULT_CANVAS_BACKGROUND }
   };

@@ -8,6 +8,7 @@ import { useDismiss } from "../hooks/useDismiss";
 import { mergeRefs } from "../hooks/lifecycle";
 import { usePickerFocus } from "../hooks/picker-focus";
 import { Button } from "../Button";
+import { CHROME_SLOT_CLASS, CHROME_STATE_OPEN } from "../chrome-style";
 import { CheckRow } from "../CheckRow";
 import { MENU_ITEM_CLASS, POPOVER_SURFACE_CLASS } from "../menu-style";
 import { DARK_RING_CLASS } from "../ring-style";
@@ -38,11 +39,11 @@ export function LogoMenu({ status }: LogoMenuProps) {
         aria-label={pending ? t("updates.titleAvailable") : t("titlebar.brand")}
         title={pending ? t("updates.available", { v: release.version }) : t("titlebar.brand")}
         onClick={() => (status.panelOpen ? status.closePanel() : status.openPanel())}
-        className={`relative shrink-0 flex items-center justify-center w-7 h-7 rounded-ctl transition-all duration-200 select-none ${
+        className={`${CHROME_SLOT_CLASS} select-none ${
           pending
-            ? "bg-brand/15 hover:bg-brand/25 ring-1 ring-brand/50 text-ink"
+            ? "bg-brand-wash text-ink ring-1 ring-brand/50"
             : status.panelOpen
-              ? "bg-raised text-ink"
+              ? CHROME_STATE_OPEN
               : "text-ink hover:bg-raised/70 active:bg-raised"
         }`}
       >
@@ -63,12 +64,12 @@ export function LogoMenu({ status }: LogoMenuProps) {
         <div
           ref={mergeRefs(panelHost, pickerHost)}
           data-update-popover="true"
-          className={`absolute left-0 top-full mt-1.5 w-72 origin-top-left ${POPOVER_SURFACE_CLASS} font-sans px-3 py-3 text-ui text-ink flex flex-col gap-2.5 animate-pop-in z-50`}
+          className={`absolute left-0 top-full mt-1.5 w-72 origin-top-left ${POPOVER_SURFACE_CLASS} font-sans px-3 py-3 text-ui text-ink flex flex-col gap-2.5`}
         >
           <div className="flex items-center justify-between gap-2 pb-2 border-b border-rule">
             <div className="flex items-center gap-2 select-none">
               <FishLogo size={16} lod={false} highlight={pending} />
-              <span className="font-semibold text-displaySm text-ink leading-tight">FISH</span>
+              <span className="text-displaySm text-ink leading-tight">FISH</span>
             </div>
             <span className="text-row text-ink-dim tabular-nums px-1.5 py-0.5 rounded-ctl bg-raised text-micro font-mono">
               v{status.version}
@@ -77,7 +78,7 @@ export function LogoMenu({ status }: LogoMenuProps) {
 
           {pending ? (
             <div className="flex flex-col gap-2.5 pb-2.5 border-b border-rule">
-              <p data-update-status="true" className="text-displaySm font-medium text-ink leading-tight">
+              <p data-update-status="true" className="text-displaySm text-ink leading-tight">
                 {statusText(status, release?.version)}
               </p>
               <Button
@@ -88,7 +89,7 @@ export function LogoMenu({ status }: LogoMenuProps) {
                 data-update-apply="true"
                 onClick={status.update}
               >
-                <span className="text-brand-ink font-medium">
+                <span>
                   {status.applying
                     ? t("updates.verifying")
                     : getFileHandle()
@@ -105,7 +106,7 @@ export function LogoMenu({ status }: LogoMenuProps) {
 
               {appliedOk?.method === "in-place" && (
                 <Button variant="primary" size="field" block onClick={status.reload}>
-                  <span className="text-brand-ink font-medium">{t("updates.reload")}</span>
+                  <span>{t("updates.reload")}</span>
                 </Button>
               )}
 

@@ -14,7 +14,8 @@ import {
   HTML_REF_PREFIX,
   htmlSourceKey,
   registerHtmlSource,
-  expandHtmlSourceRefs
+  expandHtmlSourceRefs,
+  expandHtmlAssetRefs
 } from "../src/core/interactions/html-embed-loader";
 import { documentToPlainObject, foldHtmlSources } from "../src/core/document-json";
 import { computeContentHash } from "../src/core/persistence/recovery";
@@ -236,7 +237,9 @@ describe("an html embed survives a save and a load", () => {
   it("round-trips an inlined document that contains `</script>`", () => {
     const srcdoc = '<!doctype html><body><script>var a = 1;</script></body>';
     const { document } = normalize({ srcdoc });
-    const html = serializeSelf(document, "<!doctype html><html><head></head><body></body></html>");
+    const html = serializeSelf(document, "<!doctype html><html><head></head><body></body></html>", {
+      comments: { version: "0.1", threads: [] }
+    });
 
     // Only the writer's own close tag is literal. The page's one is escaped to
     // `\u003c/script>`, which is what keeps the block from ending early.
@@ -458,6 +461,23 @@ describe("html content pool", () => {
     const literal = docOf([{ id: "h1", type: "html", ...box, srcdoc: PAGE }]);
     const pooled = normalizeDesignDocument(foldHtmlSources(documentToPlainObject(literal)) as never).document;
     expect(computeContentHash(pooled)).toBe(computeContentHash(literal));
+  });
+
+  it("expands fish-asset: and assetId refs in inline srcdoc using resolved asset URIs", () => {
+    const doc = docOf([]);
+    doc.assets = [
+      { id: "asset_hero", name: "Hero", uri: "data:image/png;base64,AAAA" },
+      { id: "asset_thumb", name: "Thumb", uri: "https://cdn.example.com/t.jpg" }
+    ];
+    const html =
+      `<div style="background:url('fish-asset:asset_hero'),url(asset_thumb)">` +
+      `<img src="asset_hero"><img src="fish-asset:asset_thumb"><img src="other.png"></div>`;
+    const expanded = expandHtmlAssetRefs(html, doc);
+    expect(expanded).toContain("url('data:image/png;base64,AAAA')");
+    expect(expanded).toContain("url(https://cdn.example.com/t.jpg)");
+    expect(expanded).toContain('<img src="data:image/png;base64,AAAA">');
+    expect(expanded).toContain('<img src="https://cdn.example.com/t.jpg">');
+    expect(expanded).toContain('<img src="other.png">');
   });
 });
 

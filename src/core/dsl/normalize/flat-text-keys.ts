@@ -1,0 +1,21 @@
+export const FLAT_TEXT_KEYS: Record<string, string> = {
+  "font-size": "fontSize",
+  "font-weight": "fontWeight",
+  "font-family": "fontFamily",
+  "font-style": "fontStyle",
+  "line-height": "lineHeight",
+  "letter-spacing": "letterSpacing",
+  "text-align": "align",
+  "text-transform": "textTransform",
+  "text-decoration": "textDecoration",
+  "vertical-align": "verticalAlign",
+  "text-shadow": "textShadow",
+  "font-variant-numeric": "fontVariantNumeric",
+  "text-overflow": "textOverflow",
+  "line-clamp": "maxLines",
+  "-webkit-line-clamp": "maxLines",
+  "webkit-line-clamp": "maxLines",
+  "max-lines": "maxLines",
+  maxLines: "maxLines",
+  color: "color"
+};

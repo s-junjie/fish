@@ -142,7 +142,7 @@ describe("TokenTag", () => {
     render(h(TokenTag, { name: "radius/2xl", value: "26" }), root);
     const tags = findByClass(root, "group/tag");
     expect(tags.length).toBe(1);
-    expect(tags[0].className).toContain("rounded-sm");
+    expect(tags[0].className).toContain("rounded-swatch");
     expect(tags[0].className).toContain("bg-raised");
     expect(tags[0].className).toContain("border-rule");
     expect(tags[0].className).toContain("text-meta");

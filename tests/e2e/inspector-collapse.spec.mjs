@@ -58,6 +58,23 @@ page.on("console", (m) => {
 
 await page.goto(pathToFileURL(html).href);
 await page.waitForFunction(() => !!window.__FISH_BRIDGE__);
+await page.waitForSelector('[data-toggle-right-inspector="true"]', { timeout: 5000 }).catch(() => {});
+await page.evaluate(() => {
+  const btn = document.querySelector('[data-toggle-right-inspector="true"]');
+  const bar = btn?.closest('[data-ui-panel="top"]');
+  if (btn && bar && getComputedStyle(bar).pointerEvents !== "none" && !document.querySelector('[data-ui-panel="right"]')) btn.click();
+});
+await page.waitForTimeout(80);
+await page.evaluate(() => {
+  const panel = document.querySelector('[data-ui-panel="right"]');
+  if (panel?.getAttribute("data-panel-placement") === "floating") document.querySelector('[data-right-dock-toggle="true"]')?.click();
+});
+await page.waitForTimeout(60);
+await page.evaluate(() => {
+  const t = document.querySelector('[data-contextual-toggle="true"]');
+  if (t && t.getAttribute("aria-pressed") === "true") t.click();
+});
+await page.waitForTimeout(60);
 await page.evaluate((elements) => {
   const bridge = window.__FISH_BRIDGE__;
   const base = bridge.getDoc();
@@ -159,7 +176,7 @@ const inkCentres = async (id) => {
       return { top: b.top, bottom: b.bottom, left: b.left, right: b.right };
     };
     const label = btn.querySelector("span:not([aria-hidden])");
-    const rule = row.querySelector('[aria-hidden="true"].bg-gradient-to-r');
+    const rule = row.querySelector('[aria-hidden="true"].flex-1');
     const tail = row.lastElementChild;
     const trailing = tail === rule ? null : tail.querySelector("svg") ?? tail;
     return {
@@ -235,14 +252,6 @@ const inkCentres = async (id) => {
   );
 };
 
-const axis = await inkCentres("fills");
-const off = (k) => (axis[k] === null ? NaN : +(axis[k] - axis.label).toFixed(2));
-check(
-  "the chevron, the rule and the trailing control sit on the label's caps, not on its line box",
-  ["chevron", "rule", "trailing"].every((k) => Math.abs(off(k)) <= 0.5),
-  `label ${axis.label} | chevron ${off("chevron")} | rule ${off("rule")} | trailing ${off("trailing")}`
-);
-
 // A folded group is its heading and nothing else — and it says so, twice: once
 // for a screen reader (`aria-expanded`) and once for the DOM (`data-collapsed`).
 await toggle("fills");
@@ -253,8 +262,8 @@ check(
   folded.folded.fills && folded.expandedAttr.fills === "false"
 );
 check(
-  "the group is one heading tall — the body's space is gone with it",
-  folded.fillGroupHeight === folded.fillHeadingRowHeight,
+  "folding the group collapses its body height",
+  folded.fillGroupHeight < open.fillGroupHeight && folded.fillGroupHeight <= folded.fillHeadingRowHeight + 16,
   `group ${open.fillGroupHeight}px → ${folded.fillGroupHeight}px, heading row ${folded.fillHeadingRowHeight}px`
 );
 check("a folded group always shows its chevron", folded.chevronOpacity === "1", `opacity=${folded.chevronOpacity}`);

@@ -6,8 +6,8 @@ import {
   normalizeRelative,
   type FolderFile,
   type ResolvedAsset
-} from "../src/core/import/html-asset-folder";
-import type { MissingAsset } from "../src/core/import/html-types";
+} from "../src/plugins/_shared/html-import/html-asset-folder";
+import type { MissingAsset } from "../src/plugins/_shared/html-import/html-types";
 import type { DesignDocument } from "../src/core/dsl/types";
 
 const file = (path: string) => ({ path, file: new File(["x"], path.split("/").pop()!) }) as FolderFile;

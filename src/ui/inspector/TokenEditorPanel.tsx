@@ -1,8 +1,12 @@
-import { useState } from "preact/hooks";
+import { useRef, useState } from "preact/hooks";
 
 import type { ColorToken, ColorTokenValue, DocumentMode, TokenAliasRef } from "../../core/dsl/types";
 import { isTokenAliasRef, rawTokenSlot, type TokenLookup } from "../../core/dsl/token-value";
-import { DEFAULT_MODES, getColorTokenModeColor } from "../../core/interactions/mode-ops";
+import {
+  DEFAULT_MODES,
+  getColorTokenModeColor,
+  updateColorTokenWithModes
+} from "../../core/interactions/mode-ops";
 import { DEFAULT_ELEMENT_COLOR } from "../../core/dsl/defaults";
 import { colorTokenColor } from "../../core/interactions/token-ops";
 import { composeColorAlpha, parseColorAlpha } from "../../core/geometry/color-utils";
@@ -14,7 +18,6 @@ import { ScrubInput } from "../ScrubInput";
 import {
   PAINT_ALPHA_CONTAINER_CLASS,
   PAINT_HEX_FIELD_CLASS,
-  PAINT_SWATCH_CHECKER,
   PAINT_SWATCH_CLASS
 } from "./paint-row-style";
 import { TokenEditorDialog, type TokenEditorRow } from "./TokenEditorDialog";
@@ -27,6 +30,14 @@ export interface TokenEditorDraft {
   description: string;
 }
 
+interface TokenEditorState {
+  name: string;
+  description: string;
+  lightColor: string;
+  modeColors: Record<string, string>;
+  preservedAliases: Record<string, TokenAliasRef>;
+}
+
 interface TokenEditorPanelProps {
   token: ColorToken | null;
   tokens?: TokenLookup;
@@ -34,6 +45,7 @@ interface TokenEditorPanelProps {
   anchorRef: { current: HTMLElement | null };
   initialColor?: string;
   initialName?: string;
+  onPreview?: (token: ColorToken) => void;
   onSave: (draft: TokenEditorDraft) => void;
   onClose: () => void;
 }
@@ -69,8 +81,7 @@ function ColorValue({
         type="button"
         data-token-color-swatch={modeId}
         onClick={(e) => onPick(modeId, e.currentTarget)}
-        className={`${PAINT_SWATCH_CLASS} cursor-pointer`}
-        style={PAINT_SWATCH_CHECKER}
+        className={`${PAINT_SWATCH_CLASS} fish-checker cursor-pointer`}
         title={label}
         aria-label={label}
       >
@@ -106,6 +117,7 @@ export function TokenEditorPanel({
   anchorRef,
   initialColor,
   initialName,
+  onPreview,
   onSave,
   onClose
 }: TokenEditorPanelProps) {
@@ -114,6 +126,46 @@ export function TokenEditorPanel({
   const otherModes = effectiveModes.slice(1);
 
   const [colorAnchor, setColorAnchor] = useState<{ modeId: string; el: HTMLElement } | null>(null);
+  const baseTokenRef = useRef(token);
+  const previewRef = useRef(onPreview);
+  previewRef.current = onPreview;
+  const lastColorKeyRef = useRef<string | null>(null);
+
+  const colorKey = (state: TokenEditorState) =>
+    JSON.stringify([
+      state.lightColor,
+      Object.keys(state.preservedAliases)
+        .sort()
+        .map((id) => [id, state.preservedAliases[id].ref]),
+      Object.keys(state.modeColors)
+        .sort()
+        .map((id) => [id, state.modeColors[id]])
+    ]);
+
+  const previewToken = (state: TokenEditorState) => {
+    const baseToken = baseTokenRef.current;
+    const preview = previewRef.current;
+    if (!baseToken || !preview) return;
+    const key = colorKey(state);
+    if (key === lastColorKeyRef.current) return;
+    lastColorKeyRef.current = key;
+    const nextModes: Record<string, ColorTokenValue | undefined> = {};
+    for (const m of otherModes) {
+      if (state.preservedAliases[m.id]) nextModes[m.id] = state.preservedAliases[m.id];
+      else if (state.modeColors[m.id]) nextModes[m.id] = state.modeColors[m.id];
+    }
+    preview(
+      updateColorTokenWithModes(
+        baseToken,
+        state.name,
+        state.preservedAliases[baseMode.id] ?? state.lightColor,
+        nextModes,
+        state.description,
+        undefined,
+        baseMode.id
+      )
+    );
+  };
 
   const {
     value: draft,
@@ -121,29 +173,34 @@ export function TokenEditorPanel({
     startGesture,
     endGesture,
     undoHost
-  } = useDraftHistory(() => {
-    const initialModeColors: Record<string, string> = {};
-    const initialAliases: Record<string, TokenAliasRef> = {};
-    if (token) {
-      const rawBase = rawTokenSlot(token, baseMode.id, baseMode.id);
-      if (isTokenAliasRef(rawBase)) initialAliases[baseMode.id] = rawBase;
-    }
-    for (const m of otherModes) {
-      if (token?.modes?.[m.id] !== undefined) {
-        initialModeColors[m.id] = getColorTokenModeColor(token, m.id, tokens);
-        if (isTokenAliasRef(token.modes[m.id])) initialAliases[m.id] = token.modes[m.id] as TokenAliasRef;
-      } else if (m.id === "dark" && (token as any)?.darkColor) {
-        initialModeColors[m.id] = (token as any).darkColor;
+  } = useDraftHistory<TokenEditorState>(
+    () => {
+      const initialModeColors: Record<string, string> = {};
+      const initialAliases: Record<string, TokenAliasRef> = {};
+      if (token) {
+        const rawBase = rawTokenSlot(token, baseMode.id, baseMode.id);
+        if (isTokenAliasRef(rawBase)) initialAliases[baseMode.id] = rawBase;
       }
-    }
-    return {
-      name: token?.name ?? initialName ?? "",
-      description: token?.description ?? "",
-      lightColor: token ? colorTokenColor(token, baseMode.id, tokens) : initialColor ?? DEFAULT_ELEMENT_COLOR,
-      modeColors: initialModeColors,
-      preservedAliases: initialAliases
-    };
-  });
+      for (const m of otherModes) {
+        if (token?.modes?.[m.id] !== undefined) {
+          initialModeColors[m.id] = getColorTokenModeColor(token, m.id, tokens);
+          if (isTokenAliasRef(token.modes[m.id])) initialAliases[m.id] = token.modes[m.id] as TokenAliasRef;
+        } else if (m.id === "dark" && (token as any)?.darkColor) {
+          initialModeColors[m.id] = (token as any).darkColor;
+        }
+      }
+      const state: TokenEditorState = {
+        name: token?.name ?? initialName ?? "",
+        description: token?.description ?? "",
+        lightColor: token ? colorTokenColor(token, baseMode.id, tokens) : initialColor ?? DEFAULT_ELEMENT_COLOR,
+        modeColors: initialModeColors,
+        preservedAliases: initialAliases
+      };
+      lastColorKeyRef.current = colorKey(state);
+      return state;
+    },
+    { onChange: previewToken }
+  );
 
   const { name, description, lightColor, modeColors, preservedAliases } = draft;
   const parsedLight = parseColorAlpha(lightColor);

@@ -28,7 +28,7 @@ function uniformOf<T, V>(items: readonly T[], read: (item: T) => V): { value: V;
 
 function MirrorIcon({ children }: { children: ComponentChildren }) {
   return (
-    <svg width="22" height="16" viewBox="0 0 24 18" fill="none" stroke="currentColor" strokeWidth="1.2">
+    <svg width="22" height="16" viewBox="0 0 24 18" fill="none" stroke="currentColor" strokeWidth="1.75">
       <path d="M 4 15 C 4 10, 8 7, 12 7 C 15 7, 19 10, 20 15" strokeOpacity="0.35" />
       {children}
       <circle cx="12" cy="7" r="1.6" className="fill-field" />

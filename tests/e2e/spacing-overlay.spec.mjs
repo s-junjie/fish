@@ -32,6 +32,23 @@ page.on("console", (m) => {
 
 await page.goto(pathToFileURL(html).href);
 await page.waitForFunction(() => !!window.__FISH_BRIDGE__);
+await page.waitForSelector('[data-toggle-right-inspector="true"]', { timeout: 5000 }).catch(() => {});
+await page.evaluate(() => {
+  const btn = document.querySelector('[data-toggle-right-inspector="true"]');
+  const bar = btn?.closest('[data-ui-panel="top"]');
+  if (btn && bar && getComputedStyle(bar).pointerEvents !== "none" && !document.querySelector('[data-ui-panel="right"]')) btn.click();
+});
+await page.waitForTimeout(80);
+await page.evaluate(() => {
+  const panel = document.querySelector('[data-ui-panel="right"]');
+  if (panel?.getAttribute("data-panel-placement") === "floating") document.querySelector('[data-right-dock-toggle="true"]')?.click();
+});
+await page.waitForTimeout(60);
+await page.evaluate(() => {
+  const t = document.querySelector('[data-contextual-toggle="true"]');
+  if (t && t.getAttribute("aria-pressed") === "true") t.click();
+});
+await page.waitForTimeout(60);
 
 await page.evaluate(() => {
   const bridge = window.__FISH_BRIDGE__;
@@ -174,7 +191,7 @@ await page.waitForSelector('[data-stack-margin="true"]');
 const modes = () =>
   page.evaluate(() =>
     [...document.querySelectorAll('[data-stack-margin="true"] button')].map((b) =>
-      b.className.includes("bg-field-active") ? "on" : "off"
+      b.className.includes("fish-seg-active") ? "on" : "off"
     )
   );
 check("margin starts uniform", (await modes())[0] === "on", JSON.stringify(await modes()));

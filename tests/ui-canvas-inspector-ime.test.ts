@@ -109,7 +109,7 @@ describe("Canvas, Inspector, Presentation & IME bug fixes", () => {
     expect(src).toContain("useDismiss(closeThemeMenu, themeMenuRef, themeTriggerRef)");
     expect(src).toContain("setPickerOpen(true)");
     expect(src).toContain("MENU_ITEM_ON_CLASS");
-    expect(src).toContain("group-hover:text-brand-ink");
+    expect(src).toContain("text-brand-strong");
     expect(src).not.toContain("fixed inset-0 z-30");
   });
 

@@ -491,7 +491,26 @@ const swatchBackground = paintSwatchBackground(fill, IMAGE_SWATCH_FALLBACK, imag
           anchor={open.anchor}
           doc={docRef.current}
           docRef={docRef}
-          onChange={(next, discrete) => handleUpdateFill(open.index, next, discrete)}
+          tokenBindable
+          onChange={(next, discrete) => {
+            if (primarySelected) {
+              setGradientEditTarget(
+                isGradientPaint(next)
+                  ? { elId: primarySelected.id, paintIndex: open.index, stack: "fills" }
+                  : null
+              );
+              const crop = getImageCropTarget();
+              if (
+                crop &&
+                crop.elId === primarySelected.id &&
+                crop.paintIndex === open.index &&
+                (next.type !== "image" || next.fit !== "crop")
+              ) {
+                setImageCropTarget(null);
+              }
+            }
+            handleUpdateFill(open.index, next, discrete);
+          }}
           onGestureStart={onDragStart}
           onGestureEnd={onDragEnd}
           onClose={() => setOpen(null)}

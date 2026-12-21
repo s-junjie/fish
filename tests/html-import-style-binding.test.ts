@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bindStylesByValue } from "../src/core/import/style-binding";
+import { bindStylesByValue } from "../src/plugins/_shared/import-common/style-binding";
 import type { DesignElement, EffectStyle, PaintStyle, TextStyleDefinition } from "../src/core/dsl/types";
 
 const paintStyle = (id: string, color: string): PaintStyle => ({

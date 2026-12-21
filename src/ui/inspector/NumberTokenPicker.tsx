@@ -87,7 +87,7 @@ export function NumberTokenPicker({
         const target = isTokenAliasRef(raw) ? lookupToken(tokenMap, raw.ref) : undefined;
         const valSummary = target ? `\u2192 ${target.name} \u00b7 ${modeVal}` : `${modeVal}`;
         const boundMark = (
-          <span className={`${STYLE_CARD_TRAILING_BG} flex h-6 w-6 items-center justify-center text-brand`}>
+          <span className={`${STYLE_CARD_TRAILING_BG} flex h-6 w-6 items-center justify-center text-brand-strong`}>
             <Check size={12} />
           </span>
         );

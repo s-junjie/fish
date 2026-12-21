@@ -14,7 +14,7 @@ import { tokenAlphaPct } from "../../core/interactions/token-ops";
 import { t } from "../../i18n";
 import { HexInput } from "../HexInput";
 import { ScrubInput } from "../ScrubInput";
-import { PAINT_SWATCH_CHECKER, PAINT_SWATCH_CLASS } from "../inspector/paint-row-style";
+import { PAINT_SWATCH_CLASS } from "../inspector/paint-row-style";
 
 interface ColorModeCellProps {
   token: ColorToken;
@@ -79,9 +79,8 @@ export function ColorModeCell({
         >
           <button
             type="button"
-            style={PAINT_SWATCH_CHECKER}
             onClick={(e) => onOpenAliasPicker(token, modeId, e.currentTarget)}
-            className={`${PAINT_SWATCH_CLASS} ${
+            className={`${PAINT_SWATCH_CLASS} fish-checker ${
               !hasOverride ? "opacity-40 hover:opacity-100" : ""
             } transition-opacity cursor-pointer shrink-0`}
             title={title}
@@ -106,7 +105,7 @@ export function ColorModeCell({
           >
             <Link2
               size={10}
-              className={`shrink-0 ${isBroken ? "text-measure-coral" : "text-brand"}`}
+              className={`shrink-0 ${isBroken ? "text-measure-coral" : "text-brand-strong"}`}
             />
             <span className="truncate text-meta">{label}</span>
           </button>
@@ -136,12 +135,11 @@ export function ColorModeCell({
       className="px-3 py-1.5 align-middle shrink-0 border-l border-rule"
       style={{ width: `${width}px`, minWidth: `${width}px` }}
     >
-      <div className="flex items-center gap-1.5 h-7 px-1.5 rounded-swatch bg-inset/60 hover:bg-inset border border-rule/50 hover:border-rule focus-within:border-brand focus-within:bg-inset transition-colors min-w-0 group/cell relative">
+      <div className="flex items-center gap-1.5 h-7 px-1.5 rounded-swatch bg-inset/60 hover:bg-inset border border-rule/50 hover:border-rule focus-within:border-rule-strong focus-within:bg-inset transition-colors min-w-0 group/cell relative">
         <button
           type="button"
-          style={PAINT_SWATCH_CHECKER}
           onClick={(e) => onPickColor(token.id, modeId, e.currentTarget)}
-          className={`${PAINT_SWATCH_CLASS} ${
+          className={`${PAINT_SWATCH_CLASS} fish-checker ${
             !hasOverride ? "opacity-40 hover:opacity-100" : ""
           } transition-opacity cursor-pointer shrink-0`}
           title={currentHex6}
@@ -196,7 +194,7 @@ export function ColorModeCell({
           }}
           title={t("tokens.linkAlias")}
           aria-label={t("tokens.linkAlias")}
-          className="opacity-0 group-hover/cell:opacity-100 focus:opacity-100 p-0.5 rounded-swatch text-ink-muted hover:text-brand hover:bg-raised transition-all shrink-0 cursor-pointer"
+          className="opacity-0 group-hover/cell:opacity-100 focus:opacity-100 p-0.5 rounded-swatch text-ink-muted hover:text-brand-strong hover:bg-raised transition-[opacity,background-color,color] duration-micro ease-snap shrink-0 cursor-pointer"
         >
           <Link2 size={10} />
         </button>
@@ -271,7 +269,7 @@ export function NumberModeCell({
           >
             <Link2
               size={10}
-              className={`shrink-0 ${isBroken ? "text-measure-coral" : "text-brand"}`}
+              className={`shrink-0 ${isBroken ? "text-measure-coral" : "text-brand-strong"}`}
             />
             <span className="truncate text-meta">{label}</span>
             {resolved !== undefined && (
@@ -306,7 +304,7 @@ export function NumberModeCell({
       className="px-3 py-1.5 align-middle shrink-0 border-l border-rule"
       style={{ width: `${width}px`, minWidth: `${width}px` }}
     >
-      <div className="flex items-center gap-1 h-7 px-1.5 rounded-swatch bg-inset/60 hover:bg-inset border border-rule/50 hover:border-rule focus-within:border-brand focus-within:bg-inset transition-colors w-fit max-w-[136px] group/cell relative">
+      <div className="flex items-center gap-1 h-7 px-1.5 rounded-swatch bg-inset/60 hover:bg-inset border border-rule/50 hover:border-rule focus-within:border-rule-strong focus-within:bg-inset transition-colors w-fit max-w-[136px] group/cell relative">
         <div className="flex-1 min-w-0">
           <ScrubInput
             compact
@@ -328,7 +326,7 @@ export function NumberModeCell({
           }}
           title={t("tokens.linkAlias")}
           aria-label={t("tokens.linkAlias")}
-          className="opacity-0 group-hover/cell:opacity-100 focus:opacity-100 p-0.5 rounded-swatch text-ink-muted hover:text-brand hover:bg-raised transition-all shrink-0 cursor-pointer"
+          className="opacity-0 group-hover/cell:opacity-100 focus:opacity-100 p-0.5 rounded-swatch text-ink-muted hover:text-brand-strong hover:bg-raised transition-[opacity,background-color,color] duration-micro ease-snap shrink-0 cursor-pointer"
         >
           <Link2 size={10} />
         </button>

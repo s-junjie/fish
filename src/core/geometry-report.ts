@@ -6,6 +6,10 @@ import { elementRotatedAABB } from "./geometry/element-bounds";
 import type { AutoLayout, DesignDocument, DesignElement, LayoutGuide } from "./dsl/types";
 import { guideGeometry } from "./layout/layout-guides";
 import { clipsContent, scrollsAxis, type OverflowFields } from "./dsl/overflow";
+import { findMasterComponent } from "./interactions/component-inventory";
+import { resolveInstanceContent } from "./interactions/instance-resolve";
+import { textMeasurementMode } from "./geometry/text-measure";
+import type { InstanceElement } from "./dsl/types";
 
 export interface GeometryFinding {
   level: "info" | "warning";
@@ -13,6 +17,7 @@ export interface GeometryFinding {
   message: string;
   elementId?: string;
   hint?: string;
+  estimated?: boolean;
 }
 
 type Any = Record<string, unknown>;
@@ -84,9 +89,51 @@ const hasVisibleSurface = (el: DesignElement): boolean => {
 export function geometryReport(doc: DesignDocument): GeometryFinding[] {
   const laidOut = relayoutDocumentTree(getActivePage(doc).children ?? [], instanceSizeResolver(doc));
   const out: GeometryFinding[] = [];
+  const estimatedTextWidths = textMeasurementMode() === "estimate";
+
+  const subtreeHasText = (el: DesignElement): boolean => {
+    const any = fields(el);
+    if (typeof any.content === "string" && any.content.trim() !== "") return true;
+    const kids = (any.children as DesignElement[] | undefined) ?? [];
+    return kids.some(subtreeHasText);
+  };
+
+  const expandInstance = (el: DesignElement): DesignElement[] => {
+    if (el.type !== "instance") return [];
+    const instance = el as InstanceElement;
+    const master = instance.componentId ? findMasterComponent(doc, instance.componentId) : null;
+    if (!master) return [];
+    const resolved = resolveInstanceContent(instance, master);
+    if (resolved.children.length === 0) return [];
+    const any = fields(el);
+    const synthetic = {
+      ...master,
+      id: instance.id,
+      type: "frame",
+      ...(instance.name ? { name: instance.name } : {}),
+      x: num(any.x),
+      y: num(any.y),
+      width: resolved.width,
+      height: resolved.height,
+      sizing: instance.sizing ?? master.sizing,
+      __checkSynthetic: true,
+      ...(any.overflow !== undefined ? { overflow: any.overflow } : {}),
+      ...(any["overflow-x"] !== undefined ? { "overflow-x": any["overflow-x"] } : {}),
+      ...(any["overflow-y"] !== undefined ? { "overflow-y": any["overflow-y"] } : {}),
+      children: resolved.children
+    } as unknown as DesignElement;
+    return [synthetic];
+  };
 
   const walk = (els: DesignElement[]) => {
     for (const el of els) {
+      if (el.type === "instance") {
+        const expanded = expandInstance(el);
+        if (expanded.length > 0) {
+          walk(expanded);
+          continue;
+        }
+      }
       const any = fields(el);
       const children = (any.children as DesignElement[] | undefined) ?? [];
       if (children.length === 0) continue;
@@ -151,7 +198,8 @@ export function geometryReport(doc: DesignDocument): GeometryFinding[] {
               kind: "overflow",
               elementId: String(c.id ?? ""),
               message: `${Math.round(cw)}×${Math.round(ch)} overflows "${String(any.name ?? any.id)}" content box ${Math.round(right - left)}×${Math.round(bottom - top)} by ${Math.round(worst)}px on the ${axis}; the layout engine gave it no room, so check sizing (a text told "max-content" is the usual cause). Deliberate? Give it position "absolute" or move it out of the stack.`,
-              hint: `sizing.${axis === "left" || axis === "right" ? "width" : "height"}: "fill" on the child, or position: "absolute" if it should overlay`
+              hint: `sizing.${axis === "left" || axis === "right" ? "width" : "height"}: "fill" on the child, or position: "absolute" if it should overlay`,
+              ...(estimatedTextWidths && subtreeHasText(child) ? { estimated: true } : {})
             });
           }
         }
@@ -173,13 +221,14 @@ export function geometryReport(doc: DesignDocument): GeometryFinding[] {
               level: "info",
               kind: "clipped",
               elementId: String(fields(child).id ?? ""),
-              message: `is cut by ${Math.round(cut)}px at the edge of "${String(any.name ?? any.id)}" (overflow: hidden). Expected? Set "overflow": "visible" to let it hang out.`
+              message: `is cut by ${Math.round(cut)}px at the edge of "${String(any.name ?? any.id)}" (overflow: hidden). Expected? Set "overflow": "visible" to let it hang out.`,
+              ...(estimatedTextWidths && subtreeHasText(child) ? { estimated: true } : {})
             });
           }
         }
       }
 
-      if ((w <= EPS || h <= EPS) && hasVisibleSurface(el)) {
+      if ((w <= EPS || h <= EPS) && hasVisibleSurface(el) && any.__checkSynthetic !== true) {
         const how = isLayoutContainer(el)
           ? "the hug found nothing to hug — give the children real sizes"
           : "set an explicit width and height, or give it Auto-Layout so \"fit-content\" has a layout pass to be computed by";

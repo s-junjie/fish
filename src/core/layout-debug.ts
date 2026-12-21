@@ -89,15 +89,18 @@ function collect(
   }
 }
 
-export function layoutDebug(doc: DesignDocument): LayoutDebugEntry[] {
+export function layoutDebug(doc: DesignDocument, options?: { pageId?: string }): LayoutDebugEntry[] {
   const boxes = new Map(measureDocument(doc).map((m) => [m.id, m]));
   const out: LayoutDebugEntry[] = [];
-  for (const page of doc.pages && doc.pages.length > 0 ? doc.pages : [getActivePage(doc)]) {
+  const pages = doc.pages && doc.pages.length > 0 ? doc.pages : [getActivePage(doc)];
+  const pageId = options?.pageId;
+  for (const page of pages) {
+    if (pageId && page.id !== pageId) continue;
     collect(page.children || [], 0, 0, boxes, out);
   }
   return out;
 }
 
-export function layoutDefects(doc: DesignDocument): LayoutDebugEntry[] {
-  return layoutDebug(doc).filter((e) => e.overflow);
+export function layoutDefects(doc: DesignDocument, options?: { pageId?: string }): LayoutDebugEntry[] {
+  return layoutDebug(doc, options).filter((e) => e.overflow);
 }

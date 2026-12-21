@@ -32,7 +32,7 @@ export function ZoomControl({ zoom, onZoomIn, onZoomOut, onZoomFit, onZoomActual
           onClick={onZoomActualSize}
           title={t("zoom.actual")}
           aria-label={t("zoom.actual")}
-          className="px-1 text-center text-row text-brand tabular-nums select-none rounded-swatch py-0.5 hover:bg-raised transition-colors duration-micro ease-snap cursor-default"
+          className="px-1 text-center text-row text-brand-strong tabular-nums select-none rounded-swatch py-0.5 hover:bg-raised transition-colors duration-micro ease-snap cursor-default"
         >
           {formatZoomPercent(zoom)}
         </button>

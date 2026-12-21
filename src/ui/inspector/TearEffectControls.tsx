@@ -70,7 +70,7 @@ function SplitToggle({ pressed, title, onToggle }: { pressed: boolean; title: st
       aria-label={title}
       onClick={onToggle}
       className={`shrink-0 h-[25px] w-[25px] flex items-center justify-center rounded-swatch transition-colors ${
-        pressed ? "bg-brand-wash text-brand" : "bg-field ring-1 ring-inset ring-rule text-ink-dim"
+        pressed ? "bg-brand-wash text-brand-strong" : "bg-field ring-1 ring-inset ring-rule text-ink-dim"
       }`}
     >
       <Icon size={13} strokeWidth={1.75} />

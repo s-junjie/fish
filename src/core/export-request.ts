@@ -1,6 +1,7 @@
 
 export interface ReportRequest {
   page?: string;
+  auditPages?: string[];
   elementId?: string;
   scale: number;
   origin?: { x: number; y: number };
@@ -30,6 +31,11 @@ export function parseReportRequest(search: string): ReportRequest | null {
   if (elementId) request.elementId = elementId;
   const page = params.get("page");
   if (page) request.page = page;
+  const pages = params.get("pages");
+  if (pages) {
+    const list = pages.split(",").map((s) => s.trim()).filter(Boolean);
+    if (list.length > 0) request.auditPages = list;
+  }
   if (params.get("audit") === "1") request.audit = true;
   const tolerance = auditToleranceOf(params.get("auditTolerance"));
   if (tolerance !== undefined) request.auditTolerance = tolerance;

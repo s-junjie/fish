@@ -211,7 +211,7 @@ export function TokensTablePanel({
                   value={searchQuery}
                   onInput={(e) => setSearchQuery((e.currentTarget as HTMLInputElement).value)}
                   placeholder={t("tokens.filterPlaceholder")}
-                  className="w-full h-6 pl-7 pr-2 bg-inset rounded-ctl text-row text-ink placeholder:text-ink-muted focus:outline-none focus:ring-1 focus:ring-brand"
+                  className="w-full h-6 pl-7 pr-2 bg-inset rounded-ctl text-row text-ink placeholder:text-ink-muted focus:outline-none focus:ring-1 focus:ring-rule-strong"
                 />
               </div>
 

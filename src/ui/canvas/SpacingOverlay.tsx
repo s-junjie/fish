@@ -22,7 +22,7 @@ export function SpacingOverlay({ doc, zoom }: { doc: DesignDocument; zoom: numbe
   return (
     <g data-overlay="true" data-spacing-overlay={scrub.kind} className="select-none">
       {bands.map((b, i) => (
-        <SpacingBandView key={`${scrub.kind}_${i}`} band={b} zoom={zoom} />
+        <SpacingBandView key={`${scrub.kind}_${i}`} band={b} zoom={zoom} kind={scrub.kind} />
       ))}
     </g>
   );

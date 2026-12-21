@@ -1,5 +1,6 @@
 import { DesignDocument } from "./dsl/types";
-import { getActivePage } from "./dsl/document-ops";
+import { findPage, getActivePage, withActivePage } from "./dsl/document-ops";
+import { resolvePageExportBounds } from "./geometry/page-bounds";
 import { convertForeignObjectsToSvg } from "./export-text";
 import { EXPORT_CHROME_SELECTOR } from "./chrome-markers";
 import { bakeTiltedElements } from "./export-tilt";
@@ -36,6 +37,13 @@ export interface ExportOptions {
   scale?: number;
   bounds?: ExportBounds;
   allowedElementIds?: Set<string>;
+  pageId?: string;
+}
+
+export function resolveExportDocument(doc: DesignDocument, pageId?: string): DesignDocument | null {
+  if (!pageId) return doc;
+  const page = findPage(doc, pageId);
+  return page ? withActivePage(doc, page.id) : null;
 }
 
 export interface BakedBackdrop {
@@ -345,13 +353,8 @@ async function prepareExport(
 
   const scale = options?.scale || 1;
   const activePage = getActivePage(doc);
-  const pageCanvas = activePage.canvas || doc.canvas;
-  const bounds: ExportBounds = options?.bounds || {
-    x: 0,
-    y: 0,
-    width: pageCanvas.width ?? doc.canvas.width ?? 1080,
-    height: pageCanvas.height ?? doc.canvas.height ?? 1080
-  };
+  const bounds: ExportBounds =
+    options?.bounds || resolvePageExportBounds(doc, activePage, { includeEffects: true });
 
   const prepared = await prepareSvgForExport(svgEl, doc, bounds, scale, options?.allowedElementIds);
   return {
@@ -403,8 +406,22 @@ export async function exportCanvasAsBlob(
   const { prepared, bounds, scale } = await prepareExport(doc, container, options);
   const { canvas } = await renderSvgToCanvas(prepared, bounds, scale);
 
+  let target = canvas;
+  if (mimeType === "image/jpeg") {
+    const matted = document.createElement("canvas");
+    matted.width = canvas.width;
+    matted.height = canvas.height;
+    const ctx = matted.getContext("2d");
+    if (ctx) {
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, matted.width, matted.height);
+      ctx.drawImage(canvas, 0, 0);
+      target = matted;
+    }
+  }
+
   return new Promise<Blob>((resolve, reject) => {
-    canvas.toBlob(
+    target.toBlob(
       (blob) => {
         if (blob) resolve(blob);
         else reject(new Error("Canvas toBlob produced null"));

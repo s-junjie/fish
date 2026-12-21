@@ -1,2 +1,2 @@
 export const SLIDER_KNOB_CLASS =
-  "absolute top-1/2 w-[11px] h-[11px] -mt-[5.5px] -ml-[5.5px] rounded-[1px] bg-ink shadow-[0_1px_3px_rgba(0,0,0,0.6)]";
+  "absolute top-1/2 w-3.5 h-3.5 -mt-[7px] -ml-[7px] rounded-full bg-panel border border-rule-strong shadow-panel transition-transform duration-micro ease-snap active:scale-110";

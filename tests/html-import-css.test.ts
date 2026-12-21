@@ -10,8 +10,8 @@ import {
   affineFromTransform,
   sidewaysTextBox,
   unrotateBox
-} from "../src/core/import/css-values";
-import { verticalTextRotation } from "../src/core/import/html-text";
+} from "../src/plugins/_shared/html-import/css-values";
+import { verticalTextRotation } from "../src/plugins/_shared/html-import/html-text";
 
 describe("parseCssColor", () => {
   it("reads the rgb() form computed style actually reports", () => {

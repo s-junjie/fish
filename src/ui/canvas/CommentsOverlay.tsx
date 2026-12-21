@@ -26,9 +26,11 @@ export interface CommentsOverlayProps {
   pageId: string;
   viewport: { panX: number; panY: number; zoom: number };
   findElement: (elementId: string) => CommentHitBox | undefined;
+  hitTestElement?: (worldX: number, worldY: number) => string | null;
   onAddComment: (target: CommentTarget, content: string) => void;
   onReplyComment: (threadId: string, content: string) => void;
   onResolveComment: (threadId: string) => void;
+  onSolveCommentWithAi?: (threadId: string) => void;
   onReopenComment: (threadId: string) => void;
   onDeleteComment: (threadId: string) => void;
   onMoveComment?: (threadId: string, target: CommentTarget) => void;
@@ -49,9 +51,11 @@ export function CommentsOverlay({
   pageId,
   viewport,
   findElement,
+  hitTestElement,
   onAddComment,
   onReplyComment,
   onResolveComment,
+  onSolveCommentWithAi,
   onReopenComment,
   onDeleteComment,
   onMoveComment,
@@ -121,6 +125,11 @@ export function CommentsOverlay({
       const el = node as HTMLElement;
       if (el.closest?.("[data-comment-pin],[data-ui-layer=comments-overlay]")) continue;
       const id = el.closest?.("[data-element-id]")?.getAttribute("data-element-id");
+      if (id && findElement(id)) return id;
+    }
+    if (hitTestElement) {
+      const pt = clientToCanvas(clientX, clientY);
+      const id = hitTestElement(pt.x, pt.y);
       if (id && findElement(id)) return id;
     }
     return null;
@@ -259,14 +268,12 @@ export function CommentsOverlay({
         const isDragging = drag?.threadId === thread.id;
         const x = isDragging ? drag.clientX - origin.left : screenPt.x;
         const y = isDragging ? drag.clientY - origin.top : screenPt.y;
-        const isSolid = !isResolved && isSelected;
-        const face = isSolid
-          ? "bg-brand text-brand-ink"
-          : isResolved
-          ? "bg-raised text-ink-muted border border-rule"
-          : "bg-surface text-ink border-2 border-brand";
+        const isSolid = !isResolved;
+        const face = isResolved
+          ? "bg-field text-ink-muted shadow-panel"
+          : "bg-brand text-brand-ink fish-comment-pin";
         const selectedRing = isSelected
-          ? "ring-2 ring-brand ring-offset-1 ring-offset-surface"
+          ? "ring-2 ring-brand/40"
           : "";
 
         return (
@@ -289,9 +296,9 @@ export function CommentsOverlay({
             }}
           >
             <div
-              style={{ borderRadius: "14px 14px 14px 2px", transformOrigin: `0 ${PIN_SIZE}px` }}
-              className={`w-7 h-7 flex items-center justify-center select-none transition-transform ${DARK_RING_CLASS} ${
-                isSelected ? "scale-110" : ""
+              style={{ borderRadius: "14px 14px 14px 3px", transformOrigin: `0 ${PIN_SIZE}px` }}
+              className={`w-7 h-7 flex items-center justify-center select-none transition-transform duration-micro ease-snap ${
+                isSelected ? "scale-110" : "hover:scale-105"
               } ${selectedRing} ${face}`}
             >
               {isResolved ? (
@@ -299,7 +306,7 @@ export function CommentsOverlay({
               ) : point.isOrphan ? (
                 <AlertCircle size={12} className={isSolid ? "text-brand-ink" : "text-measure-coral"} />
               ) : (
-                <span className="font-mono text-meta font-medium select-none">{index + 1}</span>
+                <span className="font-sans text-ui font-bold leading-none select-none">{index + 1}</span>
               )}
             </div>
           </button>
@@ -318,7 +325,7 @@ export function CommentsOverlay({
               width: `${box.width * viewport.zoom}px`,
               height: `${box.height * viewport.zoom}px`
             }}
-            className="absolute left-0 top-0 border-2 border-canvas-select rounded-sm pointer-events-none"
+            className="absolute left-0 top-0 border-2 border-canvas-select rounded-swatch pointer-events-none"
           />
         );
       })()}
@@ -333,6 +340,7 @@ export function CommentsOverlay({
               onResolveComment(id);
               setActiveThreadId(null);
             }}
+            onSolveWithAi={onSolveCommentWithAi}
             onReopen={onReopenComment}
             onDelete={(id) => {
               onDeleteComment(id);
@@ -352,9 +360,9 @@ export function CommentsOverlay({
               borderRadius: "14px 14px 14px 2px",
               transformOrigin: `0 ${PIN_SIZE}px`
             }}
-            className={`absolute left-0 top-0 w-7 h-7 flex items-center justify-center bg-surface text-brand border-2 border-brand ${DARK_RING_CLASS} pointer-events-none z-40 animate-pulse select-none`}
+            className={`absolute left-0 top-0 w-7 h-7 flex items-center justify-center bg-surface text-brand-strong border-2 border-brand ${DARK_RING_CLASS} pointer-events-none z-40 animate-pulse select-none`}
           >
-            <MessageSquare size={12} className="text-brand" />
+            <MessageSquare size={12} className="text-brand-strong" />
           </div>
           <CommentPortal anchor={toWindowPoint(draftTarget)} width={POPOVER_WIDTH}>
             <CommentComposer

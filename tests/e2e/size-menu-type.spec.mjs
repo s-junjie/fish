@@ -28,6 +28,23 @@ page.on("pageerror", (e) => errors.push(String(e)));
 
 await page.goto(pathToFileURL(html).href);
 await page.waitForFunction(() => !!window.__FISH_BRIDGE__);
+await page.waitForSelector('[data-toggle-right-inspector="true"]', { timeout: 5000 }).catch(() => {});
+await page.evaluate(() => {
+  const btn = document.querySelector('[data-toggle-right-inspector="true"]');
+  const bar = btn?.closest('[data-ui-panel="top"]');
+  if (btn && bar && getComputedStyle(bar).pointerEvents !== "none" && !document.querySelector('[data-ui-panel="right"]')) btn.click();
+});
+await page.waitForTimeout(80);
+await page.evaluate(() => {
+  const panel = document.querySelector('[data-ui-panel="right"]');
+  if (panel?.getAttribute("data-panel-placement") === "floating") document.querySelector('[data-right-dock-toggle="true"]')?.click();
+});
+await page.waitForTimeout(60);
+await page.evaluate(() => {
+  const t = document.querySelector('[data-contextual-toggle="true"]');
+  if (t && t.getAttribute("aria-pressed") === "true") t.click();
+});
+await page.waitForTimeout(60);
 
 // A text element INSIDE a frame, so the menu opens with real options rather
 // than three disabled ones: a loose rect makes fill and max-content refusable,
@@ -126,7 +143,7 @@ if (armed) {
   const namePx = parseFloat(armed.nameStyle.fontSize);
   const notePx = parseFloat(armed.noteStyle.fontSize);
   check("the note is a step below the name", notePx < namePx, `name ${namePx}px, note ${notePx}px`);
-  check("the note is on the theme's scale, not a stock size", namePx === 12 && notePx === 10.5, `name ${namePx}px (text-ui), note ${notePx}px (text-row)`);
+  check("the note is on the theme's scale, not a stock size", namePx === 12 && notePx === 11, `name ${namePx}px (text-ui), note ${notePx}px (text-row)`);
   check("the note is real text, not an ellipsis", armed.noteText.length > 0 && armed.noteText !== "...", armed.noteText);
 
   // A two-line row, so the 26px one-line metric must NOT apply — asserted as
@@ -135,7 +152,7 @@ if (armed) {
   check("the row is taller than a one-line menu row", armed.rowHeight > 26, `${armed.rowHeight.toFixed(1)}px`);
 
   // 3. The armed row wears brand TEXT (§The one menu), not a `bg-rule` slab.
-  check("the armed row's name is brand amber", /^rgb\(232, 163, 61\)$/.test(armed.nameStyle.color), armed.nameStyle.color);
+  check("the armed row's name is brand-strong", /^rgb\(154, 87, 0\)$/.test(armed.nameStyle.color), armed.nameStyle.color);
   check("the armed row paints no fill of its own", /0, 0, 0, 0|transparent/.test(armed.rowBg), armed.rowBg);
 
   // 4. No transition — §The one menu: the pointer is already over the landed row.

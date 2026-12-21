@@ -26,7 +26,7 @@ import { morphSlide, slidePaint } from "../../core/presentation/animate";
 import { flattenElements } from "../../core/geometry/tree-ops";
 import { applyInstanceVariants, type VariantTransitionState } from "../../core/prototype/variant-change";
 import { Maximize, Minimize, X } from "lucide-react";
-import { chromeClusterClass, chromeRoundClass } from "./presentChrome";
+import { PRESENT_VOID_BG, chromeClusterClass, chromeRoundClass } from "./presentChrome";
 import { ScaleMenu } from "./ScaleMenu";
 import { PageMenu } from "./PageMenu";
 import { PresentHud } from "./PresentHud";
@@ -339,8 +339,8 @@ export function PresentOverlay({
       role="dialog"
       aria-modal="true"
       aria-label={t("present.title")}
-      style={presentationBg ? { backgroundColor: presentationBg } : undefined}
-      className={`fixed inset-0 z-[100] select-none overflow-hidden ${presentationBg ? "" : "bg-paper"} ${uiVisible ? "cursor-default" : "cursor-none"
+      style={{ backgroundColor: presentationBg ?? PRESENT_VOID_BG }}
+      className={`fixed inset-0 z-[100] select-none overflow-hidden text-ink ${uiVisible ? "cursor-default" : "cursor-none"
         }`}
       onMouseMove={resetAutoHide}
       onPointerMove={triggers.handlePointerMove}

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { textRunsOf } from "../src/core/import/html-svg";
+import { textRunsOf } from "../src/plugins/_shared/html-import/html-svg";
 
 /**
  * An inline `<text>` is one string with styled runs inside it, and the DSL

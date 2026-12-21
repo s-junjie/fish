@@ -116,7 +116,7 @@ export function OffsetScaleFields({
             locked
               ? "opacity-50 cursor-not-allowed"
               : scaleLocked
-                ? "text-brand"
+                ? "text-brand-strong"
                 : "text-ink-dim hover:text-ink"
           }`}
           title={locked ? lockedHint : scaleLocked ? t("properties.scaleUnlock") : t("properties.scaleLock")}

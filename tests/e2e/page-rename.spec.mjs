@@ -21,6 +21,23 @@ page.on("console", (m) => {
 
 await page.goto(pathToFileURL(html).href);
 await page.waitForFunction(() => !!window.__FISH_BRIDGE__);
+await page.waitForSelector('[data-toggle-right-inspector="true"]', { timeout: 5000 }).catch(() => {});
+await page.evaluate(() => {
+  const btn = document.querySelector('[data-toggle-right-inspector="true"]');
+  const bar = btn?.closest('[data-ui-panel="top"]');
+  if (btn && bar && getComputedStyle(bar).pointerEvents !== "none" && !document.querySelector('[data-ui-panel="right"]')) btn.click();
+});
+await page.waitForTimeout(80);
+await page.evaluate(() => {
+  const panel = document.querySelector('[data-ui-panel="right"]');
+  if (panel?.getAttribute("data-panel-placement") === "floating") document.querySelector('[data-right-dock-toggle="true"]')?.click();
+});
+await page.waitForTimeout(60);
+await page.evaluate(() => {
+  const t = document.querySelector('[data-contextual-toggle="true"]');
+  if (t && t.getAttribute("aria-pressed") === "true") t.click();
+});
+await page.waitForTimeout(60);
 const settle = () => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
 const pageNames = () => page.evaluate(() => window.__FISH_BRIDGE__.getDoc().pages.map((p) => p.name));
 const field = (id) => page.locator(`[data-page-rename="${id}"]`);
@@ -50,7 +67,7 @@ check("and the field is gone", await page.locator("[data-page-id] input").count(
 await page.locator('[data-page-id="p2"]').dblclick();
 await settle();
 await field("p2").fill("Clicked Away");
-await page.locator('[data-testid="panel-tab-layers"]').click();
+await page.locator('[data-title-bar-name="true"]').click();
 await settle();
 check("clicking away commits the draft", await pageNames(), ["Page 1", "Clicked Away"]);
 

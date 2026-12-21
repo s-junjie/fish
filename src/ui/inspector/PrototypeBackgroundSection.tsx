@@ -61,7 +61,11 @@ export function PrototypeBackgroundSection({
         label={t("prototype.useCanvasBackground")}
         title={t("prototype.useCanvasBackgroundHint")}
         testId="prototype-canvas-background"
-        onChange={(next) => write({ presentBackground: next })}
+        onChange={(next) => {
+          onDragStart?.();
+          write({ presentBackground: next });
+          onDragEnd?.();
+        }}
       />
     </Section>
   );

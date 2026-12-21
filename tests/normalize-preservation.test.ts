@@ -500,4 +500,19 @@ describe("normalize reads the positioning pair instead of calling it unknown", (
       "/pages/0/children/0/top"
     ]);
   });
+
+  it("infers x/y/width/height and shifts d when a path has a zero box", () => {
+    const { first, second } = twice(
+      doc([{ id: "needle", type: "path", name: "Needle", x: 0, y: 0, width: 0, height: 0, d: "M 188 268 L 94 87" }])
+    );
+    const el = only(first.document) as unknown as Record<string, unknown>;
+    expect(el.x).toBe(94);
+    expect(el.y).toBe(87);
+    expect(el.width).toBe(94);
+    expect(el.height).toBe(181);
+    expect(el.d).toBe("M 94 181 L 0 0");
+    expect(first.repairs.some((r) => r.severity === "info" && r.message.includes("inferred"))).toBe(true);
+    expect(only(second.document)).toEqual(only(first.document));
+    expect(second.repairs).toEqual([]);
+  });
 });

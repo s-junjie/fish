@@ -4,19 +4,36 @@ import { DesignElement, Page, DesignDocument } from "../core/dsl/types";
 import { flattenElements } from "../core/geometry/tree-ops";
 import { ancestorChain } from "../core/interactions/component-swap";
 import { hasRows } from "./layers/instance-rows";
-import { TITLE_BAR_HEIGHT } from "./toolbar/titlebar-layout";
+import {
+  PANEL_DOCK_TOP,
+  PANEL_FLOAT_MAX_HEIGHT,
+  PANEL_FLOAT_TOP,
+  PANEL_HEADER_CLASS,
+  panelShellClass
+} from "./panel-shell-style";
 import { AssetsPanel } from "./AssetsPanel";
 import { PageSection } from "./layers/PageSection";
 import { LayerTree, LayerDropPosition } from "./layers/LayerTree";
 import { RailSectionHeader } from "./layers/RailSectionHeader";
 import { Button } from "./Button";
-import { CornerLeftUp, ListChevronsDownUp, ListChevronsUpDown, Search, X } from "lucide-react";
+import { CornerLeftUp, ListChevronsDownUp, ListChevronsUpDown, PanelLeft, Search, X } from "lucide-react";
 import { TEXT_FIELD_CLASS } from "./ScrubInput";
 import { useSignalValue } from "./hooks/useSignalValue";
 import { focusAndSelectOnMount, useRefEffect } from "./hooks/lifecycle";
-import { closeLayerSearch, layerSearchFocusTick, layerSearchOpen } from "./layers/layer-search";
-import { tabClass } from "./panel-tabs-style";
+import { closeLayerSearch, layerSearchFocusTick, layerSearchOpen, openLayerSearch } from "./layers/layer-search";
+import { clearHoveredLayerId } from "./layers/layer-hover";
 import { layerPanelPropsEqual } from "./layers/layer-tree-equality";
+import { startPanelDrag } from "./panel-drag";
+import {
+  leftPanelOpen,
+  leftPanelPlacement,
+  leftPanelPos,
+  leftPanelTab,
+  leftPanelWidth,
+  setLeftPanelOpen,
+  setLeftPanelPos,
+  toggleLeftPanelPlacement
+} from "./workspace-state";
 import { t } from "../i18n";
 import type { AssetInsertPayload } from "../core/plugins/types";
 import type { AssetRef } from "../core/dsl/types";
@@ -31,6 +48,7 @@ const STORAGE_KEY = "fish_layer_panel_width_v2";
 
 export interface LayerPanelProps {
   hidden?: boolean;
+  dragHidden?: boolean;
   elements: DesignElement[];
   totalCount: number;
   selectedIds: Set<string>;
@@ -71,6 +89,7 @@ export const LayerPanel = memo(LayerPanelBase, layerPanelPropsEqual);
 
 function LayerPanelBase({
   hidden = false,
+  dragHidden = false,
   elements,
   selectedIds,
   primarySelectedId,
@@ -105,7 +124,13 @@ function LayerPanelBase({
   onRowContextMenu,
   onEmbedAsset
 }: LayerPanelProps) {
-  const [activeTab, setActiveTab] = useState<"layers" | "assets">("layers");
+  const activeTab = useSignalValue(leftPanelTab);
+  const panelOpen = useSignalValue(leftPanelOpen);
+  const placement = useSignalValue(leftPanelPlacement);
+  const floatPos = useSignalValue(leftPanelPos);
+  const setActiveTab = (tab: "layers" | "assets") => {
+    leftPanelTab.value = tab;
+  };
   const [isLayersCollapsed, setIsLayersCollapsed] = useState(false);
   const [collapsedIds, setCollapsedIds] = useState<Set<string>>(new Set());
   const [expandedInstances, setExpandedInstances] = useState<Set<string>>(new Set());
@@ -123,6 +148,10 @@ function LayerPanelBase({
   const searchInputRef = useRefEffect<HTMLInputElement>((el) => {
     focusAndSelectOnMount(el);
   }, [searchFocusTick]);
+
+  const panelHoverHost = useRefEffect<HTMLDivElement>(() => {
+    if (hidden) clearHoveredLayerId();
+  }, [hidden]);
 
   const handleCloseSearch = () => {
     setSearchQuery("");
@@ -170,6 +199,7 @@ setCollapsedIds(new Set(collapsibleIds));
       if (val) {
         const parsed = parseInt(val, 10);
         if (!isNaN(parsed) && parsed >= MIN_PANEL_WIDTH && parsed <= MAX_PANEL_WIDTH) {
+          leftPanelWidth.value = parsed;
           return parsed;
         }
       }
@@ -181,6 +211,7 @@ setCollapsedIds(new Set(collapsibleIds));
   const panelWidthRef = useRef(width);
 
   const persistWidth = (next: number) => {
+    leftPanelWidth.value = next;
     try {
       window.localStorage?.setItem(STORAGE_KEY, String(next));
     } catch {
@@ -196,6 +227,7 @@ setCollapsedIds(new Set(collapsibleIds));
       const deltaX = moveEvent.clientX - startX;
       const nextWidth = Math.min(Math.max(startWidth + deltaX, MIN_PANEL_WIDTH), MAX_PANEL_WIDTH);
       panelWidthRef.current = nextWidth;
+      leftPanelWidth.value = nextWidth;
       setWidth(nextWidth);
     };
 
@@ -221,32 +253,85 @@ setCollapsedIds(new Set(collapsibleIds));
     persistWidth(DEFAULT_PANEL_WIDTH);
   };
 
+  const isFloating = placement === "floating";
+  const isHidden = hidden || !panelOpen || (isFloating && dragHidden);
+  const floatingWidth = Math.min(width, 280);
+  const panelStyle = isFloating
+    ? {
+        width: `${floatingWidth}px`,
+        left: `${floatPos.x}px`,
+        top: `${floatPos.y}px`,
+        maxHeight: PANEL_FLOAT_MAX_HEIGHT
+      }
+    : {
+        width: `${width}px`,
+        top: 0,
+        paddingTop: PANEL_DOCK_TOP
+      };
+
+  const handleHeaderPointerDown = (e: PointerEvent) => {
+    startPanelDrag(e, {
+      enabled: isFloating,
+      getStartPos: () => leftPanelPos.peek(),
+      onMove: (pos, persist) => setLeftPanelPos(pos, persist),
+      minY: PANEL_FLOAT_TOP - 4
+    });
+  };
+
   return (
     <div
-      data-ui-panel="left"
-      style={{ width: `${width}px`, top: TITLE_BAR_HEIGHT }}
-      className={`absolute left-0 bottom-0 bg-panel border-r border-rule flex flex-col z-20 shrink-0 select-none transition-transform duration-slide ease-slide ${hidden ? "-translate-x-full" : "translate-x-0"
-        }`}
+      ref={panelHoverHost}
+      data-ui-panel={isHidden ? undefined : "left"}
+      data-panel-placement={placement}
+      style={panelStyle}
+      className={panelShellClass(isFloating, "left", isHidden)}
     >
-      <div className="h-10 border-b border-rule flex items-stretch gap-1 pt-2 pl-1.5 shrink-0 bg-panel">
-        <button
-          type="button"
-          data-testid="panel-tab-layers"
-          onClick={() => setActiveTab("layers")}
-          title={t("layers.title")}
-          className={tabClass(activeTab === "layers")}
+      <div
+        onPointerDown={handleHeaderPointerDown}
+        className={`${PANEL_HEADER_CLASS} ${isFloating ? "cursor-grab active:cursor-grabbing" : ""}`}
+      >
+        <span
+          data-testid={activeTab === "layers" ? "panel-tab-layers" : "panel-tab-assets"}
+          className="font-sans text-displaySm text-ink truncate"
         >
-          {t("layers.title")}
-        </button>
-        <button
-          type="button"
-          data-testid="panel-tab-assets"
-          onClick={() => setActiveTab("assets")}
-          title={t("assets.tab")}
-          className={tabClass(activeTab === "assets")}
-        >
-          {t("assets.tab")}
-        </button>
+          {activeTab === "layers" ? t("layers.title") : t("assets.tab")}
+        </span>
+        <div className="flex items-center gap-0.5 shrink-0">
+          {activeTab === "layers" && (
+            <Button
+              size="icon"
+              type="button"
+              data-testid="layer-search-toggle"
+              onClick={() => (isSearchOpen ? handleCloseSearch() : openLayerSearch())}
+              title={isSearchOpen ? t("layers.closeSearch") : t("layers.searchPlaceholder")}
+              aria-label={isSearchOpen ? t("layers.closeSearch") : t("layers.searchPlaceholder")}
+              aria-pressed={isSearchOpen}
+              className={isSearchOpen ? "bg-raised text-ink" : undefined}
+            >
+              <Search size={13} />
+            </Button>
+          )}
+          <Button
+            size="icon"
+            type="button"
+            data-left-dock-toggle="true"
+            onClick={toggleLeftPanelPlacement}
+            title={isFloating ? t("workspace.dockPanel") : t("workspace.floatPanel")}
+            aria-label={isFloating ? t("workspace.dockPanel") : t("workspace.floatPanel")}
+          >
+            <PanelLeft size={13} />
+          </Button>
+          <Button
+            size="icon"
+            type="button"
+            data-left-close="true"
+            onClick={() => setLeftPanelOpen(false)}
+            title={t("workspace.toggleLeft")}
+            aria-label={t("common.close")}
+          >
+            <X size={13} />
+          </Button>
+        </div>
       </div>
 
       <div className="flex-1 min-h-0 flex flex-col">
@@ -264,20 +349,23 @@ setCollapsedIds(new Set(collapsibleIds));
         ) : (
           <>
             {pages && pages.length > 0 && (
-              <PageSection
-                pages={pages}
-                activePageId={activePageId}
-                onSelectPage={onSelectPage}
-                onAddPage={onAddPage}
-                onStartRenamePage={onStartRenamePage}
-                onRenamePage={onRenamePage}
-                onDeletePage={onDeletePage}
-                onDuplicatePage={onDuplicatePage}
-                onReorderPage={onReorderPage}
-                onPageContextMenu={onPageContextMenu}
-                renamingPageId={renamingPageId}
-                onCancelRenamePage={onCancelRenamePage}
-              />
+              <>
+                <PageSection
+                  pages={pages}
+                  activePageId={activePageId}
+                  onSelectPage={onSelectPage}
+                  onAddPage={onAddPage}
+                  onStartRenamePage={onStartRenamePage}
+                  onRenamePage={onRenamePage}
+                  onDeletePage={onDeletePage}
+                  onDuplicatePage={onDuplicatePage}
+                  onReorderPage={onReorderPage}
+                  onPageContextMenu={onPageContextMenu}
+                  renamingPageId={renamingPageId}
+                  onCancelRenamePage={onCancelRenamePage}
+                />
+                <div className="border-t border-rule" />
+              </>
             )}
             <RailSectionHeader
               label={t("layers.title")}
@@ -309,6 +397,41 @@ setCollapsedIds(new Set(collapsibleIds));
                 </div>
               }
             />
+            {isSearchOpen && (
+              <div className="px-2.5 pb-1.5 pt-0.5 shrink-0" data-testid="layer-search-bar">
+                <div className="relative flex items-center">
+                  <Search size={12} className="absolute left-2 text-ink-muted pointer-events-none" />
+                  <input
+                    ref={searchInputRef}
+                    type="text"
+                    name="layer-search"
+                    data-testid="layer-search-input"
+                    value={searchQuery}
+                    placeholder={t("layers.searchPlaceholder")}
+                    onInput={(e) => setSearchQuery((e.target as HTMLInputElement).value)}
+                    onKeyDown={(e) => {
+                      if (e.isComposing || (e as { keyCode?: number }).keyCode === 229) return;
+                      if (e.key === "Escape") {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        handleCloseSearch();
+                      }
+                    }}
+                    className={`${TEXT_FIELD_CLASS} pl-7 pr-6 cursor-text`}
+                  />
+                  <button
+                    type="button"
+                    data-testid="layer-search-close"
+                    onClick={handleCloseSearch}
+                    title={t("layers.closeSearch")}
+                    aria-label={t("layers.closeSearch")}
+                    className="absolute right-1 p-0.5 rounded-swatch text-ink-muted hover:text-ink transition-colors cursor-default"
+                  >
+                    <X size={12} />
+                  </button>
+                </div>
+              </div>
+            )}
             {!isLayersCollapsed && (
               <LayerTree
                 elements={elements}
@@ -331,41 +454,6 @@ setCollapsedIds(new Set(collapsibleIds));
                 setExpandedInstances={setExpandedInstances}
                 searchQuery={isSearchOpen ? searchQuery : ""}
               />
-            )}
-            {isSearchOpen && (
-              <div className="border-t border-rule px-2 py-1.5 bg-panel shrink-0" data-testid="layer-search-bar">
-                <div className="relative flex items-center">
-                  <Search size={11} className="absolute left-2 text-ink-dim pointer-events-none" />
-                  <input
-                    ref={searchInputRef}
-                    type="text"
-                    name="layer-search"
-                    data-testid="layer-search-input"
-                    value={searchQuery}
-                    placeholder={t("layers.searchPlaceholder")}
-                    onInput={(e) => setSearchQuery((e.target as HTMLInputElement).value)}
-                    onKeyDown={(e) => {
-                      if (e.isComposing || (e as { keyCode?: number }).keyCode === 229) return;
-                      if (e.key === "Escape") {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        handleCloseSearch();
-                      }
-                    }}
-                    className={`${TEXT_FIELD_CLASS} pl-6 pr-6 cursor-text`}
-                  />
-                  <button
-                    type="button"
-                    data-testid="layer-search-close"
-                    onClick={handleCloseSearch}
-                    title={t("layers.closeSearch")}
-                    aria-label={t("layers.closeSearch")}
-                    className="absolute right-1 p-0.5 rounded-sm text-ink-muted hover:text-ink transition-colors cursor-default"
-                  >
-                    <X size={12} />
-                  </button>
-                </div>
-              </div>
             )}
           </>
         )}

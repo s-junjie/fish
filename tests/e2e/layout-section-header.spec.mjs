@@ -111,6 +111,23 @@ page.on("console", (m) => {
 
 await page.goto(pathToFileURL(html).href);
 await page.waitForFunction(() => !!window.__FISH_BRIDGE__);
+await page.waitForSelector('[data-toggle-right-inspector="true"]', { timeout: 5000 }).catch(() => {});
+await page.evaluate(() => {
+  const btn = document.querySelector('[data-toggle-right-inspector="true"]');
+  const bar = btn?.closest('[data-ui-panel="top"]');
+  if (btn && bar && getComputedStyle(bar).pointerEvents !== "none" && !document.querySelector('[data-ui-panel="right"]')) btn.click();
+});
+await page.waitForTimeout(80);
+await page.evaluate(() => {
+  const panel = document.querySelector('[data-ui-panel="right"]');
+  if (panel?.getAttribute("data-panel-placement") === "floating") document.querySelector('[data-right-dock-toggle="true"]')?.click();
+});
+await page.waitForTimeout(60);
+await page.evaluate(() => {
+  const t = document.querySelector('[data-contextual-toggle="true"]');
+  if (t && t.getAttribute("aria-pressed") === "true") t.click();
+});
+await page.waitForTimeout(60);
 await page.evaluate((elements) => {
   const bridge = window.__FISH_BRIDGE__;
   const base = bridge.getDoc();
@@ -135,7 +152,7 @@ const layoutSection = () =>
   page.evaluate(() => {
     const panel = document.querySelector('[data-ui-panel="right"]');
     if (!panel) return null;
-    const micros = Array.from(panel.querySelectorAll(".text-micro.uppercase"));
+    const micros = Array.from(panel.querySelectorAll("button[data-inspector-header]"));
     const isLayout = (n) => n.textContent.trim().toLowerCase() === "layout";
     const idx = micros.findIndex(isLayout);
     const header = idx >= 0 ? micros[idx] : null;

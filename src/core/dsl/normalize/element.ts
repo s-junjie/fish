@@ -23,6 +23,9 @@ import { evalLengthExpr, parseDynamicLength } from "../length-expr";
 import { ELEMENT_BRANCHES } from "./element-branches";
 import { flatKeyHint } from "./key-hints";
 import { clampAxis, resolveContentInsets, round2 } from "../../layout/box";
+import { inferElementType } from "./element-aliases";
+
+export { inferElementType };
 
 const ALIGN_SELF_VALUES: ReadonlySet<string> = new Set(["start", "center", "end", "stretch", "baseline"]);
 
@@ -72,31 +75,6 @@ function withAliasSpellings(
     }
   }
   return out ?? raw;
-}
-
-export function inferElementType(el: Record<string, unknown>): ElementType | undefined {
-  if (el.booleanOp !== undefined) return "boolean";
-  if (Array.isArray(el.children)) return "frame";
-  if (
-    typeof el.content === "string" ||
-    typeof el.text === "string" ||
-    typeof el.characters === "string" ||
-    isPlainObject(el.style) ||
-    typeof el.style === "string"
-  ) {
-    return "text";
-  }
-  if (
-    typeof el.dx === "number" || typeof el.dy === "number" ||
-    isPlainObject(el.from) || isPlainObject(el.to)
-  ) {
-
-    const hasArrow = el.arrow || el.arrowhead;
-    return hasArrow ? "arrow" : "line";
-  }
-  if (typeof el.d === "string" || typeof el.pathData === "string" || isPlainObject(el.network)) return "path";
-  if (el.fills !== undefined || el.backgroundColor !== undefined || el.background !== undefined) return "rect";
-  return undefined;
 }
 
 function resolveElementId(
@@ -198,22 +176,28 @@ export function normalizeElement(
 
   if (!type) {
     const inferred = authoredHooks ? inferElementType(el) : undefined;
+    const nodeRef = typeof el.id === "string" && el.id.trim() ? `"${el.id.trim()}"` : path;
     if (inferred) {
       repairs.push({
         kind: "type",
         path: `${path}/type`,
-        message: `type "${String(el.type)}" is not a DSL element type; inferred "${inferred}"`
+        ...(declaredType ? {} : { severity: "info" as const }),
+        message: declaredType
+          ? `node ${nodeRef}: type "${String(el.type)}" is not a DSL element type; inferred "${inferred}"`
+          : `node ${nodeRef}: missing type; inferred "${inferred}"`
       });
       type = inferred;
     } else {
       repairs.push({
         kind: "type",
         path: `${path}/type`,
-        message: `unrecognised element type "${String(el.type)}"; defaulted to "rect"`
+        message: `node ${nodeRef}: unrecognised element type "${String(el.type)}"; defaulted to "rect"`
       });
       type = "rect";
     }
   }
+
+
 
   const axisLength = (axis: string, value: unknown): number | undefined => {
     if (value === undefined) return undefined;

@@ -7,6 +7,7 @@ const DRAFT_HISTORY_LIMIT = 100;
 
 interface UseDraftHistoryOptions<T> {
   active?: boolean;
+  onChange?: (value: T) => void;
   onHistoryChange?: (value: T) => void;
 }
 
@@ -15,6 +16,8 @@ export function useDraftHistory<T>(
   options?: UseDraftHistoryOptions<T>
 ) {
   const active = options?.active ?? true;
+  const onChangeRef = useRef(options?.onChange);
+  onChangeRef.current = options?.onChange;
   const onHistoryChangeRef = useRef(options?.onHistoryChange);
   onHistoryChangeRef.current = options?.onHistoryChange;
   const [value, setValue] = useState<T>(initial);
@@ -41,6 +44,7 @@ export function useDraftHistory<T>(
       }
       currentRef.current = next;
       setValue(next);
+      if (next !== prev) onChangeRef.current?.(next);
     },
     []
   );
@@ -67,6 +71,7 @@ export function useDraftHistory<T>(
     futureRef.current.push(currentRef.current);
     currentRef.current = prev;
     setValue(prev);
+    onChangeRef.current?.(prev);
     onHistoryChangeRef.current?.(prev);
     return true;
   }, []);
@@ -78,6 +83,7 @@ export function useDraftHistory<T>(
     pastRef.current.push(currentRef.current);
     currentRef.current = next;
     setValue(next);
+    onChangeRef.current?.(next);
     onHistoryChangeRef.current?.(next);
     return true;
   }, []);
@@ -88,6 +94,7 @@ export function useDraftHistory<T>(
     gestureInitialRef.current = null;
     currentRef.current = next;
     setValue(next);
+    onChangeRef.current?.(next);
   }, []);
 
   const live = useRef({ active, undo, redo });

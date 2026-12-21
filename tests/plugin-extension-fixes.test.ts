@@ -98,19 +98,20 @@ describe("external plugins, figma plugin, and chrome extension fixes", () => {
 
     posted.length = 0;
     await onMessage!({ type: "export", scope: "selection", images: false });
-    expect(posted.some((m: any) => m?.type === "exported")).toBe(true);
-
-    posted.length = 0;
-    await onMessage!({ type: "archive-need", from: 0 });
-    expect(posted.some((m: any) => m?.type === "exported")).toBe(true);
+    expect(posted.some((m: any) => m?.type === "bundle-begin")).toBe(true);
+    expect(posted.some((m: any) => m?.type === "exported" && m?.streamed === true)).toBe(true);
 
     posted.length = 0;
     await onMessage!({ type: "copy", scope: "selection", images: false });
     expect(posted.some((m) => m === undefined)).toBe(false);
     expect(posted.some((m: any) => m?.type === "copied")).toBe(true);
 
+    posted.length = 0;
+    await onMessage!({ type: "archive-need", from: 0 });
+    expect(posted.some((m: any) => m?.type === "copied")).toBe(true);
+
     const hostSrc = read("figma-plugin/host.js");
-    expect(hostSrc).toContain("UNREADABLE_BY_TYPE[nodes[i].type]");
+    expect(hostSrc).toContain("UNREADABLE_BY_TYPE[node.type]");
   });
 
   it("returns false for unhandled chrome extension messages instead of keeping channel open", () => {

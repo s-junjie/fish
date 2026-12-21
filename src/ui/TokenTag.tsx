@@ -4,6 +4,7 @@ import { t } from "../i18n";
 
 export interface TokenTagProps {
   name: string;
+  compact?: boolean;
   value?: ComponentChildren;
   missing?: boolean;
   title?: string;
@@ -19,6 +20,7 @@ export interface TokenTagProps {
 
 export function TokenTag({
   name,
+  compact = false,
   value,
   missing = false,
   title,
@@ -40,7 +42,7 @@ export function TokenTag({
       onPointerDown={onPointerDown}
       onClick={onClick}
       onDblClick={onDblClick}
-      className={`group/tag inline-flex items-center gap-1 max-w-full min-w-0 h-[19px] px-1.5 rounded-sm bg-raised border border-rule text-meta transition-colors ${
+      className={`group/tag inline-flex items-center ${compact ? "gap-0.5 px-1" : "gap-1 px-1.5"} max-w-full min-w-0 h-[19px] rounded-swatch bg-raised border border-rule text-meta transition-colors ${
         isClickable ? "cursor-pointer hover:border-rule-strong" : "cursor-default"
       } ${className}`}
     >
@@ -66,7 +68,7 @@ export function TokenTag({
             e.stopPropagation();
             onDetach();
           }}
-          className="shrink-0 -mr-0.5 p-0.5 rounded-sm text-ink-muted hover:text-ink hover:bg-raised transition-colors"
+          className="shrink-0 -mr-0.5 p-0.5 rounded-swatch text-ink-muted hover:text-ink hover:bg-raised transition-colors"
         >
           <X size={10} />
         </button>

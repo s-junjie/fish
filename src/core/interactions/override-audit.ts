@@ -24,6 +24,9 @@ export function overrideProblem(
 
   const path = String(override.targetId ?? "").split("/");
   const head = path[0];
+  if ((master.children ?? []).length === 0) {
+    return `master "${master.name || master.id}" has no child nodes — overrides cannot resolve`;
+  }
   let node = head === master.id ? master : findElementById(master.children ?? [], head);
   if (!node) {
     return `"${property}" targets "${head}", which is not a node inside master "${master.name || master.id}"`;

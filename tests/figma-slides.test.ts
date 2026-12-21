@@ -8,8 +8,8 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { mapFigmaSlideTransition } from "../src/core/import/figma-slide";
-import { importFigmaFile } from "../src/core/import/figma-import";
+import { mapFigmaSlideTransition } from "../src/plugins/importer/figma/figma-slide";
+import { importFigmaFile } from "../src/plugins/importer/figma/figma-import";
 import type { DesignElement, SlideSpec } from "../src/core/dsl/types";
 
 const map = (transition: Record<string, unknown> | undefined) => mapFigmaSlideTransition(transition);

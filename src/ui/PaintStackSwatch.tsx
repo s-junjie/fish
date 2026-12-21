@@ -1,6 +1,5 @@
 import { Paint } from "../core/dsl/types";
 import { paintStackLayers } from "../core/geometry/gradient-utils";
-import { PAINT_SWATCH_CHECKER } from "./inspector/paint-row-style";
 
 interface PaintStackSwatchProps {
   paints?: readonly Paint[];
@@ -13,8 +12,7 @@ export function PaintStackSwatch({ paints, imageUri, className = "w-4 h-4" }: Pa
   return (
     <div
       data-paint-stack-swatch=""
-      className={`${className} rounded-ctl border border-rule-strong shrink-0 relative overflow-hidden`}
-      style={PAINT_SWATCH_CHECKER}
+      className={`${className} fish-checker rounded-ctl border border-rule-strong shrink-0 relative overflow-hidden`}
     >
       {layers.map((layer, i) => (
         <div

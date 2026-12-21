@@ -14,10 +14,10 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { importFigmaFile } from "../src/core/import/figma-import";
-import { parseFigmaExport } from "../src/core/import/figma-export";
+import { importFigmaFile } from "../src/plugins/importer/figma/figma-import";
+import { parseFigmaExport } from "../src/plugins/importer/figma/figma-export";
 import { resolveDynamicLineHeight } from "../src/core/compile";
-import type { FigmaFileResponse } from "../src/core/import/figma-types";
+import type { FigmaFileResponse } from "../src/plugins/importer/figma/figma-types";
 import type { DesignElement } from "../src/core/dsl/types";
 import { layoutOf } from "../src/core/dsl/layout-flat";
 import { loadCollect } from "./helpers/figma-plugin-runtime";

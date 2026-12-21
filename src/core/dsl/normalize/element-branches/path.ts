@@ -14,7 +14,14 @@ import { normalizeStrokes } from "../stroke";
 import type { ElementBranch } from "./shared";
 import { asNumber, isPlainObject, pxLength, type NormalizationRepair } from "../shared";
 import type { AuthoredNormalizeHooks } from "../authored-hooks";
-import { parsePathData, serializePathData, type EditablePath, type Pt } from "../../../geometry/path-data";
+import {
+  computePathBounds,
+  normalizePathOrigin,
+  parsePathData,
+  serializePathData,
+  type EditablePath,
+  type Pt
+} from "../../../geometry/path-data";
 import { cleanTangent, makeSegment, round2, scaleVectorNetwork } from "../../../geometry/vector-network";
 
 const FILL_RULES: readonly string[] = ["nonzero", "evenodd"];
@@ -332,6 +339,34 @@ export const normalizePath: ElementBranch = ({ el, base, path, repairs, authored
           path: `${path}/viewBox`,
           severity: "info",
           message: `viewBox ${JSON.stringify(el.viewBox)} baked into "${bakedTarget}" at ${round2(width)}×${round2(height)}`
+        });
+      }
+    }
+  }
+
+  if (
+    !network &&
+    el.viewBox === undefined &&
+    typeof base.d === "string" &&
+    base.d &&
+    (base.width === undefined || base.width === 0) &&
+    (base.height === undefined || base.height === 0)
+  ) {
+    const parsed = parsePathData(base.d);
+    if (parsed && parsed.anchors.length > 0) {
+      const bounds = computePathBounds(parsed);
+      if (bounds.maxX > bounds.minX || bounds.maxY > bounds.minY) {
+        const { normalized, offsetX, offsetY, width, height } = normalizePathOrigin(parsed);
+        base.d = serializePathData(normalized);
+        base.x = round2((asNumber(base.x) ?? 0) + offsetX);
+        base.y = round2((asNumber(base.y) ?? 0) + offsetY);
+        base.width = width;
+        base.height = height;
+        repairs.push({
+          kind: "element",
+          path,
+          severity: "info",
+          message: `path bounds inferred from "d" as (${base.x}, ${base.y}, ${width}×${height})`
         });
       }
     }

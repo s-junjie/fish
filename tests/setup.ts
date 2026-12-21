@@ -4,6 +4,9 @@ import { resetRenderUris } from "../src/core/assets/render-uri";
 import { clearHeldMasters } from "../src/core/interactions/detached-masters";
 import { clearTextMeasureCache, setTextMeasurer } from "../src/core/geometry/text-measure";
 import { resetFontStatus, setFontWidthProbe } from "../src/core/fonts/font-status";
+import { installHostBridge } from "../src/core/plugins/host-bridge";
+
+installHostBridge();
 
 const initialVNodeHook = options.vnode;
 const initialEventHook = options.event;

@@ -39,8 +39,17 @@ describe("boardBounds", () => {
     });
   });
 
-  it("falls back to the default canvas when the page declares none", () => {
-    expect(boardBounds(undefined, null)).toEqual({ x: 0, y: 0, width: 1920, height: 1080 });
+  it("uses content bounds directly when the canvas is unbounded", () => {
+    expect(boardBounds(undefined, { x: 40, y: 80, width: 390, height: 844 })).toEqual({
+      x: 40,
+      y: 80,
+      width: 390,
+      height: 844
+    });
+  });
+
+  it("falls back to the empty viewport size when the page declares no canvas and has no content", () => {
+    expect(boardBounds(undefined, null)).toEqual({ x: 0, y: 0, width: 1280, height: 720 });
   });
 });
 

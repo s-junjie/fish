@@ -6,6 +6,8 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { findBrowser, getChromeFlags, runBrowserForReport } from "./browser";
 import { shouldPassThrough, svgIntrinsicSize } from "../interactions/image-loader";
+import { dataUriBytes, formatBytes } from "../asset-diagnostics";
+export { dataUriBytes, formatBytes };
 
 const FETCH_TIMEOUT_MS = 20_000;
 const FETCH_MAX_BYTES = 32 * 1024 * 1024;
@@ -84,22 +86,6 @@ export function dataUriMime(uri: string): string | null {
   const head = uri.slice(5, comma < 0 ? undefined : comma);
   const type = head.split(";")[0].trim();
   return type || null;
-}
-
-export function dataUriBytes(uri: string): number | null {
-  if (!uri.startsWith("data:")) return null;
-  const comma = uri.indexOf(",");
-  if (comma < 0) return null;
-  const payload = uri.slice(comma + 1);
-  if (!/;base64/i.test(uri.slice(0, comma))) return payload.length;
-  const pad = payload.endsWith("==") ? 2 : payload.endsWith("=") ? 1 : 0;
-  return Math.floor((payload.length * 3) / 4) - pad;
-}
-
-export function formatBytes(n: number): string {
-  if (n < 1024) return `${n} B`;
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
-  return `${(n / 1024 / 1024).toFixed(2)} MB`;
 }
 
 function findHarness(): string | null {
