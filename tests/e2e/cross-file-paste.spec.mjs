@@ -78,7 +78,8 @@ await settle(pageA);
 const beforePaste = await elementIds(pageA);
 // macOS Chromium's paste shortcut is Cmd, and the keydown handler deliberately
 // lets it through so the browser fires the `paste` event.
-await pageA.keyboard.press("Meta+v");
+const PASTE_KEY = process.platform === "darwin" ? "Meta+v" : "Control+v";
+await pageA.keyboard.press(PASTE_KEY);
 await settle(pageA);
 
 const afterPaste = await elementIds(pageA);
@@ -122,9 +123,8 @@ await settle(pageA);
 // not the same as being visible.
 const visibleToUser = (page, id) =>
   page.evaluate((elId) => {
-    const node = document.querySelector(`[data-element-id="${CSS.escape(elId)}"]`);
-    if (!node) return [false, false, true];
-    const r = node.getBoundingClientRect();
+    const r = window.__FISH_BRIDGE__.getScreenBox(elId);
+    if (!r) return [false, false, true];
     const covered = [...document.querySelectorAll("[data-ui-panel]")].some((p) => {
       const b = p.getBoundingClientRect();
       return Math.min(b.right, r.right) > Math.max(b.left, r.left) && Math.min(b.bottom, r.bottom) > Math.max(b.top, r.top);
@@ -141,7 +141,7 @@ const copyThenPasteWithNothingSelected = async (page, id) => {
   await page.mouse.click(1200, 900);
   await settle(page);
   const afterClick = await selected(page);
-  await page.keyboard.press("Meta+v");
+  await page.keyboard.press(PASTE_KEY);
   await settle(page);
   return afterClick;
 };

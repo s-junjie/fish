@@ -198,16 +198,14 @@ const inDoc = async (id) => {
 };
 const centreOf = (id) =>
   page.evaluate((elId) => {
-    const n = document.querySelector(`[data-element-id="${CSS.escape(elId)}"]`);
-    if (!n) return null;
-    const b = n.getBoundingClientRect();
-    return { x: Math.round(b.x + b.width / 2), y: Math.round(b.y + b.height / 2) };
+    const b = window.__FISH_BRIDGE__.getScreenBox(elId);
+    if (!b) return null;
+    return { x: Math.round(b.left + b.width / 2), y: Math.round(b.top + b.height / 2) };
   }, id);
 const boxOf = (id) =>
   page.evaluate((elId) => {
-    const n = document.querySelector(`[data-element-id="${CSS.escape(elId)}"]`);
-    if (!n) return null;
-    const b = n.getBoundingClientRect();
+    const b = window.__FISH_BRIDGE__.getScreenBox(elId);
+    if (!b) return null;
     return { left: b.left, top: b.top, right: b.right, bottom: b.bottom };
   }, id);
 const headerText = () =>
@@ -240,7 +238,7 @@ const dragFrom = async (from, dx, dy) => {
 };
 
 // ---- 0. seed sanity --------------------------------------------------------
-const rendered = await page.evaluate(() => document.querySelectorAll("[data-element-id]").length);
+const rendered = await page.evaluate(() => window.__FISH_BRIDGE__.getPaintedIds().length);
 check("all four visible fixture layers render", rendered >= 4, `rendered=${rendered}`);
 
 // A locked layer is a click-through: the press must NOT land on it, so whatever
@@ -248,11 +246,9 @@ check("all four visible fixture layers render", rendered >= 4, `rendered=${rende
 // is a behaviour — `elementFromPoint` is what the browser itself would hand the
 // mousedown.
 const passThrough = await page.evaluate(() => {
-  const n = document.querySelector('[data-element-id="r_locked"]');
-  if (!n) return { inside: true, tag: "missing" };
-  const b = n.getBoundingClientRect();
-  const hit = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2);
-  return { inside: n.contains(hit), tag: hit ? hit.tagName : "null" };
+  const b = window.__FISH_BRIDGE__.getScreenBox("r_locked");
+  const hit = window.__FISH_BRIDGE__.hitTestAt(b.left + b.width / 2, b.top + b.height / 2);
+  return { inside: hit === "r_locked", tag: hit ?? "null" };
 });
 check(
   "a press over a locked layer lands on the layer behind it, not the lock",
@@ -287,7 +283,7 @@ check(
 const lockedBefore = await inDoc("s_locked");
 const underBefore = await inDoc("s_back");
 const overlap = await page.evaluate(() => {
-  const box = document.querySelector('[data-element-id="s_locked"]').getBoundingClientRect();
+  const box = window.__FISH_BRIDGE__.getScreenBox("s_locked");
   return { x: Math.round(box.left + box.width / 2), y: Math.round(box.top + box.height / 2) };
 });
 await dragFrom(overlap, 120, 40);
@@ -332,11 +328,9 @@ check(
   `frame.locked=${frameLocked.locked} child.locked=${childLocked.locked}`
 );
 const childTransparent = await page.evaluate(() => {
-  const n = document.querySelector('[data-element-id="c_child"]');
-  if (!n) return { inside: true, tag: "missing" };
-  const b = n.getBoundingClientRect();
-  const hit = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2);
-  return { inside: n.contains(hit), tag: hit ? hit.tagName : "null" };
+  const b = window.__FISH_BRIDGE__.getScreenBox("c_child");
+  const hit = window.__FISH_BRIDGE__.hitTestAt(b.left + b.width / 2, b.top + b.height / 2);
+  return { inside: hit === "c_child" || hit === "f_locked", tag: hit ?? "null" };
 });
 check(
   "a child locked by cascade is transparent too, not just its parent",

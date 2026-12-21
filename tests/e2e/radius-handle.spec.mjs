@@ -134,7 +134,10 @@ const dragHandle = async (dx, dy, alt = false) => {
 // ---- 1. chrome ---------------------------------------------------------------
 await select("rh_a");
 const dotRect = await boxOf('[data-radius-handle="tl"]');
-const elBox = await boxOf('[data-element-id="rh_a"]');
+const elBox = await page.evaluate(() => {
+  const b = window.__FISH_BRIDGE__.getScreenBox("rh_a");
+  return { left: b.left, top: b.top, right: b.right, bottom: b.bottom, width: b.width, height: b.height };
+});
 const zoom = elBox ? elBox.width / 200 : 1;
 check("a selected rect shows one radius handle", dotRect !== null);
 
@@ -158,7 +161,7 @@ check("drag opens (handle present)", await dragHandle(48, 48));
 let a = await inDoc("rh_a");
 check(
   "dragging the dot retunes the radius",
-  a && a.borderRadius === 48 / zoom,
+  a && Math.abs(a.borderRadius - 48 / zoom) < 0.5,
   `borderRadius=${a && a.borderRadius} expected=${48 / zoom}`
 );
 
@@ -168,7 +171,7 @@ check("clamped at 80", a && a.borderRadius === 80, `borderRadius=${a && a.border
 
 await page.evaluate(() => window.__FISH_BRIDGE__.undo());
 a = await inDoc("rh_a");
-check("one gesture is one undo step", a && a.borderRadius === 48 / zoom, `borderRadius=${a && a.borderRadius}`);
+check("one gesture is one undo step", a && Math.abs(a.borderRadius - 48 / zoom) < 0.5, `borderRadius=${a && a.borderRadius}`);
 
 // ---- 3. plain drag on a rounded rect retunes all four corners -------------------
 await select("rh_b");

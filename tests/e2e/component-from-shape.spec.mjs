@@ -87,10 +87,9 @@ await page.evaluate(() => {
 
 const boxOf = (id) =>
   page.evaluate((elId) => {
-    const node = document.querySelector(`[data-element-id="${elId}"]`);
-    if (!node) return null;
-    const r = node.getBoundingClientRect();
-    return { x: r.x, y: r.y, w: r.width, h: r.height };
+    const r = window.__FISH_BRIDGE__.getScreenBox(elId);
+    if (!r) return null;
+    return { x: r.left, y: r.top, w: r.width, h: r.height };
   }, id);
 
 const getDoc = () => page.evaluate(() => window.__FISH_BRIDGE__.getDoc());

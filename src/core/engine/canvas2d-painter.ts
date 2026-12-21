@@ -3,6 +3,7 @@ import { getGradientStops, isGradientPaint, linearLeverEndpoints } from "../geom
 import { croppedPlacement } from "../geometry/image-crop";
 import { focalAnchor } from "../geometry/image-fit";
 import { resolveStrokeWeights, strokeDashAttrs } from "../geometry/stroke-utils";
+import { cornerRadiiXYOf } from "../geometry/shape-path";
 import { compileVectorNetwork } from "../geometry/vector-network";
 import type { BitmapCache } from "./bitmap-cache";
 import {
@@ -565,7 +566,18 @@ function paintStrokes(
         : null;
 
     if (weights && !weights.isUniform) {
-      paintNonUniformRectStroke(ctx, path, node.fillRule, node.width, node.height, weights, style);
+      paintNonUniformRectStroke(
+        ctx,
+        path,
+        node.fillRule,
+        node.width,
+        node.height,
+        (node.el as any).borderRadius,
+        (node.el as any).borderRadiusY,
+        weights,
+        style,
+        s.align || "center"
+      );
       ctx.restore();
       continue;
     }
@@ -599,15 +611,83 @@ function paintNonUniformRectStroke(
   fillRule: CanvasFillRule,
   w: number,
   h: number,
+  radiusX: any,
+  radiusY: any,
   weights: { top: number; right: number; bottom: number; left: number },
-  style: string | CanvasGradient
+  style: string | CanvasGradient,
+  align: "inside" | "center" | "outside"
 ): void {
-  ctx.clip(path, fillRule);
-  ctx.fillStyle = style;
-  if (weights.top > 0) ctx.fillRect(0, 0, w, weights.top);
-  if (weights.bottom > 0) ctx.fillRect(0, h - weights.bottom, w, weights.bottom);
-  if (weights.left > 0) ctx.fillRect(0, 0, weights.left, h);
-  if (weights.right > 0) ctx.fillRect(w - weights.right, 0, weights.right, h);
+  const { top, right, bottom, left } = weights;
+  if (top === 0 && right === 0 && bottom === 0 && left === 0) return;
+
+  const [[tlX, trX, brX, blX], [tlY, trY, brY, blY]] = cornerRadiiXYOf(radiusX, radiusY, w, h);
+  const offset = (weight: number): number =>
+    align === "inside" ? weight / 2 : align === "outside" ? -weight / 2 : 0;
+  const offTop = offset(top);
+  const offRight = offset(right);
+  const offBottom = offset(bottom);
+  const offLeft = offset(left);
+  const hasArc = (rx: number, ry: number, a: number, b: number): boolean =>
+    rx > 0 && ry > 0 && a > 0 && b > 0;
+  const tlArc = hasArc(tlX, tlY, top, left);
+  const trArc = hasArc(trX, trY, top, right);
+  const brArc = hasArc(brX, brY, bottom, right);
+  const blArc = hasArc(blX, blY, bottom, left);
+
+  ctx.save();
+  if (align === "inside") {
+    ctx.clip(path, fillRule);
+  } else if (align === "outside") {
+    const pad = Math.max(top, right, bottom, left) * 2 + 16;
+    const outerClip = new Path2D();
+    outerClip.rect(-pad, -pad, w + pad * 2, h + pad * 2);
+    outerClip.addPath(path);
+    ctx.clip(outerClip, "evenodd");
+  }
+  ctx.strokeStyle = style;
+
+  const line = (x1: number, y1: number, x2: number, y2: number, width: number) => {
+    if (x1 === x2 && y1 === y2) return;
+    ctx.lineWidth = width;
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.stroke();
+  };
+
+  const arc = (
+    cx: number,
+    cy: number,
+    rx: number,
+    ry: number,
+    start: number,
+    end: number,
+    anticlockwise: boolean,
+    width: number
+  ) => {
+    if (rx <= 0 || ry <= 0) return;
+    ctx.lineWidth = width;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, rx, ry, 0, start, end, anticlockwise);
+    ctx.stroke();
+  };
+
+  if (top > 0) line(tlArc ? tlX : 0, offTop, trArc ? w - trX : w, offTop, top);
+  if (bottom > 0) line(blArc ? blX : 0, h - offBottom, brArc ? w - brX : w, h - offBottom, bottom);
+  if (left > 0) line(offLeft, tlArc ? tlY : 0, offLeft, blArc ? h - blY : h, left);
+  if (right > 0) line(w - offRight, trArc ? trY : 0, w - offRight, brArc ? h - brY : h, right);
+
+  const offTL = offset(Math.max(top, left));
+  const offTR = offset(Math.max(top, right));
+  const offBR = offset(Math.max(bottom, right));
+  const offBL = offset(Math.max(bottom, left));
+
+  if (tlArc) arc(tlX, tlY, tlX - offTL, tlY - offTL, -Math.PI / 2, Math.PI, true, Math.max(top, left));
+  if (trArc) arc(w - trX, trY, trX - offTR, trY - offTR, -Math.PI / 2, 0, false, Math.max(top, right));
+  if (brArc) arc(w - brX, h - brY, brX - offBR, brY - offBR, 0, Math.PI / 2, false, Math.max(bottom, right));
+  if (blArc) arc(blX, h - blY, blX - offBL, blY - offBL, Math.PI, Math.PI / 2, true, Math.max(bottom, left));
+
+  ctx.restore();
 }
 
 function paintLineOrArrow(ctx: Any2DContext, node: RenderNode, _worldScale: number): void {

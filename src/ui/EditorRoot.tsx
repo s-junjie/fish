@@ -154,11 +154,15 @@ useFontStatusSync(doc);
   selectedIdsRef.current = selectedIds;
 
   const setSelectedIds = useCallback((next: Set<string> | ((prev: Set<string>) => Set<string>)) => {
-    const active = typeof document !== "undefined" ? document.activeElement : null;
-    if (active && (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement)) {
-      active.blur();
+    const prev = selectedIdsRef.current;
+    const value = typeof next === "function" ? next(prev) : next;
+    const changed = value.size !== prev.size || Array.from(value).some((id) => !prev.has(id));
+    if (changed) {
+      const active = typeof document !== "undefined" ? document.activeElement : null;
+      if (active && (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement)) {
+        active.blur();
+      }
     }
-    const value = typeof next === "function" ? next(selectedIdsRef.current) : next;
     selectedIdsRef.current = value;
     const crop = getImageCropTarget();
     if (crop && !value.has(crop.elId)) setImageCropTarget(null);

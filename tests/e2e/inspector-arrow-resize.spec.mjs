@@ -72,9 +72,28 @@ const docWidth = () =>
 // document field.
 const paintedWidth = () =>
   page.evaluate(() => {
-    const node = document.querySelector('[data-element-id="r1"] path');
-    if (!node) return null;
-    return node.getBBox().width;
+    const stage = document.querySelector("[data-canvas-stage]");
+    const ctx = stage.getContext("2d");
+    const rect = stage.getBoundingClientRect();
+    const view = window.__FISH_BRIDGE__.getView();
+    const box = window.__FISH_BRIDGE__.getScreenBox("r1");
+    if (!box) return null;
+    const dpr = stage.width / rect.width;
+    const row = Math.floor((box.top + box.height / 2 - rect.top) * dpr);
+    const data = ctx.getImageData(0, row, stage.width, 1).data;
+    const isInk = (x) => {
+      const i = x * 4;
+      return data[i + 3] > 128 && data[i + 2] > 150 && data[i] < 140 && data[i + 1] < 140;
+    };
+    let first = -1;
+    let last = -1;
+    for (let x = 0; x < stage.width; x++) {
+      if (!isInk(x)) continue;
+      if (first < 0) first = x;
+      last = x;
+    }
+    if (first < 0) return null;
+    return (last - first + 1) / dpr / view.zoom;
   });
 
 const W = '[data-ui-panel="right"] [data-scrub-field="W"]';
@@ -117,7 +136,7 @@ const zoom = await page.evaluate(() => {
 const expectedPaint = Math.round(w3 * zoom) / zoom;
 check(
   "the canvas really repaints at the new size",
-  paint !== null && Math.abs(paint - expectedPaint) < 0.01,
+  paint !== null && Math.abs(paint - expectedPaint) < 2,
   `painted=${paint} doc=${w3} expected=${expectedPaint} at zoom ${zoom}`
 );
 

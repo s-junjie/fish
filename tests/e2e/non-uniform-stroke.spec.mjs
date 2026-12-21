@@ -97,26 +97,19 @@ await page.evaluate((elements) => {
 await page.waitForTimeout(600);
 
 const sample = (points) =>
-  page.evaluate(async (pts) => {
-    const svg = document.querySelector("svg.pointer-events-auto");
-    const clone = svg.cloneNode(true);
-    const img = new Image();
-    await new Promise((res, rej) => {
-      img.onload = res;
-      img.onerror = rej;
-      img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(new XMLSerializer().serializeToString(clone));
-    });
-    const canvas = document.createElement("canvas");
-    canvas.width = svg.clientWidth || 1600;
-    canvas.height = svg.clientHeight || 1000;
-    const ctx = canvas.getContext("2d");
-    ctx.drawImage(img, 0, 0);
-    const m = /translate\((-?[\d.]+), (-?[\d.]+)\) scale\(([\d.]+)\)/.exec((() => { const s = document.querySelector("[data-stage-transform]"); const a = s && s.getAttribute("transform"); if (a) return a; const svg = s && s.ownerSVGElement; const t = svg ? getComputedStyle(svg).transform : ""; const m = /matrix\(([\d.eE+-]+), 0, 0, ([\d.eE+-]+), ([\d.eE+-]+), ([\d.eE+-]+)\)/.exec(t); return m ? "translate(" + m[3] + ", " + m[4] + ") scale(" + m[1] + ")" : null; })());
-    const pan = { x: parseFloat(m[1]), y: parseFloat(m[2]) };
-    const zoom = parseFloat(m[3]);
+  page.evaluate((pts) => {
+    const stage = document.querySelector("[data-canvas-stage]");
+    const ctx = stage.getContext("2d");
+    const rect = stage.getBoundingClientRect();
+    const dpr = stage.width / rect.width;
+    const view = window.__FISH_BRIDGE__.getView();
+    const pan = { x: view.panX, y: view.panY };
+    const zoom = view.zoom;
     const out = {};
     for (const [name, x, y] of pts) {
-      const d = ctx.getImageData(Math.round(pan.x + x * zoom), Math.round(pan.y + y * zoom), 1, 1).data;
+      const px = Math.round((pan.x + x * zoom - rect.left) * dpr);
+      const py = Math.round((pan.y + y * zoom - rect.top) * dpr);
+      const d = ctx.getImageData(px, py, 1, 1).data;
       out[name] = { r: d[0], g: d[1], b: d[2] };
     }
     return out;
@@ -126,17 +119,17 @@ const isRed = (p) => p.r > 200 && p.g < 80 && p.b < 80;
 const fmt = (p) => `rgb(${p.r},${p.g},${p.b})`;
 
 const px = await sample([
-  ["top_top", 350, 208],
-  ["top_bottom", 350, 392],
-  ["top_left", 208, 300],
-  ["top_right", 492, 300],
-  ["all_top", 750, 208],
-  ["all_bottom", 750, 392],
-  ["all_left", 608, 300],
-  ["all_right", 892, 300],
+  ["top_top", 350, 204],
+  ["top_bottom", 350, 396],
+  ["top_left", 204, 300],
+  ["top_right", 496, 300],
+  ["all_top", 750, 204],
+  ["all_bottom", 750, 396],
+  ["all_left", 604, 300],
+  ["all_right", 896, 300],
   ["rounded_arc", ARC_X, ARC_Y],
-  ["rounded_top", 1150, 200],
-  ["rounded_left", 1000, 300],
+  ["rounded_top", 1150, 204],
+  ["rounded_left", 1004, 300],
   ["rounded_bl", BL_X, BL_Y],
   ["out_bottom", OUT_BOTTOM_X, OUT_BOTTOM_Y],
   ["out_tr", OUT_TR_X, OUT_TR_Y]

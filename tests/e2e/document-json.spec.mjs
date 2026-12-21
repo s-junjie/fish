@@ -302,7 +302,7 @@ const replaced = await page.evaluate(() => {
   return {
     names: doc.pages.map((p) => p.name),
     activeElements: (active?.children ?? []).map((e) => e.name),
-    painted: !!document.querySelector('[data-element-id="dj_z"]')
+    painted: window.__FISH_BRIDGE__.getPaintedIds().includes("dj_z")
   };
 });
 check("replacing makes the file THE document", replaced.names.join("|") === "Landing|Detail", replaced.names.join("|"));

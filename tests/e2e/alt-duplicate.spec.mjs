@@ -64,7 +64,7 @@ const applySetup = () =>
 
 const readView = () =>
   page.evaluate(() => {
-    const svg = document.querySelector("svg.pointer-events-auto");
+    const svg = document.querySelector("[data-canvas-root] svg");
     const box = svg.parentElement.getBoundingClientRect();
     const m = /translate\((-?[\d.]+), (-?[\d.]+)\) scale\(([\d.]+)\)/.exec((() => { const s = document.querySelector("[data-stage-transform]"); const a = s && s.getAttribute("transform"); if (a) return a; const svg = s && s.ownerSVGElement; const t = svg ? getComputedStyle(svg).transform : ""; const m = /matrix\(([\d.eE+-]+), 0, 0, ([\d.eE+-]+), ([\d.eE+-]+), ([\d.eE+-]+)\)/.exec(t); return m ? "translate(" + m[3] + ", " + m[4] + ") scale(" + m[1] + ")" : null; })());
     return {
@@ -239,12 +239,13 @@ check(
 // The probe samples inside the <svg>'s own client rect — the container is larger
 // than the painted canvas, and the properties panel sits on top of its edge.
 const emptyPoint = await page.evaluate(() => {
-  const r = document.querySelector("svg.pointer-events-auto").getBoundingClientRect();
+  const stage = document.querySelector("[data-canvas-stage]");
+  const r = stage.getBoundingClientRect();
   for (let fy = 0.15; fy <= 0.9; fy += 0.15) {
     for (let fx = 0.1; fx <= 0.9; fx += 0.1) {
       const x = r.left + r.width * fx;
       const y = r.top + r.height * fy;
-      if (document.elementFromPoint(x, y)?.tagName?.toLowerCase() === "svg") return { x, y };
+      if (window.__FISH_BRIDGE__.hitTestAt(x, y) === null && document.elementFromPoint(x, y) === stage) return { x, y };
     }
   }
   return null;

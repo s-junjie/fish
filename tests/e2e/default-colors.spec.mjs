@@ -183,57 +183,44 @@ const clearCanvas = async () => {
   await page.waitForTimeout(300);
 };
 
-/** Painted pixels, read in-page. Serialising the live canvas into a data URL is
- * the only way to ask what was painted without a PNG decoder, and a data URL
- * rather than a blob URL is what keeps the canvas untainted (`file://` origins
- * taint it and `getImageData` then throws). */
+/** Painted pixels, read from the Canvas2D stage. The probe's page is on a white
+ * background, so anything darker than the backdrop is ink laid down by the
+ * arrow: its shaft and its head must carry the same black. */
 const inkStats = () =>
-  page.evaluate(async () => {
-    const svg = document.querySelector("[data-canvas-root] svg");
-    const rect = svg.getBoundingClientRect();
-    const clone = svg.cloneNode(true);
-    clone.setAttribute("width", String(Math.round(rect.width)));
-    clone.setAttribute("height", String(Math.round(rect.height)));
-    const img = new Image();
-    await new Promise((res, rej) => {
-      img.onload = res;
-      img.onerror = rej;
-      img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(new XMLSerializer().serializeToString(clone));
-    });
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.round(rect.width);
-    canvas.height = Math.round(rect.height);
-    const ctx = canvas.getContext("2d");
-    ctx.drawImage(img, 0, 0);
-    const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+  page.evaluate(() => {
+    const stage = document.querySelector("[data-canvas-stage]");
+    const ctx = stage.getContext("2d");
+    const rect = stage.getBoundingClientRect();
+    const scale = rect.width > 0 ? stage.width / rect.width : 1;
+    const data = ctx.getImageData(0, 0, stage.width, stage.height).data;
     const at = (x, y) => {
-      const i = (y * canvas.width + x) * 4;
+      const i = (y * stage.width + x) * 4;
       return { a: data[i + 3], lum: 0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2] };
     };
     const sample = (x0, y0, w, h) => {
       let darkest = 255;
-      let opaque = 0;
-      for (let y = y0; y < y0 + h; y++) {
-        for (let x = x0; x < x0 + w; x++) {
+      let ink = 0;
+      for (let y = Math.max(0, y0); y < Math.min(stage.height, y0 + h); y++) {
+        for (let x = Math.max(0, x0); x < Math.min(stage.width, x0 + w); x++) {
           const p = at(x, y);
-          if (p.a < 128) continue;
-          opaque++;
+          if (p.a < 128 || p.lum > 200) continue;
+          ink++;
           if (p.lum < darkest) darkest = p.lum;
         }
       }
-      return { darkest: Math.round(darkest), opaque };
+      return { darkest: Math.round(darkest), ink };
     };
     let darkest = 255;
-    let opaque = 0;
+    let ink = 0;
     let minX = 1e9;
     let minY = 1e9;
     let maxX = -1;
     let maxY = -1;
-    for (let y = 0; y < canvas.height; y++) {
-      for (let x = 0; x < canvas.width; x++) {
+    for (let y = 0; y < stage.height; y++) {
+      for (let x = 0; x < stage.width; x++) {
         const p = at(x, y);
-        if (p.a < 128) continue;
-        opaque++;
+        if (p.a < 128 || p.lum > 200) continue;
+        ink++;
         if (p.lum < darkest) darkest = p.lum;
         if (x < minX) minX = x;
         if (x > maxX) maxX = x;
@@ -241,17 +228,14 @@ const inkStats = () =>
         if (y > maxY) maxY = y;
       }
     }
+    const headW = Math.round(14 * scale);
+    const headH = Math.round(3 * scale);
     return {
       darkest: Math.round(darkest),
-      opaque,
+      ink,
       box: [minX, minY, maxX, maxY],
-      // A `stroke-width: 2` arrowhead is 20px long and widest at its back, while
-      // the shaft only occupies a pixel either side of the axis — so a band along
-      // the top of the ink's right end is head, and nothing but head.
-      head: sample(maxX - 17, minY + 1, 14, 3),
-      // Nothing is painted above the ink, so an empty band is the control that
-      // says these numbers came from ink and not from a painted background.
-      above: sample(minX, minY - 8, maxX - minX + 1, 4)
+      head: sample(maxX - Math.round(17 * scale), minY + Math.round(1 * scale), headW, headH),
+      above: sample(minX, minY - Math.round(8 * scale), maxX - minX + 1, Math.round(4 * scale))
     };
   });
 
@@ -266,13 +250,13 @@ await createdBy(async () => {
 });
 await page.waitForTimeout(200);
 const arrowInk = await inkStats();
-check("the arrow puts ink on the canvas", arrowInk.opaque > 100, `${arrowInk.opaque} px`);
+check("the arrow puts ink on the canvas", arrowInk.ink > 100, `${arrowInk.ink} px`);
 check(
   "and its head is painted in the shaft's own ink",
   arrowInk.head.darkest < 90 && arrowInk.darkest < 90,
-  `head darkest=${arrowInk.head.darkest}, shaft darkest=${arrowInk.darkest} over ${arrowInk.head.opaque} px`
+  `head darkest=${arrowInk.head.darkest}, shaft darkest=${arrowInk.darkest} over ${arrowInk.head.ink} px`
 );
-check("the probe reads ink, not a painted background", arrowInk.above.opaque === 0, `${arrowInk.above.opaque} px above it`);
+check("the probe reads ink, not a painted background", arrowInk.above.ink === 0, `${arrowInk.above.ink} px above it`);
 
 check("no page errors", pageErrors.length === 0, pageErrors[0] || "");
 

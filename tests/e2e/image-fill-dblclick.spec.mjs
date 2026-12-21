@@ -148,9 +148,8 @@ await page.waitForTimeout(600);
 // ---- helpers ------------------------------------------------------------------
 const centreOf = (id) =>
   page.evaluate((elId) => {
-    const n = document.querySelector(`[data-element-id="${elId}"]`);
-    if (!n) return null;
-    const b = n.getBoundingClientRect();
+    const b = window.__FISH_BRIDGE__.getScreenBox(elId);
+    if (!b) return null;
     return { cx: Math.round(b.left + b.width / 2), cy: Math.round(b.top + b.height / 2) };
   }, id);
 const count = (sel) => page.evaluate((q) => document.querySelectorAll(q).length, sel);

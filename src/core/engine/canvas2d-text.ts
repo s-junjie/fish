@@ -1,6 +1,8 @@
 import type { Paint, TextDecorationLine, TextElement } from "../dsl/types";
+import { effectiveDecoration } from "../dsl/text-decoration";
 import { resolveDynamicLineHeight, resolveLetterSpacing } from "../compile";
 import { isGradientPaint } from "../geometry/gradient-utils";
+import { baselineOffsetOf } from "../geometry/text-measure";
 import { resolveStack } from "../font-stack";
 import { layoutTextRun, type HAlign, type TextLayout, type VAlign } from "../text-layout";
 import type { Any2DContext } from "./canvas2d-effects";
@@ -165,12 +167,13 @@ export function paintTextNode(
     ctx.shadowOffsetY = (Number(sh.offset?.y) || 0) * worldScale;
   }
 
-  const hasSpans = Boolean(el.spans && el.spans.length > 1);
+  const hasSpans = Boolean(el.spans && el.spans.length > 0);
   for (let i = 0; i < layout.lines.length; i++) {
     const lineText = layout.lines[i];
     if (!lineText) continue;
-    const y = layout.startY + layout.baselineOffset + i * layout.lineHeight;
+    const lineTopY = layout.startY + i * layout.lineHeight;
     if (!hasSpans) {
+      const y = lineTopY + layout.baselineOffset;
       ctx.fillText(lineText, layout.startX, y);
       if (primaryStroke && primaryStroke.width > 0) {
         ctx.strokeStyle = primaryStroke.color || fallbackColor;
@@ -190,7 +193,9 @@ export function paintTextNode(
         lineText,
         layout.lineRanges[i],
         layout.startX,
-        y,
+        lineTopY,
+        layout.lineHeight,
+        layout.baselineOffset,
         layout.textAnchor,
         fontSize,
         fontFamily,
@@ -213,7 +218,9 @@ function paintRichLine(
   lineText: string,
   range: { start: number; end: number },
   startX: number,
-  y: number,
+  lineTopY: number,
+  lineHeight: number,
+  baseBaselineOffset: number,
   anchor: "start" | "middle" | "end",
   baseSize: number,
   baseFamily: string,
@@ -237,6 +244,7 @@ function paintRichLine(
   }> = [];
   let cursor = 0;
   let totalW = 0;
+  let lineBaselineOffset = baseBaselineOffset;
 
   for (const sp of spans) {
     const spStart = cursor;
@@ -251,8 +259,18 @@ function paintRichLine(
     const sz = ss?.fontSize ?? baseSize;
     const fw = ss?.fontWeight ?? baseWeight;
     const ff = ss?.fontFamily ? resolveStack(ss.fontFamily) : baseFamily;
-    const fs = ss?.fontStyle === "italic" ? "italic " : baseStyle;
+    const fs = ss?.fontStyle ? (ss.fontStyle === "italic" ? "italic " : "") : baseStyle;
     const ls = ss?.letterSpacing !== undefined ? resolveLetterSpacing(sz, ss.letterSpacing) : baseLetterSpacing;
+    if (sz !== baseSize || ff !== baseFamily || fw !== baseWeight || fs !== baseStyle) {
+      const segBaseline = baselineOffsetOf({
+        fontFamily: ff,
+        fontSize: sz,
+        fontWeight: typeof fw === "string" ? parseInt(fw, 10) || 400 : fw,
+        fontStyle: fs.trim() || undefined,
+        lineHeight
+      });
+      if (segBaseline > lineBaselineOffset) lineBaselineOffset = segBaseline;
+    }
     const font = `${fs}${fw} ${sz}px ${ff}`;
     ctx.font = font;
     if ("letterSpacing" in ctx) {
@@ -266,11 +284,12 @@ function paintRichLine(
       size: sz,
       fill: ss?.color ?? baseFill,
       letterSpacing: ls,
-      decoration: ss?.textDecoration ?? baseDecoration,
+      decoration: effectiveDecoration(ss?.textDecoration, baseDecoration),
       width: w
     });
   }
 
+  const y = lineTopY + lineBaselineOffset;
   let x = anchor === "middle" ? startX - totalW * 0.5 : anchor === "end" ? startX - totalW : startX;
   ctx.textAlign = "left";
   for (const seg of segs) {

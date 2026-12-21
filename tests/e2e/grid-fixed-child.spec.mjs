@@ -93,11 +93,10 @@ const select = async (id) => {
 /** The painted box in DOCUMENT units, zoom solved from a sibling whose box is known. */
 const painted = async (id, ref) =>
   page.evaluate(({ id, refId, refWidth }) => {
-    const t = document.querySelector(`[data-element-id="${CSS.escape(id)}"]`);
-    const r = document.querySelector(`[data-element-id="${CSS.escape(refId)}"]`);
-    if (!t || !r) return null;
-    const zoom = r.getBoundingClientRect().width / refWidth;
-    const b = t.getBoundingClientRect();
+    const b = window.__FISH_BRIDGE__.getScreenBox(id);
+    const r = window.__FISH_BRIDGE__.getScreenBox(refId);
+    if (!b || !r) return null;
+    const zoom = r.width / refWidth;
     return { width: Math.round(b.width / zoom), height: Math.round(b.height / zoom) };
   }, { id, refId: ref.id, refWidth: ref.width });
 const setField = async (label, value) => {

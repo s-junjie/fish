@@ -126,27 +126,23 @@ const read = (id) =>
     };
   }, id);
 
-/** The painted foreignObject's own width/height, which is the box on screen. */
+/** The painted box on screen, converted back to document units. */
 const painted = (id) =>
   page.evaluate((id) => {
-    const g = document.querySelector(`[data-element-id="${id}"]`);
-    const fo = g ? g.querySelector("foreignObject") : null;
-    if (!fo) return null;
-    const inner = fo.firstElementChild?.firstElementChild;
+    const box = window.__FISH_BRIDGE__.getScreenBox(id);
+    const view = window.__FISH_BRIDGE__.getView();
+    if (!box || !view) return null;
     return {
-      w: Math.round(Number(fo.getAttribute("width")) * 100) / 100,
-      h: Math.round(Number(fo.getAttribute("height")) * 100) / 100,
-      innerH: inner ? Math.round(inner.getBoundingClientRect().height * 100) / 100 : null,
-      lineHeight: inner ? Number(getComputedStyle(inner).lineHeight.replace("px", "")) || null : null
+      w: Math.round((box.width / view.zoom) * 100) / 100,
+      h: Math.round((box.height / view.zoom) * 100) / 100
     };
   }, id);
 
 const boxOf = (id) =>
   page.evaluate((id) => {
-    const el = document.querySelector(`[data-element-id="${id}"]`);
-    if (!el) return null;
-    const r = el.getBoundingClientRect();
-    return { cx: r.x + r.width / 2, cy: r.y + r.height / 2, y: r.y, h: r.height };
+    const b = window.__FISH_BRIDGE__.getScreenBox(id);
+    if (!b) return null;
+    return { cx: b.left + b.width / 2, cy: b.top + b.height / 2, y: b.top, h: b.height };
   }, id);
 
 const drag = async (fromId, to) => {

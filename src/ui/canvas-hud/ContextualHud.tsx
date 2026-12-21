@@ -36,6 +36,8 @@ import {
   type SelectedColor
 } from "../../core/interactions/selected-colors";
 import { addTokenToDoc, unbindTextStyle } from "../../core/interactions/style-ops";
+import { applySpanStyleToRange, spanRangeMixed, spanStyleAt } from "../../core/interactions/text-spans";
+import { anchorTextBoxRightEdge } from "../../core/layout/text-edit-box";
 import type { NumberTokenCategory } from "../../core/dsl/types";
 import { t } from "../../i18n";
 import { Button } from "../Button";
@@ -47,6 +49,7 @@ import { StylePill } from "../inspector/StylePill";
 import { renderStylePreview } from "../inspector/StylePreview";
 import { TypographyFields } from "../inspector/typography-fields";
 import { PAINT_SWATCH_CLASS } from "../inspector/paint-row-style";
+import type { ActiveTextRange } from "../hooks/useInlineEditing";
 import { useRefEffect } from "../hooks/lifecycle";
 import { useSignalValue } from "../hooks/useSignalValue";
 import { startPanelDrag } from "../panel-drag";
@@ -76,6 +79,7 @@ interface ContextualHudProps {
   multiBounds: { minX: number; minY: number; width: number; height: number } | null;
   zoom: number;
   pan: { x: number; y: number };
+  activeTextSelection?: ActiveTextRange | null;
   onMutate: (updater: (el: DesignElement) => DesignElement, commitImmediately?: boolean) => void;
   onCommitSnapshot?: (newDoc: DesignDocument) => void;
   onDragStart: () => void;
@@ -97,6 +101,7 @@ export function ContextualHud({
   multiBounds,
   zoom,
   pan,
+  activeTextSelection,
   onMutate,
   onCommitSnapshot,
   onDragStart,
@@ -167,6 +172,38 @@ export function ContextualHud({
   const opacityVal = Math.round(((single.opacity ?? 1) as number) * 100);
   const textEl = isText ? (single as TextElement) : null;
   const textStyle = (textEl?.style ?? {}) as TextStyle;
+  const rangeSelection = (() => {
+    if (
+      !textEl ||
+      !activeTextSelection ||
+      activeTextSelection.elementId !== textEl.id ||
+      activeTextSelection.start >= activeTextSelection.end
+    ) {
+      return null;
+    }
+    const len = (textEl.content || "").length;
+    const start = Math.min(Math.max(0, activeTextSelection.start), len);
+    const end = Math.min(Math.max(0, activeTextSelection.end), len);
+    return start < end ? { elementId: textEl.id, start, end } : null;
+  })();
+  const runStyle = textEl && rangeSelection ? spanStyleAt(textEl, rangeSelection.start) : undefined;
+  const baseFont = textStyle.fontFamily || DEFAULT_FONT_FAMILY;
+  const currentFont = runStyle?.fontFamily || baseFont;
+  const currentWeight = runStyle?.fontWeight ?? textStyle.fontWeight ?? 400;
+  const currentSize = runStyle?.fontSize ?? textStyle.fontSize ?? 16;
+  const currentLetterSpacing = runStyle?.letterSpacing ?? textStyle.letterSpacing ?? 0;
+  const rangeMixedFont = textEl && rangeSelection
+    ? spanRangeMixed(textEl, rangeSelection, (st) => st?.fontFamily ?? baseFont)
+    : false;
+  const rangeMixedWeight = textEl && rangeSelection
+    ? spanRangeMixed(textEl, rangeSelection, (st) => st?.fontWeight ?? (textStyle.fontWeight ?? 400))
+    : false;
+  const rangeMixedSize = textEl && rangeSelection
+    ? spanRangeMixed(textEl, rangeSelection, (st) => st?.fontSize ?? (textStyle.fontSize ?? 16))
+    : false;
+  const rangeMixedLetterSpacing = textEl && rangeSelection
+    ? spanRangeMixed(textEl, rangeSelection, (st) => st?.letterSpacing ?? (textStyle.letterSpacing ?? 0))
+    : false;
   const boundTextStyle = textEl
     ? ((doc.styles || []).find(
         (s) => s.id === textEl.textStyleId && s.styleType === "text"
@@ -186,7 +223,20 @@ export function ContextualHud({
   const openTokenPicker = (prop: TokenProp, category: NumberTokenCategory, value: number) =>
     (anchor: HTMLElement) => setTokenPicker({ prop, category, value, anchor });
 
-  const colors = collectSelectedColors(doc, [single]);
+  const rawColors = collectSelectedColors(doc, [single]);
+  const runColor = runStyle?.color;
+  const colors = runColor
+    ? rawColors.map((color) =>
+        (color.channel ?? "fill") === "fill" && color.kind === "solid"
+          ? {
+              ...color,
+              hex: runColor,
+              tokenId: undefined,
+              paint: { type: "solid" as const, color: runColor }
+            }
+          : color
+      )
+    : rawColors;
   const colorKey = (color: SelectedColor) => `${color.channel ?? "fill"}:${color.elementIds[0]}`;
   const editingColorData = editingColor
     ? colors.find(
@@ -230,6 +280,19 @@ export function ContextualHud({
       (el) => (el.type === "text" ? { ...el, style: { ...el.style, ...patch } } : el),
       commit
     );
+  const applyTextStyle = (patch: Partial<TextStyle>, commit = true) => {
+    if (rangeSelection && !("lineHeight" in patch)) {
+      onMutate(
+        (el) =>
+          el.type === "text"
+            ? anchorTextBoxRightEdge(el, applySpanStyleToRange(el, rangeSelection, patch))
+            : el,
+        commit
+      );
+      return;
+    }
+    updateTextStyle(patch, commit);
+  };
 
   return (
     <div
@@ -306,11 +369,17 @@ export function ContextualHud({
           )}
           {!boundTextStyle && (
             <TypographyFields
-              fontFamily={textStyle.fontFamily || DEFAULT_FONT_FAMILY}
-              fontWeight={textStyle.fontWeight ?? 400}
-              fontSize={textStyle.fontSize ?? 16}
+              fontFamily={currentFont}
+              fontWeight={currentWeight}
+              fontSize={currentSize}
               lineHeight={textStyle.lineHeight}
-              letterSpacing={textStyle.letterSpacing ?? 0}
+              letterSpacing={currentLetterSpacing}
+              mixed={{
+                fontFamily: rangeMixedFont,
+                fontWeight: rangeMixedWeight,
+                fontSize: rangeMixedSize,
+                letterSpacing: rangeMixedLetterSpacing
+              }}
               tokens={{
                 fontSize: {
                   name: tokenName("fontSize"),
@@ -335,13 +404,13 @@ export function ContextualHud({
                 setTokenPicker({
                   prop,
                   category: "typography",
-                  value: prop === "fontSize" ? textStyle.fontSize : prop === "lineHeight" ? Number(textStyle.lineHeight ?? 0) : Number(textStyle.letterSpacing ?? 0),
+                  value: prop === "fontSize" ? currentSize : prop === "lineHeight" ? Number(textStyle.lineHeight ?? 0) : Number(currentLetterSpacing ?? 0),
                   anchor
                 })
               }
               onDragStart={handleScrubStart}
               onDragEnd={handleScrubEnd}
-              onChange={(patch, commit) => updateTextStyle(patch, commit)}
+              onChange={(patch, commit) => applyTextStyle(patch, commit)}
             />
           )}
           <div className="grid grid-cols-2 gap-1.5">
@@ -475,6 +544,21 @@ export function ContextualHud({
           onGestureStart={onDragStart}
           onGestureEnd={onDragEnd}
           onChange={(paint, discrete, cause) => {
+            if (
+              textEl &&
+              rangeSelection &&
+              (editingColorData.channel ?? "fill") === "fill" &&
+              paint.type === "solid"
+            ) {
+              onMutate(
+                (el) =>
+                  el.type === "text"
+                    ? applySpanStyleToRange(el, rangeSelection, { color: paint.color })
+                    : el,
+                discrete
+              );
+              return;
+            }
             const page = getActivePage(docRef.current);
             const nextElements = applyPaintToSelection(
               docRef.current,

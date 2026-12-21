@@ -70,8 +70,28 @@ const el = () =>
   });
 const paintedWidth = () =>
   page.evaluate(() => {
-    const node = document.querySelector('[data-element-id="r1"] path');
-    return node ? node.getBBox().width : null;
+    const stage = document.querySelector("[data-canvas-stage]");
+    const ctx = stage.getContext("2d");
+    const rect = stage.getBoundingClientRect();
+    const view = window.__FISH_BRIDGE__.getView();
+    const box = window.__FISH_BRIDGE__.getScreenBox("r1");
+    if (!box) return null;
+    const dpr = stage.width / rect.width;
+    const row = Math.floor((box.top + box.height / 2 - rect.top) * dpr);
+    const data = ctx.getImageData(0, row, stage.width, 1).data;
+    const isInk = (x) => {
+      const i = x * 4;
+      return data[i + 3] > 128 && data[i + 2] > 150 && data[i] < 140 && data[i + 1] < 140;
+    };
+    let first = -1;
+    let last = -1;
+    for (let x = 0; x < stage.width; x++) {
+      if (!isInk(x)) continue;
+      if (first < 0) first = x;
+      last = x;
+    }
+    if (first < 0) return null;
+    return (last - first + 1) / dpr / view.zoom;
   });
 
 const W = '[data-ui-panel="right"] [data-scrub-field="W"]';
@@ -96,7 +116,7 @@ check("1000/2 commits 500", halved?.width === 500, `width ${halved?.width}`);
 check("and the field shows the result, not the expression", (await page.inputValue(W)) === "500");
 
 const paint = await paintedWidth();
-check("the canvas repaints at the evaluated width", paint !== null && Math.abs(paint - 500) < 0.01, `painted=${paint}`);
+check("the canvas repaints at the evaluated width", paint !== null && Math.abs(paint - 500) < 2, `painted=${paint}`);
 
 // --- 2. precedence and parentheses ------------------------------------------
 await commitWith(W, "(100+20)/2");

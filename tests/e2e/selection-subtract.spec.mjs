@@ -85,10 +85,8 @@ const pointOn = async (id, fx = 0.25, fy = 0.5) => {
 /** Screen rect of a layer's painted shape — the truth, whatever the pan and zoom. */
 const rectOf = (id) =>
   page.evaluate((elId) => {
-    const g = document.querySelector(`[data-element-id="${elId}"]`);
-    const shape = [...g.querySelectorAll("path, rect, ellipse, polygon")].find((n) => n.closest("[data-element-id]") === g);
-    const r = shape.getBoundingClientRect();
-    return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, x: r.x + r.width / 2, y: r.y + r.height / 2 };
+    const r = window.__FISH_BRIDGE__.getScreenBox(elId);
+    return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, x: r.left + r.width / 2, y: r.top + r.height / 2 };
   }, id);
 
 /** Drag a marquee across the world band the given layers occupy, plus slack. */

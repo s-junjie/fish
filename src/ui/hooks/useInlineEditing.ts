@@ -152,13 +152,17 @@ export function useInlineEditing(deps: InlineEditingDeps) {
       const node = canvasTextInputRef.current;
       if (node) {
         node.focus();
-        try {
-          const range = document.createRange();
-          range.selectNodeContents(node);
-          const sel = window.getSelection();
-          sel?.removeAllRanges();
-          sel?.addRange(range);
-        } catch {}
+        if (node instanceof HTMLTextAreaElement) {
+          node.select();
+        } else {
+          try {
+            const range = document.createRange();
+            range.selectNodeContents(node);
+            const sel = window.getSelection();
+            sel?.removeAllRanges();
+            sel?.addRange(range);
+          } catch {}
+        }
       }
     });
   };

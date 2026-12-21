@@ -87,7 +87,7 @@ await settle();
 
 const readView = () =>
   page.evaluate(() => {
-    const svg = document.querySelector("svg.pointer-events-auto");
+    const svg = document.querySelector("[data-canvas-root] svg");
     const box = svg.parentElement.getBoundingClientRect();
     const m = /translate\((-?[\d.]+), (-?[\d.]+)\) scale\(([\d.]+)\)/.exec(
       (() => {

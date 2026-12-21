@@ -55,7 +55,7 @@ await page.evaluate(() => {
 await page.waitForTimeout(100);
 
 const view = await page.evaluate(() => {
-  const svg = document.querySelector("svg.pointer-events-auto");
+  const svg = document.querySelector("[data-canvas-root] svg");
   const host = svg.parentElement.getBoundingClientRect();
   const stage = document.querySelector("[data-stage-transform]");
   const rawAttr = stage?.getAttribute("transform");

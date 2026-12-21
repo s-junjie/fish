@@ -100,7 +100,7 @@ await seed();
 await settle();
 
 const toScreen = await page.evaluate(() => {
-  const host = document.querySelector("svg.pointer-events-auto").parentElement.getBoundingClientRect();
+  const host = document.querySelector("[data-canvas-root] svg").parentElement.getBoundingClientRect();
   const stage = document.querySelector("[data-stage-transform]");
   const raw = stage?.getAttribute("transform") ||
     (() => {

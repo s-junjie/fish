@@ -102,6 +102,12 @@ await page.waitForTimeout(700);
 const select = (id) => page.evaluate((i) => window.__FISH_BRIDGE__.selectElement(i), id);
 const boxOf = (sel) =>
   page.evaluate((s) => {
+    const idMatch = /^\[data-element-id="([^"]+)"\]$/.exec(s);
+    if (idMatch) {
+      const b = window.__FISH_BRIDGE__.getScreenBox(idMatch[1]);
+      if (!b) return null;
+      return { cx: b.left + b.width / 2, cy: b.top + b.height / 2, x: b.left, y: b.top, w: b.width, h: b.height };
+    }
     const n = document.querySelector(s);
     if (!n) return null;
     const b = n.getBoundingClientRect();
@@ -137,14 +143,19 @@ const enterEditMode = async (id) => {
  */
 const anchorsOffOutline = (id) =>
   page.evaluate((i) => {
-    const host = document.querySelector(`[data-element-id="${i}"]`);
-    const rendered = host && host.querySelector("path[data-hit]");
-    if (!rendered) return null;
-    const ctm = rendered.getScreenCTM();
-    const len = rendered.getTotalLength();
+    const info = window.__FISH_BRIDGE__.getNodeInfo(i);
+    if (!info || !info.shapePathD) return null;
+    const probe = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    probe.setAttribute("d", info.shapePathD);
+    const sm = document.querySelector("[data-canvas-root] [data-stage-transform]").getScreenCTM();
+    const wm = info.worldMatrix;
+    const ctm = new DOMMatrix([sm.a, sm.b, sm.c, sm.d, sm.e, sm.f]).multiply(
+      new DOMMatrix([wm.a, wm.b, wm.c, wm.d, wm.e, wm.f])
+    );
+    const len = probe.getTotalLength();
     const outline = [];
     for (let d = 0; d <= len; d += 1) {
-      const p = rendered.getPointAtLength(d);
+      const p = probe.getPointAtLength(d);
       outline.push({ x: ctm.a * p.x + ctm.c * p.y + ctm.e, y: ctm.b * p.x + ctm.d * p.y + ctm.f });
     }
     return [...document.querySelectorAll("[data-path-edit] [data-anchor-index]")].map((n) => {

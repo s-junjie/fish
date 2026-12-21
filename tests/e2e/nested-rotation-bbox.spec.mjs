@@ -112,14 +112,14 @@ const measure = (id) =>
       const n = document.querySelector(sel);
       return n ? n.getBoundingClientRect() : null;
     };
-    const art = document.querySelector(`[data-element-id="${elId}"] [data-hit="true"]`);
+    const artBox = window.__FISH_BRIDGE__.getScreenBox(elId);
     const tl = box('[data-resize-handle="tl"]');
     const br = box('[data-resize-handle="br"]');
-    if (!art || !tl || !br) return null;
+    if (!artBox || !tl || !br) return null;
     return {
       tl: center(tl),
       br: center(br),
-      art: center(art.getBoundingClientRect())
+      art: center({ x: artBox.left, y: artBox.top, width: artBox.width, height: artBox.height })
     };
   }, id);
 

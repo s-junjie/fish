@@ -90,7 +90,7 @@ await page.evaluate(() => {
 
 const readView = () =>
   page.evaluate(() => {
-    const svg = document.querySelector("svg.pointer-events-auto");
+    const svg = document.querySelector("[data-canvas-root] svg");
     const box = svg.parentElement.getBoundingClientRect();
     const s = document.querySelector("[data-stage-transform]");
     const a = s && s.getAttribute("transform");

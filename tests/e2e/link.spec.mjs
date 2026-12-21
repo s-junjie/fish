@@ -128,9 +128,15 @@ const centreIn = (page, scope, id) =>
       const root = s ? document.querySelector(s) : document.body;
       const nodes = [...root.querySelectorAll(`[data-element-id="${CSS.escape(elId)}"]`)];
       const n = s === "[data-present-stage]" ? nodes[0] : nodes.find((x) => !x.closest("[data-present-stage]"));
-      if (!n) return null;
-      const b = n.getBoundingClientRect();
-      return { x: Math.round(b.x + b.width / 2), y: Math.round(b.y + b.height / 2) };
+      if (n) {
+        const b = n.getBoundingClientRect();
+        return { x: Math.round(b.x + b.width / 2), y: Math.round(b.y + b.height / 2) };
+      }
+      if (s) return null;
+      const box = window.__FISH_BRIDGE__.getScreenBox(elId);
+      return box
+        ? { x: Math.round(box.left + box.width / 2), y: Math.round(box.top + box.height / 2) }
+        : null;
     },
     { scope, id }
   );
@@ -204,14 +210,14 @@ await seed(page);
 await idle(page);
 
 check(
-  "a linked layer is marked with its data-interactions URL",
-  hasUrlInteraction(await attr(page, null, "r_out_link", "data-interactions"), LINK),
-  `got ${await attr(page, null, "r_out_link", "data-interactions")}`
+  "a linked layer carries its URL interaction",
+  hasUrlInteraction(JSON.stringify(await interactionsInDoc(page, "r_out_link")), LINK),
+  `got ${JSON.stringify(await interactionsInDoc(page, "r_out_link"))}`
 );
 check(
-  "an unlinked layer carries no marker at all",
-  (await attr(page, null, "r_out_plain", "data-interactions")) === null,
-  `got ${await attr(page, null, "r_out_plain", "data-interactions")}`
+  "an unlinked layer carries no interaction at all",
+  (await interactionsInDoc(page, "r_out_plain")) === null,
+  `got ${JSON.stringify(await interactionsInDoc(page, "r_out_plain"))}`
 );
 check(
   "the layers panel shows which rows link out",

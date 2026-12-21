@@ -83,10 +83,9 @@ await page.waitForTimeout(350);
 
 const boxOf = (id) =>
   page.evaluate((id) => {
-    const el = document.querySelector(`[data-element-id="${id}"]`);
-    if (!el) return null;
-    const r = el.getBoundingClientRect();
-    return { cx: r.x + r.width / 2, cy: r.y + r.height / 2, x: r.x, y: r.y, w: r.width, h: r.height };
+    const b = window.__FISH_BRIDGE__.getScreenBox(id);
+    if (!b) return null;
+    return { cx: b.left + b.width / 2, cy: b.top + b.height / 2, x: b.left, y: b.top, w: b.width, h: b.height };
   }, id);
 
 /** The editor, the selection and the selection's owner, read off the live DOM. */
@@ -323,8 +322,10 @@ check(
 );
 // …from the END of the line too: it is the LINE's indent that goes, not a run of
 // characters the caret happens to sit after.
+const LINE_END = process.platform === "darwin" ? "Meta+ArrowRight" : "End";
+const LINE_START = process.platform === "darwin" ? "Meta+ArrowLeft" : "Home";
 await page.keyboard.press("Tab");
-await page.keyboard.press("End");
+await page.keyboard.press(LINE_END);
 await page.keyboard.press("Shift+Tab");
 await page.waitForTimeout(200);
 check(
@@ -332,6 +333,7 @@ check(
   (await liveText()) === "Free text",
   JSON.stringify(await liveText())
 );
+await page.keyboard.press(LINE_START);
 await page.keyboard.press("Tab");
 await page.waitForTimeout(150);
 await page.keyboard.press("Meta+Enter");

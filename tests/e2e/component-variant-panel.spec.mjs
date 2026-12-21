@@ -259,10 +259,9 @@ check("pressing canvas + on a set adds a variant", (await setNode("set_size")).c
 const altDrop = (componentId, instanceId) =>
   page.evaluate(
     ({ cid, iid }) => {
-      const el = document.querySelector(`[data-element-id="${iid}"]`);
+      const r = window.__FISH_BRIDGE__.getScreenBox(iid);
       const root = document.querySelector('[data-canvas-root="true"]');
-      if (!el || !root) return false;
-      const r = el.getBoundingClientRect();
+      if (!r || !root) return false;
       const dt = new DataTransfer();
       dt.setData("application/x-fish-asset", JSON.stringify({ componentId: cid }));
       root.dispatchEvent(

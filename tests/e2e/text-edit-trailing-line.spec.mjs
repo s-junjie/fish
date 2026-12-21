@@ -94,9 +94,8 @@ const boxes = () =>
   });
 
 const box = await page.evaluate(() => {
-  const n = document.querySelector('[data-element-id="t1"]');
-  const b = n.getBoundingClientRect();
-  return { x: b.x, y: b.y, w: b.width, h: b.height };
+  const b = window.__FISH_BRIDGE__.getScreenBox("t1");
+  return b ? { x: b.left, y: b.top, w: b.width, h: b.height } : null;
 });
 await page.mouse.dblclick(box.x + box.w / 2, box.y + 20);
 await page.waitForTimeout(250);
@@ -118,6 +117,43 @@ for (let i = 0; i < 3; i++) {
 
 const during = await element();
 const live = await boxes();
+const settledInk = () =>
+  page.evaluate(() => {
+    const stage = document.querySelector("[data-canvas-stage]");
+    const ctx = stage.getContext("2d");
+    const rect = stage.getBoundingClientRect();
+    const dpr = stage.width / rect.width;
+    const b = window.__FISH_BRIDGE__.getScreenBox("t1");
+    if (!b) return null;
+    const x0 = Math.max(0, Math.floor((b.left - rect.left) * dpr));
+    const x1 = Math.min(stage.width, Math.ceil((b.right - rect.left) * dpr));
+    const y0 = Math.max(0, Math.floor((b.top - rect.top) * dpr));
+    const y1 = Math.min(stage.height, Math.ceil((b.bottom - rect.top) * dpr));
+    const w = x1 - x0;
+    const h = y1 - y0;
+    if (w <= 0 || h <= 0) return null;
+    const data = ctx.getImageData(x0, y0, w, h).data;
+    let minY = Infinity;
+    let maxY = -1;
+    let ink = 0;
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const i = (y * w + x) * 4;
+        const lum = 0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2];
+        if (data[i + 3] < 128 || lum > 200) continue;
+        ink++;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    }
+    if (!ink) return null;
+    return {
+      boxTop: b.top,
+      boxBottom: b.bottom,
+      inkTop: rect.top + (minY + y0) / dpr,
+      inkBottom: rect.top + (maxY + y0 + 1) / dpr
+    };
+  });
 check(
   "three Backspaces delete three characters, not blank lines",
   during.content === "L\nI\nG\n",
@@ -143,12 +179,13 @@ await page.mouse.click(1000, 700);
 await page.waitForTimeout(300);
 const settled = await element();
 const after = await boxes();
+const settledPaint = await settledInk();
 check("committing keeps the content", settled.content === "L\nI\nG\n", JSON.stringify(settled.content));
-check("the settled paint carries no browser <br>", after.brs === 0, `${after.brs} br`);
+check("the settled paint carries no browser <br>", after.brs === 0 && after.editing === false, JSON.stringify(after));
 check(
   "the settled text still sits inside its box",
-  after.content && after.box && after.content.top >= after.box.top - 1,
-  after.content && after.box ? `content ${after.content.top} vs box ${after.box.top}` : "missing"
+  settledPaint != null && settledPaint.inkTop >= settledPaint.boxTop - 1 && settledPaint.inkBottom <= settledPaint.boxBottom + 1,
+  settledPaint ? `ink ${settledPaint.inkTop}-${settledPaint.inkBottom} vs box ${settledPaint.boxTop}-${settledPaint.boxBottom}` : "missing ink"
 );
 
 const failed = results.filter((r) => !r.ok).length;

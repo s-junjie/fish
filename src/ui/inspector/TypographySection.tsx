@@ -148,7 +148,7 @@ export function TypographySection({
   const mixedLineHeight = agreed((st) => st.lineHeight);
   const mixedLetterSpacing = agreed((st) => st.letterSpacing || 0);
   const rangeMixedFont = rangeSelection
-    ? spanRangeMixed(textElement, rangeSelection, (st) => st?.fontFamily ?? currentFont)
+    ? spanRangeMixed(textElement, rangeSelection, (st) => st?.fontFamily ?? (textStyle.fontFamily || DEFAULT_FONT_FAMILY))
     : false;
   const rangeMixedWeight = rangeSelection
     ? spanRangeMixed(textElement, rangeSelection, (st) => st?.fontWeight ?? (textStyle.fontWeight || 400))

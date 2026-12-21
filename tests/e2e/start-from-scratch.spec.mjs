@@ -169,7 +169,7 @@ await page.evaluate(() => {
   };
 });
 
-const stillPainted = () => page.evaluate(() => !!document.querySelector('[data-element-id="nf_a"]'));
+const stillPainted = () => page.evaluate(() => window.__FISH_BRIDGE__.getPaintedIds().includes("nf_a"));
 const elementCount = () => page.evaluate(() => window.__FISH_BRIDGE__.getElements().length);
 
 check("the tab holds a document to lose", (await elementCount()) === 1, `${await elementCount()} element(s)`);
@@ -191,7 +191,7 @@ await idle();
 const afterAccept = await elementCount();
 check("accepting it clears the canvas", afterAccept === 0, `${afterAccept} element(s)`);
 // The model is empty before the canvas is: one commit, one paint.
-await page.waitForSelector('[data-element-id="nf_a"]', { state: "detached", timeout: 2000 }).catch(() => {});
+await page.waitForFunction(() => !window.__FISH_BRIDGE__.getPaintedIds().includes("nf_a"), null, { timeout: 2000 }).catch(() => {});
 check("and the element this tab held is gone", (await stillPainted()) === false, String(await stillPainted()));
 const pickerCalls = await page.evaluate(() => window.__pickerCalls);
 check("it never reaches for a file picker", pickerCalls === 0, JSON.stringify(pickerCalls));

@@ -124,7 +124,7 @@ const instanceById = async (id) => activeElements(await doc()).find((e) => e.id 
 
 const pointOf = (id) =>
   page.evaluate((elId) => {
-    const r = document.querySelector(`[data-element-id="${elId}"]`).getBoundingClientRect();
+    const r = window.__FISH_BRIDGE__.getScreenBox(elId);
     return { x: r.left + r.width * 0.7, y: r.top + r.height * 0.6 };
   }, id);
 
@@ -249,9 +249,8 @@ const areaCenter = () =>
 
 const centerOf = (id) =>
   page.evaluate((elId) => {
-    const el = document.querySelector(`[data-element-id="${elId}"]`);
-    if (!el) return null;
-    const r = el.getBoundingClientRect();
+    const r = window.__FISH_BRIDGE__.getScreenBox(elId);
+    if (!r) return null;
     return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
   }, id);
 

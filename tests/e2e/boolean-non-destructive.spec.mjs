@@ -102,8 +102,7 @@ check(
 );
 
 const unionPathD = await page.evaluate((id) => {
-  const host = document.querySelector(`[data-element-id="${id}"] path`);
-  return host?.getAttribute("d") || "";
+  return window.__FISH_BRIDGE__.getNodeInfo(id)?.shapePathD || "";
 }, boolEl?.id ?? "");
 check("Boolean element renders non-empty SVG path on canvas", unionPathD.length > 0, `d.length=${unionPathD.length}`);
 
@@ -111,8 +110,8 @@ await page.click('[data-testid="boolean-op-subtract"]');
 await settle();
 const afterSub = await page.evaluate((id) => {
   const el = window.__FISH_BRIDGE__.getElements().find((e) => e.id === id);
-  const host = document.querySelector(`[data-element-id="${id}"] path`);
-  return { op: el?.booleanOp, width: el?.width, n: el?.children?.length, d: host?.getAttribute("d") || "" };
+  const d = window.__FISH_BRIDGE__.getNodeInfo(id)?.shapePathD || "";
+  return { op: el?.booleanOp, width: el?.width, n: el?.children?.length, d };
 }, boolEl?.id ?? "");
 check(
   "Switching boolean op via inspector updates booleanOp, width, and SVG path while keeping children",
@@ -226,7 +225,7 @@ await page.evaluate((id) => {
 await settle();
 const roundedState = await page.evaluate((id) => {
   const el = window.__FISH_BRIDGE__.getElements().find((e) => e.id === id);
-  const d = document.querySelector(`[data-element-id="${id}"] path`)?.getAttribute("d") || "";
+  const d = window.__FISH_BRIDGE__.getNodeInfo(id)?.shapePathD || "";
   return { borderRadius: el?.borderRadius, hasCurve: /[CQ]/i.test(d) };
 }, boolEl.id);
 check(
@@ -248,11 +247,11 @@ const holeBoolId = await page.evaluate(() => {
   return h?.id ?? null;
 });
 const holeScreenBox = holeBoolId
-  ? await page.locator(`[data-element-id="${holeBoolId}"]`).boundingBox()
+  ? await page.evaluate((id) => window.__FISH_BRIDGE__.getScreenBox(id), holeBoolId)
   : null;
 if (holeScreenBox) {
-  const cx = holeScreenBox.x + holeScreenBox.width / 2;
-  const cy = holeScreenBox.y + holeScreenBox.height / 2;
+  const cx = holeScreenBox.left + holeScreenBox.width / 2;
+  const cy = holeScreenBox.top + holeScreenBox.height / 2;
   await page.mouse.dblclick(cx, cy);
   await settle();
 }

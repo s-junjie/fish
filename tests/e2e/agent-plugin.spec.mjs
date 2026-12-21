@@ -339,7 +339,11 @@ const frameAndChild = await page.evaluate(() => {
   return { frameId: frame?.id ?? "", childId: frame?.children?.[0]?.id ?? "" };
 });
 if (!frameAndChild.frameId || !frameAndChild.childId) throw new Error("missing nested child element for pick test");
-await page.locator(`[data-canvas-root] [data-element-id="${frameAndChild.childId}"]`).click({ force: true });
+const childPoint = await page.evaluate((id) => {
+  const b = window.__FISH_BRIDGE__.getScreenBox(id);
+  return b ? { x: b.left + b.width / 2, y: b.top + b.height / 2 } : null;
+}, frameAndChild.childId);
+await page.mouse.click(childPoint.x, childPoint.y);
 const pickedIdsAfterCanvasClick = await composerInput.locator("[data-mention-id]").evaluateAll((els) =>
   els.map((el) => el.getAttribute("data-mention-id"))
 );
@@ -348,9 +352,10 @@ check(
   pickedIdsAfterCanvasClick.length === 1 && pickedIdsAfterCanvasClick[0] === frameAndChild.frameId,
   JSON.stringify(pickedIdsAfterCanvasClick)
 );
-await page
-  .locator(`[data-canvas-root] [data-element-id="${frameAndChild.childId}"]`)
-  .click({ modifiers: [process.platform === "darwin" ? "Meta" : "Control"], force: true });
+const pickModKey = process.platform === "darwin" ? "Meta" : "Control";
+await page.keyboard.down(pickModKey);
+await page.mouse.click(childPoint.x, childPoint.y);
+await page.keyboard.up(pickModKey);
 const pickedIdsAfterModClick = await composerInput.locator("[data-mention-id]").evaluateAll((els) =>
   els.map((el) => el.getAttribute("data-mention-id"))
 );

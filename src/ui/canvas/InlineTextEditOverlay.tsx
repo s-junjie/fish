@@ -99,7 +99,12 @@ export function InlineTextEditOverlay({
   };
 
   return (
-    <g data-overlay="true" data-inline-text-edit="true" transform={transform}>
+    <g
+      data-overlay="true"
+      data-inline-text-edit="true"
+      data-element-id={el.id}
+      transform={transform}
+    >
       <SvgTextNode
         el={el}
         isEditingText={true}

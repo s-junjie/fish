@@ -98,9 +98,8 @@ const inDoc = async (id) => {
 };
 const boxOf = (id) =>
   page.evaluate((elId) => {
-    const n = document.querySelector(`[data-element-id="${CSS.escape(elId)}"]`);
-    if (!n) return null;
-    const b = n.getBoundingClientRect();
+    const b = window.__FISH_BRIDGE__.getScreenBox(elId);
+    if (!b) return null;
     return { left: b.left, top: b.top, right: b.right, bottom: b.bottom, width: b.width, height: b.height };
   }, id);
 const idle = async () => {
@@ -129,13 +128,13 @@ check(
   Math.abs(paintedGap - 100) <= 1,
   `painted=${paintedGap} at zoom ${zoom}`
 );
-check("three children render", seeded.length === 1 && (await page.evaluate(() => document.querySelectorAll("[data-element-id]").length)) === 4);
+check("three children render", seeded.length === 1 && (await page.evaluate(() => window.__FISH_BRIDGE__.getPaintedIds().length)) === 4);
 
 // ---- 1. hide the middle child ---------------------------------------------
 await page.click('[data-layer-eye="h_b"]');
 await idle();
 
-const hiddenRow = await page.evaluate(() => document.querySelector('[data-element-id="h_b"]') === null);
+const hiddenRow = await page.evaluate(() => !window.__FISH_BRIDGE__.getPaintedIds().includes("h_b"));
 const afterHide = await inDoc("hide_stack");
 check("the hidden child is no longer painted", hiddenRow === true);
 check(

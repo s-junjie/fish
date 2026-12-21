@@ -141,8 +141,7 @@ const model = await page.evaluate(() => {
 });
 const paintedChild = (id) =>
   page.evaluate((elId) => {
-    const n = document.querySelector(`[data-element-id="${CSS.escape(elId)}"]`);
-    const b = n.getBoundingClientRect();
+    const b = window.__FISH_BRIDGE__.getScreenBox(elId);
     return { left: b.left, top: b.top, width: b.width, height: b.height };
   }, id);
 const aPainted = await paintedChild("a");

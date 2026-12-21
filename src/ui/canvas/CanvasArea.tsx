@@ -708,9 +708,8 @@ isCanvasOnlyView ? (e: any) => void openLinkFromEvent(e) : onCanvasClick
           booleanPreview={booleanPreview}
           onElementMouseDown={onElementMouseDown}
           onDoubleClickElement={(_e, el) => {
-            if (el.type === "text") {
-              onStartCanvasTextEdit(el as TextElement);
-            } else if (
+            if (
+              el.type !== "text" &&
               !isContainer(el) &&
               el.type !== "instance" &&
               !(el as { __instanceId?: string }).__instanceId

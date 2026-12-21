@@ -417,6 +417,47 @@ const centreIn = (page, scope, id) =>
     { s: scope, elId: id }
   );
 
+const pixelOf = (page, id, fx, fy) =>
+  page.evaluate(
+    ({ id, fx, fy }) => {
+      const box = window.__FISH_BRIDGE__.getScreenBox(id);
+      const stage = document.querySelector("[data-canvas-stage]");
+      if (!box || !stage) return null;
+      const rect = stage.getBoundingClientRect();
+      const dpr = stage.width / rect.width;
+      const ctx = stage.getContext("2d");
+      const x = Math.round((box.left + box.width * fx - rect.left) * dpr);
+      const y = Math.round((box.top + box.height * fy - rect.top) * dpr);
+      const d = ctx.getImageData(x, y, 1, 1).data;
+      return `${d[0]},${d[1]},${d[2]},${d[3]}`;
+    },
+    { id, fx, fy }
+  );
+
+const brightPixels = (page, id, padding = 0) =>
+  page.evaluate(
+    ({ id, padding }) => {
+      const box = window.__FISH_BRIDGE__.getScreenBox(id);
+      const stage = document.querySelector("[data-canvas-stage]");
+      if (!box || !stage) return -1;
+      const rect = stage.getBoundingClientRect();
+      const dpr = stage.width / rect.width;
+      const ctx = stage.getContext("2d");
+      const x0 = Math.max(0, Math.floor((box.left - padding - rect.left) * dpr));
+      const y0 = Math.max(0, Math.floor((box.top - padding - rect.top) * dpr));
+      const x1 = Math.min(stage.width, Math.ceil((box.right + padding - rect.left) * dpr));
+      const y1 = Math.min(stage.height, Math.ceil((box.bottom + padding - rect.top) * dpr));
+      if (x1 <= x0 || y1 <= y0) return 0;
+      const data = ctx.getImageData(x0, y0, x1 - x0, y1 - y0).data;
+      let bright = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        if (data[i + 3] >= 128 && data[i] >= 230 && data[i + 1] >= 230 && data[i + 2] >= 230) bright++;
+      }
+      return bright;
+    },
+    { id, padding }
+  );
+
 const counter = (page) =>
   page.evaluate(() => document.querySelector("[data-present-counter]")?.textContent?.trim() ?? null);
 
@@ -949,6 +990,8 @@ check(
   "interaction panel enables delayMs field when delay trigger is chosen",
   await page.evaluate(() => !!document.querySelector('[data-interaction-delay="true"]'))
 );
+await page.selectOption('[data-interaction-trigger-select="true"]', "click");
+await idle(page);
 
 await page.evaluate(() => window.__FISH_BRIDGE__.selectElements([]));
 await idle(page);
@@ -975,11 +1018,18 @@ await idle(page);
 
 const startTag = await page.evaluate(() => {
   const tag = document.querySelector('[data-frame-start-tag="f2"]');
-  const frame = document.querySelector('[data-element-id="f2"]');
+  const frame = window.__FISH_BRIDGE__.getScreenBox("f2");
   if (!tag || !frame) return null;
   return {
     tag: tag.getBoundingClientRect().toJSON(),
-    frame: frame.getBoundingClientRect().toJSON(),
+    frame: {
+      left: frame.left,
+      right: frame.right,
+      top: frame.top,
+      bottom: frame.bottom,
+      width: frame.width,
+      height: frame.height
+    },
     pill: Boolean(tag.querySelector("rect")),
     inlineBadge: Boolean(document.querySelector("[data-frame-start-badge]"))
   };
@@ -995,7 +1045,7 @@ check(
 
 const startDrag = await page.evaluate(() => {
   const tag = document.querySelector('[data-frame-start-tag="f2"]').getBoundingClientRect();
-  const target = document.querySelector('[data-element-id="f1"]').getBoundingClientRect();
+  const target = window.__FISH_BRIDGE__.getScreenBox("f1");
   return {
     from: { x: tag.left + tag.width / 2, y: tag.top + tag.height / 2 },
     to: { x: target.left + target.width / 2, y: target.top + target.height / 2 }
@@ -1319,24 +1369,17 @@ const followParentStored = await page.evaluate(() => {
 await page.evaluate(() => window.__FISH_BRIDGE__.selectElement("follow_btn"));
 await idle(page);
 await armState(page, "hover");
-const followEditorPreview = await page.evaluate(() => {
-  const btnFill = document
-    .querySelector('[data-stage-transform] [data-element-id="follow_btn"] :is(rect, path)[fill]:not([fill="transparent"])')
-    ?.getAttribute("fill");
-  const textFill = document
-    .querySelector('[data-stage-transform] [data-element-id="follow_btn_text"] foreignObject')
-    ?.getAttribute("data-text-fill");
-  const iconStroke = document
-    .querySelector('[data-stage-transform] [data-element-id="follow_btn_icon"] :is(path, rect)[stroke]:not([stroke="transparent"])')
-    ?.getAttribute("stroke");
-  return { btnFill, textFill, iconStroke };
-});
+const followEditorPreview = {
+  btnFill: await pixelOf(page, "follow_btn", 0.05, 0.5),
+  textBright: await brightPixels(page, "follow_btn_text", 1),
+  iconBright: await brightPixels(page, "follow_btn_icon", 2)
+};
 check(
   "followParentState toggle stores flag and previews child hover colors when parent button hovers",
   followParentStored &&
-  followEditorPreview.btnFill?.toLowerCase() === "#111111" &&
-  followEditorPreview.textFill?.toLowerCase() === "#ffffff" &&
-  followEditorPreview.iconStroke?.toLowerCase() === "#ffffff",
+  followEditorPreview.btnFill === "17,17,17,255" &&
+  followEditorPreview.textBright > 0 &&
+  followEditorPreview.iconBright > 0,
   JSON.stringify({ followParentStored, ...followEditorPreview })
 );
 
@@ -1361,8 +1404,8 @@ await idle(page);
 await page.fill('[data-ui-panel="right"] input[data-hex-input]', "E8A33D");
 await page.keyboard.press("Enter");
 await idle(page);
+const hoverPreviewFill = await pixelOf(page, "btn_state_demo", 0.5, 0.5);
 const hoverEditState = await page.evaluate(() => {
-  const shape = document.querySelector('[data-stage-transform] [data-element-id="btn_state_demo"] :is(rect, path)[fill]:not([fill="transparent"])');
   const d = window.__FISH_BRIDGE__.getDoc();
   const f1 = d.pages[0].children.find((e) => e.id === "f1");
   const el = f1.children.find((e) => e.id === "btn_state_demo");
@@ -1371,7 +1414,6 @@ const hoverEditState = await page.evaluate(() => {
     hoverFill: el.hover?.fills?.[0]?.color,
     baseFlipX: el.flipX,
     hoverFlipX: el.hover?.flipX,
-    previewFill: shape?.getAttribute("fill"),
     armed: document.querySelector('[data-element-state-toggle="true"]')?.getAttribute("data-element-state"),
     dot: Boolean(document.querySelector('[data-element-state-dot="true"]')),
     fillsMarked: Boolean(document.querySelector('[data-inspector-modified="fills"]')),
@@ -1390,8 +1432,8 @@ check(
   hoverEditState.hoverFill?.toLowerCase() === "#e8a33d" &&
   hoverEditState.baseFlipX === undefined &&
   hoverEditState.hoverFlipX === true &&
-  hoverEditState.previewFill?.toLowerCase() === "#e8a33d",
-  JSON.stringify({ hasStateBar, constraintsHiddenInHover, ...hoverEditState })
+  hoverPreviewFill === "232,163,61,255",
+  JSON.stringify({ hasStateBar, constraintsHiddenInHover, hoverPreviewFill, ...hoverEditState })
 );
 
 await page.click("[data-present-button]");
@@ -1426,7 +1468,7 @@ const followBox = await page.evaluate(() => {
 });
 if (followBox) {
   await page.mouse.move(followBox.x, followBox.y);
-  await page.waitForTimeout(80);
+  await idle(page);
 }
 const readFollowColors = () =>
   page.evaluate(() => {
@@ -1444,7 +1486,7 @@ const readFollowColors = () =>
   });
 const followHoverColors = await readFollowColors();
 await page.mouse.move(10, 10);
-await page.waitForTimeout(80);
+await idle(page);
 const followLeaveColors = await readFollowColors();
 
 const instFollowBox = await page.evaluate(() => {
@@ -1455,7 +1497,7 @@ const instFollowBox = await page.evaluate(() => {
 });
 if (instFollowBox) {
   await page.mouse.move(instFollowBox.x, instFollowBox.y);
-  await page.waitForTimeout(80);
+  await idle(page);
 }
 const readInstFollow = () =>
   page.evaluate(() => {
@@ -1469,7 +1511,7 @@ const readInstFollow = () =>
   });
 const instFollowHover = await readInstFollow();
 await page.mouse.move(10, 10);
-await page.waitForTimeout(80);
+await idle(page);
 const instFollowLeave = await readInstFollow();
 check(
   "element hover and pressed styles activate and revert cleanly in presentation",

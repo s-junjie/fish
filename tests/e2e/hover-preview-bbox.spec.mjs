@@ -93,9 +93,8 @@ const settle = () => page.evaluate(() => new Promise((r) => requestAnimationFram
  */
 const measureHover = (id) =>
   page.evaluate((elId) => {
-    const art = document.querySelector(`[data-element-id="${elId}"] [data-hit="true"]`);
-    if (!art) return null;
-    const artBox = art.getBoundingClientRect();
+    const artBox = window.__FISH_BRIDGE__.getScreenBox(elId);
+    if (!artBox) return null;
     // The preview is the dashed rect drawn when hovering an unselected layer.
     const dashed = [...document.querySelectorAll("rect[stroke-dasharray]")].filter((r) => {
       const s = getComputedStyle(r);
@@ -112,8 +111,8 @@ const measureHover = (id) =>
 const cmdHoverOver = async (id) => {
   const m = await measureHover(id);
   if (!m) return null;
-  const x = m.art.x + m.art.width / 2;
-  const y = m.art.y + m.art.height / 2;
+  const x = m.art.left + m.art.width / 2;
+  const y = m.art.top + m.art.height / 2;
   await page.keyboard.down("Meta");
   await page.mouse.move(x, y);
   await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
@@ -123,7 +122,7 @@ const cmdHoverOver = async (id) => {
   return measureHover(id);
 };
 
-const center = (b) => ({ x: b.x + b.width / 2, y: b.y + b.height / 2 });
+const center = (b) => ({ x: (b.x ?? b.left) + b.width / 2, y: (b.y ?? b.top) + b.height / 2 });
 
 const scenario = async (name, elements, id, expectedTurn) => {
   await applySetup(elements);

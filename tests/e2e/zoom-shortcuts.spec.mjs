@@ -64,9 +64,8 @@ const idle = async () => {
 
 const boxOf = (id) =>
   page.evaluate((elId) => {
-    const n = document.querySelector(`[data-element-id="${CSS.escape(elId)}"]`);
-    if (!n) return null;
-    const b = n.getBoundingClientRect();
+    const b = window.__FISH_BRIDGE__.getScreenBox(elId);
+    if (!b) return null;
     return { left: b.left, top: b.top, right: b.right, bottom: b.bottom, width: b.width, height: b.height };
   }, id);
 
@@ -126,7 +125,7 @@ check(
   JSON.stringify(canvasRoot)
 );
 
-const seeded = await page.evaluate(() => document.querySelectorAll("[data-element-id]").length);
+const seeded = await page.evaluate(() => window.__FISH_BRIDGE__.getPaintedIds().length);
 check("both fixture layers render", seeded === 2, `rendered=${seeded}`);
 
 const initial = await view();

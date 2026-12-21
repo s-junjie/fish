@@ -118,7 +118,7 @@ await settle();
 await page.evaluate(() => window.__FISH_BRIDGE__.selectElement("T1"));
 await settle();
 const p = await page.evaluate(() => {
-  const svg = document.querySelector("svg.pointer-events-auto");
+  const svg = document.querySelector("[data-canvas-root] svg");
   const box = svg.parentElement.getBoundingClientRect();
   const stage = document.querySelector("[data-stage-transform]");
   const raw =

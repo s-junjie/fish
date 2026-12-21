@@ -54,9 +54,20 @@ const applySetup = (elements) =>
     bridge.setElements(els, { canvas: { ...base.canvas, width: 4000, height: 3000 } });
   }, elements);
 
+const paintsNode = (id) =>
+  page.evaluate((elId) => window.__FISH_BRIDGE__.getPaintedIds().includes(elId), id);
+const hasMissingPlaceholder = () =>
+  page.evaluate(() => {
+    const bridge = window.__FISH_BRIDGE__;
+    return bridge.getPaintedIds().some((id) => {
+      const node = bridge.getNodeInfo(id);
+      return node && node.fills.some((f) => typeof f.color === "string" && f.color.toLowerCase().includes("239, 68, 68"));
+    });
+  });
+
 const readView = () =>
   page.evaluate(() => {
-    const svg = document.querySelector("svg.pointer-events-auto");
+    const svg = document.querySelector("[data-canvas-root] svg");
     const box = svg.parentElement.getBoundingClientRect();
     const m = /translate\((-?[\d.]+), (-?[\d.]+)\) scale\(([\d.]+)\)/.exec((() => { const s = document.querySelector("[data-stage-transform]"); const a = s && s.getAttribute("transform"); if (a) return a; const svg = s && s.ownerSVGElement; const t = svg ? getComputedStyle(svg).transform : ""; const m = /matrix\(([\d.eE+-]+), 0, 0, ([\d.eE+-]+), ([\d.eE+-]+), ([\d.eE+-]+)\)/.exec(t); return m ? "translate(" + m[3] + ", " + m[4] + ") scale(" + m[1] + ")" : null; })());
     return {
@@ -275,25 +286,26 @@ await applySetup([
   { id: "inst1", type: "instance", name: "Button", componentId: "comp1", x: 700, y: 600, width: 200, height: 80 }
 ]);
 await settle();
-check("the instance paints its master", await page.locator('[data-element-id="inst1_comp1_label"]').count(), 1);
+check("the instance paints its master", await paintsNode("inst1_comp1_label"), true);
 
 await select("comp1");
 await rightClickWorld(400, 640);
 await clickItem("cut");
 check("the cut removed the master from the document", await findIn("comp1"), null);
-check("the instance keeps painting its master through the cut", await page.locator('[data-element-id="inst1_comp1_label"]').count(), 1);
-check("and never shows the missing-master placeholder", await page.locator('rect[fill="rgba(239, 68, 68, 0.08)"]').count(), 0);
+check("the instance keeps painting its master through the cut", await paintsNode("inst1_comp1_label"), true);
+check("and never shows the missing-master placeholder", await hasMissingPlaceholder(), false);
 
-await page.keyboard.press("Meta+V");
+const PASTE_KEY = process.platform === "darwin" ? "Meta+V" : "Control+v";
+await page.keyboard.press(PASTE_KEY);
 await settle();
 const back = await findIn("comp1");
 check("the paste brings the master back", Boolean(back), true);
 check("with the id every instance links to", back.id, "comp1");
 check("at the position it was cut from", [back.x, back.y], [300, 600]);
-check("the instance paints its master again", await page.locator('[data-element-id="inst1_comp1_label"]').count(), 1);
-check("and the placeholder is gone", await page.locator('rect[fill="rgba(239, 68, 68, 0.08)"]').count(), 0);
+check("the instance paints its master again", await paintsNode("inst1_comp1_label"), true);
+check("and the placeholder is gone", await hasMissingPlaceholder(), false);
 
-await page.keyboard.press("Meta+V");
+await page.keyboard.press(PASTE_KEY);
 await settle();
 const afterRepeat = await page.evaluate(() => {
   const els = window.__FISH_BRIDGE__.getElements();
@@ -334,7 +346,7 @@ check(
   await page.locator("text=/last known definition/").count() > 0,
   true
 );
-check("and the instances really still paint", await page.locator('[data-element-id="inst1_comp1_label"]').count(), 1);
+check("and the instances really still paint", await paintsNode("inst1_comp1_label"), true);
 
 await applySetup([
   {
@@ -350,7 +362,7 @@ await applySetup([
   { id: "inst1", type: "instance", name: "Chip", componentId: "comp1", x: 700, y: 600, width: 200, height: 80 }
 ]);
 await settle();
-check("the instance paints the child it projects", await page.locator('[data-element-id="inst1_comp1_label"]').count(), 1);
+check("the instance paints the child it projects", await paintsNode("inst1_comp1_label"), true);
 
 await select("inst1_comp1_label");
 await rightClickWorld(200, 520);
@@ -448,15 +460,15 @@ check(
   [{ type: "solid", color: "#3B82F6" }]
 );
 const projectedPaint = await page.evaluate(() => {
-  const host = document.querySelector('[data-element-id="inst1_comp1_label"]');
-  if (!host) return null;
-  const paint = host.querySelector("path:not([data-hit])");
+  const node = window.__FISH_BRIDGE__.getNodeInfo("inst1_comp1_label");
+  if (!node) return null;
+  const fill = node.fills.find((f) => typeof f.color === "string");
   return {
-    fill: paint ? getComputedStyle(paint).fill : null,
-    opacity: host.getAttribute("opacity")
+    fill: fill ? fill.color.toLowerCase() : null,
+    opacity: String(node.opacity)
   };
 });
-check("the canvas repaints it in the source's colour", projectedPaint.fill, "rgb(249, 115, 22)");
+check("the canvas repaints it in the source's colour", projectedPaint.fill, "#f97316");
 check("and carries the pasted opacity", projectedPaint.opacity, "0.4");
 
 await select("inst1_comp1_label");
@@ -474,7 +486,7 @@ await select("inst1_comp1_label");
 await rightClickWorld(200, 520);
 await clickItem("copy");
 await page.evaluate(() => window.__FISH_BRIDGE__.selectElement(""));
-await page.keyboard.press("Meta+V");
+await page.keyboard.press(PASTE_KEY);
 await settle();
 const pastedChild = await page.evaluate(() => {
   const els = window.__FISH_BRIDGE__.getElements();
@@ -489,7 +501,7 @@ check(
 );
 check("it kept the master's corner radius", pastedChild[0]?.radius, 8);
 check("and it is a real node, not a clone that refuses every edit", pastedChild[0]?.derived, null);
-check("the instance still paints its own child", await page.locator('[data-element-id="inst1_comp1_label"]').count(), 1);
+check("the instance still paints its own child", await paintsNode("inst1_comp1_label"), true);
 check(
   "and no second instance was minted",
   await page.evaluate(() => window.__FISH_BRIDGE__.getElements().filter((e) => e.type === "instance").length),
@@ -513,7 +525,7 @@ check("deleting one hides it inside this instance only", await overrideFor("visi
   "visible",
   false
 ]);
-check("and the canvas stops painting it", await page.locator('[data-element-id="inst1_comp1_label"]').count(), 0);
+check("and the canvas stops painting it", await paintsNode("inst1_comp1_label"), false);
 check(
   "while the master still carries it",
   await page.evaluate(() => {

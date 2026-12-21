@@ -59,6 +59,7 @@ export function hitTestScene(
   for (let i = 0; i < candidates.length; i++) {
     const node = scene.nodes[candidates[i]];
     if (!node || node.isMask || node.el.visible === false) continue;
+    if (node.el.locked === true) continue;
     if (excludeIds && excludeIds.has(node.id)) continue;
     if (!passesClipChain(node.clips, worldX, worldY)) continue;
     if (node.mask && !passesMaskClip(node.mask, worldX, worldY)) continue;
@@ -157,6 +158,16 @@ function hitTestNode(node: RenderNode, wx: number, wy: number, tolerance: number
   }
 
   if (ownsInterior) {
+    const ctx = getHitContext();
+    const path = node.shapePathD ? getCachedPath2D(node.shapePathD) : null;
+    if (ctx && path) {
+      if (ctx.isPointInPath(path, local.x, local.y, node.fillRule)) return true;
+      if (node.strokes.length > 0) {
+        ctx.lineWidth = Math.max(tolerance * 2, maxStrokeWidth(node.strokes));
+        if (ctx.isPointInStroke(path, local.x, local.y)) return true;
+      }
+      return false;
+    }
     return local.x >= 0 && local.y >= 0 && local.x <= node.width && local.y <= node.height;
   }
 

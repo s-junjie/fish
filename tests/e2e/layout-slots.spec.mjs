@@ -140,10 +140,9 @@ await page.evaluate(() => {
 
 const boxOf = (id) =>
   page.evaluate((elId) => {
-    const el = document.querySelector(`[data-element-id="${elId}"]`);
-    if (!el) return null;
-    const r = el.getBoundingClientRect();
-    return { x: r.x, y: r.y, width: r.width, height: r.height };
+    const r = window.__FISH_BRIDGE__.getScreenBox(elId);
+    if (!r) return null;
+    return { x: r.left, y: r.top, width: r.width, height: r.height };
   }, id);
 
 const orderOf = () =>

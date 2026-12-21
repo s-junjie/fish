@@ -97,7 +97,7 @@ check("a pinch over the inspector is swallowed", await wheelAt(rightX, rightY, {
 // written as a capturing listener or a stopPropagation, the wheel would never reach
 // the canvas and pinching on the canvas would do nothing at all.
 const before = await readView();
-const svgBox = await page.locator("svg.pointer-events-auto").boundingBox();
+const svgBox = await page.locator("[data-canvas-root] svg").boundingBox();
 await wheelAt(svgBox.x + svgBox.width * 0.5, svgBox.y + svgBox.height * 0.5, { ctrl: true });
 await settle();
 const after = await readView();

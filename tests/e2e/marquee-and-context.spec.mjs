@@ -69,10 +69,9 @@ await settle();
 
 const boxOf = (id) =>
   page.evaluate((elId) => {
-    const g = document.querySelector(`[data-element-id="${elId}"]`);
-    const shape = [...g.querySelectorAll("path, rect, ellipse, polygon")].find((n) => n.closest("[data-element-id]") === g);
-    const r = shape.getBoundingClientRect();
-    return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, x: r.x + r.width / 2, y: r.y + r.height / 2 };
+    const b = window.__FISH_BRIDGE__.getScreenBox(elId);
+    if (!b) return null;
+    return { left: b.left, top: b.top, right: b.right, bottom: b.bottom, x: (b.left + b.right) / 2, y: (b.top + b.bottom) / 2 };
   }, id);
 
 // ------------------------------------------------------------------ right click
@@ -94,7 +93,7 @@ await settle();
   await page.evaluate(() => window.__FISH_BRIDGE__.selectElements([]));
   await settle();
   const host = await page.evaluate(() => {
-    const r = document.querySelector("svg.pointer-events-auto").parentElement.getBoundingClientRect();
+    const r = document.querySelector("[data-canvas-root] svg").parentElement.getBoundingClientRect();
     return { x: r.x + 20, y: r.y + r.height - 20 };
   });
   await page.mouse.click(host.x, host.y, { button: "right" });

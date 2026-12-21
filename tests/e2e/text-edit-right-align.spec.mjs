@@ -88,11 +88,18 @@ const readModel = (id) =>
 
 const readDom = (id) =>
   page.evaluate((id) => {
-    const g = document.querySelector(`[data-element-id="${id}"]`);
+    const g =
+      document.querySelector(`[data-inline-text-edit="true"][data-element-id="${id}"]`) ??
+      document.querySelector(`[data-element-id="${id}"]`);
     const fo = g?.querySelector("foreignObject");
     const ce = fo?.querySelector("[contenteditable]");
     const selRect = document.querySelector('[data-selection-overlay="true"] rect');
-    const foBox = fo ? fo.getBoundingClientRect() : null;
+    const bridgeBox = window.__FISH_BRIDGE__.getScreenBox(id);
+    const foBox = fo
+      ? fo.getBoundingClientRect()
+      : bridgeBox
+        ? { left: bridgeBox.left, right: bridgeBox.right, top: bridgeBox.top, bottom: bridgeBox.bottom }
+        : null;
     const ceBox = ce ? ce.getBoundingClientRect() : null;
     const selBox = selRect ? selRect.getBoundingClientRect() : null;
     let inkRight = null;
@@ -192,7 +199,7 @@ check(
 );
 
 // Clear all text, then retype
-await page.keyboard.press("Meta+a");
+await page.keyboard.press(process.platform === "darwin" ? "Meta+a" : "Control+a");
 await page.keyboard.press("Backspace");
 await page.waitForTimeout(150);
 const cleared = await readModel("r_hug");

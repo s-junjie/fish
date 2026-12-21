@@ -75,6 +75,20 @@ await settle();
 
 await select(LINE.id);
 
+const lineEnds = (lineId) => {
+  const el = window.__FISH_BRIDGE__.getElements().find((e) => e.id === lineId);
+  const info = window.__FISH_BRIDGE__.getNodeInfo(lineId);
+  const stage = document.querySelector("[data-canvas-root] [data-stage-transform]");
+  const sm = stage.getScreenCTM();
+  const wm = info.worldMatrix;
+  const M = new DOMMatrix([sm.a, sm.b, sm.c, sm.d, sm.e, sm.f]).multiply(new DOMMatrix([wm.a, wm.b, wm.c, wm.d, wm.e, wm.f]));
+  const at = (x, y) => {
+    const q = new DOMPoint(x, y).matrixTransform(M);
+    return { x: q.x, y: q.y };
+  };
+  return [at(0, 0), at(el.dx, el.dy)];
+};
+
 const probe = await page.evaluate(
   ({ lineId }) => {
     // A node's own local point, in screen pixels, through whatever transform
@@ -83,12 +97,20 @@ const probe = await page.evaluate(
       const m = node.getScreenCTM();
       return { x: m.a * x + m.c * y + m.e, y: m.b * x + m.d * y + m.f };
     };
-    const group = document.querySelector(`g[data-element-id="${lineId}"]`);
-    const painted = [...group.querySelectorAll("line")].find((l) => l.getAttribute("stroke") === "#111111");
+    const el = window.__FISH_BRIDGE__.getElements().find((e) => e.id === lineId);
+    const info = window.__FISH_BRIDGE__.getNodeInfo(lineId);
+    const stage = document.querySelector("[data-canvas-root] [data-stage-transform]");
+    const sm = stage.getScreenCTM();
+    const wm = info.worldMatrix;
+    const M = new DOMMatrix([sm.a, sm.b, sm.c, sm.d, sm.e, sm.f]).multiply(new DOMMatrix([wm.a, wm.b, wm.c, wm.d, wm.e, wm.f]));
+    const at = (x, y) => {
+      const q = new DOMPoint(x, y).matrixTransform(M);
+      return { x: q.x, y: q.y };
+    };
     const dots = [...document.querySelectorAll("circle[data-line-endpoint-dot]")];
     const hitHandles = [...document.querySelectorAll("circle[data-line-endpoint]")];
     return {
-      ends: [toScreen(painted, +painted.getAttribute("x1"), +painted.getAttribute("y1")), toScreen(painted, +painted.getAttribute("x2"), +painted.getAttribute("y2"))],
+      ends: [at(0, 0), at(el.dx, el.dy)],
       dots: dots.map((d) => toScreen(d, +d.getAttribute("cx"), +d.getAttribute("cy"))),
       cursors: hitHandles.map((h) => h.style.cursor)
     };
@@ -106,12 +128,20 @@ const painted = () =>
       const m = node.getScreenCTM();
       return { x: m.a * x + m.c * y + m.e, y: m.b * x + m.d * y + m.f };
     };
-    const group = document.querySelector(`g[data-element-id="${lineId}"]`);
-    const stroke = [...group.querySelectorAll("line")].find((l) => l.getAttribute("stroke") === "#111111");
+    const el = window.__FISH_BRIDGE__.getElements().find((e) => e.id === lineId);
+    const info = window.__FISH_BRIDGE__.getNodeInfo(lineId);
+    const stage = document.querySelector("[data-canvas-root] [data-stage-transform]");
+    const sm = stage.getScreenCTM();
+    const wm = info.worldMatrix;
+    const M = new DOMMatrix([sm.a, sm.b, sm.c, sm.d, sm.e, sm.f]).multiply(new DOMMatrix([wm.a, wm.b, wm.c, wm.d, wm.e, wm.f]));
+    const at = (x, y) => {
+      const q = new DOMPoint(x, y).matrixTransform(M);
+      return { x: q.x, y: q.y };
+    };
     const dots = [...document.querySelectorAll("circle[data-line-endpoint-dot]")];
     return {
-      start: toScreen(stroke, +stroke.getAttribute("x1"), +stroke.getAttribute("y1")),
-      end: toScreen(stroke, +stroke.getAttribute("x2"), +stroke.getAttribute("y2")),
+      start: at(0, 0),
+      end: at(el.dx, el.dy),
       dot0: toScreen(dots[0], +dots[0].getAttribute("cx"), +dots[0].getAttribute("cy")),
       dot1: toScreen(dots[1], +dots[1].getAttribute("cx"), +dots[1].getAttribute("cy"))
     };
@@ -137,9 +167,9 @@ check(
 // is whether the box turns, not which spelling it used.
 await select(RECT.id);
 const boxRotation = await page.evaluate((id) => {
-  const node = document.querySelector(`g[data-element-id="${id}"]`);
-  if (!node) return null;
-  const m = node.getScreenCTM();
+  const info = window.__FISH_BRIDGE__.getNodeInfo(id);
+  if (!info) return null;
+  const m = info.worldMatrix;
   return (Math.atan2(m.b, m.a) * 180) / Math.PI;
 }, RECT.id);
 check(

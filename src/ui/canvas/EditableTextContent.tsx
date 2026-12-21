@@ -111,8 +111,10 @@ export function EditableTextContent({
   elRef.current = el;
 
   const saveSel = (sel: { start: number; end: number }) => {
+    const prev = savedSelectionRef.current;
+    if (prev && prev.start === sel.start && prev.end === sel.end) return;
     savedSelectionRef.current = sel;
-    ctx.onTextSelect?.(sel);
+    ctxRef.current.onTextSelect?.(sel);
   };
 
   const saveSelectionAfterHistory = (text: string) => {
@@ -154,8 +156,21 @@ export function EditableTextContent({
       e.preventDefault();
       applyModelEdit(range, inserted);
     };
+    const onSelectionChange = () => {
+      if (!isEditingRef.current) return;
+      const sel = getTextSelectionOffsets(node);
+      if (sel) saveSel(sel);
+    };
     node.addEventListener("beforeinput", onBeforeInput as EventListener);
-    return () => node.removeEventListener("beforeinput", onBeforeInput as EventListener);
+    if (isEditingText) {
+      document.addEventListener("selectionchange", onSelectionChange);
+    }
+    return () => {
+      node.removeEventListener("beforeinput", onBeforeInput as EventListener);
+      if (isEditingText) {
+        document.removeEventListener("selectionchange", onSelectionChange);
+      }
+    };
   }, [isEditingText]);
 
   const handleSelection = (target: HTMLElement) => {

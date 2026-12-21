@@ -117,9 +117,7 @@ const out = await page.evaluate(async (RUNS) => {
     whole: tspanStrings(whole),
     selection: tspanStrings(selection),
     wholeHasForeignObject: /<foreignObject/.test(whole),
-    painted: Array.from(document.querySelectorAll("svg foreignObject"))
-      .map((fo) => (fo.firstElementChild?.textContent || "").trim())
-      .filter(Boolean)
+    painted: window.__FISH_BRIDGE__.getScene().filter((n) => n.type === "text").map((n) => n.id)
   };
 }, RUNS);
 

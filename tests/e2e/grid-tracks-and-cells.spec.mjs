@@ -174,19 +174,17 @@ const docEl = async (id) => {
 const paintedDoc = (id, refSheet, refDoc) =>
   page.evaluate(
     ({ targetId, refId, refBox }) => {
-      const target = document.querySelector(`[data-element-id="${CSS.escape(targetId)}"]`);
-      const reference = document.querySelector(`[data-element-id="${CSS.escape(refId)}"]`);
+      const target = window.__FISH_BRIDGE__.getScreenBox(targetId);
+      const reference = window.__FISH_BRIDGE__.getScreenBox(refId);
       if (!target || !reference || refBox.width === 0) return null;
-      const r = reference.getBoundingClientRect();
-      const zoom = r.width / refBox.width;
-      const panX = r.left - refBox.x * zoom;
-      const panY = r.top - refBox.y * zoom;
-      const c = target.getBoundingClientRect();
+      const zoom = reference.width / refBox.width;
+      const panX = reference.left - refBox.x * zoom;
+      const panY = reference.top - refBox.y * zoom;
       return {
-        x: Math.round((c.left - panX) / zoom),
-        y: Math.round((c.top - panY) / zoom),
-        width: Math.round(c.width / zoom),
-        height: Math.round(c.height / zoom)
+        x: Math.round((target.left - panX) / zoom),
+        y: Math.round((target.top - panY) / zoom),
+        width: Math.round(target.width / zoom),
+        height: Math.round(target.height / zoom)
       };
     },
     { targetId: id, refId: refSheet.id, refBox: { x: refSheet.abs.x, y: refSheet.abs.y, width: refSheet.width, height: refSheet.height } }

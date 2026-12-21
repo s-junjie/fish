@@ -69,10 +69,9 @@ const elements = () =>
   );
 const boxOf = (id) =>
   page.evaluate((i) => {
-    const n = document.querySelector(`[data-element-id="${i}"]`);
-    if (!n) return null;
-    const r = n.getBoundingClientRect();
-    return { cx: r.x + r.width / 2, cy: r.y + r.height / 2, x: r.x, y: r.y, w: r.width, h: r.height };
+    const r = window.__FISH_BRIDGE__.getScreenBox(i);
+    if (!r) return null;
+    return { cx: r.left + r.width / 2, cy: r.top + r.height / 2, x: r.left, y: r.top, w: r.width, h: r.height };
   }, id);
 const clickButtonByTitle = async (title) => {
   const box = await page.evaluate((t) => {
@@ -135,7 +134,7 @@ if (union) {
     JSON.stringify({ x: result.x, y: result.y, w: result.width, h: result.height })
   );
   const renderedD = await page.evaluate(
-    (id) => document.querySelector(`[data-element-id="${id}"] path`)?.getAttribute("d") || "",
+    (id) => window.__FISH_BRIDGE__.getNodeInfo(id)?.shapePathD || "",
     result.id
   );
   const first = /^M (-?[\d.]+) (-?[\d.]+)/.exec(renderedD);

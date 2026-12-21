@@ -170,8 +170,8 @@ const pinCentre = () =>
   });
 
 const otherCentre = await page.evaluate(() => {
-  const r = document.querySelector('[data-element-id="cmt_other"]').getBoundingClientRect();
-  return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+  const r = window.__FISH_BRIDGE__.getScreenBox("cmt_other");
+  return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
 });
 yes(
   "the drop target is on screen (a press here can hit it)",

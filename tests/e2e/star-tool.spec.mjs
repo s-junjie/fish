@@ -137,9 +137,21 @@ const readStar = () =>
   }, STAR_ID);
 const paintedD = () =>
   page.evaluate(
-    (id) => document.querySelector(`[data-element-id="${id}"] path`)?.getAttribute("d") || "",
+    (id) => window.__FISH_BRIDGE__.getNodeInfo(id)?.shapePathD || "",
     STAR_ID
   );
+
+const bboxOfD = (d) => {
+  const nums = (d.match(/-?\d*\.?\d+/g) || []).map(Number);
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (let i = 0; i + 1 < nums.length; i += 2) {
+    minX = Math.min(minX, nums[i]);
+    maxX = Math.max(maxX, nums[i]);
+    minY = Math.min(minY, nums[i + 1]);
+    maxY = Math.max(maxY, nums[i + 1]);
+  }
+  return { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
+};
 
 // --- what is painted ------------------------------------------------------
 const d0 = await paintedD();
@@ -154,10 +166,10 @@ check("and no corner radius yet, so the outline is hard-edged", !d0.includes("C"
 // The ink sits inside the model box rather than filling it — a 5-point star
 // inscribed in a circle leaves the corners empty. Derived from getBBox, so it
 // is zoom-independent.
-const ink = await page.evaluate((id) => {
-  const bb = document.querySelector(`[data-element-id="${id}"] path`).getBBox();
-  return { w: bb.width, h: bb.height, top: bb.y };
-}, STAR_ID);
+const ink = (() => {
+  const bb = bboxOfD(d0);
+  return { w: bb.w, h: bb.h, top: bb.y };
+})();
 check(
   "the ink is inset from its box, as an inscribed star must be",
   ink.w < created.width && ink.h < created.height,
@@ -171,27 +183,19 @@ check("the top tip touches the box top", Math.abs(ink.top) < 0.01, `y=${ink.top}
 // disc is that some horizontal scan crosses the outline twice: a convex shape
 // fills exactly one run on every row, a star leaves a notch open between two
 // spikes. Judged on COLOUR, since the clone has a transparent (not page) ground.
-const shape = await page.evaluate(async () => {
-  const svg = document.querySelector("[data-canvas-root] svg");
-  const rect = svg.getBoundingClientRect();
-  const clone = svg.cloneNode(true);
-  clone.setAttribute("width", String(Math.round(rect.width)));
-  clone.setAttribute("height", String(Math.round(rect.height)));
-  const img = new Image();
-  await new Promise((res, rej) => {
-    img.onload = res;
-    img.onerror = rej;
-    img.src =
-      "data:image/svg+xml;charset=utf-8," +
-      encodeURIComponent(new XMLSerializer().serializeToString(clone));
-  });
-  const c = document.createElement("canvas");
-  c.width = Math.round(rect.width);
-  c.height = Math.round(rect.height);
-  const ctx = c.getContext("2d");
-  ctx.drawImage(img, 0, 0);
-  const data = ctx.getImageData(0, 0, c.width, c.height).data;
-  const ink = (x, y) => data[(Math.round(y) * c.width + Math.round(x)) * 4 + 3] >= 128;
+const shape = await page.evaluate(() => {
+  const stage = document.querySelector("[data-canvas-stage]");
+  const ctx = stage.getContext("2d");
+  const c = stage;
+  c.height;
+  const data = ctx.getImageData(0, 0, stage.width, stage.height).data;
+  const ink = (x, y) => {
+    const i = (Math.round(y) * stage.width + Math.round(x)) * 4;
+    const r = data[i];
+    const g = data[i + 1];
+    const b = data[i + 2];
+    return data[i + 3] >= 128 && Math.abs(r - 217) < 18 && Math.abs(g - 217) < 18 && Math.abs(b - 217) < 18;
+  };
 
   // Find the ink's own bbox first: the clone's user space does not line up with
   // the viewport, so hardcoded offsets sample empty canvas and answer nothing.
@@ -303,10 +307,10 @@ check(
   `cut ${cutAfterRadius?.slice(1).join()} -> ${/^M ([-\d.]+) ([-\d.]+)/.exec(dSmooth)?.slice(1).join()}`
 );
 // The tip is gone, because a radius of 18 out of a 250 box blunts it.
-const inkSmooth = await page.evaluate((id) => {
-  const bb = document.querySelector(`[data-element-id="${id}"] path`).getBBox();
-  return { top: bb.y, h: bb.height };
-}, STAR_ID);
+const inkSmooth = (() => {
+  const bb = bboxOfD(dSmooth);
+  return { top: bb.y, h: bb.h };
+})();
 check("the tip is gone once the corners are rounded", inkSmooth.top > 1, `top=${inkSmooth.top.toFixed(2)}`);
 
 check("the iOS preset is clickable", await page.evaluate(() => {
@@ -361,13 +365,7 @@ check(
 );
 
 // --- and the whole thing survives the export path -------------------------
-const exported = await page.evaluate(
-  (id) =>
-    new XMLSerializer().serializeToString(
-      document.querySelector(`[data-element-id="${id}"]`).cloneNode(true)
-    ),
-  STAR_ID
-);
+const exported = await page.evaluate(async () => await window.__fish.exportCanvasSvg());
 check(
   "the star serialises with real geometry, not a placeholder",
   exported.includes("<path") && / d="M\s[-\d.]/.test(exported),

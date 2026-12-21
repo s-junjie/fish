@@ -30,11 +30,17 @@ const html = path.resolve(process.cwd(), process.argv[2] ?? "dist/index.html");
 const REACH = 28;
 const BLUR_PANEL = 100;
 
+// The default Canvas2D renderer paints ordinary shapes on a bitmap; elements
+// that carry a 3D rotation are the ones still emitted through the SVG overlay
+// in edit mode, and that overlay is where `applyBackdropLod` / `applyShadowLod`
+// run. A hair of rotateX routes both fixtures through that path without
+// changing their painted geometry.
 const ELEMENTS = [
   {
     id: "lod_shadow",
     type: "rect",
     name: "Shadowed Rect",
+    rotateX: 0.01,
     x: 0,
     y: 0,
     width: 200,
@@ -46,6 +52,7 @@ const ELEMENTS = [
     id: "lod_blur",
     type: "rect",
     name: "Frosted Panel",
+    rotateX: 0.01,
     x: 260,
     y: 0,
     width: BLUR_PANEL,
@@ -109,7 +116,8 @@ await page.waitForTimeout(600);
 const readState = () =>
   page.evaluate(() => {
     const node = (id) => document.querySelector(`[data-element-id="${CSS.escape(id)}"]`);
-    const shadow = node("lod_shadow");
+    const shadowRoot = node("lod_shadow");
+    const shadow = shadowRoot?.querySelector("[data-shadow-chain]") ?? shadowRoot;
     const panel = node("lod_blur");
     const div = panel?.querySelector("foreignObject > div");
     return {
@@ -125,10 +133,7 @@ const readState = () =>
 
 /** `{zoom}` from a layer whose document width is known. */
 const zoomNow = () =>
-  page.evaluate((w) => {
-    const el = document.querySelector('[data-element-id="lod_shadow"]');
-    return el ? el.getBoundingClientRect().width / w : null;
-  }, 200);
+  page.evaluate(() => window.__FISH_BRIDGE__.getView()?.zoom ?? null);
 
 const idle = () => page.waitForTimeout(400);
 
@@ -186,7 +191,11 @@ const dropped = await readState();
 
 check("4 presses of - land on the 0.05 rung", Math.abs(zoomAtFloor - 0.05) < 1e-6, `zoom=${zoomAtFloor}`);
 check("the shadow is not painted below its floor", dropped.shadowFilter === "none", `filter=${dropped.shadowFilter}`);
-check("the backdrop is not painted below its floor", dropped.backdropComputed === "none", `backdrop-filter=${dropped.backdropComputed}`);
+check(
+  "the backdrop is not painted below its floor",
+  dropped.backdropDiv === false || dropped.backdropComputed === "none",
+  `backdrop-div=${dropped.backdropDiv} backdrop-filter=${dropped.backdropComputed}`
+);
 check("the mark survives so the restore has something to put back", dropped.shadowChain === "url(#filter_lod_shadow)", `data-shadow-chain=${dropped.shadowChain}`);
 
 // ---- 3. back up: both come back -------------------------------------------

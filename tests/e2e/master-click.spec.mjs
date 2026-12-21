@@ -123,9 +123,8 @@ await page.waitForTimeout(400);
 
 const centerOf = (id) =>
   page.evaluate((elId) => {
-    const g = document.querySelector(`[data-element-id="${elId}"]`);
-    if (!g) throw new Error(`element ${elId} is not rendered`);
-    const r = g.getBoundingClientRect();
+    const r = window.__FISH_BRIDGE__.getScreenBox(elId);
+    if (!r) throw new Error(`element ${elId} is not rendered`);
     return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
   }, id);
 
@@ -164,8 +163,8 @@ const click = async (id, times = 1) => clickAt(await centerOf(id), times);
 const clickInFrameAwayFromChild = async (frameId, childId, times = 1) => {
   const pt = await page.evaluate(
     ([f, c]) => {
-      const fr = document.querySelector(`[data-element-id="${f}"]`).getBoundingClientRect();
-      const cr = document.querySelector(`[data-element-id="${c}"]`).getBoundingClientRect();
+      const fr = window.__FISH_BRIDGE__.getScreenBox(f);
+      const cr = window.__FISH_BRIDGE__.getScreenBox(c);
       return {
         x: Math.min(cr.right + 24, fr.right - 8),
         y: Math.min(cr.bottom + 24, fr.bottom - 8)

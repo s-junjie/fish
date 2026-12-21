@@ -249,9 +249,8 @@ const canvasCentre = () =>
 
 const paintedCentre = (id) =>
   page.evaluate((elId) => {
-    const node = document.querySelector(`[data-element-id="${CSS.escape(elId)}"]`);
-    if (!node) return null;
-    const r = node.getBoundingClientRect();
+    const r = window.__FISH_BRIDGE__.getScreenBox(elId);
+    if (!r) return null;
     return { cx: r.left + r.width / 2, cy: r.top + r.height / 2 };
   }, id);
 

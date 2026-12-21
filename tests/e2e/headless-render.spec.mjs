@@ -86,11 +86,11 @@ const candidate = {
 const out = await page.evaluate(async (doc) => {
   const normalized = window.__fish.normalize(doc);
   window.__FISH_BRIDGE__.applyDoc(normalized.document);
-  const beforeFlush = document.querySelectorAll("[data-element-id]").length;
+  const beforeFlush = window.__FISH_BRIDGE__.getPaintedIds().length;
   await new Promise((r) =>
     requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 60)))
   );
-  const afterFlush = document.querySelectorAll("[data-element-id]").length;
+  const afterFlush = window.__FISH_BRIDGE__.getPaintedIds().length;
   const dataUrl = await window.__fish.exportCanvasPng({ scale: 1 });
   return { repairs: normalized.repairs, beforeFlush, afterFlush, dataUrl };
 }, candidate);

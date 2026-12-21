@@ -113,9 +113,9 @@ const seed = async () =>
 
 const boxOf = (id) =>
   page.evaluate((id) => {
-    const el = document.querySelector(`[data-element-id="${id}"]`);
-    const r = el.getBoundingClientRect();
-    return { cx: r.x + r.width / 2, cy: r.y + r.height / 2 };
+    const b = window.__FISH_BRIDGE__.getScreenBox(id);
+    if (!b) return null;
+    return { cx: b.left + b.width / 2, cy: b.top + b.height / 2 };
   }, id);
 
 /** The live model: content and runs, as the document holds them. */
@@ -343,7 +343,8 @@ await settle();
   await seed();
   await page.waitForTimeout(300);
   await openEditor("para");
-  await page.keyboard.press("Meta+a");
+  const SELECT_ALL = process.platform === "darwin" ? "Meta+a" : "Control+a";
+  await page.keyboard.press(SELECT_ALL);
   await page.waitForTimeout(100);
   await cdp.send("Input.imeSetComposition", { text: "zhongwen", selectionStart: 8, selectionEnd: 8 });
   await page.waitForTimeout(80);
@@ -413,7 +414,7 @@ await page.waitForTimeout(60);
   });
   await page.waitForTimeout(300);
   await openEditor("para");
-  await page.keyboard.press("Meta+a");
+  await page.keyboard.press(SELECT_ALL);
   await page.waitForTimeout(100);
   await cdp.send("Input.imeSetComposition", { text: "nihao", selectionStart: 5, selectionEnd: 5 });
   await page.waitForTimeout(80);

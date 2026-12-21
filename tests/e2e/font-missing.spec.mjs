@@ -94,24 +94,25 @@ await page.evaluate(async (doc) => {
   await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 120))));
 }, DOC);
 
-const painted = await page.evaluate(() => {
-  const marked = Array.from(document.querySelectorAll("[data-font-missing]")).map((node) => ({
-    family: node.getAttribute("data-font-missing"),
-    box: node.getAttribute("width") + "x" + node.getAttribute("height")
+const painted = await page.evaluate(async () => {
+  const marked = Array.from(document.querySelectorAll("[data-layer-missing-font]")).map((node) => ({
+    id: node.getAttribute("data-layer-missing-font"),
+    family: node.getAttribute("data-font-family"),
+    title: node.getAttribute("title")
   }));
   const gone = document.querySelector('[data-layer-row="gone"]');
   const fine = document.querySelector('[data-layer-row="fine"]');
   const rowMark = gone?.querySelector("[data-layer-missing-font]");
-  const stack = Array.from(document.querySelectorAll("foreignObject div")).find((node) =>
-    /NoSuchFishFace/.test(getComputedStyle(node).fontFamily)
-  );
+  const svg = await window.__fish.exportCanvasSvg();
+  const parsed = new DOMParser().parseFromString(svg, "image/svg+xml");
+  const stack = parsed.querySelector('g[data-element-id="gone"] text')?.getAttribute("font-family") ?? null;
   return {
     marked,
     rowMark: rowMark
       ? { family: rowMark.getAttribute("data-font-family"), title: rowMark.getAttribute("title") }
       : null,
     fineRowMarked: Boolean(fine?.querySelector("[data-layer-missing-font]")),
-    stack: stack ? getComputedStyle(stack).fontFamily : null,
+    stack,
     doc: window.__FISH_BRIDGE__.getElements()
   };
 });
@@ -119,7 +120,7 @@ const painted = await page.evaluate(() => {
 const gone = painted.doc.find((el) => el.id === "gone");
 const fine = painted.doc.find((el) => el.id === "fine");
 
-check("the canvas marks the text it cannot paint", painted.marked.some((m) => m.family === MISSING), JSON.stringify(painted.marked));
+check("the editor marks the text it cannot paint", painted.marked.some((m) => m.family === MISSING), JSON.stringify(painted.marked));
 check("the mark is only on the missing one", painted.marked.length === 1, `${painted.marked.length} marked`);
 check(
   "the canvas paints the author's family, with a documented substitute behind it",

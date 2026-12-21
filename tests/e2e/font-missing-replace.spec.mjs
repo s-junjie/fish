@@ -136,7 +136,7 @@ const substitute = async () => {
 };
 
 const snapshot = () =>
-  page.evaluate(() => {
+  page.evaluate(async () => {
     const walk = (list) =>
       list.flatMap((el) => [el, ...(el.children ? walk(el.children) : [])]);
     const all = walk(window.__FISH_BRIDGE__.getElements());
@@ -144,10 +144,17 @@ const snapshot = () =>
     for (const el of all) {
       if (el.type === "text") flat[el.id] = { family: el.style?.fontFamily, width: el.width };
     }
+    const svg = await window.__fish.exportCanvasSvg();
+    const parsed = new DOMParser().parseFromString(svg, "image/svg+xml");
+    const canvasMarks = new Set(
+      Array.from(parsed.querySelectorAll("text[font-family]"))
+        .filter((t) => /NoSuchFishFace/.test(t.getAttribute("font-family") || ""))
+        .map((t) => t.closest("g[data-element-id]")?.getAttribute("data-element-id") ?? "")
+    ).size;
     return {
       texts: flat,
       styles: (window.__FISH_BRIDGE__.getDoc().styles ?? []).map((s) => s.style?.fontFamily),
-      canvasMarks: document.querySelectorAll("[data-font-missing]").length,
+      canvasMarks,
       rowMarks: document.querySelectorAll("[data-layer-missing-font]").length,
       rows: Array.from(document.querySelectorAll("[data-missing-family]")).map((n) =>
         n.getAttribute("data-missing-family")
@@ -161,7 +168,7 @@ await load();
 
 // The panel is reachable without a refused gesture: the row's mark opens it.
 const beforeOpen = await snapshot();
-check("the canvas marks both layers set in the missing face", beforeOpen.canvasMarks === 2, String(beforeOpen.canvasMarks));
+check("the canvas paints both layers in the missing family", beforeOpen.canvasMarks === 2, String(beforeOpen.canvasMarks));
 check("the row marks both of them", beforeOpen.rowMarks === 2, String(beforeOpen.rowMarks));
 
 await openFromRow();
@@ -188,7 +195,7 @@ check(
   JSON.stringify(afterAll.texts)
 );
 check("the shared text style was rewritten too", afterAll.styles[0] === "system-ui", JSON.stringify(afterAll.styles));
-check("no canvas node is marked any more", afterAll.canvasMarks === 0, String(afterAll.canvasMarks));
+check("no layer still paints the missing family", afterAll.canvasMarks === 0, String(afterAll.canvasMarks));
 check("no layer row is marked any more", afterAll.rowMarks === 0, String(afterAll.rowMarks));
 check(
   "the frozen boxes re-measured with the new family's metrics",

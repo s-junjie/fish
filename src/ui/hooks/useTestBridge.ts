@@ -4,6 +4,8 @@ import { relayoutDocumentTree } from "../../core/compile";
 import { instanceSizeResolver } from "../../core/interactions/instance-size";
 import { clearHeldMasters } from "../../core/interactions/detached-masters";
 import { perfClear, perfTotals } from "../../core/perf";
+import { compileRenderScene, type RenderNode } from "../../core/engine/scene-graph";
+import { hitTestScene } from "../../core/engine/hit-test";
 
 export interface UseTestBridgeOptions {
   docRef: { current: DesignDocument };
@@ -16,6 +18,119 @@ export interface UseTestBridgeOptions {
 
 let live: UseTestBridgeOptions | null = null;
 let installed = false;
+
+function activeScene() {
+  const doc = live!.docRef.current;
+  return compileRenderScene(doc, getActivePage(doc).children);
+}
+
+function stageScreenMatrix(): DOMMatrix | null {
+  const stage = document.querySelector("[data-canvas-root] [data-stage-transform]") as SVGGElement | null;
+  if (!stage || typeof stage.getScreenCTM !== "function") return null;
+  return stage.getScreenCTM();
+}
+
+function projectBounds(m: DOMMatrix, minX: number, minY: number, maxX: number, maxY: number) {
+  const corners = [
+    [minX, minY],
+    [maxX, minY],
+    [maxX, maxY],
+    [minX, maxY]
+  ];
+  let left = Infinity;
+  let top = Infinity;
+  let right = -Infinity;
+  let bottom = -Infinity;
+  for (const [x, y] of corners) {
+    const p = new DOMPoint(x, y).matrixTransform(m);
+    left = Math.min(left, p.x);
+    top = Math.min(top, p.y);
+    right = Math.max(right, p.x);
+    bottom = Math.max(bottom, p.y);
+  }
+  return { left, top, right, bottom, width: right - left, height: bottom - top };
+}
+
+interface InkBounds {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+}
+
+function isPaintedSelf(node: RenderNode): boolean {
+  if (node.isMask) return false;
+  if (node.fills.length > 0 || node.strokes.length > 0 || node.effects.length > 0) return true;
+  return (
+    node.type === "text" ||
+    node.type === "line" ||
+    node.type === "arrow" ||
+    node.type === "video" ||
+    node.type === "html"
+  );
+}
+
+function inkBoundsOf(scene: ReturnType<typeof activeScene>, node: RenderNode, paint: boolean): InkBounds | null {
+  let bounds: InkBounds | null = null;
+  const add = (n: RenderNode) => {
+    const next: InkBounds = paint
+      ? { minX: n.paintMinX, minY: n.paintMinY, maxX: n.paintMaxX, maxY: n.paintMaxY }
+      : { minX: n.minX, minY: n.minY, maxX: n.maxX, maxY: n.maxY };
+    if (!bounds) {
+      bounds = next;
+      return;
+    }
+    bounds = {
+      minX: Math.min(bounds.minX, next.minX),
+      minY: Math.min(bounds.minY, next.minY),
+      maxX: Math.max(bounds.maxX, next.maxX),
+      maxY: Math.max(bounds.maxY, next.maxY)
+    };
+  };
+  if (isPaintedSelf(node)) add(node);
+  for (let i = node.index + 1; i <= node.subtreeEndIndex; i++) {
+    const child = scene.nodes[i];
+    if (!child || child.isMask) continue;
+    if (isPaintedSelf(child)) add(child);
+  }
+  return bounds ?? { minX: node.minX, minY: node.minY, maxX: node.maxX, maxY: node.maxY };
+}
+
+function screenBoxOf(node: RenderNode, scene: ReturnType<typeof activeScene>, paint = false) {
+  const m = stageScreenMatrix();
+  if (!m) return null;
+  const bounds = inkBoundsOf(scene, node, paint) ?? {
+    minX: node.minX,
+    minY: node.minY,
+    maxX: node.maxX,
+    maxY: node.maxY
+  };
+  return projectBounds(m, bounds.minX, bounds.minY, bounds.maxX, bounds.maxY);
+}
+
+function serializeNode(node: RenderNode) {
+  return {
+    id: node.id,
+    type: node.type,
+    x: node.el.x,
+    y: node.el.y,
+    width: node.width,
+    height: node.height,
+    rotation: node.el.rotation ?? 0,
+    worldMatrix: node.worldMatrix,
+    paintMinX: node.paintMinX,
+    paintMinY: node.paintMinY,
+    paintMaxX: node.paintMaxX,
+    paintMaxY: node.paintMaxY,
+    opacity: node.effectiveOpacity,
+    blendMode: node.blendMode,
+    fills: JSON.parse(JSON.stringify(node.fills ?? [])),
+    strokes: JSON.parse(JSON.stringify(node.strokes ?? [])),
+    effects: JSON.parse(JSON.stringify(node.effects ?? [])),
+    shapePathD: node.shapePathD,
+    fillRule: node.fillRule
+  };
+}
 
 function installBridge(): void {
   (window as any).__FISH_BRIDGE__ = {
@@ -51,7 +166,57 @@ function installBridge(): void {
     perf: () => perfTotals(),
     perfClear: () => perfClear(),
     undo: () => live!.undo(),
-    redo: () => live!.redo()
+    redo: () => live!.redo(),
+    getScene: () => {
+      const scene = activeScene();
+      return scene.nodes.map((n) => ({ id: n.id, type: n.type, isDerived: n.isDerived }));
+    },
+    getPaintedIds: () => activeScene().nodes.map((n) => n.id),
+    getScreenBox: (id: string) => {
+      const scene = activeScene();
+      const node = scene.byId.get(id);
+      return node ? screenBoxOf(node, scene) : null;
+    },
+    getScreenPaintBox: (id: string) => {
+      const scene = activeScene();
+      const node = scene.byId.get(id);
+      return node ? screenBoxOf(node, scene, true) : null;
+    },
+    getScreenBoxes: (ids: string[]) => {
+      const scene = activeScene();
+      const out: Record<string, ReturnType<typeof screenBoxOf>> = {};
+      for (const id of ids) {
+        const node = scene.byId.get(id);
+        out[id] = node ? screenBoxOf(node, scene) : null;
+      }
+      return out;
+    },
+    getNodeInfo: (id: string) => {
+      const node = activeScene().byId.get(id);
+      return node ? serializeNode(node) : null;
+    },
+    hitTestAt: (clientX: number, clientY: number) => {
+      const m = stageScreenMatrix();
+      if (!m) return null;
+      const local = new DOMPoint(clientX, clientY).matrixTransform(m.inverse());
+      const scene = activeScene();
+      const zoom = Math.max(1e-4, m.a);
+      const hit = hitTestScene(scene, local.x, local.y, { zoom, allowDerived: true });
+      return hit ? hit.id : null;
+    },
+    getView: () => {
+      const m = stageScreenMatrix();
+      const root = document.querySelector("[data-canvas-root]") as HTMLElement | null;
+      const rect = root ? root.getBoundingClientRect() : null;
+      if (!m) return root && rect ? { left: rect.left, top: rect.top, zoom: 1, panX: 0, panY: 0 } : null;
+      return {
+        left: rect ? rect.left : 0,
+        top: rect ? rect.top : 0,
+        zoom: m.a,
+        panX: m.e,
+        panY: m.f
+      };
+    }
   };
 }
 

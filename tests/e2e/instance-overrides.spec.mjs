@@ -98,14 +98,19 @@ const selected = () => page.evaluate(() => window.__FISH_BRIDGE__.getSelectedIds
 // Escape now walks up one container, so a setup that needs TRUE emptiness clears
 // through the bridge instead of assuming one press is a reset.
 const clearSelection = () => page.evaluate(() => window.__FISH_BRIDGE__.selectElements([]));
-const centerOf = (sel) =>
-  page.evaluate((s) => {
-    const g = document.querySelector(s);
-    if (!g) throw new Error(`${s} is not rendered`);
-    const r = g.getBoundingClientRect();
+const centerOf = (id) =>
+  page.evaluate((elId) => {
+    const r = window.__FISH_BRIDGE__.getScreenBox(elId);
+    if (!r) throw new Error(`${elId} is not rendered`);
     return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
-  }, sel);
-const rectOf = (sel) =>
+  }, id);
+const rectOf = (id) =>
+  page.evaluate((elId) => {
+    const r = window.__FISH_BRIDGE__.getScreenBox(elId);
+    if (!r) return null;
+    return { x: r.left, y: r.top, width: r.width, height: r.height };
+  }, id);
+const domRectOf = (sel) =>
   page.evaluate((s) => {
     const g = document.querySelector(s);
     if (!g) return null;
@@ -216,7 +221,7 @@ check("the layer is still in the master", Boolean((await el("card")).children.fi
 // --- 5. a click on an instance-in-an-instance -------------------------------
 await fixture();
 await page.waitForTimeout(300);
-const dotCenter = await centerOf('[data-element-id="cardInst_slot_dot"]');
+const dotCenter = await centerOf("cardInst_slot_dot");
 await clearSelection();
 await page.mouse.click(dotCenter.x, dotCenter.y);
 await page.waitForTimeout(200);
@@ -232,8 +237,8 @@ check("the next double click enters it", (await selected()).join() === "cardInst
 
 // The selection box has to sit on the painted node: a deep clone's offsets live
 // in the resolution, and the outermost instance alone is not its origin.
-const painted = await rectOf('[data-element-id="cardInst_slot_dot"]');
-const box = await rectOf("[data-transform-locked]");
+const painted = await rectOf("cardInst_slot_dot");
+const box = await domRectOf("[data-transform-locked]");
 const near = (a, b) => Math.abs(a - b) <= 2;
 check(
   "the selection box is drawn where the deep node is painted",
@@ -253,8 +258,8 @@ check(
   deepOverrides
 );
 check("Delete on a deep node raises no warning", !(await hintShown("main component to change")), "warning shown");
-check("the hidden node stops being painted", !(await rectOf('[data-element-id="cardInst_slot_dot"]')), "still painted");
-check("its nested instance is still painted", Boolean(await rectOf('[data-element-id="cardInst_slot"]')), "gone");
+check("the hidden node stops being painted", !(await rectOf("cardInst_slot_dot")), "still painted");
+check("its nested instance is still painted", Boolean(await rectOf("cardInst_slot")), "gone");
 
 check("no page errors", errors.length === 0, JSON.stringify(errors));
 

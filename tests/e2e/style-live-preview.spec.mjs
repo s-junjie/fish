@@ -82,11 +82,10 @@ await page.waitForTimeout(600);
 
 /** The fill the canvas is PAINTING for the bound rect — not what the document stores. */
 const paintedFills = () =>
-  page.evaluate(() =>
-    [...document.querySelectorAll('[data-element-id="r_bound"] path')].map((p) =>
-      (p.getAttribute("fill") || "").toUpperCase()
-    )
-  );
+  page.evaluate(() => {
+    const node = window.__FISH_BRIDGE__.getNodeInfo("r_bound");
+    return node ? node.fills.map((f) => String(f.color || "").toUpperCase()) : [];
+  });
 
 const storedFills = () =>
   page.evaluate(() => {

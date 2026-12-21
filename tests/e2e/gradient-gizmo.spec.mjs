@@ -266,7 +266,7 @@ const exportSvg = () =>
 
 /** `{zoom, pan}` read off the element's own painted box (elements sit at fixed world x/y). */
 const viewOf = async (id, worldX, worldY = 80) => {
-  const b = await boxOf(`[data-element-id="${id}"]`);
+  const b = await page.evaluate((elId) => window.__FISH_BRIDGE__.getScreenBox(elId), id);
   const zoom = b.width / W;
   return { zoom, panX: b.left - worldX * zoom, panY: b.top - worldY * zoom };
 };
@@ -677,7 +677,7 @@ check("alt drag opens", await dragBy('[data-gradient-handle="end"]', 50, 30, { a
 await page.evaluate(() => window.__FISH_BRIDGE__.undo());
 
 // ---- 12. the line body translates both ends ------------------------------------
-const linBox = await boxOf('[data-element-id="gg_lin"]');
+const linBox = await page.evaluate(() => window.__FISH_BRIDGE__.getScreenBox("gg_lin"));
 const lcx = Math.round(linBox.left + linBox.width / 2);
 const lcy = Math.round(linBox.top + linBox.height / 2);
 const AX = 32;

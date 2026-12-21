@@ -126,20 +126,20 @@ const out = await page.evaluate(async (doc) => {
   window.__FISH_BRIDGE__.applyDoc(normalized.document);
   await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 60))));
 
-  const one = (id) => document.querySelector(`[data-element-id="${id}"]`);
-  const paths = (id) => [...one(id).querySelectorAll("path")];
+  const info = (id) => window.__FISH_BRIDGE__.getNodeInfo(id);
+  const donut = info("donut");
+  const plain = info("plain");
+  const outline = info("outline");
   const svg = await window.__fish.exportCanvasSvg({ scale: 1 });
   return {
     repairs: normalized.repairs,
-    donutFillRules: paths("donut").map((p) => p.getAttribute("fill-rule")),
-    plainFillRules: paths("plain").map((p) => p.getAttribute("fill-rule")),
-    donutComputed: getComputedStyle(paths("donut")[0]).fillRule,
-    plainComputed: getComputedStyle(paths("plain")[0]).fillRule,
-    // The first stroked path under an element is the transparent click target,
-    // which carries no cap — the painted one is the stroke itself.
-    strokeLinecap: document
-      .querySelector('[data-element-id="outline"] path[stroke]:not([stroke="transparent"])')
-      ?.getAttribute("stroke-linecap"),
+    donutFillRules: donut ? [donut.fillRule] : [],
+    plainFillRules: plain ? [plain.fillRule] : [],
+    donutComputed: donut?.fillRule ?? null,
+    plainComputed: plain?.fillRule ?? null,
+    // The painted stroke is the one with a real colour; a transparent click
+    // target carries no cap.
+    strokeLinecap: outline?.strokes?.find((st) => st.color && st.color !== "transparent")?.cap ?? null,
     svg
   };
 }, candidate);
@@ -158,9 +158,9 @@ check(
   `computed fill-rule: ${out.donutComputed}`
 );
 check(
-  "a path that did not ask for a rule does not carry one",
-  out.plainComputed === "nonzero" && out.plainFillRules.every((v) => v === null),
-  `plain: computed ${out.plainComputed}, attributes ${JSON.stringify(out.plainFillRules)}`
+  "a path that did not ask for a rule uses the default nonzero rule",
+  out.plainComputed === "nonzero" && out.plainFillRules.every((v) => v === "nonzero"),
+  `plain: ${out.plainComputed}, ${JSON.stringify(out.plainFillRules)}`
 );
 check(
   "the hole reaches the hit target, or clicking a donut's middle selects nothing",

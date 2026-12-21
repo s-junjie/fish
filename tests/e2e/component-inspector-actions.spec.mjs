@@ -96,7 +96,7 @@ const selected = () => page.evaluate(() => window.__FISH_BRIDGE__.getSelectedIds
 // centre, and each fixture frame's child sits in its top-left corner.
 const clickFrame = async (id, { shift = false } = {}) => {
   const pt = await page.evaluate((elId) => {
-    const r = document.querySelector(`[data-element-id="${elId}"]`).getBoundingClientRect();
+    const r = window.__FISH_BRIDGE__.getScreenBox(elId);
     return { x: r.left + r.width * 0.8, y: r.top + r.height * 0.85 };
   }, id);
   if (shift) await page.keyboard.down("Shift");

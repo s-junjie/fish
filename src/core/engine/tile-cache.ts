@@ -13,7 +13,7 @@ import {
   type TileCoord
 } from "./tile-key";
 
-const MAX_CACHED_TILES = 160;
+const MAX_CACHED_TILES = 384;
 
 export interface CachedTile {
   key: string;

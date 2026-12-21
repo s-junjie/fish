@@ -60,7 +60,7 @@ const hoverOverlayState = (id) =>
       : groups[0] ?? null;
     if (!group) return { count: groups.length, present: false };
     const shape = group.querySelector("rect, polygon, line");
-    const art = targetId ? document.querySelector(`[data-element-id="${CSS.escape(targetId)}"]`) : null;
+    const art = targetId ? window.__FISH_BRIDGE__.getScreenBox(targetId) : null;
     return {
       count: groups.length,
       present: true,
@@ -68,7 +68,7 @@ const hoverOverlayState = (id) =>
       isOverlay: group.getAttribute("data-overlay") === "true",
       stroke: shape?.getAttribute("stroke") ?? null,
       hoverRect: shape ? shape.getBoundingClientRect() : null,
-      artRect: art ? art.getBoundingClientRect() : null
+      artRect: art
     };
   }, id);
 

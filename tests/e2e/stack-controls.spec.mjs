@@ -100,7 +100,7 @@ const pickAlignment = async (attr, value) => {
 };
 const setupViewport = async () => {
   const s = await page.evaluate(() => {
-    const svg = document.querySelector("svg.pointer-events-auto");
+    const svg = document.querySelector("[data-canvas-root] svg");
     const box = svg.parentElement.getBoundingClientRect();
     const m = /translate\((-?[\d.]+), (-?[\d.]+)\) scale\(([\d.]+)\)/.exec((() => { const s = document.querySelector("[data-stage-transform]"); const a = s && s.getAttribute("transform"); if (a) return a; const svg = s && s.ownerSVGElement; const t = svg ? getComputedStyle(svg).transform : ""; const m = /matrix\(([\d.eE+-]+), 0, 0, ([\d.eE+-]+), ([\d.eE+-]+), ([\d.eE+-]+)\)/.exec(t); return m ? "translate(" + m[3] + ", " + m[4] + ") scale(" + m[1] + ")" : null; })());
     return {
@@ -114,14 +114,8 @@ const setupViewport = async () => {
 /** Screen-space centre of the element's own painted shape. */
 const paintedCenter = (id) =>
   page.evaluate((elId) => {
-    const g = document.querySelector(`[data-element-id="${elId}"]`);
-    if (!g) return null;
-    const shape = [...g.querySelectorAll("path, rect, ellipse, polygon, foreignObject")].find(
-      (n) => n.closest("[data-element-id]") === g && !(n.tagName === "path" && n.getAttribute("pointer-events") === "all")
-    );
-    if (!shape) return null;
-    const r = shape.getBoundingClientRect();
-    return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+    const r = window.__FISH_BRIDGE__.getScreenBox(elId);
+    return r ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null;
   }, id);
 const controlCenter = (attr, id) =>
   page.evaluate(
@@ -209,7 +203,7 @@ for (const id of ["k1", "k2", "k3"]) {
     return stack.gap;
   });
   const zoom = await page.evaluate(() => {
-    const svg = document.querySelector("svg.pointer-events-auto");
+    const svg = document.querySelector("[data-canvas-root] svg");
     return parseFloat(/scale\(([\d.]+)\)/.exec((() => { const s = document.querySelector("[data-stage-transform]"); const a = s && s.getAttribute("transform"); if (a) return a; const svg = s && s.ownerSVGElement; const t = svg ? getComputedStyle(svg).transform : ""; const m = /matrix\(([\d.eE+-]+), 0, 0, ([\d.eE+-]+), ([\d.eE+-]+), ([\d.eE+-]+)\)/.exec(t); return m ? "translate(" + m[3] + ", " + m[4] + ") scale(" + m[1] + ")" : null; })())[1]);
   });
   checkNear("dragging the drawn pill changes the gap", gap, 20 + Math.round(40 / zoom), 2);

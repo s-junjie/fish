@@ -96,7 +96,10 @@ const boxOf = (selector) =>
   }, selector);
 
 const pointAt = async (wx, wy) => {
-  const box = await boxOf('[data-element-id="a"]');
+  const box = await page.evaluate(() => {
+    const b = window.__FISH_BRIDGE__.getScreenBox("a");
+    return { x: b.left, y: b.top, w: b.width, h: b.height };
+  });
   const scale = box.w / 100;
   return { x: box.x + (wx - 100) * scale, y: box.y + (wy - 100) * scale };
 };

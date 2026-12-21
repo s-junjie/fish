@@ -116,8 +116,8 @@ async function seed(doc) {
 
 const boxOf = (id) =>
   page.evaluate((elId) => {
-    const b = document.querySelector(`[data-element-id="${elId}"]`).getBoundingClientRect();
-    return { x: b.x, y: b.y, width: b.width, height: b.height };
+    const b = window.__FISH_BRIDGE__.getScreenBox(elId);
+    return b ? { x: b.left, y: b.top, width: b.width, height: b.height } : null;
   }, id);
 
 /** The painted pixels of one element, at device scale 1. */

@@ -12,6 +12,7 @@ import { resolveAxis } from "../../core/geometry/resolve-axis";
 import { CANVAS_ON_SELECT } from "./canvas-colors";
 import { NodeRenderContext } from "./NodeRenderContext";
 import { EditableTextContent } from "./EditableTextContent";
+import { OnPathTextCaret, OnPathTextInput } from "./OnPathTextCaret";
 import { renderFills, renderStrokes, resolveSolidPaintBlend } from "./SvgShapeNode";
 import { scopedDefId, scopedDefUrl } from "./defs-prefix";
 import { textLodMode } from "./text-lod";
@@ -263,10 +264,18 @@ export function SvgTextNode({
     );
   }
 
+
+
+  const onPathTextRef = { current: null as SVGTextElement | null };
+  const onPathGuideId = scopedDefId(defsPrefix, `guide_path_${el.id}`);
+
   return el.onPath?.pathId ? (
     <>
       <text
-        ref={(node: SVGTextElement | null) => reportOnPathTextBounds(node, el, ctx)}
+        ref={(node: SVGTextElement | null) => {
+          onPathTextRef.current = node;
+          reportOnPathTextBounds(node, el, ctx);
+        }}
         data-font-missing={missingFont || undefined}
         fill={textFill ?? "none"}
         fillOpacity={textFillOpacity < 1 ? textFillOpacity : undefined}
@@ -278,12 +287,19 @@ export function SvgTextNode({
         fontStyle={el.style?.fontStyle === "italic" ? "italic" : undefined}
         letterSpacing={el.style?.letterSpacing !== undefined ? `${letterSpacing}px` : "normal"}
         style={{
+          pointerEvents: isEditingText ? "none" : "all",
           textShadow: computedTextShadow || undefined,
           ...(el.style?.textTransform && el.style.textTransform !== "none"
             ? { textTransform: el.style.textTransform }
             : {})
         }}
-        onMouseDown={(e) => ctx.onElementMouseDown(e, el)}
+        onMouseDown={(e) => {
+          if (isEditingText) {
+            e.stopPropagation();
+            return;
+          }
+          ctx.onElementMouseDown(e, el);
+        }}
         onDblClick={handleDblClick}
       >
         <textPath
@@ -321,57 +337,38 @@ export function SvgTextNode({
       </text>
       {isEditingText && (
         <foreignObject
-          x={el.x}
-          y={el.y}
-          width={Math.max(1, el.width)}
-          height={Math.max(1, el.height)}
-          style={{ overflow: "visible" }}
+          x={el.x - Math.max(8, fontSize * 0.5)}
+          y={el.y - Math.max(8, fontSize * 0.5)}
+          width={Math.max(1, el.width) + Math.max(8, fontSize * 0.5) * 2}
+          height={Math.max(1, el.height) + Math.max(8, fontSize * 0.5) * 2}
+          style={{ overflow: "visible", pointerEvents: "auto" }}
         >
-          <textarea
-            ref={ctx.canvasTextInputRef}
-            name="canvas-text"
-            value={ctx.canvasTextDraft}
-            onInput={(e) => {
-              if ((e as any).isComposing) return;
-              ctx.setCanvasTextDraft((e.target as HTMLTextAreaElement).value);
-            }}
-            onCompositionEnd={(e) => {
-              ctx.setCanvasTextDraft((e.target as HTMLTextAreaElement).value);
-            }}
-            onMouseDown={(e) => e.stopPropagation()}
-            onClick={(e) => e.stopPropagation()}
-            onDblClick={(e) => e.stopPropagation()}
-            onKeyDown={(e) => {
-              if ((e as any).nativeEvent?.isComposing || (e as any).isComposing || e.keyCode === 229) return;
-              if (e.key === "Enter") {
-                if (e.shiftKey && !e.metaKey && !e.ctrlKey) return;
-                e.preventDefault();
-                ctx.onCommitCanvasText();
-              } else if (e.key === "Escape") {
-                e.preventDefault();
-                ctx.onCancelCanvasText();
-              }
-            }}
-            onBlur={ctx.onCommitCanvasText}
-            style={{
-              ...typography,
-              color: "transparent",
-              caretColor,
-              background: "transparent",
-              border: "none",
-              outline: "none",
-              resize: "none",
-              position: "absolute",
-              left: 0,
-              top: 0,
-              width: "100%",
-              height: "100%",
-              padding: 0,
-              margin: 0,
-              whiteSpace: "pre"
-            }}
+          <OnPathTextInput
+            textRef={onPathTextRef}
+            inputRef={ctx.canvasTextInputRef}
+            fontSize={fontSize}
+            draft={ctx.canvasTextDraft}
+            typography={typography}
+            onChangeDraft={ctx.setCanvasTextDraft}
+            onSelectRange={ctx.onTextSelect}
+            onCommit={ctx.onCommitCanvasText}
+            onCancel={ctx.onCancelCanvasText}
           />
         </foreignObject>
+      )}
+      {isEditingText && (
+        <OnPathTextCaret
+          textRef={onPathTextRef}
+          inputRef={ctx.canvasTextInputRef}
+          guidePathId={onPathGuideId}
+          startOffset={el.onPath?.startOffset || 0}
+          draft={ctx.canvasTextDraft}
+          fontSize={fontSize}
+          caretColor={caretColor}
+          zoom={ctx.zoom}
+          fallbackX={el.x}
+          fallbackY={el.y}
+        />
       )}
     </>
   ) : (
@@ -390,7 +387,13 @@ export function SvgTextNode({
       data-text-stroke-width={textStrokeWidth}
       data-text-shadow={computedTextShadow || undefined}
       data-font-missing={missingFont || undefined}
-      onMouseDown={(e) => ctx.onElementMouseDown(e, el)}
+      onMouseDown={(e) => {
+        if (isEditingText) {
+          e.stopPropagation();
+          return;
+        }
+        ctx.onElementMouseDown(e, el);
+      }}
       onDblClick={handleDblClick}
     >
       <div

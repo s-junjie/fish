@@ -128,13 +128,12 @@ const selected = () => page.evaluate(() => window.__FISH_BRIDGE__.getSelectedIds
 // Escape now walks up one container, so a setup that needs TRUE emptiness clears
 // through the bridge instead of assuming one press is a reset.
 const clearSelection = () => page.evaluate(() => window.__FISH_BRIDGE__.selectElements([]));
-const centerOf = (selector) =>
-  page.evaluate((sel) => {
-    const g = document.querySelector(sel);
-    if (!g) throw new Error(`${sel} is not rendered`);
-    const r = g.getBoundingClientRect();
+const centerOf = (id) =>
+  page.evaluate((elId) => {
+    const r = window.__FISH_BRIDGE__.getScreenBox(elId);
+    if (!r) throw new Error(`${elId} is not rendered`);
     return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
-  }, selector);
+  }, id);
 const overlay = () =>
   page.evaluate(() => ({
     locked: !!document.querySelector("[data-transform-locked]"),
@@ -188,7 +187,7 @@ check("collapsing the instance hides the derived rows again", !(await panelHas("
 // click that lands on the node already selected has nothing to re-open.
 await page.click(panelRow("inst"));
 await page.waitForTimeout(150);
-const deepCenterIdle = await centerOf('[data-element-id="inst_DEEP"]');
+const deepCenterIdle = await centerOf("inst_DEEP");
 await page.mouse.dblclick(deepCenterIdle.x, deepCenterIdle.y);
 await page.waitForTimeout(300);
 check("double-clicking a nested leaf on canvas selects it", (await selected()).join(), "inst_DEEP");
@@ -199,13 +198,10 @@ await clearSelection();
 await page.evaluate(() => window.__FISH_BRIDGE__.selectElement("inst"));
 await page.waitForTimeout(150);
 
-const instCenter = await centerOf('[data-element-id="inst"]');
-const masterCenter = await centerOf('[data-element-id="master"]');
+const instCenter = await centerOf("inst");
+const masterCenter = await centerOf("master");
 const masterHighlighted = () =>
-  page.evaluate(() => {
-    const g = document.querySelector('[data-element-id="master"]');
-    return !!g?.querySelector('rect[data-overlay="true"]');
-  });
+  page.evaluate(() => !!document.querySelector('[data-hover-layer="master"]'));
 const masterChildren = async () => {
   const d = await doc();
   const master = activeElements(d).find((el) => el.id === "master");
@@ -298,7 +294,7 @@ const childBefore = await page.evaluate(() => {
   const deep = frame.children.find((c) => c.id === "inst_SUB").children.find((c) => c.id === "inst_DEEP");
   return { x: deep.x, y: deep.y };
 });
-const deepCenter = await centerOf('[data-element-id="inst_DEEP"]');
+const deepCenter = await centerOf("inst_DEEP");
 await page.mouse.move(deepCenter.x, deepCenter.y);
 await page.mouse.down();
 await page.mouse.move(deepCenter.x + 60, deepCenter.y + 40, { steps: 8 });

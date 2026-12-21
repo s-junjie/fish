@@ -113,9 +113,9 @@ const seed = async () =>
 
 const boxOf = (id) =>
   page.evaluate((id) => {
-    const el = document.querySelector(`[data-element-id="${id}"]`);
-    const r = el.getBoundingClientRect();
-    return { cx: r.x + r.width / 2, cy: r.y + r.height / 2 };
+    const b = window.__FISH_BRIDGE__.getScreenBox(id);
+    if (!b) return null;
+    return { cx: b.left + b.width / 2, cy: b.top + b.height / 2 };
   }, id);
 
 const textOf = (id) =>
@@ -155,26 +155,60 @@ const canvasHighlight = () =>
       where = inside ? `in-canvas w=${Math.round(box.width)}` : "outside-canvas";
     }
     const settled = root?.querySelector('[data-element-id="free"] div[contenteditable="false"]');
+    const paintedSurface = settled ?? document.querySelector("[data-canvas-stage]");
     return {
       painted,
       where,
       ranged: sel ? sel.rangeCount : -1,
-      userSelect: settled ? getComputedStyle(settled).userSelect : null
+      userSelect: paintedSurface ? getComputedStyle(paintedSurface).userSelect : null
     };
   });
 
-/** What the settled paint actually says: computed style, per run. */
+/** What the settled paint actually says: per-run colour and tracking in the rendered text. */
 const paintedRuns = () =>
-  page.evaluate(() => {
-    const root = document.querySelector('[data-element-id="free"]');
+  page.evaluate(async () => {
+    const svg = await window.__fish.exportCanvasSvg();
+    const parsed = new DOMParser().parseFromString(svg, "image/svg+xml");
+    const root = parsed.querySelector('g[data-element-id="free"]');
     if (!root) return [];
-    return Array.from(root.querySelectorAll("span"))
+    const baseFill = root.querySelector("text")?.getAttribute("fill") ?? null;
+    return Array.from(root.querySelectorAll("text tspan tspan"))
       .filter((s) => s.textContent)
-      .map((s) => {
-        const cs = getComputedStyle(s);
-        return { text: s.textContent, color: cs.color, letterSpacing: cs.letterSpacing };
-      });
+      .map((s) => ({
+        text: s.textContent,
+        color: s.getAttribute("fill") ?? baseFill,
+        letterSpacing: s.getAttribute("letter-spacing") ?? "normal"
+      }));
   });
+
+const inkColors = (id) =>
+  page.evaluate((id) => {
+    const stage = document.querySelector("[data-canvas-stage]");
+    const ctx = stage.getContext("2d");
+    const rect = stage.getBoundingClientRect();
+    const dpr = stage.width / rect.width;
+    const box = window.__FISH_BRIDGE__.getScreenBox(id);
+    if (!box) return null;
+    const x0 = Math.max(0, Math.floor((box.left - rect.left) * dpr));
+    const x1 = Math.min(stage.width, Math.ceil((box.right - rect.left) * dpr));
+    const y0 = Math.max(0, Math.floor((box.top - rect.top) * dpr));
+    const y1 = Math.min(stage.height, Math.ceil((box.bottom - rect.top) * dpr));
+    const w = x1 - x0;
+    const h = y1 - y0;
+    if (w <= 0 || h <= 0) return null;
+    const data = ctx.getImageData(x0, y0, w, h).data;
+    let red = 0;
+    let black = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      if (data[i + 3] < 128) continue;
+      const r = data[i];
+      const g = data[i + 1];
+      const b = data[i + 2];
+      if (r > 170 && g < 90 && b < 90) red++;
+      else if (r < 80 && g < 80 && b < 80) black++;
+    }
+    return { red, black };
+  }, id);
 
 /**
  * Type a hex into the fill row and commit it, reporting whether the field was
@@ -407,11 +441,14 @@ check(
   }, FILL_HEX)
 );
 const colorPainted = await paintedRuns();
+const colorInk = await inkColors("free");
 check(
   "…and the canvas paints the run red while the layer's fill stays black",
-  colorPainted.find((r) => r.text === "Hello")?.color === "rgb(255, 0, 0)" &&
-    colorPainted.find((r) => r.text === " World")?.color === "rgb(0, 0, 0)",
-  JSON.stringify(colorPainted)
+  /^#FF0000$/i.test(colorPainted.find((r) => r.text === "Hello")?.color ?? "") &&
+    /^#000000$/i.test(colorPainted.find((r) => r.text === " World")?.color ?? "") &&
+    colorInk?.red > 0 &&
+    colorInk?.black > 0,
+  JSON.stringify({ colorPainted, colorInk })
 );
 
 // ---------------------------------------------- …and the layer's colour with no range

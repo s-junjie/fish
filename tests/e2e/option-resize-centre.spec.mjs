@@ -190,7 +190,10 @@ check("and the size is the doubled one", [late.width, late.height], [lateStart.w
 await applySetup(BOX);
 await select("R");
 await page.keyboard.down("Shift");
-const onS = await page.locator("[data-element-id='S']").first().boundingBox();
+const onS = await page.evaluate(() => {
+  const b = window.__FISH_BRIDGE__.getScreenBox("S");
+  return { x: b.left, y: b.top, width: b.width, height: b.height };
+});
 await page.mouse.click(onS.x + onS.width / 2, onS.y + onS.height / 2);
 await page.keyboard.up("Shift");
 await settle();

@@ -176,7 +176,7 @@ const out = await page.evaluate(
       allowedElementIds: new Set(["frost"])
     });
 
-    const painted = document.querySelectorAll("[data-element-id]").length;
+    const painted = window.__FISH_BRIDGE__.getPaintedIds().length;
     const parsed = new DOMParser().parseFromString(svg, "image/svg+xml");
     return {
       repairs: normalized.repairs,

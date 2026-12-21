@@ -103,17 +103,17 @@ await page.evaluate(async (doc) => {
   await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 120))));
 }, DOC);
 
-const centerOf = async (selector) => {
-  const box = await page.locator(selector).first().boundingBox();
-  if (!box) throw new Error(`no box for ${selector}`);
-  return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
-};
-
 const editorOpen = () => page.evaluate(() => Boolean(document.querySelector('[contenteditable="true"]')));
 const dialogOpen = () => page.evaluate(() => Boolean(document.querySelector("[data-missing-fonts-dialog]")));
+const boxOf = (id) => page.evaluate((id) => window.__FISH_BRIDGE__.getScreenBox(id), id);
+const pointInBox = (box, offset = null) => ({
+  x: box.left + Math.min(offset ?? box.width / 2, box.width / 2),
+  y: box.top + box.height / 2
+});
 
 // 1. The refused gesture.
-const missingPoint = await centerOf('[data-font-missing="' + MISSING + '"]');
+const missingBox = await boxOf("gone");
+const missingPoint = pointInBox(missingBox);
 await page.mouse.dblclick(missingPoint.x, missingPoint.y);
 await page.waitForTimeout(150);
 
@@ -145,17 +145,8 @@ await page.waitForTimeout(100);
 check("Escape closes the panel", (await dialogOpen()) === false);
 
 // 3. A text this machine can paint still edits.
-const canvasFine = await page.evaluate(() => {
-  // The missing text's own stack (`NoSuchFishFace, system-ui, sans-serif`)
-  // contains `system-ui` too, so this excludes it explicitly.
-  const node = Array.from(document.querySelectorAll("foreignObject div")).find((n) => {
-    const family = getComputedStyle(n).fontFamily;
-    return family.includes("system-ui") && !family.includes("NoSuchFishFace");
-  });
-  if (!node) return null;
-  const r = node.getBoundingClientRect();
-  return { x: r.x + Math.min(40, r.width / 2), y: r.y + r.height / 2 };
-});
+const fineBox = await boxOf("fine");
+const canvasFine = fineBox ? pointInBox(fineBox, 40) : null;
 if (!canvasFine) {
   check("the installed text is on the canvas", false);
 } else {
@@ -167,14 +158,8 @@ if (!canvasFine) {
 }
 
 // 4. A box in a missing family, regardless of sizing: also refused from editing.
-const pinnedPoint = await page.evaluate(() => {
-  const node = Array.from(document.querySelectorAll("foreignObject div")).find((n) =>
-    (n.textContent ?? "").includes("Pinned in the missing face")
-  );
-  if (!node) return null;
-  const r = node.getBoundingClientRect();
-  return { x: r.x + Math.min(30, r.width / 2), y: r.y + r.height / 2 };
-});
+const pinnedBox = await boxOf("pinned");
+const pinnedPoint = pinnedBox ? pointInBox(pinnedBox, 30) : null;
 check("the pinned text is on the canvas", Boolean(pinnedPoint));
 if (pinnedPoint) {
   await page.mouse.dblclick(pinnedPoint.x, pinnedPoint.y);

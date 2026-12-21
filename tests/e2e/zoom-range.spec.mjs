@@ -146,9 +146,8 @@ const openPage = async (id) => {
 /** The window-space box of a layer, the way the fit assertions read the canvas. */
 const boxOf = (id) =>
   page.evaluate((elId) => {
-    const n = document.querySelector(`[data-element-id="${CSS.escape(elId)}"]`);
-    if (!n) return null;
-    const b = n.getBoundingClientRect();
+    const b = window.__FISH_BRIDGE__.getScreenBox(elId);
+    if (!b) return null;
     return { left: b.left, top: b.top, right: b.right, bottom: b.bottom };
   }, id);
 
@@ -217,7 +216,7 @@ const readPercent = () => page.textContent('[data-zoom-bar] [data-zoom-value="tr
 const seededPages = await page.evaluate(() => window.__FISH_BRIDGE__.getDoc().pages.length);
 check("the fixture's pages load", seededPages, 4);
 const A_W = 600;
-const seededLayers = await page.evaluate(() => document.querySelectorAll("[data-element-id]").length);
+const seededLayers = await page.evaluate(() => window.__FISH_BRIDGE__.getPaintedIds().length);
 check("the fixture's layers render on the boot page", seededLayers, 2);
 const opening = await readZoom();
 check("the canvas does NOT adopt a stored viewport at boot, so the two are separable", opening, 0.8);
@@ -396,7 +395,7 @@ check("and 40 more notches do not push past it", pastCeiling, MAX_ZOOM);
 // A zoom this high has to stay a real transform: `scale(64)` paints, a stale or
 // NaN factor paints nothing at all.
 const painted = await page.evaluate(() => {
-  const svg = document.querySelector("svg.pointer-events-auto");
+  const svg = document.querySelector("[data-canvas-root] svg");
   const box = svg.getBoundingClientRect();
   return box.width > 0 && box.height > 0;
 });

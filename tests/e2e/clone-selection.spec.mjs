@@ -118,12 +118,14 @@ await press("Control+d");
 check("a repeated cmd+d still selects one element", (await selected()).length, 1);
 check("a repeated cmd+d paints no per-layer boxes", await dashedOutlines(), 0);
 
+const PASTE_KEY = process.platform === "darwin" ? "Meta+v" : "Control+v";
+
 // 3. Copy + paste in the same file: same rule, via the beside-original path.
 await applySetup();
 await select(["stack"]);
 const beforePaste = await topLevelIds();
 await press("Control+c");
-await press("Meta+v");
+await press(PASTE_KEY);
 const [pastedId] = await newIdsSince(beforePaste);
 check("paste selects exactly one element", await selected(), [pastedId]);
 check("paste paints no per-layer boxes", await dashedOutlines(), 0);
@@ -135,7 +137,7 @@ await applySetup();
 await select(["stack"]);
 await press("Control+c");
 await select(["target"]);
-await press("Meta+v");
+await press(PASTE_KEY);
 const targetFrame = await getEl("target");
 check("paste into a container lands the copy inside it", targetFrame.children.length, 1);
 const intoSelection = await selected();
@@ -153,7 +155,7 @@ await select(["stack"]);
 await press("Control+c");
 await select([]);
 const beforeCanvasPaste = await topLevelIds();
-await press("Meta+v");
+await press(PASTE_KEY);
 const [canvasClonedId] = await newIdsSince(beforeCanvasPaste);
 check("a paste with nothing selected selects the copy's root", await selected(), [canvasClonedId]);
 check("and paints no per-layer boxes", await dashedOutlines(), 0);

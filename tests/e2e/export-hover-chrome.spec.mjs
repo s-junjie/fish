@@ -80,7 +80,7 @@ const hoverState = () =>
   });
 const hoverB = async () => {
   const at = await page.evaluate(() => {
-    const r = document.querySelector('[data-element-id="b"]')?.getBoundingClientRect();
+    const r = window.__FISH_BRIDGE__.getScreenBox("b");
     return r ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null;
   });
   await page.mouse.move(at.x, at.y);

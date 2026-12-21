@@ -230,7 +230,8 @@ const centreOf = async (sel) => {
   return b ? [Math.round(b.left + b.width / 2), Math.round(b.top + b.height / 2)] : null;
 };
 const count = (sel) => page.evaluate((q) => document.querySelectorAll(q).length, sel);
-const zoomOf = async (id, worldW) => (await boxOf(`[data-element-id="${id}"]`)).width / worldW;
+const zoomOf = async (id, worldW) =>
+  (await page.evaluate((elId) => window.__FISH_BRIDGE__.getScreenBox(elId), id)).width / worldW;
 const select = async (id) => {
   await page.evaluate((elId) => window.__FISH_BRIDGE__.selectElement(elId), id);
   await page.waitForTimeout(250);
@@ -257,8 +258,8 @@ const dragBy = async (sel, dx, dy) => {
   return true;
 };
 const dblclickElement = async (id) => {
-  const c = await centreOf(`[data-element-id="${id}"]`);
-  await page.mouse.dblclick(c[0], c[1]);
+  const b = await page.evaluate((elId) => window.__FISH_BRIDGE__.getScreenBox(elId), id);
+  await page.mouse.dblclick(Math.round(b.left + b.width / 2), Math.round(b.top + b.height / 2));
   await page.waitForTimeout(500);
 };
 /** Crop is entered from the fill row's fourth segment, never a double-click. */
@@ -311,7 +312,10 @@ check(
 }
 {
   const frame = await boxOf('[data-image-crop-frame="1"]');
-  const el = await boxOf('[data-element-id="ic_a"]');
+  const el = await page.evaluate(() => {
+    const b = window.__FISH_BRIDGE__.getScreenBox("ic_a");
+    return { left: b.left, top: b.top, width: b.width, height: b.height };
+  });
   check(
     "the dashed frame sits exactly on the element's box",
     frame && Math.abs(frame.width - el.width) < 1 && Math.abs(frame.height - el.height) < 1,
@@ -392,8 +396,8 @@ check(
 await page.keyboard.press("Escape");
 await page.waitForTimeout(250);
 await page.evaluate(() => {
-  const el = document.querySelector('[data-element-id="ic_a"]');
-  const r = el.getBoundingClientRect();
+  const el = document.querySelector("[data-canvas-stage]");
+  const r = window.__FISH_BRIDGE__.getScreenBox("ic_a");
   el.dispatchEvent(
     new MouseEvent("contextmenu", {
       bubbles: true,

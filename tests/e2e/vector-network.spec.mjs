@@ -61,6 +61,12 @@ const setEls = async (els) => {
 
 const boxOf = (sel) =>
   page.evaluate((s) => {
+    const idMatch = /^\[data-element-id="([^"]+)"\]$/.exec(s);
+    if (idMatch) {
+      const b = window.__FISH_BRIDGE__.getScreenBox(idMatch[1]);
+      if (!b) return null;
+      return { cx: b.left + b.width / 2, cy: b.top + b.height / 2, x: b.left, y: b.top, w: b.width, h: b.height };
+    }
     const n = document.querySelector(s);
     if (!n) return null;
     const b = n.getBoundingClientRect();

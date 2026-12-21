@@ -112,9 +112,8 @@ await page.waitForTimeout(400);
 
 const centerOf = (id) =>
   page.evaluate((elId) => {
-    const g = document.querySelector(`[data-element-id="${elId}"]`);
-    if (!g) throw new Error(`element ${elId} is not rendered`);
-    const r = g.getBoundingClientRect();
+    const r = window.__FISH_BRIDGE__.getScreenBox(elId);
+    if (!r) throw new Error(`element ${elId} is not rendered`);
     return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
   }, id);
 
@@ -141,7 +140,7 @@ const hintVisible = () =>
 // The nested frame's own leaf resolves to `inst_DEEP`: derived ids are minted as
 // `<instanceId>_<masterNodeId>` at every level.
 const nestedLeafRendered = await page.evaluate(
-  () => !!document.querySelector('[data-element-id="inst_DEEP"]')
+  () => window.__FISH_BRIDGE__.getPaintedIds().includes("inst_DEEP")
 );
 check("a leaf inside a nested frame is rendered under the instance", nestedLeafRendered, "inst_DEEP");
 
@@ -185,7 +184,7 @@ await clearSelection();
 await click("inst_DEEP", 2);
 let before = await docJson();
 const deepBox = await page.evaluate(() => {
-  const r = document.querySelector('[data-element-id="inst_DEEP"]').getBoundingClientRect();
+  const r = window.__FISH_BRIDGE__.getScreenBox("inst_DEEP");
   return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
 });
 await page.keyboard.down("Meta");
@@ -195,7 +194,7 @@ check("pierce-dragging an instance child does not move the instance", (await doc
 
 // The same drag from where a corner handle would sit.
 const deepCorner = await page.evaluate(() => {
-  const r = document.querySelector('[data-element-id="inst_DEEP"]').getBoundingClientRect();
+  const r = window.__FISH_BRIDGE__.getScreenBox("inst_DEEP");
   return { x: r.right, y: r.bottom };
 });
 before = await docJson();

@@ -710,7 +710,7 @@ const mapSide = async (target) =>
     await new Promise((r) =>
       requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 120)))
     );
-    const bg = document.querySelector('[data-element-id="band_bg"]');
+    const bg = window.__FISH_BRIDGE__.getScreenBox("band_bg");
     const href = document.querySelector("#lg_refract_panel feImage")?.getAttribute("href") || "";
     const img = new Image();
     await new Promise((res, rej) => {
@@ -718,7 +718,7 @@ const mapSide = async (target) =>
       img.onerror = rej;
       img.src = href;
     });
-    return { side: img.naturalWidth, zoom: bg.getBoundingClientRect().width / 840 };
+    return { side: img.naturalWidth, zoom: bg.width / 840 };
   }, fixture([glass()]));
 
 const hiRes = await mapSide(page);
@@ -775,8 +775,7 @@ await page.waitForTimeout(60);
      div only exist when there is glass), and a group whose only child was that
      div has no box either. The backdrop exists in every case. */
   const geom = await page.evaluate(() => {
-    const bg = document.querySelector('[data-element-id="band_bg"]');
-    const r = bg.getBoundingClientRect();
+    const r = window.__FISH_BRIDGE__.getScreenBox("band_bg");
     return { left: r.left, top: r.top, k: r.width / 840 };
   });
   const rimX = geom.left + PANEL.x * geom.k;

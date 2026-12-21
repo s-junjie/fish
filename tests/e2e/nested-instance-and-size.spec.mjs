@@ -213,16 +213,19 @@ const el = async (id) => activeElements(await doc()).find((e) => e.id === id);
 const selected = () => page.evaluate(() => window.__FISH_BRIDGE__.getSelectedIds());
 const centerOf = (selector) =>
   page.evaluate((sel) => {
-    const g = document.querySelector(sel);
+    let g = window.__FISH_BRIDGE__.getScreenBox(sel);
+    if (!g) {
+      const node = document.querySelector(sel);
+      if (node) {
+        const r = node.getBoundingClientRect();
+        g = { left: r.left, top: r.top, width: r.width, height: r.height };
+      }
+    }
     if (!g) throw new Error(`${sel} is not rendered`);
-    const r = g.getBoundingClientRect();
-    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    return { x: g.left + g.width / 2, y: g.top + g.height / 2 };
   }, selector);
 const highlighted = (id) =>
-  page.evaluate((elId) => {
-    const g = document.querySelector(`[data-element-id="${elId}"]`);
-    return !!g?.querySelector('rect[data-overlay="true"]');
-  }, id);
+  page.evaluate((elId) => !!document.querySelector(`[data-hover-layer="${elId}"]`), id);
 const panelRow = (id) => `[data-ui-panel="left"] [data-layer-row="${id}"]`;
 const hintShown = (re) => page.evaluate((src) => new RegExp(src, "i").test(document.body.innerText), re);
 // A hint lives for `hintTimeout(msg)` — 4s at the floor, longer for a long
@@ -252,7 +255,7 @@ check("the master itself took the new size", master.width === 320 && master.heig
 
 const rendered = await page.evaluate(() => {
   const box = (id) => {
-    const r = document.querySelector(`[data-element-id="${id}"]`)?.getBoundingClientRect();
+    const r = window.__FISH_BRIDGE__.getScreenBox(id);
     return r ? { w: Math.round(r.width), h: Math.round(r.height) } : null;
   };
   return { master: box("master"), follows: box("follows") };
@@ -301,8 +304,8 @@ await applyFixture();
 await page.waitForTimeout(300);
 await page.evaluate(() => window.__FISH_BRIDGE__.selectElement("other"));
 await page.waitForTimeout(200);
-const otherCenter = await centerOf('[data-element-id="other"]');
-const outerCenter = await centerOf('[data-element-id="outer"]');
+const otherCenter = await centerOf("other");
+const outerCenter = await centerOf("outer");
 await page.mouse.move(otherCenter.x, otherCenter.y);
 await page.mouse.down();
 await page.mouse.move(outerCenter.x, outerCenter.y, { steps: 12 });
@@ -326,7 +329,7 @@ check("the layer-tree drop is refused too", !(outer.children || []).some((c) => 
 // left `other` parked on top of `outer`, so reset the scene first.
 await applyFixture();
 await page.waitForTimeout(300);
-const subPt = await centerOf('[data-element-id="sub"]');
+const subPt = await centerOf("sub");
 await page.mouse.dblclick(subPt.x, subPt.y);
 await page.waitForTimeout(300);
 const subSelection = (await selected()).join();
@@ -352,7 +355,7 @@ await page.waitForTimeout(300);
 // falling through to the icon's own content — a nested instance is a boundary of
 // its own, and the next double click is what enters it. Selecting the innermost
 // shape in one go is what made an instance-in-an-instance unusable.
-const nested = await centerOf('[data-element-id="cardInst_slot"]');
+const nested = await centerOf("cardInst_slot");
 await page.mouse.dblclick(nested.x, nested.y);
 await page.waitForTimeout(300);
 const drilled = (await selected()).join();
@@ -423,11 +426,9 @@ check("an unrelated component is still selectable", locked.icon_b === false, JSO
 // painted colours rather than the first shape.
 const dotFill = () =>
   page.evaluate(() => {
-    const g = document.querySelector('[data-element-id="cardInst_slot_dot"]');
-    if (!g) return [];
-    return [...g.querySelectorAll("rect, path")]
-      .map((n) => n.getAttribute("fill"))
-      .filter((f) => f && f !== "transparent" && f !== "none");
+    const node = window.__FISH_BRIDGE__.getNodeInfo("cardInst_slot_dot");
+    if (!node) return [];
+    return node.fills.map((f) => String(f.color || "").toUpperCase()).filter(Boolean);
   });
 check("the nested instance paints its own master's content", (await dotFill()).includes("#EF4444"), JSON.stringify(await dotFill()));
 
@@ -447,14 +448,13 @@ await page.waitForTimeout(300);
 
 const boxOf = (selector) =>
   page.evaluate((sel) => {
-    const g = document.querySelector(sel);
+    const g = window.__FISH_BRIDGE__.getScreenBox(sel);
     if (!g) return null;
-    const r = g.getBoundingClientRect();
-    return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) };
+    return { x: Math.round(g.left), y: Math.round(g.top), w: Math.round(g.width), h: Math.round(g.height) };
   }, selector);
 
 const glassChildrenBefore = ((await el("glass")).children || []).map((c) => `${c.id}:${c.type}`).join();
-const chipLabelBefore = await boxOf('[data-element-id="chipLabel"]');
+const chipLabelBefore = await boxOf("chipLabel");
 check(
   "the frame starts out holding the master",
   glassChildrenBefore === "chip:component,glassBody:rect",
@@ -498,10 +498,8 @@ check(
 
 // The pixel proof: what the instance now paints sits exactly where the master's
 // own layer was, while the master itself has moved aside.
-const chipLabelAfter = await boxOf(
-  `[data-element-id^="${placedInst.id}"][data-element-id$="_chipLabel"]`
-);
-const masterLabelAfter = await boxOf('[data-element-id="chipLabel"]');
+const chipLabelAfter = await boxOf(`${placedInst.id}_chipLabel`);
+const masterLabelAfter = await boxOf("chipLabel");
 check(
   "the drawing did not move: the clone paints where the master's layer was",
   chipLabelBefore && JSON.stringify(chipLabelBefore) === JSON.stringify(chipLabelAfter),

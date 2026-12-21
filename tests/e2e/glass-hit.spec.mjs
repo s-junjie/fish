@@ -167,10 +167,10 @@ async function seed(doc) {
 
 const selected = () => page.evaluate(() => window.__FISH_BRIDGE__.getSelectedIds().sort());
 
-/** The centre of a painted node, in screen px, read from the DOM. */
+/** The centre of a painted node, in screen px. */
 const centreOf = (id) =>
   page.evaluate((elId) => {
-    const b = document.querySelector(`[data-element-id="${elId}"]`).getBoundingClientRect();
+    const b = window.__FISH_BRIDGE__.getScreenBox(elId);
     return { x: b.left + b.width / 2, y: b.top + b.height / 2 };
   }, id);
 
@@ -179,7 +179,7 @@ const centreOf = (id) =>
 const cornerOf = (id, which = "tl") =>
   page.evaluate(
     ({ elId, w }) => {
-      const b = document.querySelector(`[data-element-id="${elId}"]`).getBoundingClientRect();
+      const b = window.__FISH_BRIDGE__.getScreenBox(elId);
       const d = 1.5;
       return w === "br"
         ? { x: b.right - d, y: b.bottom - d }
@@ -188,11 +188,11 @@ const cornerOf = (id, which = "tl") =>
     { elId: id, w: which }
   );
 
-/** What the renderer would hit there, and whose group it belongs to. */
+/** What the canvas engine hits at a screen point. */
 const targetAt = (id, where) =>
   page.evaluate(
     ({ elId, w }) => {
-      const b = document.querySelector(`[data-element-id="${elId}"]`).getBoundingClientRect();
+      const b = window.__FISH_BRIDGE__.getScreenBox(elId);
       const d = 1.5;
       const p =
         w === "corner"
@@ -200,13 +200,7 @@ const targetAt = (id, where) =>
           : w === "corner-br"
             ? { x: b.right - d, y: b.bottom - d }
             : { x: b.left + b.width / 2, y: b.top + b.height / 2 };
-      const el = document.elementFromPoint(p.x, p.y);
-      return {
-        tag: el?.tagName ?? null,
-        owner: el?.closest?.("[data-element-id]")?.getAttribute("data-element-id") ?? "(none)",
-        isHitPath: el?.getAttribute?.("data-hit") === "true",
-        pointerEvents: el ? getComputedStyle(el).pointerEvents : null
-      };
+      return { owner: window.__FISH_BRIDGE__.hitTestAt(p.x, p.y) ?? "(none)" };
     },
     { elId: id, w: where }
   );
@@ -224,8 +218,8 @@ await seed(leafDoc([glass()], false));
 const centreHit = await targetAt("top", "centre");
 check(
   "a press in a fill-less glass layer lands on the layer's own hit path",
-  centreHit.isHitPath && centreHit.owner === "top",
-  `<${centreHit.tag}> owner=${centreHit.owner} data-hit=${centreHit.isHitPath} pointer-events=${centreHit.pointerEvents}`
+  centreHit.owner === "top",
+  `owner=${centreHit.owner}`
 );
 await press(await centreOf("top"));
 check(
@@ -238,7 +232,7 @@ const cornerHit = await targetAt("top", "corner");
 check(
   "the backdrop is inert: outside the rounded corner the press is NOT the panel's",
   cornerHit.owner !== "top",
-  `<${cornerHit.tag}> owner=${cornerHit.owner} pointer-events=${cornerHit.pointerEvents}`
+  `owner=${cornerHit.owner}`
 );
 await seed(leafDoc([glass()], false));
 await press(await cornerOf("top"));
@@ -268,7 +262,7 @@ check(
 /* Drag in DOCUMENT space: the canvas opens zoom-to-fit, so one screen px is not
    one doc px. Derive the factor from the painted box rather than assuming it. */
 const zoom = await page.evaluate(() => {
-  const b = document.querySelector('[data-element-id="top"]').getBoundingClientRect();
+  const b = window.__FISH_BRIDGE__.getScreenBox("top");
   return b.width / 240;
 });
 const from = await centreOf("top");
@@ -319,13 +313,13 @@ const instCentre = await targetAt("I", "centre");
 check(
   "a press in an instance's middle stays inside the instance",
   instCentre.owner === "I" || instCentre.owner.startsWith("I_"),
-  `<${instCentre.tag}> owner=${instCentre.owner} data-hit=${instCentre.isHitPath}`
+  `owner=${instCentre.owner}`
 );
 const instCorner = await targetAt("I", "corner-br");
 check(
   "its backdrop is inert: the bottom-right corner cut is not the instance's",
   !(instCorner.owner === "I" || instCorner.owner.startsWith("I_")),
-  `<${instCorner.tag}> owner=${instCorner.owner} pointer-events=${instCorner.pointerEvents}`
+  `owner=${instCorner.owner}`
 );
 await seed(instanceDoc([frost()]));
 await press(await cornerOf("I", "br"));

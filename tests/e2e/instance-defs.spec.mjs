@@ -145,11 +145,13 @@ await page.evaluate(
 await page.waitForTimeout(600);
 
 // ---- 1. every url(#…) in the document resolves to a real def -----------------
-const refAudit = await page.evaluate(() => {
-  const svg = document.querySelector("svg.pointer-events-auto");
-  const defIds = new Set(Array.from(svg.querySelector("defs").querySelectorAll("[id]")).map((n) => n.id));
+const refAudit = await page.evaluate(async () => {
+  const text = await window.__fish.exportCanvasSvg();
+  const parsed = new DOMParser().parseFromString(text, "image/svg+xml");
+  const defs = parsed.querySelector("defs");
+  const defIds = new Set(defs ? Array.from(defs.querySelectorAll("[id]")).map((n) => n.id) : []);
   const missing = [];
-  for (const node of svg.querySelectorAll("*")) {
+  for (const node of parsed.querySelectorAll("*")) {
     for (const attr of ["fill", "stroke", "clip-path", "filter", "mask"]) {
       const v = node.getAttribute(attr);
       if (v && v.startsWith("url(#")) {
@@ -167,37 +169,40 @@ check(
 );
 
 const ownGradient = await page.evaluate(() => {
-  const node = document.querySelector('[data-element-id="inst"] path[fill^="url(#grad_fill_"]');
-  return node?.getAttribute("fill") || null;
+  const bridge = window.__FISH_BRIDGE__;
+  const inst = bridge.getNodeInfo("inst");
+  const grad = bridge.getNodeInfo("inst_grad");
+  if (!inst || !grad) return null;
+  const stops = (node) => (node.fills[0]?.stops ?? []).map((stop) => String(stop.color).toUpperCase());
+  return {
+    instType: inst.fills[0]?.type,
+    instStops: stops(inst),
+    gradType: grad.fills[0]?.type,
+    gradStops: stops(grad)
+  };
 });
 check(
-  "an instance-owned gradient fill references the instance's own def",
-  ownGradient === "url(#grad_fill_inst_0)",
-  `paint reference: ${ownGradient}`
+  "an instance-owned gradient fill stays separate from the master's gradient",
+  ownGradient &&
+    ownGradient.instType === "linear-gradient" &&
+    ownGradient.instStops.join() === "#EF4444,#F59E0B" &&
+    ownGradient.gradType === "linear-gradient" &&
+    ownGradient.gradStops.join() === "#3B82F6,#8B5CF6",
+  JSON.stringify(ownGradient)
 );
 
 // ---- 2. the instance paints what the master paints --------------------------
 const sample = (points) =>
   page.evaluate(async ({ points, DX }) => {
-    const svg = document.querySelector("svg.pointer-events-auto");
-    const clone = svg.cloneNode(true);
-    clone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
-    const img = new Image();
-    await new Promise((res, rej) => {
-      img.onload = res;
-      img.onerror = rej;
-      img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(new XMLSerializer().serializeToString(clone));
-    });
-    const canvas = document.createElement("canvas");
-    canvas.width = svg.clientWidth || 1600;
-    canvas.height = svg.clientHeight || 1000;
-    const ctx = canvas.getContext("2d");
-    ctx.drawImage(img, 0, 0);
-    const m = /translate\((-?[\d.]+), (-?[\d.]+)\) scale\(([\d.]+)\)/.exec((() => { const s = document.querySelector("[data-stage-transform]"); const a = s && s.getAttribute("transform"); if (a) return a; const svg = s && s.ownerSVGElement; const t = svg ? getComputedStyle(svg).transform : ""; const m = /matrix\(([\d.eE+-]+), 0, 0, ([\d.eE+-]+), ([\d.eE+-]+), ([\d.eE+-]+)\)/.exec(t); return m ? "translate(" + m[3] + ", " + m[4] + ") scale(" + m[1] + ")" : null; })());
-    const pan = { x: parseFloat(m[1]), y: parseFloat(m[2]) };
-    const zoom = parseFloat(m[3]);
+    const stage = document.querySelector("[data-canvas-stage]");
+    const ctx = stage.getContext("2d");
+    const rect = stage.getBoundingClientRect();
+    const dpr = window.devicePixelRatio || 1;
+    const view = window.__FISH_BRIDGE__.getView();
     const at = (wx, wy) => {
-      const d = ctx.getImageData(Math.round(pan.x + wx * zoom), Math.round(pan.y + wy * zoom), 1, 1).data;
+      const sx = Math.round((rect.left - view.left + view.panX + wx * view.zoom) * dpr);
+      const sy = Math.round((rect.top - view.top + view.panY + wy * view.zoom) * dpr);
+      const d = ctx.getImageData(sx, sy, 1, 1).data;
       return `rgb(${d[0]},${d[1]},${d[2]})`;
     };
     const out = {};
@@ -246,12 +251,13 @@ check(
 // itself is a real element, everything inside it is resolved at render time.
 const cloneIds = () =>
   page.evaluate(() => {
+    const bridge = window.__FISH_BRIDGE__;
     const known = new Set();
     const walk = (els) => els.forEach((e) => { known.add(e.id); if (e.children) walk(e.children); });
-    walk(window.__FISH_BRIDGE__.getElements());
-    return Array.from(document.querySelectorAll("svg.pointer-events-auto [data-element-id]"))
-      .map((n) => n.getAttribute("data-element-id"))
-      .filter((id) => id && !known.has(id));
+    walk(bridge.getElements());
+    return bridge.getScene()
+      .filter((n) => n.isDerived && !known.has(n.id))
+      .map((n) => n.id);
   });
 const before = await cloneIds();
 await page.evaluate(() => {

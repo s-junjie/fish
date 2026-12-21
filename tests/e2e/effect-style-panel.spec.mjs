@@ -132,8 +132,8 @@ const addButton = () =>
   });
 const hasShadowFilter = (id) =>
   page.evaluate((elId) => {
-    const node = document.querySelector(`[data-element-id="${CSS.escape(elId)}"]`);
-    return node ? node.getAttribute("filter") || "" : null;
+    const node = window.__FISH_BRIDGE__.getNodeInfo(elId);
+    return node ? node.effects.some((ef) => ef.type === "drop-shadow" && ef.enabled !== false) : null;
   }, id);
 // Tolerant so an older bundle (no pill hook) reports a clean FAIL instead of
 // hanging on a click that can never resolve.
@@ -190,7 +190,7 @@ check("picking a style binds it", !!reboundPill && reboundPill.id === "style_fx"
 check("picking a style hides the rows", (await rowCount()) === 0, `rows=${await rowCount()}`);
 const rebound = await inDoc("r_plain");
 check("the bound element carries the style's effects", rebound.effectStyleId === "style_fx", `effectStyleId=${rebound.effectStyleId}`);
-check("the bound shadow is really painted", (await hasShadowFilter("r_plain")) === "url(#filter_r_plain)", `filter=${await hasShadowFilter("r_plain")}`);
+check("the bound shadow is really painted", (await hasShadowFilter("r_plain")) === true, `effects=${JSON.stringify(await hasShadowFilter("r_plain"))}`);
 
 console.log(`\n${results.filter(Boolean).length}/${results.length} checks passed`);
 if (errors.length) console.log(`pageErrors:\n  ${errors.join("\n  ")}`);

@@ -21,7 +21,7 @@ const FIT_MARGIN = 48;
 /** The rect a fit may use, derived the way `unobstructedArea` derives it. */
 const uncoveredArea = () =>
   page.evaluate(() => {
-    const canvas = document.querySelector("canvas")?.parentElement ?? document.body;
+    const canvas = document.querySelector("[data-canvas-stage]")?.parentElement ?? document.body;
     const view = canvas.getBoundingClientRect();
     let left = 0;
     let top = 0;
@@ -44,9 +44,8 @@ const uncoveredArea = () =>
 
 const contentBox = () =>
   page.evaluate(() => {
-    const n = document.querySelector('[data-element-id="tb_a"]');
-    if (!n) return null;
-    const b = n.getBoundingClientRect();
+    const b = window.__FISH_BRIDGE__.getScreenBox("tb_a");
+    if (!b) return null;
     return { left: b.left, top: b.top, width: b.width, height: b.height, right: b.right, bottom: b.bottom };
   });
 
@@ -121,9 +120,8 @@ const barBox = () =>
 
 const contentTop = () =>
   page.evaluate(() => {
-    const n = document.querySelector('[data-element-id="tb_a"]');
-    if (!n) return null;
-    return n.getBoundingClientRect().top;
+    const b = window.__FISH_BRIDGE__.getScreenBox("tb_a");
+    return b ? b.top : null;
   });
 
 // ------------------------------------------------------------------ the bar

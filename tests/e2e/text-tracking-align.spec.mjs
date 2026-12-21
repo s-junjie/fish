@@ -143,41 +143,76 @@ await page.evaluate((elements) => {
  * The scale is not assumed: it is the rendered box over the document's own
  * width, because the canvas opens fitted rather than at 1:1.
  */
+/**
+ * The element's own box, and the extent of the GLYPHS painted inside it.
+ *
+ * In the canvas renderer the settled text is rasterised, so the ink is read
+ * from the stage pixels: the darkest pixels inside the element's screen box
+ * give the glyph start and end. The box itself comes from the layout scene, so
+ * the comparison is between where the glyphs landed and the box that owns them.
+ */
 const geometryOf = (id) =>
-  page.evaluate(({ id, tracking }) => {
-    const doc = window.__FISH_BRIDGE__.getDoc();
-    const els = doc.pages.find((p) => p.id === doc.activePageId).children;
-    const spec = els.find((e) => e.id === id);
-    const svg = document.querySelector("[data-element-id]").closest("svg");
-    const group = svg.querySelector(`[data-element-id="${id}"]`);
-    if (!group) return { missing: true };
-    const foreign = group.querySelector("foreignObject");
-    const box = foreign.getBoundingClientRect();
-    const wrapper = foreign.firstElementChild;
-    const div = wrapper.firstElementChild;
-    const node = div.firstChild;
-    const n = node.nodeValue.length;
-    const rectOf = (from, to) => {
-      const r = document.createRange();
-      r.setStart(node, from);
-      r.setEnd(node, to);
-      return r.getBoundingClientRect();
+  page.evaluate((id) => {
+    const specs = window.__FISH_BRIDGE__.getElements();
+    const find = (list) => {
+      for (const el of list) {
+        if (el.id === id) return el;
+        if (el.children) {
+          const hit = find(el.children);
+          if (hit) return hit;
+        }
+      }
+      return null;
     };
-    const first = rectOf(0, 1);
-    const last = rectOf(n - 1, n);
+    const spec = find(specs);
+    const stage = document.querySelector("[data-canvas-stage]");
+    const ctx = stage.getContext("2d");
+    const rect = stage.getBoundingClientRect();
+    const dpr = stage.width / rect.width;
+    const box = window.__FISH_BRIDGE__.getScreenBox(id);
+    if (!box || !spec) return { missing: true };
+    const x0 = Math.max(0, Math.floor((box.left - rect.left) * dpr) - 20);
+    const x1 = Math.min(stage.width - 1, Math.ceil((box.right - rect.left) * dpr) + 20);
+    const y0 = Math.max(0, Math.floor((box.top - rect.top) * dpr) - 20);
+    const y1 = Math.min(stage.height - 1, Math.ceil((box.bottom - rect.top) * dpr) + 20);
+    const w = x1 - x0 + 1;
+    const h = y1 - y0 + 1;
+    if (w <= 0 || h <= 0) return { missing: true };
+    const data = ctx.getImageData(x0, y0, w, h).data;
+    let minX = Infinity;
+    let maxX = -1;
+    let minY = Infinity;
+    let maxY = -1;
+    let ink = 0;
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const i = (y * w + x) * 4;
+        const lum = 0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2];
+        if (data[i + 3] < 128 || lum > 128) continue;
+        ink++;
+        const cx = x + x0;
+        const cy = y + y0;
+        if (cx < minX) minX = cx;
+        if (cx > maxX) maxX = cx;
+        if (cy < minY) minY = cy;
+        if (cy > maxY) maxY = cy;
+      }
+    }
+    if (!ink) return { missing: true };
+    const inkLeft = rect.left + minX / dpr;
+    const inkRight = rect.left + (maxX + 1) / dpr;
     const scale = box.width / spec.width;
-    const trail = (spec.style?.letterSpacing || 0) * scale;
     return {
       scale,
       boxLeft: box.left,
       boxRight: box.right,
       boxCx: box.left + box.width / 2,
-      inkLeft: first.left,
-      inkRight: last.right - trail,
-      inkCx: (first.left + last.right - trail) / 2,
-      wrapperShift: Number.parseFloat(getComputedStyle(wrapper).marginLeft) || 0
+      inkLeft,
+      inkRight,
+      inkWidth: inkRight - inkLeft,
+      inkCx: (inkLeft + inkRight) / 2
     };
-  }, { id, tracking: TRACKING });
+  }, id);
 
 const plainMid = await geometryOf("mid_plain");
 const trackMid = await geometryOf("mid_tracked");
@@ -188,9 +223,10 @@ const rendered =
   !plainMid.missing && !trackMid.missing && !plainEnd.missing && !trackEnd.missing;
 check("all four texts render", rendered);
 check(
-  "the tracked elements really carry the shift, so the test is not a no-op",
-  trackMid.wrapperShift !== 0 && trackEnd.wrapperShift !== 0,
-  `centre=${trackMid.wrapperShift} right=${trackEnd.wrapperShift}`
+  "the tracked elements really carry the tracking, so the test is not a no-op",
+  trackMid.inkWidth > plainMid.inkWidth + TRACKING * trackMid.scale * 3 &&
+    trackEnd.inkWidth > plainEnd.inkWidth + TRACKING * trackEnd.scale * 3,
+  `centre tracked=${trackMid.inkWidth.toFixed(2)} plain=${plainMid.inkWidth.toFixed(2)}, right tracked=${trackEnd.inkWidth.toFixed(2)} plain=${plainEnd.inkWidth.toFixed(2)}`
 );
 
 const TOL = 1;
@@ -223,11 +259,36 @@ check(
  */
 const linesOf = (id) =>
   page.evaluate((id) => {
-    const group = document.querySelector(`[data-element-id="${id}"]`);
-    const foreign = group.querySelector("foreignObject");
-    const div = foreign.firstElementChild.firstElementChild;
-    const lineHeight = parseFloat(getComputedStyle(div).lineHeight);
-    return Math.round(div.getBoundingClientRect().height / lineHeight);
+    const stage = document.querySelector("[data-canvas-stage]");
+    const ctx = stage.getContext("2d");
+    const rect = stage.getBoundingClientRect();
+    const dpr = stage.width / rect.width;
+    const box = window.__FISH_BRIDGE__.getScreenBox(id);
+    if (!box) return 0;
+    const x0 = Math.max(0, Math.floor((box.left - rect.left) * dpr));
+    const x1 = Math.min(stage.width, Math.ceil((box.right - rect.left) * dpr));
+    const y0 = Math.max(0, Math.floor((box.top - rect.top) * dpr));
+    const y1 = Math.min(stage.height, Math.ceil((box.bottom - rect.top) * dpr));
+    const w = x1 - x0;
+    const h = y1 - y0;
+    if (w <= 0 || h <= 0) return 0;
+    const data = ctx.getImageData(x0, y0, w, h).data;
+    let bands = 0;
+    let inBand = false;
+    for (let y = 0; y < h; y++) {
+      let rowInk = false;
+      for (let x = 0; x < w; x++) {
+        const i = (y * w + x) * 4;
+        const lum = 0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2];
+        if (data[i + 3] >= 128 && lum <= 128) {
+          rowInk = true;
+          break;
+        }
+      }
+      if (rowInk && !inBand) bands++;
+      inBand = rowInk;
+    }
+    return bands;
   }, id);
 
 check(

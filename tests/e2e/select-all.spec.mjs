@@ -83,13 +83,12 @@ const press = async (key) => {
   await page.keyboard.press(key);
   await page.waitForTimeout(150);
 };
-const centreOf = (selector) =>
-  page.evaluate((s) => {
-    const n = document.querySelector(s);
-    if (!n) return null;
-    const b = n.getBoundingClientRect();
-    return { cx: b.x + b.width / 2, cy: b.y + b.height / 2 };
-  }, selector);
+const centreOf = (id) =>
+  page.evaluate((elId) => {
+    const b = window.__FISH_BRIDGE__.getScreenBox(elId);
+    if (!b) return null;
+    return { cx: b.left + b.width / 2, cy: b.top + b.height / 2 };
+  }, id);
 
 const DOC = [
   rect("a", 300, 300, 120, 80),
@@ -143,7 +142,7 @@ check("the selection overlay is drawn for the whole set", await page.locator("[d
 // Drilled into the frame the way a user gets there — a double click on the
 // child — rather than by hand-setting the selection, because the level ⌘A takes
 // is read from that selection.
-const child = await centreOf('[data-element-id="card_child"]');
+const child = await centreOf("card_child");
 await page.mouse.dblclick(child.cx, child.cy);
 await page.waitForTimeout(220);
 check("a double click drilled into the frame's child", await selected(), ["card_child"]);
@@ -196,7 +195,7 @@ check("a projected clone falls back to the page roots", await selected(), ["a", 
 
 // ------------------------------------------------- the in-canvas text editor wins
 await applySetup([text("label", 300, 300, "Hello there"), rect("a", 700, 300, 120, 80)]);
-const box = await centreOf('[data-element-id="label"]');
+const box = await centreOf("label");
 await page.mouse.dblclick(box.cx, box.cy);
 await page.waitForTimeout(250);
 check("double click opened the text editor", await page.locator('[contenteditable="true"]').count(), 1);

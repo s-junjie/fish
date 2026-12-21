@@ -923,6 +923,7 @@ onRestore={(id) =>
           multiBounds={multiBounds}
           zoom={zoom}
           pan={pan}
+          activeTextSelection={inline.activeTextSelection}
           onMutate={mutate}
           onCommitSnapshot={commitSnapshot}
           onWriteDoc={(nextDoc, discrete) =>
