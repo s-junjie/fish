@@ -185,14 +185,54 @@ export class TileCache {
   }
 
   markRectsStale(rects: ReadonlyArray<{ minX: number; minY: number; maxX: number; maxY: number }>): void {
-    if (rects.length === 0) return;
+    if (rects.length === 0 || this.tiles.size === 0) return;
+    let uMinX = Infinity;
+    let uMinY = Infinity;
+    let uMaxX = -Infinity;
+    let uMaxY = -Infinity;
+    const useMerged = rects.length > 64;
+    const merged: Array<{ minX: number; minY: number; maxX: number; maxY: number }> = [];
+    for (let i = 0; i < rects.length; i++) {
+      const r = rects[i];
+      if (r.minX < uMinX) uMinX = r.minX;
+      if (r.minY < uMinY) uMinY = r.minY;
+      if (r.maxX > uMaxX) uMaxX = r.maxX;
+      if (r.maxY > uMaxY) uMaxY = r.maxY;
+      if (!useMerged) continue;
+      let absorbed = false;
+      for (let m = 0; m < merged.length; m++) {
+        const g = merged[m];
+        if (r.maxX >= g.minX && r.minX <= g.maxX && r.maxY >= g.minY && r.minY <= g.maxY) {
+          if (r.minX < g.minX) g.minX = r.minX;
+          if (r.minY < g.minY) g.minY = r.minY;
+          if (r.maxX > g.maxX) g.maxX = r.maxX;
+          if (r.maxY > g.maxY) g.maxY = r.maxY;
+          absorbed = true;
+          break;
+        }
+      }
+      if (!absorbed) {
+        if (merged.length < 32) {
+          merged.push({ minX: r.minX, minY: r.minY, maxX: r.maxX, maxY: r.maxY });
+        } else {
+          const g = merged[0];
+          if (r.minX < g.minX) g.minX = r.minX;
+          if (r.minY < g.minY) g.minY = r.minY;
+          if (r.maxX > g.maxX) g.maxX = r.maxX;
+          if (r.maxY > g.maxY) g.maxY = r.maxY;
+        }
+      }
+    }
+    const checkList = useMerged ? merged : rects;
     for (const tile of this.tiles.values()) {
+      if (tile.stale) continue;
       const tx0 = tile.worldX;
       const ty0 = tile.worldY;
       const tx1 = tx0 + tile.worldSize;
       const ty1 = ty0 + tile.worldSize;
-      for (let i = 0; i < rects.length; i++) {
-        const r = rects[i];
+      if (uMaxX < tx0 || uMinX > tx1 || uMaxY < ty0 || uMinY > ty1) continue;
+      for (let i = 0; i < checkList.length; i++) {
+        const r = checkList[i];
         if (r.maxX >= tx0 && r.minX <= tx1 && r.maxY >= ty0 && r.minY <= ty1) {
           tile.stale = true;
           break;

@@ -15,6 +15,7 @@ interface CachedDragSnapshot {
   worldMinY: number;
   worldW: number;
   worldH: number;
+  requestedScale: number;
   renderScale: number;
   pixelW: number;
   pixelH: number;
@@ -47,6 +48,10 @@ export class DragSnapshotCache {
   private readonly budget: EngineMemoryBudget | null;
   private entry: CachedDragSnapshot | null = null;
   private surface: { canvas: AnyCanvas; ctx: Any2DContext } | null = null;
+  private lastExcludedRef: ReadonlySet<string> | null = null;
+  private lastRootKey = "";
+  private lastHiddenRef: ReadonlySet<string> | null = null;
+  private lastHiddenKey = "";
 
   constructor(budget?: EngineMemoryBudget) {
     this.budget = budget ?? null;
@@ -59,6 +64,8 @@ export class DragSnapshotCache {
   clear(): void {
     this.entry = null;
     this.surface = null;
+    this.lastExcludedRef = null;
+    this.lastHiddenRef = null;
     this.budget?.setSnapshotBytes(0);
   }
 
@@ -80,8 +87,16 @@ export class DragSnapshotCache {
   ): boolean {
     if (excludedIds.size <= SNAPSHOT_NODE_THRESHOLD) return false;
 
-    const rootKey = keyOfSet(excludedIds);
-    const hiddenKey = keyOfSet(hiddenIds);
+    if (excludedIds !== this.lastExcludedRef) {
+      this.lastExcludedRef = excludedIds;
+      this.lastRootKey = keyOfSet(excludedIds);
+    }
+    if (hiddenIds !== this.lastHiddenRef) {
+      this.lastHiddenRef = hiddenIds;
+      this.lastHiddenKey = keyOfSet(hiddenIds);
+    }
+    const rootKey = this.lastRootKey;
+    const hiddenKey = this.lastHiddenKey;
 
     let snap = this.entry;
     const scaleValid =
@@ -89,7 +104,7 @@ export class DragSnapshotCache {
       snap.sceneRevision === scene.revision &&
       snap.rootKey === rootKey &&
       snap.hiddenKey === hiddenKey &&
-      Math.abs(snap.renderScale - worldScale) / Math.max(0.01, worldScale) < 0.15;
+      Math.abs(snap.requestedScale - worldScale) / Math.max(0.01, worldScale) < 0.15;
 
     if (!scaleValid) {
       snap = this.buildSnapshot(scene, bitmaps, excludedIds, hiddenIds, worldScale, rootKey, hiddenKey);
@@ -132,11 +147,13 @@ export class DragSnapshotCache {
       const parent = node.parentIndex >= 0 ? scene.nodes[node.parentIndex] : null;
       const isDraggedRoot = !parent || !excludedIds.has(parent.id);
       if (isDraggedRoot && (node.clips.length > 0 || node.masks.length > 0)) return null;
-      if (node.blendMode && node.blendMode !== "normal" && node.blendMode !== "pass-through") return null;
-      for (let e = 0; e < node.effects.length; e++) {
-        const ef = node.effects[e];
-        if (!ef || ef.enabled === false) continue;
-        if (ef.type === "backdrop-blur" || ef.type === "liquid-glass") return null;
+      if (isDraggedRoot && node.blendMode && node.blendMode !== "normal" && node.blendMode !== "pass-through") return null;
+      if (isDraggedRoot) {
+        for (let e = 0; e < node.effects.length; e++) {
+          const ef = node.effects[e];
+          if (!ef || ef.enabled === false) continue;
+          if (ef.type === "backdrop-blur" || ef.type === "liquid-glass") return null;
+        }
       }
       indices.push(node.index);
       if (node.paintMinX < minX) minX = node.paintMinX;
@@ -190,6 +207,7 @@ export class DragSnapshotCache {
       worldMinY: minY,
       worldW,
       worldH,
+      requestedScale: worldScale,
       renderScale,
       pixelW,
       pixelH,

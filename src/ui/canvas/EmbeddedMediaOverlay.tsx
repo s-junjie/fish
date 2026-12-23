@@ -153,7 +153,7 @@ export function collectMountedMediaIds(
     viewportBox?: ViewportBox | null;
   }
 ): Set<string> | null {
-  if (!hasMediaOrInstance(elements)) return null;
+  if (!docHasAnyMedia(doc) || !hasMediaOrInstance(elements)) return null;
   const registry = buildReferenceRegistry(doc);
   const items: MediaItem[] = [];
   collectMediaItems(elements, identityMatrix(), 1, [], items, doc, registry);
@@ -366,6 +366,59 @@ export function collectMediaItems(
   }
 }
 
+const pageHasMediaCache = new WeakMap<readonly DesignElement[], boolean>();
+const docHasMediaCache = new WeakMap<DesignDocument, boolean>();
+
+function listHasRawMedia(list: readonly DesignElement[] | undefined): boolean {
+  if (!list || list.length === 0) return false;
+  for (let i = 0; i < list.length; i++) {
+    const el = list[i];
+    if (!el) continue;
+    if (el.type === "html" || el.type === "video") return true;
+    if (
+      (el.type === "frame" || el.type === "component" || el.type === "componentSet") &&
+      el.children &&
+      el.children.length > 0 &&
+      listHasRawMedia(el.children)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function cachedListHasRawMedia(list: readonly DesignElement[] | undefined): boolean {
+  if (!list || list.length === 0) return false;
+  const hit = pageHasMediaCache.get(list);
+  if (hit !== undefined) return hit;
+  const res = listHasRawMedia(list);
+  pageHasMediaCache.set(list, res);
+  return res;
+}
+
+function docHasAnyMedia(doc: DesignDocument): boolean {
+  const hit = docHasMediaCache.get(doc);
+  if (hit !== undefined) return hit;
+  let found = false;
+  const pages = doc.pages;
+  if (pages) {
+    for (let i = 0; i < pages.length; i++) {
+      if (cachedListHasRawMedia(pages[i]?.children)) {
+        found = true;
+        break;
+      }
+    }
+  }
+  if (!found && doc.components) {
+    const comps = Array.isArray(doc.components) ? doc.components : Object.values(doc.components);
+    if (listHasRawMedia(comps as readonly DesignElement[])) {
+      found = true;
+    }
+  }
+  docHasMediaCache.set(doc, found);
+  return found;
+}
+
 function hasMediaOrInstance(list: readonly DesignElement[]): boolean {
   for (let i = 0; i < list.length; i++) {
     const el = list[i];
@@ -398,7 +451,7 @@ export function EmbeddedMediaOverlay({
   onEmbedWheel
 }: EmbeddedMediaOverlayProps) {
   const registry = useMemo(
-    () => (hasMediaOrInstance(elements) ? buildReferenceRegistry(doc) : undefined),
+    () => (docHasAnyMedia(doc) && hasMediaOrInstance(elements) ? buildReferenceRegistry(doc) : undefined),
     [doc, elements]
   );
   const items = useMemo(() => {

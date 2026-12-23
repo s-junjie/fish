@@ -613,7 +613,7 @@ export class CanvasRenderer implements RenderBackend {
     const vpMaxX = vpMinX + viewWWorld;
     const vpMaxY = vpMinY + viewHWorld;
 
-    if (drag && (dragDx !== 0 || dragDy !== 0)) {
+    if (drag) {
       const roots: RenderNode[] = [];
       let hasOuterClip = false;
       for (const id of drag.rootIds) {

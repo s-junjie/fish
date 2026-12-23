@@ -158,17 +158,38 @@ const derivative = await page.evaluate(
   panelRow("inst_LABEL")
 );
 check("derived rows are marked as derived", derivative === "true", `data-derivative=${derivative}`);
-const dragAttrs = await page.evaluate(
+const derivedRow = await page.evaluate(
   (sel) => {
     const row = document.querySelector(sel);
-    return { draggable: row?.getAttribute("draggable"), actions: row?.querySelectorAll("button").length ?? -1 };
+    return {
+      draggable: row?.getAttribute("draggable"),
+      actions: row?.querySelectorAll("button").length ?? -1,
+      box: row?.getBoundingClientRect().toJSON() ?? null
+    };
   },
   panelRow("inst_LABEL")
 );
+const instRowBox = await page.locator(panelRow("inst")).boundingBox();
+const derivedDragGhost = await (async () => {
+  const from = { x: derivedRow.box.x + 40, y: derivedRow.box.y + derivedRow.box.height / 2 };
+  const to = { x: instRowBox.x + 40, y: instRowBox.y + instRowBox.height / 2 };
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(from.x + 6, from.y + 6, { steps: 3 });
+  const held = await page.evaluate(() => !!document.querySelector("[data-layer-drag-stack]"));
+  await page.mouse.move(to.x, to.y, { steps: 8 });
+  await page.mouse.up();
+  await page.waitForTimeout(150);
+  return held;
+})();
 // A derived row is not draggable — it has no place in the tree to be moved to —
 // but it does carry the lock and the eye: hiding or locking a layer inside one
 // instance is an override on that instance, and it is the only way to say so.
-check("a derived leaf row offers no drag, but does offer the switches", dragAttrs.draggable === "false" && dragAttrs.actions === 2, JSON.stringify(dragAttrs));
+check(
+  "a derived leaf row offers no drag, but does offer the switches",
+  derivedRow.draggable !== "true" && !derivedDragGhost && derivedRow.actions === 2,
+  JSON.stringify({ ...derivedRow, ghost: derivedDragGhost })
+);
 
 await page.click(panelRow("inst_DEEP"));
 await page.waitForTimeout(200);

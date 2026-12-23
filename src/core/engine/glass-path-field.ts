@@ -1,42 +1,39 @@
-import { glassEllipseSdf, glassRoundedRectSdf } from "../../core/dsl/liquid-glass";
-import { CANVAS_MASK_KEEP } from "./canvas-colors";
-
+import { CANVAS_MASK_KEEP } from "../../ui/canvas/canvas-colors";
 
 export type AnalyticShape =
   | { kind: "rect"; radii: [number, number, number, number]; smoothing: number }
   | { kind: "ellipse" };
 
-interface Field {
-  d: Float32Array;
-  nx: Float32Array;
-  ny: Float32Array;
-  cov: Float32Array;
+export interface PackedPathField {
+  data: Uint8Array;
   w: number;
   h: number;
+  pad: number;
+  range: number;
 }
 
-export function evalAnalyticSdf(x: number, y: number, width: number, height: number, shape: AnalyticShape) {
-  if (shape.kind === "ellipse") {
-    return glassEllipseSdf(x, y, width, height);
-  }
-  return glassRoundedRectSdf(x, y, width, height, shape.radii, shape.smoothing);
+interface MaskRaster {
+  inside: Uint8Array;
+  coverage: Float32Array;
 }
 
-export function samplePathField(
+let sharedMaskCanvas: HTMLCanvasElement | null = null;
+
+export function releasePathFieldScratch(): void {
+  sharedMaskCanvas = null;
+}
+
+export function buildPackedPathField(
   width: number,
   height: number,
   pad: number,
   pathD: string,
   scale: number
-): Field | null {
+): PackedPathField | null {
   const padPx = Math.round(pad * scale);
   const w = Math.max(1, Math.round(width * scale) + padPx * 2);
   const h = Math.max(1, Math.round(height * scale) + padPx * 2);
   const n = w * h;
-  const d = new Float32Array(n);
-  const nx = new Float32Array(n);
-  const ny = new Float32Array(n);
-  const cov = new Float32Array(n);
 
   const mask = rasteriseMask(w, h, padPx, scale, width, height, pathD);
   if (!mask) return null;
@@ -49,12 +46,17 @@ export function samplePathField(
   }
   const distSmooth = blurTexels(signed, w, h);
 
+  const range = Math.max(32, Math.min(200, Math.min(width, height) * 0.5 + 16));
+  const invRange = 1 / range;
+  const data = new Uint8Array(n * 4);
+
   for (let j = 0; j < h; j++) {
     for (let i = 0; i < w; i++) {
       const k = i + j * w;
       const c = mask.coverage[k];
-      cov[k] = c;
-      d[k] = (c > 0 && c < 1 ? signed[k] : distSmooth[k]) / scale;
+      const d = (c > 0 && c < 1 ? signed[k] : distSmooth[k]) / scale;
+      const inward = d < 0 ? -d : 0;
+
       const xm = i > 0 ? smooth[k - 1] : smooth[k];
       const xp = i < w - 1 ? smooth[k + 1] : smooth[k];
       const ym = j > 0 ? smooth[k - w] : smooth[k];
@@ -62,13 +64,18 @@ export function samplePathField(
       const gx = xp - xm;
       const gy = yp - ym;
       const len = Math.hypot(gx, gy);
-      if (len > 1e-6) {
-        nx[k] = gx / len;
-        ny[k] = gy / len;
-      }
+      const nx = len > 1e-6 ? gx / len : 0;
+      const ny = len > 1e-6 ? gy / len : 0;
+
+      const o = k * 4;
+      data[o] = Math.round(Math.min(1, Math.max(0, inward * invRange)) * 255);
+      data[o + 1] = Math.round(Math.min(1, Math.max(0, nx * 0.5 + 0.5)) * 255);
+      data[o + 2] = Math.round(Math.min(1, Math.max(0, ny * 0.5 + 0.5)) * 255);
+      data[o + 3] = Math.round(Math.min(1, Math.max(0, c)) * 255);
     }
   }
-  return { d, nx, ny, cov, w, h };
+
+  return { data, w, h, pad, range };
 }
 
 function blurTexels(src: Float32Array, w: number, h: number): Float32Array {
@@ -92,24 +99,6 @@ function blurTexels(src: Float32Array, w: number, h: number): Float32Array {
   return out;
 }
 
-
-interface MaskRaster {
-  inside: Uint8Array;
-  coverage: Float32Array;
-}
-
-let sharedMaskCanvas: HTMLCanvasElement | null = null;
-let sharedWorkCanvas: HTMLCanvasElement | null = null;
-
-export function getWorkCanvas(w: number, h: number): { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } | null {
-  if (!sharedWorkCanvas) sharedWorkCanvas = document.createElement("canvas");
-  sharedWorkCanvas.width = w;
-  sharedWorkCanvas.height = h;
-  const ctx = sharedWorkCanvas.getContext("2d");
-  if (!ctx) return null;
-  return { canvas: sharedWorkCanvas, ctx };
-}
-
 function rasteriseMask(
   w: number,
   h: number,
@@ -119,10 +108,11 @@ function rasteriseMask(
   height: number,
   pathD: string
 ): MaskRaster | null {
+  if (typeof document === "undefined") return null;
   if (!sharedMaskCanvas) sharedMaskCanvas = document.createElement("canvas");
   sharedMaskCanvas.width = w;
   sharedMaskCanvas.height = h;
-  const ctx = sharedMaskCanvas.getContext("2d");
+  const ctx = sharedMaskCanvas.getContext("2d", { willReadFrequently: true });
   if (!ctx) return null;
   ctx.clearRect(0, 0, w, h);
   ctx.save();

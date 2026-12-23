@@ -400,7 +400,8 @@ export function paintRenderNode(
       opaqueBaseFill: hasOpaqueBaseFill(node.fills),
       baseFillAlpha: baseFillAlphaOf(node.fills),
       width: node.width,
-      height: node.height
+      height: node.height,
+      cacheKey: node.shapePathD
     });
   }
 
@@ -413,7 +414,7 @@ export function paintRenderNode(
   }
 
   if (!groupContentOnly && effects.innerShadows.length > 0) {
-    paintInnerShadows(ctx, path, node.fillRule, effects.innerShadows, node.width, node.height, s);
+    paintInnerShadows(ctx, path, node.fillRule, effects.innerShadows, node.width, node.height, s, node.shapePathD);
   }
 
   if (node.strokes.length > 0) {
@@ -976,7 +977,8 @@ function paintVectorNetwork(
       opaqueBaseFill: hasOpaqueBaseFill(node.fills),
       baseFillAlpha: baseFillAlphaOf(node.fills),
       width: node.width,
-      height: node.height
+      height: node.height,
+      cacheKey: compiled.outlineD
     });
   }
 
@@ -1001,7 +1003,7 @@ function paintVectorNetwork(
   }
 
   if (!asMaskSource && !groupContentOnly && effects.innerShadows.length > 0 && outlinePath) {
-    paintInnerShadows(ctx, outlinePath, "nonzero", effects.innerShadows, node.width, node.height, pctx.worldScale);
+    paintInnerShadows(ctx, outlinePath, "nonzero", effects.innerShadows, node.width, node.height, pctx.worldScale, compiled.outlineD);
   }
 
   if (asMaskSource || node.strokes.length === 0) return;

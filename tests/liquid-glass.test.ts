@@ -16,7 +16,7 @@ import {
 import { liquidGlassFrom } from "../src/core/dsl/normalize/effects";
 import { LiquidGlassEffect, Paint } from "../src/core/dsl/types";
 import { resolveSolidPaintBlend } from "../src/core/geometry/paint-blend";
-import { analyticShapeOf } from "../src/ui/canvas/liquid-glass";
+import { analyticShapeOf } from "../src/core/engine/canvas2d-liquid-glass";
 
 // The effect's authoring surface IS the feature: a designer who has used Figma's
 // glass must find the same nine controls under the same names, or they cannot

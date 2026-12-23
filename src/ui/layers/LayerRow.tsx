@@ -77,17 +77,6 @@ export function LayerRow({
     : insideSelectedSubtree
       ? "text-ink-dim hover:bg-selection-hover"
       : "text-ink-dim hover:bg-raised";
-const actionSurface = isSelected
-    ? "bg-selection-solid"
-    : insideSelectedSubtree
-      ? "bg-selection-subtree-solid group-hover:bg-selection-subtree-hover-solid"
-      : "bg-panel group-hover:bg-raised";
-const actionHoverSurface = isSelected
-    ? "group-hover:bg-selection-solid"
-    : insideSelectedSubtree
-      ? "group-hover:bg-selection-subtree-hover-solid"
-      : "group-hover:bg-raised";
-
   useSignalValue(fontStatusRevision);
 const missingFont = (() => {
     const font = textFontStatus(el);
@@ -102,7 +91,7 @@ const actionsPinned =
 
 const marksYieldOnHover =
     showRowActions && !actionsPinned
-      ? "group-hover:opacity-0 transition-opacity duration-micro ease-snap"
+      ? "group-hover:hidden"
       : "";
 
 const titleIfElided = (node: HTMLElement) => {
@@ -272,9 +261,9 @@ className={`group relative flex items-center justify-between py-1.5 rounded-ctl 
 
         {(showRowActions || externalAsset || missingFont) && (
           <div
-            className={`flex h-3.5 items-center pl-1.5 rounded-ctl z-10 ${actionsPinned
-                ? `relative ml-auto shrink-0 ${actionSurface}`
-                : `absolute right-1.5 top-1/2 -translate-y-1/2 opacity-0 group-hover:opacity-100 transition-opacity duration-micro ease-snap ${actionHoverSurface}`
+            className={`relative ml-auto shrink-0 h-3.5 items-center pl-1.5 rounded-ctl z-10 ${actionsPinned
+                ? "flex"
+                : "hidden group-hover:flex"
               }`}
           >
             {missingFont && (
@@ -323,7 +312,7 @@ className={`group relative flex items-center justify-between py-1.5 rounded-ctl 
                     handlers.onToggleLock();
                   }}
                   title={el.locked ? t("layers.unlock") : t("layers.lock")}
-                  className={`flex items-center justify-center p-0.5 rounded-ctl transition-opacity cursor-default hover:text-ink duration-micro ease-snap ${actionSurface} ${el.locked ? "opacity-100 text-ink-dim" : "opacity-0 group-hover:opacity-100 text-ink-muted"
+                  className={`flex items-center justify-center p-0.5 rounded-ctl transition-opacity cursor-default hover:text-ink duration-micro ease-snap ${el.locked ? "opacity-100 text-ink-dim" : "opacity-0 group-hover:opacity-100 text-ink-muted"
                     }`}
                 >
                   {el.locked ? <Lock size={12} /> : <LockOpen size={12} />}
@@ -336,7 +325,7 @@ className={`group relative flex items-center justify-between py-1.5 rounded-ctl 
                     handlers.onToggleVisibility();
                   }}
                   title={el.visible === false ? t("layers.show") : t("layers.hide")}
-                  className={`flex items-center justify-center p-0.5 rounded-ctl transition-opacity cursor-default hover:text-ink duration-micro ease-snap ${actionSurface} ${el.visible === false ? "opacity-100 text-ink-dim" : "opacity-0 group-hover:opacity-100 text-ink-muted"
+                  className={`flex items-center justify-center p-0.5 rounded-ctl transition-opacity cursor-default hover:text-ink duration-micro ease-snap ${el.visible === false ? "opacity-100 text-ink-dim" : "opacity-0 group-hover:opacity-100 text-ink-muted"
                     }`}
                 >
                   {el.visible === false ? <EyeOff size={12} /> : <Eye size={12} />}

@@ -56,6 +56,7 @@ export interface AutosaveControllerOptions {
   mergeWindowMs?: number;
   onTimeline?: (versions: VersionSummary[]) => void;
   getComments?: () => unknown;
+  isBusy?: () => boolean;
 }
 
 export type AutosaveControllerOptionsInput = Partial<AutosaveControllerOptions>;
@@ -227,12 +228,22 @@ export class AutosaveController {
     const doc = this.opts.getDoc();
     if (doc === this.lastLocalDoc && this.sidecarRev === this.localSidecarRev) return;
     if (this.idleTimer) clearTimeout(this.idleTimer);
-    this.idleTimer = setTimeout(() => void this.flush("local"), this.idleMs);
+    this.idleTimer = setTimeout(() => this.onIdleLocalTimer(), this.idleMs);
     if (this.writebackEnabled) {
       if (this.writebackTimer) clearTimeout(this.writebackTimer);
       this.writebackTimer = setTimeout(() => void this.flush("full"), this.writebackIdleMs);
     }
     if (!this.maxTimer) this.maxTimer = setTimeout(() => void this.flush("full"), this.maxWaitMs);
+  }
+
+  private onIdleLocalTimer(): void {
+    this.idleTimer = null;
+    if (this.disposed) return;
+    if (this.opts.isBusy?.()) {
+      this.idleTimer = setTimeout(() => this.onIdleLocalTimer(), Math.min(this.idleMs, 500));
+      return;
+    }
+    void this.flush("local");
   }
 
   private clearTimers(): void {
@@ -381,7 +392,17 @@ export class AutosaveController {
   private scheduleVersion(): void {
     if (this.disposed || !this.timeline) return;
     if (this.versionTimer) clearTimeout(this.versionTimer);
-    this.versionTimer = setTimeout(() => void this.commitVersion(), 800);
+    this.versionTimer = setTimeout(() => this.onVersionTimer(), 800);
+  }
+
+  private onVersionTimer(): void {
+    this.versionTimer = null;
+    if (this.disposed || !this.timeline) return;
+    if (this.opts.isBusy?.()) {
+      this.versionTimer = setTimeout(() => this.onVersionTimer(), 500);
+      return;
+    }
+    void this.commitVersion();
   }
 
   private takeRestoreKind(): VersionKind {

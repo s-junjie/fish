@@ -71,6 +71,7 @@ import { reconcileCommentsBlock } from "../../core/comments/comments-bridge";
 import { computePayloadHash } from "../../core/persistence/recovery";
 import { isBridgeHosted, saveDocumentToBridge, scheduleBridgeSave } from "../../core/plugins/mcp-bootstrap";
 import { canvasElementDragging } from "../workspace-state";
+import { getLatestCamera } from "../../core/engine/camera-bus";
 
 export type { SaveStatusKind, SaveStatusState } from "./useSaveStatus";
 
@@ -206,7 +207,8 @@ const openedDocName =
           setFileConflict(true);
         }
       },
-      onTimeline: setVersions
+      onTimeline: setVersions,
+      isBusy: () => canvasElementDragging.peek() || getLatestCamera().gesturing
     });
     controllerRef.current = controller;
 

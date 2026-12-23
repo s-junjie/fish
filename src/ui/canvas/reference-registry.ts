@@ -4,7 +4,8 @@ import {
   DesignDocument,
   DesignElement,
   DesignStyle,
-  InstanceElement
+  InstanceElement,
+  Page
 } from "../../core/dsl/types";
 import { getActivePage } from "../../core/dsl/document-ops";
 import { paintLayers } from "../../core/dsl/image-fill";
@@ -35,13 +36,31 @@ export function buildReferenceRegistry(doc: DesignDocument): ReferenceRegistry {
   return built;
 }
 
-function buildRegistry(doc: DesignDocument): ReferenceRegistry {
-  const components = new Map<string, ComponentElement>();
-  const designStyles = new Map<string, DesignStyle>();
-  const assets = new Map<string, AssetRef>();
-  const variables = new Map<string, unknown>();
-  const reverseReferences = new Map<string, Set<string>>();
+const pageComponentsCache = new WeakMap<Page, Map<string, ComponentElement>>();
 
+function componentsOfPage(page: Page): Map<string, ComponentElement> {
+  const cached = pageComponentsCache.get(page);
+  if (cached) return cached;
+  const map = new Map<string, ComponentElement>();
+  const walk = (el: DesignElement) => {
+    if (el.type === "component") {
+      map.set(el.id, el as ComponentElement);
+    }
+    if ("children" in el && Array.isArray((el as any).children)) {
+      for (const child of (el as any).children) {
+        walk(child);
+      }
+    }
+  };
+  if (Array.isArray(page.children)) {
+    for (const el of page.children) walk(el);
+  }
+  pageComponentsCache.set(page, map);
+  return map;
+}
+
+function buildReverseReferences(pages: readonly Page[]): Map<string, Set<string>> {
+  const reverseReferences = new Map<string, Set<string>>();
   const addReverseRef = (targetId: string, sourceElementId: string) => {
     let set = reverseReferences.get(targetId);
     if (!set) {
@@ -50,6 +69,35 @@ function buildRegistry(doc: DesignDocument): ReferenceRegistry {
     }
     set.add(sourceElementId);
   };
+  const walkElement = (el: DesignElement) => {
+    if (el.type === "instance") {
+      const inst = el as InstanceElement;
+      if (inst.componentId) addReverseRef(inst.componentId, inst.id);
+    }
+    if (el.fillStyleId) addReverseRef(el.fillStyleId, el.id);
+    if (el.strokeStyleId) addReverseRef(el.strokeStyleId, el.id);
+    if (el.effectStyleId) addReverseRef(el.effectStyleId, el.id);
+    if ((el as any).textStyleId) addReverseRef((el as any).textStyleId, el.id);
+    for (const paint of paintLayers(el as any)) {
+      if (paint.type === "image" && paint.assetId) addReverseRef(paint.assetId, el.id);
+    }
+    if ("children" in el && Array.isArray((el as any).children)) {
+      for (const child of (el as any).children) walkElement(child);
+    }
+  };
+  for (const page of pages) {
+    if (Array.isArray(page.children)) {
+      for (const el of page.children) walkElement(el);
+    }
+  }
+  return reverseReferences;
+}
+
+function buildRegistry(doc: DesignDocument): ReferenceRegistry {
+  const components = new Map<string, ComponentElement>();
+  const designStyles = new Map<string, DesignStyle>();
+  const assets = new Map<string, AssetRef>();
+  const variables = new Map<string, unknown>();
 
   if (doc.styles && Array.isArray(doc.styles)) {
     for (const s of doc.styles) {
@@ -67,59 +115,31 @@ function buildRegistry(doc: DesignDocument): ReferenceRegistry {
     }
   }
 
-  const walkElement = (el: DesignElement) => {
-    if (el.type === "component") {
-      components.set(el.id, el as ComponentElement);
-    }
-
-    if (el.type === "instance") {
-      const inst = el as InstanceElement;
-      if (inst.componentId) {
-        addReverseRef(inst.componentId, inst.id);
-      }
-    }
-
-    if (el.fillStyleId) {
-      addReverseRef(el.fillStyleId, el.id);
-    }
-    if (el.strokeStyleId) {
-      addReverseRef(el.strokeStyleId, el.id);
-    }
-    if (el.effectStyleId) {
-      addReverseRef(el.effectStyleId, el.id);
-    }
-    if ((el as any).textStyleId) {
-      addReverseRef((el as any).textStyleId, el.id);
-    }
-
-    for (const paint of paintLayers(el as any)) {
-      if (paint.type === "image" && paint.assetId) {
-        addReverseRef(paint.assetId, el.id);
-      }
-    }
-
-    if ("children" in el && Array.isArray((el as any).children)) {
-      for (const child of (el as any).children) {
-        walkElement(child);
-      }
-    }
-  };
-
-  const pages = doc.pages && doc.pages.length > 0 ? doc.pages : [{ id: "p1", name: "Page 1", canvas: doc.canvas, children: getActivePage(doc).children || [] }];
+  const pages: Page[] =
+    doc.pages && doc.pages.length > 0
+      ? doc.pages
+      : [{ id: "p1", name: "Page 1", canvas: doc.canvas, children: getActivePage(doc).children || [] }];
   for (const page of pages) {
-    if (Array.isArray(page.children)) {
-      for (const el of page.children) {
-        walkElement(el);
-      }
+    const pageComps = componentsOfPage(page);
+    for (const [id, comp] of pageComps) {
+      components.set(id, comp);
     }
   }
+
+  let lazyReverseRefs: Map<string, Set<string>> | null = null;
+  const getReverseRefs = () => {
+    if (!lazyReverseRefs) lazyReverseRefs = buildReverseReferences(pages);
+    return lazyReverseRefs;
+  };
 
   return {
     components,
     designStyles,
     assets,
     variables,
-    reverseReferences,
+    get reverseReferences() {
+      return getReverseRefs();
+    },
 
     getComponent(id: string) {
       return components.get(id);
@@ -134,7 +154,7 @@ function buildRegistry(doc: DesignDocument): ReferenceRegistry {
       return Array.from(designStyles.values());
     },
     getDependents(targetId: string) {
-      return reverseReferences.get(targetId) ?? new Set();
+      return getReverseRefs().get(targetId) ?? new Set();
     }
   };
 }

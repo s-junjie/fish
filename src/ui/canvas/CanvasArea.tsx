@@ -569,7 +569,7 @@ const [hitZoomAtMount] = useState(zoom);
   );
 
   const mediaSplit = useMemo(() => {
-    if (!useCanvasEngine || presentActive || !renderScene) return null;
+    if (!useCanvasEngine || presentActive || !renderScene || !renderScene.hasMediaNodes) return null;
     const mounted = collectMountedMediaIds(stageElements, doc, {
       presentMode: false,
       zoom: isCanvasOnlyView ? 1 : settledZoom,
@@ -792,7 +792,7 @@ useLayoutEffect(() => {
           }}
         />
       )}
-      {useCanvasEngine && !presentActive && (
+      {useCanvasEngine && !presentActive && renderScene?.hasMediaNodes && (
         <EmbeddedMediaOverlay
           elements={stageElements}
           doc={doc}

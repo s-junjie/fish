@@ -1,5 +1,7 @@
 import type { BackdropBlurEffect, ColorFilter, DropShadowEffect, Effect, InnerShadowEffect, LayerBlurEffect } from "../dsl/types";
 import { isNeutralColorFilter } from "../dsl/color-filter";
+import { acquireBackdropSrcSurface } from "./canvas2d-liquid-glass";
+import { renderBackdropBlurGl } from "./canvas2d-liquid-glass-gl";
 
 export type Any2DContext = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 export type AnyCanvas = HTMLCanvasElement | OffscreenCanvas;
@@ -7,10 +9,68 @@ export type AnyCanvas = HTMLCanvasElement | OffscreenCanvas;
 let scratchA: AnyCanvas | null = null;
 let scratchB: AnyCanvas | null = null;
 
+interface CachedShadow {
+  canvas: AnyCanvas;
+  bw: number;
+  bh: number;
+  pad: number;
+  fitScale: number;
+  bytes: number;
+}
+
+const MAX_SHADOW_CACHE = 128;
+const MAX_SHADOW_CACHE_BYTES = 12 * 1024 * 1024;
+const shadowCache = new Map<string, CachedShadow>();
+let shadowCacheBytes = 0;
+
+function getCachedShadow(key: string): CachedShadow | null {
+  const hit = shadowCache.get(key);
+  if (!hit) return null;
+  shadowCache.delete(key);
+  shadowCache.set(key, hit);
+  return hit;
+}
+
+function setCachedShadow(key: string, entry: CachedShadow): void {
+  const prev = shadowCache.get(key);
+  if (prev) {
+    shadowCacheBytes = Math.max(0, shadowCacheBytes - prev.bytes);
+    shadowCache.delete(key);
+  }
+  shadowCache.set(key, entry);
+  shadowCacheBytes += entry.bytes;
+  while (
+    shadowCache.size > 0 &&
+    (shadowCache.size > MAX_SHADOW_CACHE || shadowCacheBytes > MAX_SHADOW_CACHE_BYTES)
+  ) {
+    const oldest = shadowCache.keys().next().value;
+    if (oldest === undefined) break;
+    const removed = shadowCache.get(oldest);
+    shadowCache.delete(oldest);
+    if (removed) shadowCacheBytes = Math.max(0, shadowCacheBytes - removed.bytes);
+  }
+}
+
+function makeShadowCanvas(w: number, h: number): { canvas: AnyCanvas; ctx: Any2DContext } | null {
+  if (typeof OffscreenCanvas !== "undefined") {
+    const canvas = new OffscreenCanvas(w, h);
+    const ctx = canvas.getContext("2d") as Any2DContext | null;
+    return ctx ? { canvas, ctx } : null;
+  }
+  if (typeof document !== "undefined") {
+    const canvas = document.createElement("canvas");
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext("2d") as Any2DContext | null;
+    return ctx ? { canvas, ctx } : null;
+  }
+  return null;
+}
+
 export const MAX_SHADOW_BLUR_PX = 128;
 
 export function getEffectScratchBytes(): number {
-  let bytes = 0;
+  let bytes = shadowCacheBytes;
   if (scratchA) bytes += scratchA.width * scratchA.height * 4;
   if (scratchB) bytes += scratchB.width * scratchB.height * 4;
   return bytes;
@@ -19,6 +79,8 @@ export function getEffectScratchBytes(): number {
 export function releaseEffectScratchSurfaces(): void {
   scratchA = null;
   scratchB = null;
+  shadowCache.clear();
+  shadowCacheBytes = 0;
 }
 
 function ensureScratch(which: 0 | 1, width: number, height: number): { canvas: AnyCanvas; ctx: Any2DContext } | null {
@@ -137,20 +199,38 @@ export function paintBackdropBlur(
   const sh = py1 - py0;
   if (sw <= 1 || sh <= 1) return;
 
-  const downFactor = Math.max(0.25, Math.min(1, 12 / screenBlur));
+  const downFactor = Math.max(0.125, Math.min(1, 10 / screenBlur));
   const dw = Math.max(2, Math.round(sw * downFactor));
   const dh = Math.max(2, Math.round(sh * downFactor));
 
-  const bufA = ensureScratch(0, dw, dh);
-  const bufB = ensureScratch(1, dw, dh);
-  if (!bufA || !bufB) return;
+  const downBlur = Math.max(0.5, screenBlur * downFactor);
+  const exactSrc = acquireBackdropSrcSurface(dw, dh);
+  if (exactSrc) {
+    exactSrc.ctx.imageSmoothingEnabled = true;
+    exactSrc.ctx.imageSmoothingQuality = "medium";
+    exactSrc.ctx.drawImage(sourceCanvas as CanvasImageSource, px0, py0, sw, sh, 0, 0, dw, dh);
+    const glBlurred = renderBackdropBlurGl(exactSrc.canvas, dw, dh, downBlur);
+    if (glBlurred) {
+      ctx.save();
+      ctx.clip(path, fillRule);
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = "high";
+      ctx.drawImage(glBlurred, 0, 0, dw, dh, px0, py0, sw, sh);
+      ctx.restore();
+      return;
+    }
+  }
 
+  const bufA = ensureScratch(0, dw, dh);
+  if (!bufA) return;
   bufA.ctx.imageSmoothingEnabled = true;
-  bufA.ctx.imageSmoothingQuality = "high";
+  bufA.ctx.imageSmoothingQuality = "medium";
   bufA.ctx.drawImage(sourceCanvas as CanvasImageSource, px0, py0, sw, sh, 0, 0, dw, dh);
 
-  const downBlur = Math.max(0.5, screenBlur * downFactor * 0.5);
-  bufB.ctx.filter = `blur(${downBlur.toFixed(1)}px)`;
+  const bufB = ensureScratch(1, dw, dh);
+  if (!bufB) return;
+  bufB.ctx.filter = `blur(${Math.max(0.5, downBlur * 0.5).toFixed(1)}px)`;
   bufB.ctx.drawImage(bufA.canvas as CanvasImageSource, 0, 0, dw, dh, 0, 0, dw, dh);
   bufB.ctx.filter = "none";
 
@@ -169,7 +249,7 @@ export function paintDropShadows(
   fillRule: CanvasFillRule,
   shadows: readonly DropShadowEffect[],
   worldScale: number,
-  options?: { knockOutInterior?: boolean; opaqueBaseFill?: boolean; baseFillAlpha?: number; width?: number; height?: number }
+  options?: { knockOutInterior?: boolean; opaqueBaseFill?: boolean; baseFillAlpha?: number; width?: number; height?: number; cacheKey?: string }
 ): void {
   if (shadows.length === 0) return;
   const knockOutBase = Boolean(options?.knockOutInterior);
@@ -198,16 +278,30 @@ export function paintDropShadows(
       const padWorld = Math.ceil((Math.min(MAX_SHADOW_BLUR_PX, blur) * 3) / Math.max(0.1, worldScale) + Math.max(Math.abs(Number(sh.offset?.x) || 0), Math.abs(Number(sh.offset?.y) || 0)) + Math.abs(spread) + 12);
       const pw = Math.ceil((w + padWorld * 2) * worldScale);
       const ph = Math.ceil((h + padWorld * 2) * worldScale);
+      const bw = Math.min(2048, pw);
+      const bh = Math.min(2048, ph);
+      const fitScale = Math.min(worldScale, bw / (w + padWorld * 2), bh / (h + padWorld * 2));
+      const baseAlpha = !needsKnockout && options?.baseFillAlpha !== undefined && options.baseFillAlpha < 0.999 ? Math.max(0, options.baseFillAlpha) : 1;
+      const cacheKey = options?.cacheKey
+        ? `d|${w}x${h}|${fitScale.toFixed(2)}|${fillRule}|${needsKnockout ? 1 : 0}|${baseAlpha.toFixed(2)}|${color}|${blur.toFixed(1)}|${spread.toFixed(1)}|${ox.toFixed(1)}|${oy.toFixed(1)}|${options.cacheKey}`
+        : null;
+      if (cacheKey) {
+        const hit = getCachedShadow(cacheKey);
+        if (hit) {
+          ctx.save();
+          if (bm) ctx.globalCompositeOperation = bm;
+          ctx.drawImage(hit.canvas as CanvasImageSource, 0, 0, hit.bw, hit.bh, -hit.pad, -hit.pad, hit.bw / hit.fitScale, hit.bh / hit.fitScale);
+          ctx.restore();
+          continue;
+        }
+      }
       const buf = ensureScratch(0, pw, ph);
       if (buf) {
         const sctx = buf.ctx;
-        const bw = Math.min(2048, pw);
-        const bh = Math.min(2048, ph);
-        const fitScale = Math.min(worldScale, bw / (w + padWorld * 2), bh / (h + padWorld * 2));
         sctx.save();
         sctx.setTransform(fitScale, 0, 0, fitScale, padWorld * fitScale, padWorld * fitScale);
-        if (!needsKnockout && options?.baseFillAlpha !== undefined && options.baseFillAlpha < 0.999) {
-          sctx.globalAlpha = Math.max(0, options.baseFillAlpha);
+        if (baseAlpha < 0.999) {
+          sctx.globalAlpha = baseAlpha;
         }
         sctx.fillStyle = "#000000";
         sctx.fill(path, fillRule);
@@ -247,6 +341,14 @@ export function paintDropShadows(
             dctx.fill(path, fillRule);
           }
           dctx.restore();
+
+          if (cacheKey && bw * bh * 4 <= 2 * 1024 * 1024) {
+            const cachedSurf = makeShadowCanvas(bw, bh);
+            if (cachedSurf) {
+              cachedSurf.ctx.drawImage(shadowBuf.canvas as CanvasImageSource, 0, 0, bw, bh, 0, 0, bw, bh);
+              setCachedShadow(cacheKey, { canvas: cachedSurf.canvas, bw, bh, pad: padWorld, fitScale, bytes: bw * bh * 4 });
+            }
+          }
 
           ctx.save();
           if (bm) ctx.globalCompositeOperation = bm;
@@ -292,7 +394,8 @@ export function paintInnerShadows(
   shadows: readonly InnerShadowEffect[],
   width: number,
   height: number,
-  worldScale: number
+  worldScale: number,
+  cacheKeyBase?: string
 ): void {
   if (shadows.length === 0) return;
   for (let i = 0; i < shadows.length; i++) {
@@ -318,11 +421,22 @@ export function paintInnerShadows(
     if (width > 0 && height > 0 && typeof Path2D !== "undefined") {
       const pw = Math.ceil((width + pad * 2) * worldScale);
       const ph = Math.ceil((height + pad * 2) * worldScale);
+      const bw = Math.min(2048, pw);
+      const bh = Math.min(2048, ph);
+      const fitScale = Math.min(worldScale, bw / (width + pad * 2), bh / (height + pad * 2));
+      const cacheKey = cacheKeyBase
+        ? `i|${width}x${height}|${fitScale.toFixed(2)}|${fillRule}|${color}|${blur.toFixed(1)}|${spread.toFixed(1)}|${ox.toFixed(1)}|${oy.toFixed(1)}|${cacheKeyBase}`
+        : null;
+      if (cacheKey) {
+        const hit = getCachedShadow(cacheKey);
+        if (hit) {
+          ctx.drawImage(hit.canvas as CanvasImageSource, 0, 0, hit.bw, hit.bh, -hit.pad, -hit.pad, hit.bw / hit.fitScale, hit.bh / hit.fitScale);
+          ctx.restore();
+          continue;
+        }
+      }
       const buf = ensureScratch(0, pw, ph);
       if (buf) {
-        const bw = Math.min(2048, pw);
-        const bh = Math.min(2048, ph);
-        const fitScale = Math.min(worldScale, bw / (width + pad * 2), bh / (height + pad * 2));
         const sctx = buf.ctx;
         sctx.save();
         sctx.setTransform(fitScale, 0, 0, fitScale, pad * fitScale, pad * fitScale);
@@ -360,6 +474,14 @@ export function paintInnerShadows(
           dctx.shadowOffsetY = oy * offScale;
           dctx.drawImage(buf.canvas as CanvasImageSource, 0, 0, bw, bh, -offShift, 0, bw, bh);
           dctx.restore();
+
+          if (cacheKey && bw * bh * 4 <= 2 * 1024 * 1024) {
+            const cachedSurf = makeShadowCanvas(bw, bh);
+            if (cachedSurf) {
+              cachedSurf.ctx.drawImage(shadowBuf.canvas as CanvasImageSource, 0, 0, bw, bh, 0, 0, bw, bh);
+              setCachedShadow(cacheKey, { canvas: cachedSurf.canvas, bw, bh, pad, fitScale, bytes: bw * bh * 4 });
+            }
+          }
 
           ctx.drawImage(
             shadowBuf.canvas as CanvasImageSource,

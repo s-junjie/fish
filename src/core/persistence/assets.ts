@@ -11,20 +11,34 @@ export const SRCDOC_REF_PREFIX = "fish-srcdoc:";
 
 type WithPages = { pages: Page[] };
 
+const pageHtmlEmbedsCache = new WeakMap<Page, readonly HtmlEmbedElement[]>();
+
+function pageHtmlEmbeds(page: Page | undefined): readonly HtmlEmbedElement[] {
+  if (!page || !Array.isArray(page.children)) return [];
+  const hit = pageHtmlEmbedsCache.get(page);
+  if (hit) return hit;
+  const embeds = flattenElements(page.children).filter(
+    (el): el is HtmlEmbedElement => el.type === "html"
+  );
+  pageHtmlEmbedsCache.set(page, embeds);
+  return embeds;
+}
+
 function htmlEmbeds(doc: WithPages): HtmlEmbedElement[] {
   if (!Array.isArray(doc.pages)) return [];
-  return doc.pages.flatMap((page) =>
-    flattenElements(Array.isArray(page?.children) ? page.children : []).filter(
-      (el): el is HtmlEmbedElement => el.type === "html"
-    )
-  );
+  const out: HtmlEmbedElement[] = [];
+  for (const page of doc.pages) {
+    const list = pageHtmlEmbeds(page);
+    for (let i = 0; i < list.length; i++) out.push(list[i]);
+  }
+  return out;
 }
 
 function mapSrcdocs<T extends WithPages>(doc: T, fn: (html: string) => string): T {
   if (!Array.isArray(doc.pages)) return doc;
   let changed = false;
   const pages = doc.pages.map((page) => {
-    if (!Array.isArray(page?.children)) return page;
+    if (!Array.isArray(page?.children) || pageHtmlEmbeds(page).length === 0) return page;
     const children = mapElements(page.children, (el: DesignElement) => {
       if (el.type !== "html") return el;
       const html = (el as HtmlEmbedElement).srcdoc;

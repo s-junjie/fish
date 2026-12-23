@@ -117,6 +117,25 @@ export class SpatialIndex {
   queryPoint(x: number, y: number, out: number[] = []): number[] {
     return this.queryRect(x, y, x, y, out);
   }
+
+  translate(dx: number, dy: number): SpatialIndex {
+    if (this.count === 0 || (dx === 0 && dy === 0)) return this;
+    const src = this.boxes;
+    const len = src.length;
+    const boxes = new Float64Array(len);
+    for (let i = 0; i < len; i += 4) {
+      boxes[i] = src[i] + dx;
+      boxes[i + 1] = src[i + 1] + dy;
+      boxes[i + 2] = src[i + 2] + dx;
+      boxes[i + 3] = src[i + 3] + dy;
+    }
+    const copy = Object.create(SpatialIndex.prototype) as SpatialIndex;
+    (copy as { count: number }).count = this.count;
+    (copy as unknown as { boxes: Float64Array }).boxes = boxes;
+    (copy as unknown as { indices: Int32Array }).indices = this.indices;
+    (copy as unknown as { levelBounds: number[] }).levelBounds = this.levelBounds;
+    return copy;
+  }
 }
 
 export interface SpatialQuery {

@@ -32,7 +32,7 @@ import {
 import { resolveInstanceContent } from "../interactions/instance-resolve";
 import { getActiveNumberMode, getActiveTheme } from "../interactions/mode-ops";
 import { styleTables } from "../interactions/style-tables";
-import { getHeldMastersVersion, heldMaster } from "../interactions/detached-masters";
+import { heldMaster } from "../interactions/detached-masters";
 import { onPathGuide } from "../geometry/on-path";
 import { tiltParamsOf, tiltProjectedAABB } from "../geometry/projection";
 import { findElementById } from "../geometry/tree-ops";
@@ -41,10 +41,12 @@ import { objectHash } from "../persistence/hash";
 import type { SceneOnPathGuide } from "./canvas2d-on-path";
 import {
   buildLocalSpatial,
+  getCachedChildSubtree,
   getCachedRootSubtree,
   hashMixNumber,
   hashMixString,
   hashMixValue,
+  setCachedChildSubtree,
   setCachedRootSubtree,
   shiftRenderNodes
 } from "./scene-cache";
@@ -131,8 +133,10 @@ export interface RenderScene {
   assetRectsByUri: Map<string, SceneRect[]>;
   onPathGuides: Map<string, SceneOnPathGuide>;
   textRects: SceneRect[];
+  backdropNodes?: Array<{ index: number; pad: number }>;
   shaders?: readonly ShaderDef[];
   hasAnimatedShaders: boolean;
+  hasMediaNodes: boolean;
   totalMinX: number;
   totalMinY: number;
   totalMaxX: number;
@@ -181,16 +185,24 @@ export function compileRenderScene(
     ? doc.shaders.map((s) => `${s.id}:${hashString(s.source)}`).join(",")
     : "";
   const envKey = `${rootTheme}|${rootNumberMode}|${options?.booleanPreview ? 1 : 0}|${shadersSig}`;
-  const heldMastersVersion = getHeldMastersVersion();
   const canUseRootCache = !applyNodeState && onPathGuides.size === 0;
   let activeSubtreeHasInstance = false;
   let activeSubtreeHasStyleRef = false;
+  let activeSubtreeMasters: Map<string, ComponentElement | null> | null = null;
   let activeSubtreeAssetIds: Set<string> | null = null;
   let activeSubtreeTextRects: SceneRect[] | null = null;
   let activeSubtreeAssetRects: Array<{ assetId: string; rect: SceneRect }> | null = null;
 
   const findMaster = (componentId: string): ComponentElement | null =>
     (findMasterComponentFast(doc, componentId, registry) ?? heldMaster(componentId)) as ComponentElement | null;
+
+  const resolveTrackedMaster = (componentId: string): ComponentElement | null => {
+    const m = findMaster(componentId);
+    if (activeSubtreeMasters && !activeSubtreeMasters.has(componentId)) {
+      activeSubtreeMasters.set(componentId, m);
+    }
+    return m;
+  };
 
   const recordAssetRect = (assetId: string | undefined, rect: SceneRect) => {
     if (!assetId) return;
@@ -204,6 +216,17 @@ export function compileRenderScene(
       assetRectsByUri.set(uri, list);
     }
     list.push(rect);
+  };
+
+  const clipChainKey = (clips: readonly ClipStep[]): string => {
+    if (clips.length === 0) return "";
+    let out = "";
+    for (let i = 0; i < clips.length; i++) {
+      const c = clips[i];
+      const m = c.worldMatrix;
+      out += `${c.width},${c.height},${m.a},${m.b},${m.c},${m.d},${m.e},${m.f},${c.pathD};`;
+    }
+    return out;
   };
 
   const visitList = (
@@ -221,6 +244,15 @@ export function compileRenderScene(
     parentIsMask = false
   ) => {
     let activeMask: MaskBinding | null = null;
+    const canCacheChildDepth =
+      canUseRootCache &&
+      depth === 1 &&
+      !isDerived &&
+      !parentIsMask &&
+      parentMasks.length === 0;
+    const childBaseContextKey = canCacheChildDepth
+      ? `${envKey}|${inheritedTheme}|${inheritedNumberMode}|${parentOpacity}|${parentLocked ? 1 : 0}|${parentMatrix.a},${parentMatrix.b},${parentMatrix.c},${parentMatrix.d},${parentMatrix.e},${parentMatrix.f}|${clipChainKey(parentClips)}`
+      : "";
 
     for (let i = 0; i < list.length; i++) {
       const rawEl = list[i];
@@ -228,12 +260,72 @@ export function compileRenderScene(
       const el = isDerived && applyNodeState ? applyNodeState(rawEl) : rawEl;
       if (el.visible === false && !el.isMask) continue;
 
+      const eligibleChildCache = canCacheChildDepth && !activeMask && !el.isMask;
+      if (eligibleChildCache) {
+        const cachedChild = getCachedChildSubtree(el, childBaseContextKey, doc.styles, findMaster, assetSigById);
+        if (cachedChild) {
+          const baseIndex = nodes.length;
+          const shifted = shiftRenderNodes(cachedChild.nodes, baseIndex);
+          if (shifted.length > 0) {
+            shifted[0] = { ...shifted[0], parentIndex };
+          }
+          for (let k = 0; k < shifted.length; k++) {
+            const n = shifted[k];
+            nodes.push(n);
+            byId.set(n.id, n);
+          }
+          for (let k = 0; k < cachedChild.textRects.length; k++) {
+            const tr = cachedChild.textRects[k];
+            textRects.push(tr);
+            activeSubtreeTextRects?.push(tr);
+          }
+          for (let k = 0; k < cachedChild.assetRects.length; k++) {
+            const ar = cachedChild.assetRects[k];
+            activeSubtreeAssetIds?.add(ar.assetId);
+            activeSubtreeAssetRects?.push(ar);
+            const uri = assetUriById.get(ar.assetId);
+            if (!uri) continue;
+            let bucket = assetRectsByUri.get(uri);
+            if (!bucket) {
+              bucket = [];
+              assetRectsByUri.set(uri, bucket);
+            }
+            bucket.push(ar.rect);
+          }
+          if (cachedChild.hasInstance) activeSubtreeHasInstance = true;
+          if (cachedChild.hasStyleRef) activeSubtreeHasStyleRef = true;
+          if (activeSubtreeMasters) {
+            for (let k = 0; k < cachedChild.masterDeps.length; k++) {
+              const [cid, m] = cachedChild.masterDeps[k];
+              if (!activeSubtreeMasters.has(cid)) activeSubtreeMasters.set(cid, m);
+            }
+          }
+          continue;
+        }
+      }
+
+      const savedHasInst = activeSubtreeHasInstance;
+      const savedHasStyle = activeSubtreeHasStyleRef;
+      const savedMasters = activeSubtreeMasters;
+      const savedAssetIds = activeSubtreeAssetIds;
+      const savedTextRects = activeSubtreeTextRects;
+      const savedAssetRects = activeSubtreeAssetRects;
+      const childStartIdx = nodes.length;
+      if (eligibleChildCache) {
+        activeSubtreeHasInstance = false;
+        activeSubtreeHasStyleRef = false;
+        activeSubtreeMasters = new Map<string, ComponentElement | null>();
+        activeSubtreeAssetIds = new Set<string>();
+        activeSubtreeTextRects = [];
+        activeSubtreeAssetRects = [];
+      }
+
       if (el.type === "instance") activeSubtreeHasInstance = true;
       const styleRefEl = el as { fillStyleId?: string; strokeStyleId?: string; textStyleId?: string; effectStyleId?: string; layoutGuideStyleId?: string };
       if (styleRefEl.fillStyleId || styleRefEl.strokeStyleId || styleRefEl.textStyleId || styleRefEl.effectStyleId || styleRefEl.layoutGuideStyleId) {
         activeSubtreeHasStyleRef = true;
       }
-      const master = el.type === "instance" ? findMaster((el as InstanceElement).componentId) : null;
+      const master = el.type === "instance" ? resolveTrackedMaster((el as InstanceElement).componentId) : null;
       const elTheme =
         el.type === "instance"
           ? resolveInstanceTheme(el as InstanceElement, master, inheritedTheme)
@@ -524,6 +616,60 @@ export function compileRenderScene(
       if (el.type === "video" && el.assetId) recordAssetRect(el.assetId, paintRect);
 
       node.contentSig = computeContentSig(node, nodes, assetSigById);
+
+      if (eligibleChildCache) {
+        const childHasInst = activeSubtreeHasInstance;
+        const childHasStyle = activeSubtreeHasStyleRef;
+        const childMasters = activeSubtreeMasters;
+        const childAssetIds = activeSubtreeAssetIds;
+        const childTextRects = activeSubtreeTextRects ?? [];
+        const childAssetRects = activeSubtreeAssetRects ?? [];
+
+        activeSubtreeHasInstance = savedHasInst || childHasInst;
+        activeSubtreeHasStyleRef = savedHasStyle || childHasStyle;
+        activeSubtreeMasters = savedMasters;
+        activeSubtreeAssetIds = savedAssetIds;
+        activeSubtreeTextRects = savedTextRects;
+        activeSubtreeAssetRects = savedAssetRects;
+
+        if (savedMasters && childMasters) {
+          for (const [cid, m] of childMasters) {
+            if (!savedMasters.has(cid)) savedMasters.set(cid, m);
+          }
+        }
+        if (savedAssetIds && childAssetIds) {
+          for (const aid of childAssetIds) savedAssetIds.add(aid);
+        }
+        if (savedTextRects) {
+          for (let k = 0; k < childTextRects.length; k++) savedTextRects.push(childTextRects[k]);
+        }
+        if (savedAssetRects) {
+          for (let k = 0; k < childAssetRects.length; k++) savedAssetRects.push(childAssetRects[k]);
+        }
+
+        const childEndIdx = nodes.length;
+        if (childEndIdx - childStartIdx >= 8) {
+          const subNodes = shiftRenderNodes(nodes.slice(childStartIdx, childEndIdx), -childStartIdx);
+          if (subNodes.length > 0) {
+            subNodes[0] = { ...subNodes[0], parentIndex: -1 };
+          }
+          const assetDeps: Array<[string, string]> = [];
+          if (childAssetIds) {
+            for (const aid of childAssetIds) assetDeps.push([aid, assetSigById.get(aid) ?? ""]);
+          }
+          setCachedChildSubtree(el, {
+            contextKey: childBaseContextKey,
+            hasInstance: childHasInst,
+            hasStyleRef: childHasStyle,
+            stylesRef: doc.styles,
+            masterDeps: childMasters ? Array.from(childMasters.entries()) : [],
+            assetDeps,
+            nodes: subNodes,
+            textRects: childTextRects,
+            assetRects: childAssetRects
+          });
+        }
+      }
     }
   };
 
@@ -565,7 +711,7 @@ export function compileRenderScene(
     }
 
     if (canUseRootCache) {
-      const cached = getCachedRootSubtree(rootEl, envKey, doc.styles, doc.components, doc.pages, heldMastersVersion, assetSigById);
+      const cached = getCachedRootSubtree(rootEl, envKey, doc.styles, findMaster, assetSigById);
       if (cached) {
         const baseIndex = nodes.length;
         const shifted = shiftRenderNodes(cached.nodes, baseIndex);
@@ -609,6 +755,7 @@ export function compileRenderScene(
     const startIdx = nodes.length;
     activeSubtreeHasInstance = false;
     activeSubtreeHasStyleRef = false;
+    activeSubtreeMasters = canUseRootCache ? new Map<string, ComponentElement | null>() : null;
     activeSubtreeAssetIds = canUseRootCache ? new Set<string>() : null;
     activeSubtreeTextRects = canUseRootCache ? [] : null;
     activeSubtreeAssetRects = canUseRootCache ? [] : null;
@@ -639,14 +786,15 @@ export function compileRenderScene(
             assetDeps.push([id, assetSigById.get(id) ?? ""]);
           }
         }
+        const masterDeps: Array<[string, ComponentElement | null]> = activeSubtreeMasters
+          ? Array.from(activeSubtreeMasters.entries())
+          : [];
         setCachedRootSubtree(rootEl, {
           envKey,
           hasInstance: activeSubtreeHasInstance,
           hasStyleRef: activeSubtreeHasStyleRef,
-          heldMastersVersion,
           stylesRef: doc.styles,
-          componentsRef: doc.components,
-          pagesRef: doc.pages,
+          masterDeps,
           assetDeps,
           nodes: subNodes,
           localSpatial: built.spatial,
@@ -695,6 +843,27 @@ export function compileRenderScene(
     }
   }
 
+  const backdropNodes: Array<{ index: number; pad: number }> = [];
+  let hasMediaNodes = false;
+  for (let i = 0; i < nodes.length; i++) {
+    const node = nodes[i];
+    if (node.type === "html" || node.type === "video") hasMediaNodes = true;
+    if (!node.effects || node.effects.length === 0) continue;
+    let blur = 0;
+    for (let j = 0; j < node.effects.length; j++) {
+      const ef = node.effects[j];
+      if (!ef || ef.enabled === false) continue;
+      if (ef.type === "backdrop-blur") {
+        const b = Number((ef as { blur?: number }).blur) || 0;
+        if (b > blur) blur = b;
+      } else if (ef.type === "liquid-glass") {
+        const b = Math.max(16, Number((ef as { frost?: number }).frost) || 0);
+        if (b > blur) blur = b;
+      }
+    }
+    if (blur > 0) backdropNodes.push({ index: i, pad: blur * 1.5 + 4 });
+  }
+
   return {
     revision: nextRevision++,
     nodes,
@@ -704,8 +873,10 @@ export function compileRenderScene(
     assetRectsByUri,
     onPathGuides,
     textRects,
+    backdropNodes,
     shaders: doc.shaders,
     hasAnimatedShaders,
+    hasMediaNodes,
     totalMinX,
     totalMinY,
     totalMaxX,
@@ -804,37 +975,59 @@ export function diffSceneDirtyRects(
 
 function expandBackdropBlurDirtyRects(dirty: SceneRect[], scene: RenderScene): void {
   const baseCount = dirty.length;
-  for (let i = 0; i < scene.nodes.length; i++) {
-    const node = scene.nodes[i];
-    if (!node.effects || node.effects.length === 0) continue;
-    let blur = 0;
-    for (let j = 0; j < node.effects.length; j++) {
-      const ef = node.effects[j];
-      if (!ef || ef.enabled === false) continue;
-      if (ef.type === "backdrop-blur") {
-        const b = Number((ef as { blur?: number }).blur) || 0;
-        if (b > blur) blur = b;
-      } else if (ef.type === "liquid-glass") {
-        const b = Math.max(16, Number((ef as { frost?: number }).frost) || 0);
-        if (b > blur) blur = b;
+  if (baseCount === 0) return;
+  const list = scene.backdropNodes;
+  if (!list || list.length === 0) return;
+  let uMinX = Infinity;
+  let uMinY = Infinity;
+  let uMaxX = -Infinity;
+  let uMaxY = -Infinity;
+  const merged: SceneRect[] = [];
+  for (let k = 0; k < baseCount; k++) {
+    const r = dirty[k];
+    if (r.minX < uMinX) uMinX = r.minX;
+    if (r.minY < uMinY) uMinY = r.minY;
+    if (r.maxX > uMaxX) uMaxX = r.maxX;
+    if (r.maxY > uMaxY) uMaxY = r.maxY;
+    let absorbed = false;
+    for (let m = 0; m < merged.length; m++) {
+      const g = merged[m];
+      if (r.maxX >= g.minX && r.minX <= g.maxX && r.maxY >= g.minY && r.minY <= g.maxY) {
+        if (r.minX < g.minX) g.minX = r.minX;
+        if (r.minY < g.minY) g.minY = r.minY;
+        if (r.maxX > g.maxX) g.maxX = r.maxX;
+        if (r.maxY > g.maxY) g.maxY = r.maxY;
+        absorbed = true;
+        break;
       }
     }
-    if (blur <= 0) continue;
-    const pad = blur * 1.5 + 4;
-    for (let k = 0; k < baseCount; k++) {
-      const r = dirty[k];
-      if (
-        r.maxX >= node.paintMinX - pad &&
-        r.minX <= node.paintMaxX + pad &&
-        r.maxY >= node.paintMinY - pad &&
-        r.minY <= node.paintMaxY + pad
-      ) {
-        dirty.push({
-          minX: node.paintMinX - pad,
-          minY: node.paintMinY - pad,
-          maxX: node.paintMaxX + pad,
-          maxY: node.paintMaxY + pad
-        });
+    if (!absorbed) {
+      if (merged.length < 32) {
+        merged.push({ minX: r.minX, minY: r.minY, maxX: r.maxX, maxY: r.maxY });
+      } else {
+        const g = merged[0];
+        if (r.minX < g.minX) g.minX = r.minX;
+        if (r.minY < g.minY) g.minY = r.minY;
+        if (r.maxX > g.maxX) g.maxX = r.maxX;
+        if (r.maxY > g.maxY) g.maxY = r.maxY;
+      }
+    }
+  }
+  const mCount = merged.length;
+  for (let i = 0; i < list.length; i++) {
+    const item = list[i];
+    const node = scene.nodes[item.index];
+    if (!node) continue;
+    const pad = item.pad;
+    const nMinX = node.paintMinX - pad;
+    const nMinY = node.paintMinY - pad;
+    const nMaxX = node.paintMaxX + pad;
+    const nMaxY = node.paintMaxY + pad;
+    if (uMaxX < nMinX || uMinX > nMaxX || uMaxY < nMinY || uMinY > nMaxY) continue;
+    for (let k = 0; k < mCount; k++) {
+      const r = merged[k];
+      if (r.maxX >= nMinX && r.minX <= nMaxX && r.maxY >= nMinY && r.minY <= nMaxY) {
+        dirty.push({ minX: nMinX, minY: nMinY, maxX: nMaxX, maxY: nMaxY });
         break;
       }
     }

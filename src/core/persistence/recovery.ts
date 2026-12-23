@@ -102,11 +102,54 @@ function withoutViewport(page: Page): Page {
 }
 
 const hashMemo = new WeakMap<DesignDocument, string>();
+const pageHashMemo = new WeakMap<Page, string>();
+
+function pageHasHtmlElement(list: unknown): boolean {
+  if (!Array.isArray(list)) return false;
+  for (let i = 0; i < list.length; i++) {
+    const el = list[i] as { type?: string; children?: unknown } | null;
+    if (!el) continue;
+    if (el.type === "html") return true;
+    if (el.children && pageHasHtmlElement(el.children)) return true;
+  }
+  return false;
+}
+
+function hashSinglePage(doc: DesignDocument, page: Page): string {
+  const hit = pageHashMemo.get(page);
+  if (hit !== undefined) return hit;
+  const norm = normalizeRuntimeDocument({ ...doc, pages: [page] }, { preserveUnknown: true }).document;
+  const normPage = norm.pages?.[0] ?? page;
+  const h = cachedHash(JSON.stringify(withoutViewport(normPage)));
+  if (!pageHasHtmlElement(page.children) && !pageHasHtmlElement(normPage.children)) {
+    pageHashMemo.set(page, h);
+  }
+  return h;
+}
 
 export function computeContentHash(doc: DesignDocument): string {
   const memo = hashMemo.get(doc);
   if (memo !== undefined) return memo;
-  const canonicalDoc = normalizeRuntimeDocument(adoptTopLevelElements(doc), { preserveUnknown: true }).document;
+
+  const rawElements = (doc as { elements?: unknown }).elements;
+  const hasTopLevel = Array.isArray(rawElements) && rawElements.length > 0;
+  const rawHtmlSources = (doc as { htmlSources?: Record<string, unknown> }).htmlSources;
+  const hasHtmlPool = Boolean(rawHtmlSources && Object.keys(rawHtmlSources).length > 0);
+  const rawPages = Array.isArray(doc.pages) ? doc.pages : [];
+  const canUsePageCache = !hasTopLevel && !hasHtmlPool && rawPages.every((p) => p && !pageHasHtmlElement(p.children));
+
+  let canonicalDoc: DesignDocument;
+  let pageHashes: string[];
+  if (canUsePageCache) {
+    canonicalDoc = normalizeRuntimeDocument({ ...doc, pages: [] }, { preserveUnknown: true }).document;
+    pageHashes = rawPages.map((page) => hashSinglePage(doc, page));
+  } else {
+    canonicalDoc = normalizeRuntimeDocument(adoptTopLevelElements(doc), { preserveUnknown: true }).document;
+    const folded = foldHtmlSources(canonicalDoc as unknown as Record<string, unknown>);
+    const pages = (Array.isArray(folded.pages) ? folded.pages : canonicalDoc.pages) as Page[];
+    pageHashes = pages.map((page) => cachedHash(JSON.stringify(withoutViewport(page))));
+  }
+
   const parts: string[] = [
     canonicalDoc.version ?? "",
     canonicalDoc.id ?? "",
@@ -121,11 +164,9 @@ export function computeContentHash(doc: DesignDocument): string {
     JSON.stringify(canonicalDoc.modes ?? null),
     JSON.stringify(canonicalDoc.numberModes ?? null),
     JSON.stringify(canonicalDoc.fonts ?? null),
-    JSON.stringify(canonicalDoc.variables ?? null)
+    JSON.stringify(canonicalDoc.variables ?? null),
+    ...pageHashes
   ];
-  const folded = foldHtmlSources(canonicalDoc as unknown as Record<string, unknown>);
-  const pages = (Array.isArray(folded.pages) ? folded.pages : canonicalDoc.pages) as Page[];
-  for (const page of pages) parts.push(cachedHash(JSON.stringify(withoutViewport(page))));
   const liveAssets = (doc.assets ?? []) as { uri?: string }[];
   for (const [i, a] of (canonicalDoc.assets ?? []).entries()) {
     const uri = (a as { uri?: string }).uri ?? "";
