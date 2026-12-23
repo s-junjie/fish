@@ -238,6 +238,15 @@ export function splitDeclarations(body: string, baseLine: number): Array<{ text:
     }
     if (ch === "\n") {
       if (parenDepth === 0 && braceDepth === 0 && bracketDepth === 0) {
+        if (buf.trimEnd().endsWith(":")) {
+          let nextIdx = i + 1;
+          while (nextIdx < body.length && /\s/.test(body[nextIdx])) nextIdx += 1;
+          if (body[nextIdx] === "[" || body[nextIdx] === "{") {
+            line += 1;
+            buf += " ";
+            continue;
+          }
+        }
         flush();
         line += 1;
         declLine = line;

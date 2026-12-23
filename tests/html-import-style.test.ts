@@ -303,3 +303,33 @@ describe("visualStyleOf overflow", () => {
   });
 });
 
+describe("visualStyleOf mask-image", () => {
+  it("maps a radial-gradient mask-image into maskPaint without reporting unmapped", () => {
+    const unmapped: string[] = [];
+    const vs = visualStyleOf(
+      style({
+        maskImage: "radial-gradient(closest-side, rgba(0, 0, 0, 0) 0 50%, rgb(0, 0, 0) 60%, rgba(0, 0, 0, 0) 95%)"
+      }),
+      { width: 880, height: 880 },
+      (prop) => unmapped.push(prop)
+    );
+    expect(vs.maskPaint).toMatchObject({
+      type: "radial-gradient",
+      rx: 0.5,
+      ry: 0.5
+    });
+    expect(unmapped).not.toContain("mask-image");
+  });
+
+  it("reports unsupported mask-image values to the unmapped sink", () => {
+    const unmapped: string[] = [];
+    const vs = visualStyleOf(
+      style({ maskImage: "url(mask.png)" }),
+      { width: 200, height: 200 },
+      (prop) => unmapped.push(prop)
+    );
+    expect(vs.maskPaint).toBeUndefined();
+    expect(unmapped).toContain("mask-image");
+  });
+});
+

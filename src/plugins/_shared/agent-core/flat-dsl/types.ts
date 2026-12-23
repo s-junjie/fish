@@ -55,6 +55,7 @@ export interface PatchBlock {
 
 export type AtRuleBlock =
   | { kind: "add-page"; name: string; id?: string; line: number }
+  | { kind: "remove-page"; page?: string; id?: string; force?: boolean; line: number }
   | { kind: "ops"; ops: Array<Record<string, unknown>>; page?: string; line: number }
   | { kind: "reset"; id: string; page?: string; line: number }
   | { kind: "detach"; id: string; page?: string; line: number }

@@ -1,7 +1,7 @@
 import type { BitmapCache } from "./bitmap-cache";
 import { MAX_SHADOW_BLUR_PX, type Any2DContext, type AnyCanvas } from "./canvas2d-effects";
-import { paintNodeList } from "./canvas2d-group";
-import type { LargeBlurCache } from "./canvas2d-painter";
+import { isCacheableGroupLayer, paintNodeList } from "./canvas2d-group";
+import { CACHED_BLUR_THRESHOLD_PX, type LargeBlurCache } from "./canvas2d-painter";
 import { LOW_LOD_EFFECT_SCALE } from "./display-list";
 import type { EngineMemoryBudget } from "./memory-budget";
 import type { RenderScene } from "./scene-graph";
@@ -323,7 +323,7 @@ export class TileCache {
     if (hitIndices.length > 0) {
       hitIndices.sort((a, b) => a - b);
 
-      const padPx = computeTilePadPx(scene, hitIndices, bounds.scale, excludeIds);
+      const padPx = computeTilePadPx(scene, hitIndices, bounds.scale, excludeIds, Boolean(blurCache));
       const scratch = padPx > 0 ? this.acquirePadSurface(TILE_PX + padPx * 2) : null;
       if (padPx > 0 && scratch) {
         const padWorld = padPx / Math.max(1e-4, bounds.scale);
@@ -485,9 +485,11 @@ function computeTilePadPx(
   scene: RenderScene,
   hitIndices: readonly number[],
   scale: number,
-  excludeIds?: ReadonlySet<string>
+  excludeIds?: ReadonlySet<string>,
+  hasBlurCache = false
 ): number {
   const lowLod = scale < LOW_LOD_EFFECT_SCALE;
+  const blurThreshold = hasBlurCache ? CACHED_BLUR_THRESHOLD_PX : 24;
   let maxPadPx = 0;
   for (let i = 0; i < hitIndices.length; i++) {
     const node = scene.nodes[hitIndices[i]];
@@ -497,8 +499,17 @@ function computeTilePadPx(
       const ef = node.effects[j];
       if (!ef || ef.enabled === false) continue;
       if (ef.type === "layer-blur") {
-        const blurPx = (Number((ef as { blur?: number }).blur) || 0) * scale;
-        if (blurPx >= 0.5 && (node.needsGroupLayer || blurPx <= 24)) {
+        const blurWorld = Number((ef as { blur?: number }).blur) || 0;
+        const blurPx = blurWorld * scale;
+        const groupCached = hasBlurCache && node.needsGroupLayer && isCacheableGroupLayer(scene, node, scale, excludeIds);
+        const leafCached =
+          hasBlurCache &&
+          !node.needsGroupLayer &&
+          blurPx > blurThreshold &&
+          (blurPx > 24 ||
+            (Math.ceil((Math.max(1, node.width) + (blurWorld * 2.5 + 4) * 2) * scale) <= 2048 &&
+              Math.ceil((Math.max(1, node.height) + (blurWorld * 2.5 + 4) * 2) * scale) <= 2048));
+        if (blurPx >= 0.5 && !groupCached && !leafCached && (node.needsGroupLayer || blurPx <= 24)) {
           const pad = Math.min(256, blurPx) * 1.5 + 4;
           if (pad > maxPadPx) maxPadPx = pad;
         }

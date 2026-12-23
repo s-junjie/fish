@@ -8,6 +8,7 @@ import { applyOps } from "../src/plugins/_shared/agent-core/ops/apply-ops";
 
 const SYNTAX_BY_OP: Record<string, string> = {
   "add-page": '@add-page "Components";',
+  "remove-page": '@remove-page "Scratch";',
   "create-token": ":root { --bg: #0F172A; }",
   insert: '#box rect "Box" { width: 10px; height: 10px; }',
   "insert-icon": '#ico icon "Icon" { icon: lucide:sun; }',
@@ -50,7 +51,7 @@ describe("Flat DSL op parity", () => {
     const flatCovered = Object.keys(SYNTAX_BY_OP);
     const covered = new Set<string>([...flatCovered, ...FLAT_DSL_ESCAPE_ONLY_OPS]);
     expect([...covered].sort()).toEqual([...PUBLISHED_OPS].sort());
-    expect(FLAT_DSL_ESCAPE_ONLY_OPS).toEqual(["insert-html"]);
+    expect(FLAT_DSL_ESCAPE_ONLY_OPS).toEqual(["insert-html", "upsert-shader"]);
     for (const [op, source] of Object.entries(SYNTAX_BY_OP)) {
       const compiled = compileFlatDsl(source);
       expect(compiled.diagnostics, source).toEqual([]);
@@ -58,7 +59,7 @@ describe("Flat DSL op parity", () => {
     }
   });
 
-  it("applies @ops escape arrays and compiles insert-html through it", () => {
+  it("applies @ops escape arrays and compiles escape-only ops through it", () => {
     const compiled = compileFlatDsl('@ops [{"op":"insert","element":{"id":"ops_rect","type":"rect","width":10,"height":10}}];');
     expect(compiled.diagnostics).toEqual([]);
     const { doc } = applyDsl(createEmptyDocument(), '@ops [{"op":"insert","element":{"id":"ops_rect","type":"rect","width":10,"height":10}}];');
@@ -67,6 +68,10 @@ describe("Flat DSL op parity", () => {
     const html = compileFlatDsl('@ops [{"op":"insert-html","parentId":"root","html":"<div style=\\"width:20px;height:20px\\"></div>"}];');
     expect(html.diagnostics).toEqual([]);
     expect(html.blocks[0].ops[0].op).toBe("insert-html");
+
+    const shader = compileFlatDsl('@ops [{"op":"upsert-shader","id":"custom-sun","name":"Sun","source":"vec4 shade(vec2 uv) { return vec4(1.0); }"}];');
+    expect(shader.diagnostics).toEqual([]);
+    expect(shader.blocks[0].ops[0].op).toBe("upsert-shader");
   });
 
   it("replaces an element with @replace", () => {

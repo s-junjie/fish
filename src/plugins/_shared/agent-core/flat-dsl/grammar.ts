@@ -3,6 +3,7 @@ import { NODE_BLOCK_TYPES } from "./types";
 export const FLAT_DSL_AT_RULES = [
   "page",
   "add-page",
+  "remove-page",
   "remove",
   "move",
   "duplicate",
@@ -21,7 +22,7 @@ export const FLAT_DSL_AT_RULES = [
   "ops"
 ] as const;
 
-export const FLAT_DSL_ESCAPE_ONLY_OPS = ["insert-html"] as const;
+export const FLAT_DSL_ESCAPE_ONLY_OPS = ["insert-html", "upsert-shader"] as const;
 
 export const FLAT_DSL_NODE_SUGAR = ["icon", "photo", "video"] as const;
 
@@ -34,6 +35,7 @@ export const FLAT_DSL_GRAMMAR = {
     "#a, #b { prop: value; }",
     '@page "<existing page id or name>";',
     '@add-page "<new page name>" [as #page_id];',
+    '@remove-page "<page name or #page_id>" [force];',
     "@remove #a, #b;",
     "@move #a in #parent [at <index>];",
     "@duplicate #a [x <count>] [in #parent];",

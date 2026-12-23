@@ -9,7 +9,7 @@ import { pseudoOf } from "./html-pseudo";
 import type { BorderWidths, UnmappedSink, VisualStyle } from "./html-style";
 import type { TokenLookup } from "./html-tokens";
 import { layoutPadding } from "./html-layout";
-import { shapeToElement, svgShapes, svgTexts, svgTextToElement } from "./html-svg";
+import { shapeToElement, shapeToElements, svgShapes, svgTexts, svgTextToElement, type SvgEffectGroup, type SvgShape } from "./html-svg";
 import { flattenLayout } from "../../_host";
 import type { Rect, WalkState } from "./html-walk";
 
@@ -206,6 +206,65 @@ export function ruleElement(el: Element, id: string, box: Rect, style: VisualSty
   } as DesignElement;
 }
 
+function buildSvgGroupFrame(
+  svgName: string,
+  group: SvgEffectGroup,
+  members: readonly SvgShape[],
+  origin: { x: number; y: number }
+): DesignElement {
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const s of members) {
+    minX = Math.min(minX, s.box.x - origin.x);
+    minY = Math.min(minY, s.box.y - origin.y);
+    maxX = Math.max(maxX, s.box.x - origin.x + s.box.width);
+    maxY = Math.max(maxY, s.box.y - origin.y + s.box.height);
+  }
+  const gx = r2(minX);
+  const gy = r2(minY);
+  const gw = r2(Math.max(1, maxX - minX));
+  const gh = r2(Math.max(1, maxY - minY));
+  const children: DesignElement[] = [];
+  if (group.maskShapes) {
+    for (const ms of group.maskShapes) {
+      const maskEl = shapeToElement(
+        createId("path"),
+        ms,
+        { x: r2(ms.box.x - origin.x - gx), y: r2(ms.box.y - origin.y - gy) },
+        `${svgName} / mask`
+      );
+      children.push({
+        ...maskEl,
+        isMask: true,
+        ...(group.maskMode ? { maskMode: group.maskMode } : {})
+      } as DesignElement);
+    }
+  }
+  for (const s of members) {
+    children.push(
+      ...shapeToElements(
+        createId("path"),
+        s,
+        { x: r2(s.box.x - origin.x - gx), y: r2(s.box.y - origin.y - gy) },
+        `${svgName} / ${s.tag}`
+      )
+    );
+  }
+  return {
+    id: createId("frame"),
+    type: "frame",
+    name: `${svgName} / g`,
+    x: gx,
+    y: gy,
+    width: gw,
+    height: gh,
+    ...(group.effects ? { effects: group.effects } : {}),
+    children
+  } as DesignElement;
+}
+
 export function svgElement(
   el: Element,
   id: string,
@@ -217,24 +276,50 @@ export function svgElement(
 ): { frame: DesignElement; children: DesignElement[] } {
   const shapes = svgShapes(el as SVGSVGElement, { x: rect.x, y: rect.y }, sink);
   const texts = svgTexts(el as SVGSVGElement, { x: rect.x, y: rect.y }, sink);
-  const children: DesignElement[] = [
-    ...shapes.map((shape) => ({ order: shape.order, build: () =>
-      shapeToElement(
-        createId("path"),
-        shape,
-        { x: r2(shape.box.x - rect.x), y: r2(shape.box.y - rect.y) },
-        `${nameOf(el)} / ${shape.tag}`
-      ) })),
-    ...texts.map((text) => ({ order: text.order, build: () =>
-      svgTextToElement(
-        createId("text"),
-        text,
-        { x: r2(text.box.x - rect.x), y: r2(text.box.y - rect.y) },
-        `${nameOf(el)} / text`
-      ) }))
-  ]
+  const svgName = nameOf(el);
+  const grouped = new Map<Element, { group: SvgEffectGroup; members: SvgShape[] }>();
+  const items: Array<{ order: number; build: () => DesignElement[] }> = [];
+  for (const shape of shapes) {
+    if (shape.group) {
+      let bucket = grouped.get(shape.group.key);
+      if (!bucket) {
+        bucket = { group: shape.group, members: [] };
+        grouped.set(shape.group.key, bucket);
+        items.push({
+          order: shape.order,
+          build: () => [buildSvgGroupFrame(svgName, bucket!.group, bucket!.members, rect)]
+        });
+      }
+      bucket.members.push(shape);
+      continue;
+    }
+    items.push({
+      order: shape.order,
+      build: () =>
+        shapeToElements(
+          createId("path"),
+          shape,
+          { x: r2(shape.box.x - rect.x), y: r2(shape.box.y - rect.y) },
+          `${svgName} / ${shape.tag}`
+        )
+    });
+  }
+  for (const text of texts) {
+    items.push({
+      order: text.order,
+      build: () => [
+        svgTextToElement(
+          createId("text"),
+          text,
+          { x: r2(text.box.x - rect.x), y: r2(text.box.y - rect.y) },
+          `${svgName} / text`
+        )
+      ]
+    });
+  }
+  const children = items
     .sort((a, b) => a.order - b.order)
-    .map((item) => item.build());
+    .flatMap((item) => item.build());
 
   const frame = {
     id,

@@ -67,6 +67,26 @@ describe("agent feedback fixes", () => {
     const diag = bad.diagnostics.find((d) => d.message.includes("invalid inline JSON"));
     expect(diag?.message).toContain('invalid inline JSON for "effects"');
     expect(diag?.message).toContain("got:");
+
+    const nextLineJson = [
+      "#grad rect 'Grad' {",
+      "  width: 200px;",
+      "  height: 100px;",
+      "  fills:",
+      "  [",
+      '    { "type": "solid", "color": "#112233" }',
+      "  ];",
+      "}",
+      "@ops",
+      "[",
+      '  { "op": "patch", "targetId": "grad", "props": { "opacity": 0.5 } }',
+      "];"
+    ].join("\n");
+    const nextLineCompiled = compileFlatDsl(nextLineJson);
+    expect(nextLineCompiled.diagnostics).toEqual([]);
+    const nextLineRes = sandboxApplyDslBlocks(createEmptyDocument(), nextLineCompiled.blocks);
+    expect(nextLineRes.ok).toBe(true);
+    expect((nextLineRes.doc.pages[0].children[0] as { opacity?: number }).opacity).toBe(0.5);
   });
 
   it("wraps negative ellipse startAngle modulo 360 and fixes the arc snippet", () => {

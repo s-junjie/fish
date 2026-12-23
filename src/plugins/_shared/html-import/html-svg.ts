@@ -1,15 +1,24 @@
 
-import type { DesignElement, LineHeight, PaintStack, Stroke, TextSpan, TextStyle } from "../../../core/dsl/types";
+import type { DesignElement, Effect, LineHeight, MaskMode, PaintStack, Stroke, TextSpan, TextStyle } from "../../../core/dsl/types";
 import type { EditablePath, Pt } from "../../../core/geometry/path-data";
-import { computePathBounds, normalizePathOrigin, parsePathData, serializePathData } from "../../_host";
+import { computePathBounds, createId, normalizePathOrigin, parsePathData, serializePathData } from "../../_host";
 import type { FontSpec } from "../../../core/geometry/text-measure";
 import { baselineOffsetOf, fontMetricsOf, measureText } from "../../_host";
 import { scaleLetterSpacing } from "../../_host";
 import { resolveDynamicLineHeight } from "../../_host";
 import { textElement } from "./html-text";
 import { parseCssColor, px } from "./css-values";
+import { ancestorSvgGroup, findSvgMask, resolveSvgFilter, svgMaskMode, svgMaskRef } from "./svg-effects";
 import { resolveSvgPaint, type SvgPaintContext } from "./svg-paint";
 import { insideDefinitionHost, withExpandedSvgUses } from "./svg-use";
+
+export interface SvgEffectGroup {
+  key: Element;
+  order: number;
+  effects?: Effect[];
+  maskShapes?: SvgShape[];
+  maskMode?: MaskMode;
+}
 
 export interface SvgShape {
   tag: string;
@@ -20,6 +29,9 @@ export interface SvgShape {
   fills?: PaintStack;
   stroke?: Stroke;
   opacity?: number;
+  effects?: Effect[];
+  glowBlur?: number;
+  group?: SvgEffectGroup;
 }
 
 export interface SvgText {
@@ -65,6 +77,27 @@ export function svgShapes(
     }
 
     const order = documentOrder(svg);
+    const groups = new Map<Element, SvgEffectGroup>();
+    const resolveGroup = (host: Element, fallbackMatrix: DOMMatrix, fallbackScale: number): SvgEffectGroup => {
+      const cached = groups.get(host);
+      if (cached) return cached;
+      const hostMatrix = typeof (host as SVGGraphicsElement).getCTM === "function" ? (host as SVGGraphicsElement).getCTM() : null;
+      const m = hostMatrix ?? fallbackMatrix;
+      const gScale = Math.sqrt(Math.abs(m.a * m.d - m.b * m.c)) || fallbackScale;
+      const filter = resolveSvgFilter(svg, host, gScale);
+      const maskId = svgMaskRef(host);
+      const maskEl = maskId ? findSvgMask(svg, maskId) : null;
+      const maskShapes = maskEl ? extractMaskShapes(svg, maskEl, m, origin, report) : undefined;
+      const entry: SvgEffectGroup = {
+        key: host,
+        order: order.get(host) ?? Number.MAX_SAFE_INTEGER,
+        ...(filter ? { effects: [{ type: "layer-blur", blur: filter.blur, enabled: true }] } : {}),
+        ...(maskShapes && maskShapes.length > 0 ? { maskShapes, maskMode: svgMaskMode(maskEl!) } : {})
+      };
+      groups.set(host, entry);
+      return entry;
+    };
+
     for (const node of Array.from(svg.querySelectorAll(SHAPE_SELECTOR))) {
       const shape = node as SVGGraphicsElement;
       if (insideDefinitionHost(shape, svg)) continue;
@@ -101,6 +134,10 @@ export function svgShapes(
       };
       const scale = Math.sqrt(Math.abs(matrix.a * matrix.d - matrix.b * matrix.c)) || 1;
       const style = shapeStyle(cs, scale, svg, report, ancestorOpacity(shape, svg), paintCtx);
+      const ownFilter = resolveSvgFilter(svg, shape, scale);
+      const ownMask = svgMaskRef(shape);
+      const ancestor = ancestorSvgGroup(shape, svg);
+      const group = ancestor ? resolveGroup(ancestor, matrix, scale) : ownMask ? resolveGroup(shape, matrix, scale) : undefined;
 
       out.push({
         tag: shape.tagName.toLowerCase(),
@@ -112,7 +149,10 @@ export function svgShapes(
           height
         },
         d,
-        ...style
+        ...style,
+        ...(ownFilter && !ownFilter.glow ? { effects: [{ type: "layer-blur", blur: ownFilter.blur, enabled: true }] } : {}),
+        ...(ownFilter?.glow ? { glowBlur: ownFilter.blur } : {}),
+        ...(group && (group.effects || group.maskShapes) ? { group } : {})
       });
     }
     return out;
@@ -652,6 +692,48 @@ function shapeStyle(
   return out;
 }
 
+function extractMaskShapes(
+  svg: SVGSVGElement,
+  maskEl: Element,
+  matrix: DOMMatrix,
+  origin: { x: number; y: number },
+  report: (property: string, value: string) => void
+): SvgShape[] {
+  const out: SvgShape[] = [];
+  const scale = Math.sqrt(Math.abs(matrix.a * matrix.d - matrix.b * matrix.c)) || 1;
+  for (const node of Array.from(maskEl.querySelectorAll(SHAPE_SELECTOR))) {
+    const shape = node as SVGGraphicsElement;
+    const data = shapePathData(shape);
+    if (!data) continue;
+    const parsed = parsePathData(data);
+    if (!parsed) continue;
+    const bounds = computePathBounds(parsed);
+    const { normalized, offsetX, offsetY, width, height } = normalizePathOrigin(transformPath(parsed, matrix));
+    const d = serializePathData(normalized);
+    if (!d) continue;
+    const cs = getComputedStyle(shape);
+    const paintCtx: SvgPaintContext = {
+      matrix,
+      preBox: {
+        x: bounds.minX,
+        y: bounds.minY,
+        width: Math.max(0, bounds.maxX - bounds.minX),
+        height: Math.max(0, bounds.maxY - bounds.minY)
+      },
+      postBox: { x: offsetX, y: offsetY, width, height }
+    };
+    const style = shapeStyle(cs, scale, svg, report, 1, paintCtx);
+    out.push({
+      tag: shape.tagName.toLowerCase(),
+      order: 0,
+      box: { x: origin.x + offsetX, y: origin.y + offsetY, width, height },
+      d,
+      ...style
+    });
+  }
+  return out;
+}
+
 export function shapeToElement(
   id: string,
   shape: SvgShape,
@@ -670,6 +752,24 @@ export function shapeToElement(
     ...(shape.fills ? { fills: shape.fills } : {}),
     ...(shape.stroke ? { strokes: [shape.stroke] } : {}),
     ...(shape.fillRule ? { fillRule: shape.fillRule } : {}),
-    ...(shape.opacity !== undefined ? { opacity: shape.opacity } : {})
+    ...(shape.opacity !== undefined ? { opacity: shape.opacity } : {}),
+    ...(shape.effects ? { effects: shape.effects } : {})
   } as DesignElement;
+}
+
+export function shapeToElements(
+  id: string,
+  shape: SvgShape,
+  local: { x: number; y: number },
+  name: string
+): DesignElement[] {
+  const base = shapeToElement(id, shape, local, name);
+  if (!shape.glowBlur) return [base];
+  const glow = {
+    ...base,
+    id: createId("path"),
+    name: `${name} / glow`,
+    effects: [{ type: "layer-blur" as const, blur: shape.glowBlur, enabled: true }]
+  } as DesignElement;
+  return [glow, base];
 }

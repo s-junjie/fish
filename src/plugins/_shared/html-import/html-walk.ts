@@ -282,23 +282,60 @@ function mapElement(
 
   const record = (built: DesignElement | null, extra: DesignElement[] = []): DesignElement | null => {
     if (!built) return null;
-    state.sources.push({ id: built.id, path });
-    state.measured.set(built.id, {
-      x: r2(parentAbs.x + built.x),
-      y: r2(parentAbs.y + built.y),
-      width: r2(built.width),
-      height: r2(built.height)
+    let target = built;
+    let trackedExtra = extra;
+    if (style.maskPaint) {
+      const innerId = createId(built.type === "frame" ? "frame" : built.type === "text" ? "text" : "rect");
+      const inner = { ...built, id: innerId, x: 0, y: 0 } as Record<string, unknown>;
+      const wrapper: Record<string, unknown> = {
+        id: built.id,
+        type: "frame",
+        name: built.name,
+        x: built.x,
+        y: built.y,
+        width: built.width,
+        height: built.height
+      };
+      for (const key of ["effects", "adjust", "opacity", "blendMode", "rotation", "skewX", "skewY", "visible", "link"] as const) {
+        if (inner[key] !== undefined) {
+          wrapper[key] = inner[key];
+          delete inner[key];
+        }
+      }
+      const maskRect = {
+        id: createId("rect"),
+        type: "rect",
+        name: `${built.name} / mask`,
+        x: 0,
+        y: 0,
+        width: built.width,
+        height: built.height,
+        fills: [style.maskPaint],
+        ...(style.borderRadius !== undefined ? { borderRadius: style.borderRadius } : {}),
+        isMask: true,
+        maskMode: "alpha"
+      } as DesignElement;
+      wrapper.children = [maskRect, inner as unknown as DesignElement];
+      target = wrapper as unknown as DesignElement;
+      trackedExtra = [maskRect, inner as unknown as DesignElement, ...extra];
+    }
+    state.sources.push({ id: target.id, path });
+    state.measured.set(target.id, {
+      x: r2(parentAbs.x + target.x),
+      y: r2(parentAbs.y + target.y),
+      width: r2(target.width),
+      height: r2(target.height)
     });
-    extra.forEach((child, index) => {
+    trackedExtra.forEach((child, index) => {
       state.sources.push({ id: child.id, path: `${path}~${index}` });
       state.measured.set(child.id, {
-        x: r2(parentAbs.x + built.x + child.x),
-        y: r2(parentAbs.y + built.y + child.y),
+        x: r2(parentAbs.x + target.x + child.x),
+        y: r2(parentAbs.y + target.y + child.y),
         width: r2(child.width),
         height: r2(child.height)
       });
     });
-    return built;
+    return target;
   };
 
   const link = linkOf(el, sink);

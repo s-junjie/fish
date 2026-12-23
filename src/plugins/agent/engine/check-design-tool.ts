@@ -65,7 +65,7 @@ export async function runCheckDesignTool(
           source: "ink",
           level: "info",
           code: "ink-skipped-inactive-page",
-          message: `Text ink was not checked: page "${pageLabel}" is not the active page, and ink is measured only on the active page. Switch the document to "${pageLabel}" and re-run check_design for ink checks, or pass ink: false to silence this notice.`
+          message: `Text ink was not checked: page "${pageLabel}" is not the active page, and ink is measured only on the active page. Ask the user to open "${pageLabel}" in the editor before re-running check_design for ink checks, or pass ink: false to silence this notice.`
         }
       ],
       counts: { ...scopedReport.counts, info: (scopedReport.counts.info ?? 0) + 1 }

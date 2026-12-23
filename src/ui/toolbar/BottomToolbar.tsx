@@ -27,6 +27,7 @@ import { useDismiss } from "../hooks/useDismiss";
 import { mergeRefs } from "../hooks/lifecycle";
 import { usePickerFocus } from "../hooks/picker-focus";
 import { useSignalValue } from "../hooks/useSignalValue";
+import { activePluginId } from "../plugins/plugin-runtime";
 import {
   DEFAULT_RIGHT_WIDTH,
   leftPanelOpen,
@@ -104,6 +105,12 @@ export const BottomToolbar = memo(function BottomToolbar({
   onExitPathEdit
 }: BottomToolbarProps) {
   const [openMenu, setOpenMenu] = useState<DockMenu | null>(null);
+  const activePlugin = useSignalValue(activePluginId);
+  const prevActivePluginRef = useRef<string | null>(activePlugin);
+  if (activePlugin !== prevActivePluginRef.current) {
+    prevActivePluginRef.current = activePlugin;
+    if (activePlugin && openMenu !== null) setOpenMenu(null);
+  }
   const pickerHost = usePickerFocus();
   const [mediaPopover, setMediaPopover] = useState<MediaUrlKey | null>(null);
   const imageFileInputRef = useRef<HTMLInputElement>(null);

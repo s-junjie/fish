@@ -290,6 +290,27 @@ export function compileFlatDsl(
       pageScope = stmt.name || stmt.id;
       continue;
     }
+    if (stmt.kind === "remove-page") {
+      blocks.push({
+        blockId: stmt.id ? `page:${stmt.id}` : `page:${stmt.page}`,
+        kind: "remove-page",
+        line: stmt.line,
+        ops: [
+          {
+            op: "remove-page",
+            ...(stmt.id ? { id: stmt.id } : {}),
+            ...(stmt.page ? { name: stmt.page } : {}),
+            ...(stmt.force ? { force: true } : {})
+          }
+        ],
+        createsIds: [],
+        dependsOnIds: []
+      });
+      if (pageScope && (pageScope === stmt.id || pageScope === stmt.page)) {
+        pageScope = undefined;
+      }
+      continue;
+    }
     if (stmt.kind === "tokens") {
       const ops: Array<Record<string, unknown>> = [];
       for (const decl of stmt.declarations) {

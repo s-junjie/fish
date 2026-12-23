@@ -11,7 +11,7 @@ import path from "node:path";
 //
 // Every check below reads the DOCUMENT, because a switcher that highlights a
 // button and writes nothing looks exactly like one that works until you read the
-// fill afterwards. The geometry check is the other half: four labels in a 240 px
+// fill afterwards. The geometry check is the other half: five labels in a 240 px
 // panel is the kind of layout that "looks right" in the source and spills onto
 // its neighbour on screen.
 const html = path.resolve(process.cwd(), process.argv[2] ?? "dist/index.html");
@@ -104,7 +104,7 @@ await settle();
 check("the fill swatch opens the colour panel", await panelOpen());
 
 // ---- the row is tabs, and the dialects are not among them -------------------
-same("the switcher is four tabs, not seven", await tabs(), ["solid", "gradient", "image", "pattern"]);
+same("the switcher is five tabs, not eight", await tabs(), ["solid", "gradient", "image", "pattern", "shader"]);
 same("a gradient fill opens on the Gradient tab with its dialects below it", await dialects(), [
   "linear-gradient",
   "radial-gradient",

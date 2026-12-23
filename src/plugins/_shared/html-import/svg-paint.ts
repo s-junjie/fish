@@ -101,6 +101,40 @@ function chainAttr(chain: readonly Element[], name: string): string | null {
   return null;
 }
 
+function parseSvgTransform(raw: string): Mat2D {
+  let mat = IDENTITY;
+  for (const match of raw.matchAll(/([a-z]+)\s*\(([^)]*)\)/gi)) {
+    const fn = match[1].toLowerCase();
+    const nums = match[2].trim().split(/[\s,]+/).map(Number).filter(Number.isFinite);
+    let step: Mat2D | null = null;
+    if (fn === "matrix" && nums.length >= 6) {
+      step = { a: nums[0], b: nums[1], c: nums[2], d: nums[3], e: nums[4], f: nums[5] };
+    } else if (fn === "translate" && nums.length >= 1) {
+      step = { a: 1, b: 0, c: 0, d: 1, e: nums[0], f: nums[1] ?? 0 };
+    } else if (fn === "scale" && nums.length >= 1) {
+      step = { a: nums[0], b: 0, c: 0, d: nums[1] ?? nums[0], e: 0, f: 0 };
+    } else if (fn === "rotate" && nums.length >= 1) {
+      const rad = (nums[0] * Math.PI) / 180;
+      const cos = Math.cos(rad);
+      const sin = Math.sin(rad);
+      const rot: Mat2D = { a: cos, b: sin, c: -sin, d: cos, e: 0, f: 0 };
+      if (nums.length >= 3) {
+        const cx = nums[1];
+        const cy = nums[2];
+        step = mulMat({ a: 1, b: 0, c: 0, d: 1, e: cx, f: cy }, mulMat(rot, { a: 1, b: 0, c: 0, d: 1, e: -cx, f: -cy }));
+      } else {
+        step = rot;
+      }
+    } else if (fn === "skewx" && nums.length >= 1) {
+      step = { a: 1, b: 0, c: Math.tan((nums[0] * Math.PI) / 180), d: 1, e: 0, f: 0 };
+    } else if (fn === "skewy" && nums.length >= 1) {
+      step = { a: 1, b: Math.tan((nums[0] * Math.PI) / 180), c: 0, d: 1, e: 0, f: 0 };
+    }
+    if (step) mat = mulMat(mat, step);
+  }
+  return mat;
+}
+
 function gradientMatrix(chain: readonly Element[]): Mat2D {
   for (const el of chain) {
     if (!el.hasAttribute("gradientTransform")) continue;
@@ -108,6 +142,8 @@ function gradientMatrix(chain: readonly Element[]): Mat2D {
       .gradientTransform?.baseVal;
     const matrix = list?.consolidate?.()?.matrix;
     if (matrix) return { a: matrix.a, b: matrix.b, c: matrix.c, d: matrix.d, e: matrix.e, f: matrix.f };
+    const attr = el.getAttribute("gradientTransform");
+    if (attr) return parseSvgTransform(attr);
   }
   return IDENTITY;
 }
@@ -297,11 +333,22 @@ function buildRadialGradient(
     ry = r4(r * scaleY);
   }
 
+  const clampedX = clamp01(center.x);
+  const clampedY = clamp01(center.y);
+  const spread = (chainAttr(chain, "spreadMethod") ?? "pad").trim().toLowerCase();
+  if (spread === "pad" && (clampedX !== center.x || clampedY !== center.y)) {
+    const dx = (clampedX - center.x) / Math.max(rx, 1e-6);
+    const dy = (clampedY - center.y) / Math.max(ry, 1e-6);
+    if (dx * dx + dy * dy >= 1) {
+      return { type: "solid", color: stops[stops.length - 1].color };
+    }
+  }
+
   return {
     type: "radial-gradient",
     from: stops[0].color,
     to: stops[stops.length - 1].color,
-    center: { x: clamp01(center.x), y: clamp01(center.y) },
+    center: { x: clampedX, y: clampedY },
     ...(Math.abs(rx - ry) < 1e-6 ? { radius: rx } : {}),
     rx,
     ry,

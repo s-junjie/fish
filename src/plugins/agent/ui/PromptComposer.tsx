@@ -254,11 +254,15 @@ export function PromptComposer({
       ref={pickHost}
       className="px-3 pb-3 pt-2 bg-panel flex flex-col gap-1.5 font-sans shrink-0 select-none"
       onDragOver={(e) => {
-        if (e.dataTransfer?.types?.includes("Files")) e.preventDefault();
+        if (e.dataTransfer?.types?.includes("Files")) {
+          e.preventDefault();
+          e.stopPropagation();
+        }
       }}
       onDrop={(e) => {
         if (!e.dataTransfer?.files?.length) return;
         e.preventDefault();
+        e.stopPropagation();
         void appendImageFiles(e.dataTransfer.files);
       }}
     >

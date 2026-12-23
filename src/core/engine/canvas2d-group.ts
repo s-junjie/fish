@@ -21,10 +21,12 @@ import {
 import { findLiquidGlassEffect, paintLiquidGlassBackdrop, paintLiquidGlassOptics } from "./canvas2d-liquid-glass";
 import { drawTiltedCanvas, nodeHasTilt3D } from "./canvas2d-tilt";
 import { hasNonClipMask, LOW_LOD_EFFECT_SCALE, walkDisplayList } from "./display-list";
-import type { MaskBinding, RenderNode } from "./scene-graph";
+import type { MaskBinding, RenderNode, RenderScene } from "./scene-graph";
 
 const MAX_LAYER_POOL = 8;
 const MAX_LAYER_DIM = 2048;
+const MAX_GROUP_CACHE_DIM = 2048;
+const MAX_SINGLE_GROUP_CACHE_BYTES = 16 * 1024 * 1024;
 
 interface LayerSurface {
   canvas: AnyCanvas;
@@ -325,6 +327,14 @@ function paintGroupLayer(
 
   if (isTilted) {
     paintTiltedGroupLayer(ctx, node, indices.slice(childStart, childEnd), pctx);
+    return;
+  }
+
+  if (
+    pctx.blurCache &&
+    pctx.liveShaderTime == null &&
+    paintCachedGroupLayer(ctx, node, pctx, effects, lowLod)
+  ) {
     return;
   }
 
@@ -706,12 +716,299 @@ function paintTiltedGroupLayer(
   ctx.restore();
 }
 
+function resolveGroupCacheScale(
+  totalW: number,
+  totalH: number,
+  worldScale: number,
+  blurPx: number
+): number | null {
+  const fullW = Math.ceil(totalW * worldScale);
+  const fullH = Math.ceil(totalH * worldScale);
+  if (
+    fullW <= MAX_GROUP_CACHE_DIM &&
+    fullH <= MAX_GROUP_CACHE_DIM &&
+    fullW * fullH * 4 <= MAX_SINGLE_GROUP_CACHE_BYTES
+  ) {
+    return worldScale;
+  }
+  if (blurPx < 4) return null;
+  const effScale = Math.min(worldScale, MAX_GROUP_CACHE_DIM / Math.max(totalW, totalH));
+  const bufW = Math.max(1, Math.ceil(totalW * effScale));
+  const bufH = Math.max(1, Math.ceil(totalH * effScale));
+  if (bufW * bufH * 4 > MAX_SINGLE_GROUP_CACHE_BYTES) return null;
+  return effScale;
+}
+
+export function isCacheableGroupLayer(
+  scene: RenderScene,
+  node: RenderNode,
+  worldScale: number,
+  excludeIds?: ReadonlySet<string>,
+  disableLowLodDegrade = false
+): boolean {
+  if (nodeHasTilt3D(node)) return false;
+  const lowLod = !disableLowLodDegrade && worldScale < LOW_LOD_EFFECT_SCALE;
+  const rawEffects = extractNodeEffects(node.effects);
+  const effects = lowLod
+    ? { dropShadows: [], innerShadows: [], layerBlur: rawEffects.layerBlur, backdropBlur: null }
+    : rawEffects;
+  if (!lowLod && (findLiquidGlassEffect(node) || effects.backdropBlur)) return false;
+  if (!lowLod && node.effects.some((ef) => ef.type === "tear" && ef.enabled !== false)) return false;
+
+  const blurPx = effects.layerBlur ? effects.layerBlur.blur * worldScale : 0;
+  const hasExpensive = blurPx >= 0.4 || hasNonClipMask(node.masks);
+  if (!hasExpensive) return false;
+  if (excludeIds && excludeIds.has(node.id)) return false;
+  for (let k = node.index + 1; k <= node.subtreeEndIndex; k++) {
+    const desc = scene.nodes[k];
+    if (!desc) continue;
+    if (excludeIds && excludeIds.has(desc.id)) return false;
+    for (let e = 0; e < desc.effects.length; e++) {
+      const t = desc.effects[e]?.type;
+      if (t === "backdrop-blur" || t === "liquid-glass") return false;
+    }
+  }
+
+  const totalW = node.paintMaxX - node.paintMinX;
+  const totalH = node.paintMaxY - node.paintMinY;
+  if (!Number.isFinite(totalW) || !Number.isFinite(totalH) || totalW <= 0 || totalH <= 0) return false;
+  return resolveGroupCacheScale(totalW, totalH, worldScale, blurPx) !== null;
+}
+
+function paintCachedGroupLayer(
+  ctx: Any2DContext,
+  node: RenderNode,
+  pctx: PaintContext,
+  effects: ReturnType<typeof extractNodeEffects>,
+  lowLod: boolean
+): boolean {
+  const blurCache = pctx.blurCache;
+  if (!blurCache) return false;
+  const s = pctx.worldScale;
+  if (!isCacheableGroupLayer(pctx.scene, node, s, pctx.excludeIds, Boolean(pctx.disableLowLodDegrade))) {
+    return false;
+  }
+  const minX = node.paintMinX;
+  const minY = node.paintMinY;
+  const totalW = Math.max(1, node.paintMaxX - minX);
+  const totalH = Math.max(1, node.paintMaxY - minY);
+  const blurPx = effects.layerBlur ? effects.layerBlur.blur * s : 0;
+  const effScale = resolveGroupCacheScale(totalW, totalH, s, blurPx);
+  if (effScale === null) return false;
+  const bufW = Math.max(1, Math.ceil(totalW * effScale));
+  const bufH = Math.max(1, Math.ceil(totalH * effScale));
+  const adjustCss = colorFilterToCss(node.el.adjust);
+
+  let sig = `g|${node.contentSig}|${bufW}x${bufH}|${effScale.toFixed(4)}|${lowLod ? 1 : 0}`;
+  for (let k = node.index + 1; k <= node.subtreeEndIndex; k++) {
+    const desc = pctx.scene.nodes[k];
+    if (desc) sig += `|${desc.contentSig}`;
+  }
+
+  let cached = blurCache.get(node.id, sig);
+  if (!cached) {
+    const filterParts: string[] = [];
+    if (effects.layerBlur && effects.layerBlur.blur > 0) {
+      const blurPx = Math.min(256, effects.layerBlur.blur * effScale);
+      if (blurPx >= 0.4) filterParts.push(`blur(${blurPx.toFixed(1)}px)`);
+    }
+    if (adjustCss) filterParts.push(adjustCss);
+    const hasOuterPass = filterParts.length > 0 || effects.dropShadows.length > 0;
+
+    const outSurf = createStandaloneSurface(bufW, bufH);
+    if (!outSurf) return false;
+    const contentLayer = hasOuterPass ? acquireLayer(bufW, bufH) : outSurf;
+    if (!contentLayer) return false;
+
+    const subCtx: PaintContext = {
+      ...pctx,
+      blurCache: undefined,
+      targetCanvas: contentLayer.canvas,
+      tileOriginX: minX,
+      tileOriginY: minY,
+      worldScale: effScale,
+      activeTileRect: undefined,
+      disableLowLodDegrade: !lowLod
+    };
+    const innerCtx: PaintContext = {
+      ...subCtx,
+      skipOuterClipDepth: node.clips.length,
+      skipOuterMaskCount: node.masks.length
+    };
+
+    paintRenderNode(contentLayer.ctx, node, innerCtx, { groupContentOnly: true });
+    if (node.subtreeEndIndex > node.index) {
+      const fullChildIndices: number[] = [];
+      for (let k = node.index + 1; k <= node.subtreeEndIndex; k++) fullChildIndices.push(k);
+      paintNodeListRange(contentLayer.ctx, fullChildIndices, 0, fullChildIndices.length, innerCtx);
+    }
+
+    if (effects.innerShadows.length > 0) {
+      const innerLayer = acquireLayer(bufW, bufH);
+      if (innerLayer) {
+        for (const sh of effects.innerShadows) {
+          const blur = (Number(sh.blur) || 0) * effScale;
+          const ox = (Number(sh.offset?.x) || 0) * effScale;
+          const oy = (Number(sh.offset?.y) || 0) * effScale;
+          innerLayer.ctx.save();
+          innerLayer.ctx.setTransform(1, 0, 0, 1, 0, 0);
+          innerLayer.ctx.clearRect(0, 0, bufW, bufH);
+          innerLayer.ctx.fillStyle = sh.color || "rgba(0,0,0,0.25)";
+          innerLayer.ctx.fillRect(0, 0, bufW, bufH);
+          innerLayer.ctx.globalCompositeOperation = "destination-out";
+          innerLayer.ctx.drawImage(contentLayer.canvas as CanvasImageSource, ox, oy);
+          innerLayer.ctx.restore();
+
+          contentLayer.ctx.save();
+          contentLayer.ctx.setTransform(1, 0, 0, 1, 0, 0);
+          contentLayer.ctx.globalCompositeOperation = "source-atop";
+          if (blur >= 0.4) contentLayer.ctx.filter = `blur(${Math.min(64, blur).toFixed(1)}px)`;
+          contentLayer.ctx.drawImage(innerLayer.canvas as CanvasImageSource, 0, 0, bufW, bufH, 0, 0, bufW, bufH);
+          contentLayer.ctx.restore();
+        }
+        releaseLayer(innerLayer);
+      }
+    }
+
+    if (hasNonClipMask(node.masks)) {
+      applyNonClipMasksToLayer(contentLayer, node.masks, subCtx, bufW, bufH);
+    }
+
+    if (hasOuterPass && contentLayer !== outSurf) {
+      outSurf.ctx.save();
+      outSurf.ctx.setTransform(1, 0, 0, 1, 0, 0);
+      outSurf.ctx.clearRect(0, 0, bufW, bufH);
+      if (filterParts.length > 0) outSurf.ctx.filter = filterParts.join(" ");
+      for (const sh of effects.dropShadows) {
+        outSurf.ctx.save();
+        const sbm = mapBlendMode(sh.blendMode);
+        if (sbm) outSurf.ctx.globalCompositeOperation = sbm;
+        outSurf.ctx.shadowColor = sh.color || "rgba(0,0,0,0.25)";
+        outSurf.ctx.shadowBlur = Math.min(MAX_SHADOW_BLUR_PX, (Number(sh.blur) || 0) * effScale);
+        outSurf.ctx.shadowOffsetX = (Number(sh.offset?.x) || 0) * effScale;
+        outSurf.ctx.shadowOffsetY = (Number(sh.offset?.y) || 0) * effScale;
+        outSurf.ctx.drawImage(contentLayer.canvas as CanvasImageSource, 0, 0, bufW, bufH, 0, 0, bufW, bufH);
+        outSurf.ctx.restore();
+      }
+      outSurf.ctx.drawImage(contentLayer.canvas as CanvasImageSource, 0, 0, bufW, bufH, 0, 0, bufW, bufH);
+      outSurf.ctx.restore();
+      releaseLayer(contentLayer);
+    }
+
+    cached = {
+      canvas: outSurf.canvas,
+      sig,
+      pad: 0,
+      totalW,
+      totalH,
+      bufW,
+      bufH,
+      bytes: bufW * bufH * 4
+    };
+    blurCache.set(node.id, cached);
+  }
+
+  ctx.save();
+  applyClipChain(ctx, node, pctx);
+  ctx.globalAlpha = node.localOpacity;
+  const bm = mapBlendMode(node.blendMode);
+  if (bm) ctx.globalCompositeOperation = bm;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(
+    cached.canvas as CanvasImageSource,
+    0,
+    0,
+    cached.bufW,
+    cached.bufH,
+    (minX - pctx.tileOriginX) * s,
+    (minY - pctx.tileOriginY) * s,
+    totalW * s,
+    totalH * s
+  );
+  ctx.restore();
+  return true;
+}
+
 function paintMaskedNode(
   ctx: Any2DContext,
   node: RenderNode,
   pctx: PaintContext
 ): void {
   const s = pctx.worldScale;
+  const leafTears = node.effects.filter((ef): ef is TearEffect => ef.type === "tear" && ef.enabled !== false);
+  const rawEffects = extractNodeEffects(node.effects);
+  const canCache =
+    Boolean(pctx.blurCache) &&
+    pctx.liveShaderTime == null &&
+    leafTears.length === 0 &&
+    !rawEffects.backdropBlur &&
+    !findLiquidGlassEffect(node);
+
+  if (canCache && pctx.blurCache) {
+    const minX = node.paintMinX;
+    const minY = node.paintMinY;
+    const totalW = Math.max(1, node.paintMaxX - minX);
+    const totalH = Math.max(1, node.paintMaxY - minY);
+    const bufW = Math.max(1, Math.ceil(totalW * s));
+    const bufH = Math.max(1, Math.ceil(totalH * s));
+    if (
+      bufW <= MAX_GROUP_CACHE_DIM &&
+      bufH <= MAX_GROUP_CACHE_DIM &&
+      bufW * bufH * 4 <= MAX_SINGLE_GROUP_CACHE_BYTES
+    ) {
+      const sig = `m|${node.contentSig}|${bufW}x${bufH}|${s.toFixed(4)}`;
+      let cached = pctx.blurCache.get(node.id, sig);
+      if (!cached) {
+        const outSurf = createStandaloneSurface(bufW, bufH);
+        if (outSurf) {
+          const subCtx: PaintContext = {
+            ...pctx,
+            blurCache: undefined,
+            targetCanvas: outSurf.canvas,
+            tileOriginX: minX,
+            tileOriginY: minY,
+            worldScale: s,
+            activeTileRect: undefined
+          };
+          paintRenderNode(outSurf.ctx, node, subCtx);
+          applyNonClipMasksToLayer(outSurf, node.masks, subCtx, bufW, bufH);
+          cached = {
+            canvas: outSurf.canvas,
+            sig,
+            pad: 0,
+            totalW,
+            totalH,
+            bufW,
+            bufH,
+            bytes: bufW * bufH * 4
+          };
+          pctx.blurCache.set(node.id, cached);
+        }
+      }
+      if (cached) {
+        ctx.save();
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = "high";
+        ctx.drawImage(
+          cached.canvas as CanvasImageSource,
+          0,
+          0,
+          cached.bufW,
+          cached.bufH,
+          (minX - pctx.tileOriginX) * s,
+          (minY - pctx.tileOriginY) * s,
+          totalW * s,
+          totalH * s
+        );
+        ctx.restore();
+        return;
+      }
+    }
+  }
+
   const targetW = pctx.targetCanvas.width;
   const targetH = pctx.targetCanvas.height;
   const px0 = Math.max(0, Math.floor((node.paintMinX - pctx.tileOriginX) * s) - 2);
@@ -734,8 +1031,6 @@ function paintMaskedNode(
     tileOriginX: pctx.tileOriginX + px0 / s,
     tileOriginY: pctx.tileOriginY + py0 / s
   };
-
-  const leafTears = node.effects.filter((ef): ef is TearEffect => ef.type === "tear" && ef.enabled !== false);
   if (leafTears.length > 0) {
     const m = node.worldMatrix;
     contentLayer.ctx.save();

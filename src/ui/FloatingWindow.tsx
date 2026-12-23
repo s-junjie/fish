@@ -213,14 +213,21 @@ export function FloatingWindow({
     startRect: { x: 0, y: 0, width: 0, height: 0 }
   });
 
+  const gestureCleanupRef = useRef<(() => void) | null>(null);
+
   const rootHost = useRefEffect<HTMLDivElement>(() => {
     if (!hidden) bringToFront();
     const onWindowResize = () => setResizeEpoch((n) => n + 1);
     window.addEventListener("resize", onWindowResize);
-    return () => window.removeEventListener("resize", onWindowResize);
+    return () => {
+      window.removeEventListener("resize", onWindowResize);
+      gestureCleanupRef.current?.();
+      gestureCleanupRef.current = null;
+    };
   }, [hidden]);
 
   const bindGesture = () => {
+    gestureCleanupRef.current?.();
     const onPointerMove = (e: PointerEvent) => {
       if (isDraggingRef.current) {
         const dx = e.clientX - dragStartRef.current.mouseX;
@@ -255,13 +262,17 @@ export function FloatingWindow({
         });
       }
     };
-    const endGesture = () => {
-      const movedOrResized = isDraggingRef.current || isResizingRef.current;
+    const cleanupListeners = () => {
       isDraggingRef.current = false;
       isResizingRef.current = false;
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("pointerup", endGesture);
       window.removeEventListener("pointercancel", endGesture);
+      if (gestureCleanupRef.current === cleanupListeners) gestureCleanupRef.current = null;
+    };
+    const endGesture = () => {
+      const movedOrResized = isDraggingRef.current || isResizingRef.current;
+      cleanupListeners();
       if (movedOrResized) {
         if (persistPositionOnlyRef.current) {
           writeStoredPosition(storageKeyRef.current, {
@@ -278,6 +289,7 @@ export function FloatingWindow({
         }
       }
     };
+    gestureCleanupRef.current = cleanupListeners;
     window.addEventListener("pointermove", onPointerMove);
     window.addEventListener("pointerup", endGesture);
     window.addEventListener("pointercancel", endGesture);

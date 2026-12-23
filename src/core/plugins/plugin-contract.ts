@@ -62,6 +62,11 @@ export interface PluginMcpStatus {
   agentName?: string | null;
 }
 
+export interface TextInkMetrics {
+  canvas: { x: number; y: number; width: number; height: number };
+  offset: { left: number; top: number; right: number; bottom: number };
+}
+
 export interface PluginHeaderControls {
   onNewChat?: () => void;
   onOpenSettings?: () => void;
@@ -93,6 +98,7 @@ export interface PluginHostContext {
   handoff?: PluginHandoff | null;
   consumeHandoff?: (id: number) => void;
   checkLive?: (options?: { strict?: boolean; geometry?: boolean; ink?: boolean; strictAssets?: boolean }) => Promise<CheckReport>;
+  measureTextInk?: (elementId: string) => Promise<TextInkMetrics | null>;
   exportCanvasPng?: (options?: ExportOptions) => Promise<string | null>;
   exportCanvasSvg?: (options?: ExportOptions) => Promise<string | null>;
   mcpBootstrap?: PluginMcpBootstrap;

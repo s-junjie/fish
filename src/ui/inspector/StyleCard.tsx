@@ -39,10 +39,10 @@ export function StyleCard({
       {leading}
       <div className="flex items-center gap-2 min-w-0 flex-1">
         <div className="shrink-0">{preview}</div>
-        <div className="min-w-0 flex-1 flex items-center gap-1.5">
-          <span className="truncate text-row text-ink leading-none">{name}</span>
+        <div className="min-w-0 flex-1 flex items-center gap-1.5 overflow-hidden">
+          <span className="min-w-0 truncate text-row text-ink leading-none">{name}</span>
           {subtitle ? (
-            <span className="shrink-0 font-mono text-meta text-ink-muted leading-none">
+            <span className="min-w-0 truncate font-mono text-meta text-ink-muted leading-none">
               {subtitle}
             </span>
           ) : null}

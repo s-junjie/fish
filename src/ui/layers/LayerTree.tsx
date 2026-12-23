@@ -9,7 +9,7 @@ import { resolveInstanceSelection } from "../../core/interactions/instance-resol
 import { layerRangeSelection, visibleLayerRowIds } from "./range-select";
 import { filterLayerTree } from "./layer-search";
 import { derivedRowPath, hasRows, layerRowsOf } from "./instance-rows";
-import { isOutOfFlow, rowOrderOf } from "./row-order";
+import { isOutOfFlow, rowOrderOf, type RowOrder } from "./row-order";
 import {
   collapsedRunHeight,
   LAYER_LIST_PADDING,
@@ -31,13 +31,12 @@ import { measureSpan } from "../../core/perf";
 import { t } from "../../i18n";
 import {
   arrayDropPosition,
-  LAYER_DRAG_MIME,
   layerDragBlock,
   LayerDropPosition,
-  LayerDropSlot,
-  readLayerDragIds
+  LayerDropSlot
 } from "./layer-reorder";
 import { LayerDragGhost, stackDepthFor } from "./LayerDragGhost";
+import { applyDragWheelScroll, createDragAutoScroller, type DragAutoScroller } from "./drag-autoscroll";
 
 export type { LayerDropPosition, LayerDropSlot };
 
@@ -115,7 +114,21 @@ export function LayerTree({
   const revealedSelectionRef = useRef<string | null>(null);
   const revealTokenRef = useRef(revealToken);
   const dragBlockRef = useRef<string[] | null>(null);
-  const dragOriginRef = useRef<{ startX: number; startY: number; x: number; y: number } | null>(null);
+  const dragOverRef = useRef<{ id: string; position: LayerDropSlot; order: RowOrder } | null>(null);
+  const dragCleanupRef = useRef<(() => void) | null>(null);
+  const suppressClickRef = useRef(false);
+  const pointerPosRef = useRef<{ x: number; y: number } | null>(null);
+  const autoScrollRef = useRef<DragAutoScroller | null>(null);
+  const updateDropTargetRef = useRef<(clientX: number, clientY: number) => void>(() => {});
+  if (!autoScrollRef.current) {
+    autoScrollRef.current = createDragAutoScroller(
+      () => scrollContainerRef.current,
+      () => {
+        const pt = pointerPosRef.current;
+        if (pt) updateDropTargetRef.current(pt.x, pt.y);
+      }
+    );
+  }
 
   const activeSelectedId = primarySelectedId ?? selectedIds.values().next().value ?? null;
 
@@ -168,14 +181,22 @@ export function LayerTree({
   const selectedSubtree = useMemo(() => selectedSubtreeIds(elements, selectedIds), [elements, selectedIds]);
 
   const [viewport, viewportHost] = useElementSize<HTMLDivElement>();
-  const hoverHost = useRefEffect<HTMLDivElement>(() => () => clearHoveredLayerId());
+  const hoverHost = useRefEffect<HTMLDivElement>(() => () => {
+    clearHoveredLayerId();
+    dragCleanupRef.current?.();
+    autoScrollRef.current?.stop();
+  });
   const win = visibleRowWindow(scrollTop, viewport.height);
 
   const scrollSinkRef = useRef<ReturnType<typeof createRafCoalescer<number>> | null>(null);
   if (!scrollSinkRef.current) {
     scrollSinkRef.current = createRafCoalescer<number>((top) => setScrollTop(top));
   }
-  const onScroll = (e: Event) => scrollSinkRef.current!.push((e.currentTarget as HTMLDivElement).scrollTop);
+  const onScroll = (e: Event) => {
+    scrollSinkRef.current!.push((e.currentTarget as HTMLDivElement).scrollTop);
+    const pt = pointerPosRef.current;
+    if (pt && dragBlockRef.current) updateDropTargetRef.current(pt.x, pt.y);
+  };
 
   const revealLayoutRef = useRef({ elements, plan });
   revealLayoutRef.current = { elements, plan };
@@ -313,6 +334,162 @@ export function LayerTree({
     };
   };
 
+  updateDropTargetRef.current = (clientX: number, clientY: number) => {
+    const block = dragBlockRef.current;
+    const container = scrollContainerRef.current;
+    if (!block || !container) return;
+
+    const cRect = container.getBoundingClientRect();
+    let rowEl: HTMLElement | null = null;
+    if (typeof document.elementFromPoint === "function") {
+      const clampedX = Math.max(cRect.left + 8, Math.min(cRect.right - 8, clientX));
+      const clampedY = Math.max(cRect.top + 4, Math.min(cRect.bottom - 4, clientY));
+      const hit = document.elementFromPoint(clampedX, clampedY) as HTMLElement | null;
+      rowEl = hit?.closest?.("[data-layer-row]") as HTMLElement | null;
+      if (rowEl && !container.contains(rowEl)) rowEl = null;
+    }
+
+    if (!rowEl) {
+      const rows = Array.from(container.querySelectorAll<HTMLElement>("[data-layer-row]"));
+      if (rows.length > 0) {
+        rowEl = clientY < cRect.top ? rows[0] : rows[rows.length - 1];
+      }
+    }
+
+    if (!rowEl) {
+      dragOverRef.current = null;
+      setDragOverInfo(null);
+      return;
+    }
+
+    const targetId = rowEl.getAttribute("data-layer-row");
+    if (!targetId || block.includes(targetId)) {
+      dragOverRef.current = null;
+      setDragOverInfo(null);
+      return;
+    }
+
+    const targetRow = revealLayoutRef.current.plan.byId.get(targetId);
+    if (!targetRow || isDerivedNode(targetRow.el)) {
+      dragOverRef.current = null;
+      setDragOverInfo(null);
+      return;
+    }
+
+    const rect = rowEl.getBoundingClientRect();
+    const yRatio = rect.height > 0 ? (clientY - rect.top) / rect.height : 0.5;
+    const position: LayerDropSlot =
+      isContainer(targetRow.el) && !targetRow.el.locked && yRatio >= 0.25 && yRatio <= 0.75
+        ? "inside"
+        : yRatio < 0.5
+          ? "above"
+          : "below";
+
+    const next = { id: targetId, position, order: targetRow.order };
+    const prev = dragOverRef.current;
+    dragOverRef.current = next;
+    if (!prev || prev.id !== next.id || prev.position !== next.position) {
+      setDragOverInfo({ id: targetId, position });
+    }
+  };
+
+  const DRAG_THRESHOLD_PX = 4;
+
+  const beginLayerPointerDrag = (e: PointerEvent, el: DesignElement, isDerived: boolean, isRenaming: boolean) => {
+    if (e.button !== 0 || isDerived || isRenaming || el.locked) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest("button, input, select, a, [data-no-drag]")) return;
+
+    dragCleanupRef.current?.();
+    const rowNode = e.currentTarget as HTMLElement;
+    const rowBox = rowNode.getBoundingClientRect();
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const block = layerDragBlock(selectedIds, el.id);
+    let active = false;
+
+    const cleanup = () => {
+      autoScrollRef.current?.stop();
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onCancel);
+      window.removeEventListener("wheel", onWheel, true);
+      window.removeEventListener("keydown", onKeyDown, true);
+      dragCleanupRef.current = null;
+      dragBlockRef.current = null;
+      dragOverRef.current = null;
+      pointerPosRef.current = null;
+      setDragOverInfo(null);
+      setDragStack(null);
+    };
+
+    const onMove = (moveEv: PointerEvent) => {
+      const dx = moveEv.clientX - startX;
+      const dy = moveEv.clientY - startY;
+      if (!active) {
+        if (Math.hypot(dx, dy) < DRAG_THRESHOLD_PX) return;
+        active = true;
+        clearHoveredLayerId();
+        dragBlockRef.current = block;
+        setDragStack({
+          depth: stackDepthFor(block.length),
+          x: rowBox.left + dx,
+          y: rowBox.top + dy,
+          width: rowBox.width,
+          height: rowBox.height
+        });
+      } else {
+        setDragStack((cur) =>
+          cur ? { ...cur, x: rowBox.left + dx, y: rowBox.top + dy } : cur
+        );
+      }
+      pointerPosRef.current = { x: moveEv.clientX, y: moveEv.clientY };
+      autoScrollRef.current?.update(moveEv.clientX, moveEv.clientY);
+      updateDropTargetRef.current(moveEv.clientX, moveEv.clientY);
+    };
+
+    const onWheel = (wheelEv: WheelEvent) => {
+      if (!active) return;
+      applyDragWheelScroll(scrollContainerRef.current, wheelEv);
+      const pt = pointerPosRef.current ?? { x: wheelEv.clientX, y: wheelEv.clientY };
+      updateDropTargetRef.current(pt.x, pt.y);
+    };
+
+    const onUp = () => {
+      const drop = active ? dragOverRef.current : null;
+      const sourceIds = active ? [...block] : [];
+      if (active) {
+        suppressClickRef.current = true;
+        window.setTimeout(() => {
+          suppressClickRef.current = false;
+        }, 0);
+      }
+      cleanup();
+      if (drop && sourceIds.length > 0 && !sourceIds.includes(drop.id)) {
+        onReorder(sourceIds, drop.id, arrayDropPosition(drop.position, drop.order));
+      }
+    };
+
+    const onCancel = () => {
+      cleanup();
+    };
+
+    const onKeyDown = (keyEv: KeyboardEvent) => {
+      if (keyEv.key === "Escape") {
+        keyEv.preventDefault();
+        keyEv.stopPropagation();
+        cleanup();
+      }
+    };
+
+    dragCleanupRef.current = cleanup;
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onCancel);
+    window.addEventListener("wheel", onWheel, { passive: false, capture: true });
+    window.addEventListener("keydown", onKeyDown, true);
+  };
+
   const renderRun = (rows: PlannedRow[], depth: number, gap: number): ComponentChildren[] => {
     const out: ComponentChildren[] = [];
     let pendingFrom = -1;
@@ -399,7 +576,10 @@ export function LayerTree({
           }
           handlers={{
             onSelect: (e) => {
-              if (isRenaming) return;
+              if (isRenaming || suppressClickRef.current) {
+                suppressClickRef.current = false;
+                return;
+              }
               handleRowSelect(el, e);
             },
             onToggleCollapse: (e) => toggleCollapse(el, e),
@@ -417,85 +597,7 @@ export function LayerTree({
               const asset = externalAssetFor(el);
               if (asset) setActiveMenu({ assetId: asset.assetId, isVideo: asset.isVideo, anchor });
             },
-            onDragStart: (e) => {
-              if (isDerived) return;
-              clearHoveredLayerId();
-              const block = layerDragBlock(selectedIds, el.id);
-              dragBlockRef.current = block;
-              e.dataTransfer?.setData(LAYER_DRAG_MIME, JSON.stringify(block));
-              e.dataTransfer?.setData("text/plain", el.id);
-              const rowBox = (e.currentTarget as HTMLElement).getBoundingClientRect();
-              if (e.dataTransfer) {
-                e.dataTransfer.effectAllowed = "move";
-                e.dataTransfer.setDragImage(
-                  e.currentTarget as HTMLElement,
-                  e.clientX - rowBox.left,
-                  e.clientY - rowBox.top
-                );
-              }
-              dragOriginRef.current = { startX: e.clientX, startY: e.clientY, x: rowBox.left, y: rowBox.top };
-              const move = (moveEv: DragEvent) => {
-                const origin = dragOriginRef.current;
-                if (!origin) return;
-                const x = origin.x + (moveEv.clientX - origin.startX);
-                const y = origin.y + (moveEv.clientY - origin.startY);
-                setDragStack((cur) => (cur && (cur.x !== x || cur.y !== y) ? { ...cur, x, y } : cur));
-              };
-              const release = () => {
-                document.removeEventListener("dragover", move);
-                document.removeEventListener("drop", end, true);
-                document.removeEventListener("dragend", end, true);
-              };
-              const end = () => {
-                release();
-                dragBlockRef.current = null;
-                dragOriginRef.current = null;
-                setDragStack(null);
-              };
-              document.addEventListener("dragover", move);
-              document.addEventListener("drop", end, true);
-              document.addEventListener("dragend", end, true);
-              setDragStack({
-                depth: stackDepthFor(block.length),
-                x: rowBox.left,
-                y: rowBox.top,
-                width: rowBox.width,
-                height: rowBox.height
-              });
-            },
-            onDragOver: (e) => {
-              if (isDerived) return;
-              if (dragBlockRef.current?.includes(el.id)) {
-                if (dragOverInfo?.id === el.id) setDragOverInfo(null);
-                return;
-              }
-              e.preventDefault();
-              if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
-              const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-              const yRatio = (e.clientY - rect.top) / rect.height;
-              setDragOverInfo({
-                id: el.id,
-                position:
-                  isContainer(el) && !el.locked && yRatio >= 0.25 && yRatio <= 0.75
-                    ? "inside"
-                    : yRatio < 0.5
-                      ? "above"
-                      : "below"
-              });
-            },
-            onDragLeave: () => {
-              if (dragOverInfo?.id === el.id) setDragOverInfo(null);
-            },
-            onDrop: (e) => {
-              if (isDerived) return;
-              e.preventDefault();
-              const sourceIds = readLayerDragIds(e.dataTransfer);
-              if (sourceIds.length > 0 && dragOverInfo && !sourceIds.includes(dragOverInfo.id)) {
-                onReorder(sourceIds, dragOverInfo.id, arrayDropPosition(dragOverInfo.position, row.order));
-              }
-              dragBlockRef.current = null;
-              setDragOverInfo(null);
-            },
+            onPointerDown: (e) => beginLayerPointerDrag(e, el, isDerived, isRenaming),
             onMouseEnter: () => setHoveredLayerId(el.id),
             onMouseLeave: () => clearHoveredLayerId(el.id)
           }}

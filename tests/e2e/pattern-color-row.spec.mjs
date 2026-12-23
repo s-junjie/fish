@@ -168,8 +168,8 @@ const panels = await page.evaluate(() =>
 );
 check("the colour row opens a picker of its own", panels.length === 2, `panels=${panels.length}`);
 check(
-  "the host — the fill's own panel — keeps its four kinds",
-  JSON.stringify(panels[0]?.tabs) === JSON.stringify(["solid", "gradient", "image", "pattern"]),
+  "the host — the fill's own panel — keeps its five kinds",
+  JSON.stringify(panels[0]?.tabs) === JSON.stringify(["solid", "gradient", "image", "pattern", "shader"]),
   JSON.stringify(panels[0])
 );
 check(

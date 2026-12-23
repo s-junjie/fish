@@ -178,12 +178,15 @@ describe("agent multi-page tools", () => {
     expect(brief.ok).toBe(true);
     const briefJson = JSON.parse(brief.output) as {
       activePage: { id: string };
+      scopedPage?: { id: string };
       pages: Array<{ id: string; active?: boolean }>;
       outline: Array<{ id: string }>;
     };
-    expect(briefJson.activePage.id).toBe("page_kit");
+    expect(briefJson.activePage.id).toBe("page_1");
+    expect(briefJson.scopedPage?.id).toBe("page_kit");
     expect(briefJson.outline.map((n) => n.id)).toEqual(["kit_box"]);
     expect(briefJson.pages.find((p) => p.id === "page_1")?.active).toBe(true);
+    expect(briefJson.pages.filter((p) => p.active).map((p) => p.id)).toEqual(["page_1"]);
 
     const listed = await executeAgentTool("query_nodes", { pageId: "page_kit", type: "frame" }, exec);
     expect(listed.ok).toBe(true);
@@ -241,7 +244,14 @@ describe("agent multi-page tools", () => {
       "card_2"
     ]);
     const brief = await executeAgentTool("get_brief", {}, exec);
-    expect((JSON.parse(brief.output) as { activePage: { id: string } }).activePage.id).toBe("page_cards");
+    const briefJson = JSON.parse(brief.output) as {
+      activePage: { id: string };
+      scopedPage?: { id: string };
+      pages: Array<{ id: string; active?: boolean }>;
+    };
+    expect(briefJson.activePage.id).toBe("page_1");
+    expect(briefJson.scopedPage?.id).toBe("page_cards");
+    expect(briefJson.pages.find((p) => p.active)?.id).toBe("page_1");
 
     const switched = await executeAgentTool(
       "edit_canvas",
@@ -363,5 +373,89 @@ describe("agent multi-page tools", () => {
 
     const missing = previewStreamedOps(doc, [{ op: "patch", targetId: "kit_box", props: { padding: 16 } }], "Nope");
     expect(missing).toBeNull();
+  });
+
+  it("removes pages with @remove-page and guards non-empty, last, and referenced pages", async () => {
+    const doc = makeDoc();
+    doc.pages.push({
+      id: "page_probe",
+      name: "MCP Probe",
+      canvas: { width: 1200, height: 800, unit: "px", background: { type: "solid", color: "#ffffff" } },
+      children: []
+    } as unknown as DesignDocument["pages"][number]);
+    const { exec, getDoc } = makeExec(doc);
+
+    const removedEmpty = await executeAgentTool("edit_canvas", { dsl: "@remove-page 'MCP Probe';" }, exec);
+    expect(removedEmpty.ok, removedEmpty.output).toBe(true);
+    expect(getDoc().pages.map((p) => p.id)).toEqual(["page_1", "page_kit"]);
+
+    const refusedNonEmpty = await executeAgentTool("edit_canvas", { dsl: "@remove-page 'Components';" }, exec);
+    expect(refusedNonEmpty.ok).toBe(false);
+    expect(refusedNonEmpty.output).toContain("not empty");
+    expect(getDoc().pages.map((p) => p.id)).toEqual(["page_1", "page_kit"]);
+
+    const forced = await executeAgentTool("edit_canvas", { dsl: "@remove-page #page_kit force;" }, exec);
+    expect(forced.ok, forced.output).toBe(true);
+    expect(getDoc().pages.map((p) => p.id)).toEqual(["page_1"]);
+
+    const refusedLast = await executeAgentTool("edit_canvas", { dsl: "@remove-page 'Home' force;" }, exec);
+    expect(refusedLast.ok).toBe(false);
+    expect(refusedLast.output).toContain("only page");
+
+    const refDoc = makeDoc();
+    refDoc.pages[1].children = [
+      { id: "master_btn", type: "component", name: "Btn", x: 0, y: 0, width: 80, height: 32, children: [] } as never
+    ];
+    refDoc.pages[0].children = [
+      { id: "inst_btn", type: "instance", name: "Btn", componentId: "master_btn", x: 0, y: 0, width: 80, height: 32 } as never
+    ];
+    const refRun = makeExec(refDoc);
+    const refusedRef = await executeAgentTool("edit_canvas", { dsl: "@remove-page 'Components';" }, refRun.exec);
+    expect(refusedRef.ok).toBe(false);
+    expect(refusedRef.output).toContain("referenced from other pages");
+    expect(refusedRef.output).toContain("inst_btn→master_btn");
+
+    const activeRemoval = makeExec(makeDoc());
+    const delActive = await executeAgentTool("edit_canvas", { dsl: "@remove-page 'Home' force;" }, activeRemoval.exec);
+    expect(delActive.ok, delActive.output).toBe(true);
+    expect(activeRemoval.getDoc().activePageId).toBe("page_kit");
+  });
+
+  it("returns ink metrics from inspect_node when includeInk is true", async () => {
+    const doc = makeDoc();
+    doc.pages[0].children = [
+      { id: "home_text", type: "text", name: "Title", content: "Hello", x: 10, y: 20, width: 100, height: 40, style: { fontSize: 16, fontFamily: "Inter, sans-serif" } } as never
+    ];
+    doc.pages[1].children = [
+      { id: "kit_text", type: "text", name: "Kit Title", content: "Kit", x: 0, y: 0, width: 100, height: 40, style: { fontSize: 16, fontFamily: "Inter, sans-serif" } } as never
+    ];
+    const sampleInk = {
+      canvas: { x: 12, y: 28, width: 38, height: 14 },
+      offset: { left: 2, top: 8, right: 60, bottom: 18 }
+    };
+    const host = makeHost(doc, {
+      measureTextInk: async (id) => (id === "home_text" ? sampleInk : null)
+    });
+    const { exec } = makeExec(doc, { host });
+
+    const defaultInspect = await executeAgentTool("inspect_node", { id: "home_text" }, exec);
+    expect(defaultInspect.ok).toBe(true);
+    expect(JSON.parse(defaultInspect.output).ink).toBeUndefined();
+
+    const withInk = await executeAgentTool("inspect_node", { id: "home_text", includeInk: true }, exec);
+    expect(withInk.ok).toBe(true);
+    expect(JSON.parse(withInk.output).ink).toEqual(sampleInk);
+
+    const inactiveInk = await executeAgentTool("inspect_node", { id: "kit_text", includeInk: true }, exec);
+    expect(inactiveInk.ok).toBe(true);
+    expect(JSON.parse(inactiveInk.output).inkSkipped).toBe("inactive-page");
+
+    const unavailable = await executeAgentTool(
+      "inspect_node",
+      { id: "home_text", includeInk: true },
+      makeExec(doc).exec
+    );
+    expect(unavailable.ok).toBe(true);
+    expect(JSON.parse(unavailable.output).inkSkipped).toBe("unavailable");
   });
 });

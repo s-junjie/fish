@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { resolveSvgPaint } from "../src/plugins/_shared/html-import/svg-paint";
+import { resolveSvgFilter, svgMaskMode, svgMaskRef } from "../src/plugins/_shared/html-import/svg-effects";
 import { withExpandedSvgUses } from "../src/plugins/_shared/html-import/svg-use";
 
 interface AttrMap {
@@ -76,6 +77,9 @@ class MiniElement extends MiniNode {
       for (const child of this.children) copy.appendChild(child.cloneNode(true));
     }
     return copy;
+  }
+  querySelector(selector: string): MiniElement | null {
+    return this.querySelectorAll(selector)[0] ?? null;
   }
   querySelectorAll(selector: string): MiniElement[] {
     const out: MiniElement[] = [];
@@ -222,6 +226,79 @@ describe("resolveSvgPaint", () => {
       color: "#abcdef"
     });
     expect(resolveSvgPaint(svg as unknown as Element, "url(#pat)")).toBeNull();
+  });
+
+  it("collapses an off-box userSpaceOnUse radialGradient with pad spread to its outer stop", () => {
+    const doc = new MiniDoc();
+    const svg = makeEl(doc, "svg", { viewBox: "0 0 1200 893" }, [
+      makeEl(doc, "defs", {}, [
+        makeEl(
+          doc,
+          "radialGradient",
+          {
+            id: "offbox",
+            cx: "640",
+            cy: "858",
+            r: "165",
+            gradientUnits: "userSpaceOnUse",
+            gradientTransform: "translate(0 42) scale(1 0.56)"
+          },
+          [
+            makeEl(doc, "stop", { offset: "0", "stop-color": "#3e7e88", "stop-opacity": "0.68" }),
+            makeEl(doc, "stop", { offset: "1", "stop-color": "#091419", "stop-opacity": "0" })
+          ]
+        )
+      ])
+    ]);
+    doc.root = svg;
+
+    const paint = resolveSvgPaint(svg as unknown as Element, "url(#offbox)", {
+      matrix: { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 },
+      postBox: { x: 474, y: 790, width: 336, height: 128 }
+    });
+    expect(paint).toEqual({ type: "solid", color: "#09141900" });
+  });
+});
+
+describe("svg-effects", () => {
+  it("resolves feGaussianBlur and feMerge SourceGraphic glow filters", () => {
+    const doc = new MiniDoc();
+    const blurTarget = makeEl(doc, "ellipse", { filter: "url(#b16)" });
+    const glowTarget = makeEl(doc, "path", { filter: "url(#glow)" });
+    const svg = makeEl(doc, "svg", {}, [
+      makeEl(doc, "defs", {}, [
+        makeEl(doc, "filter", { id: "b16" }, [makeEl(doc, "feGaussianBlur", { stdDeviation: "16" })]),
+        makeEl(doc, "filter", { id: "glow" }, [
+          makeEl(doc, "feGaussianBlur", { stdDeviation: "1.9", result: "b" }),
+          makeEl(doc, "feMerge", {}, [
+            makeEl(doc, "feMergeNode", { in: "b" }),
+            makeEl(doc, "feMergeNode", { in: "SourceGraphic" })
+          ])
+        ])
+      ]),
+      blurTarget,
+      glowTarget
+    ]);
+    doc.root = svg;
+
+    expect(resolveSvgFilter(svg as unknown as Element, blurTarget as unknown as Element, 1)).toEqual({
+      blur: 32,
+      glow: false
+    });
+    expect(resolveSvgFilter(svg as unknown as Element, glowTarget as unknown as Element, 1)).toEqual({
+      blur: 3.8,
+      glow: true
+    });
+  });
+
+  it("extracts mask references and resolves luminance vs alpha mask-type", () => {
+    const doc = new MiniDoc();
+    const g = makeEl(doc, "g", { mask: "url(#maskRailL)" });
+    const defaultMask = makeEl(doc, "mask", { id: "maskRailL" });
+    const alphaMask = makeEl(doc, "mask", { id: "alphaMask", "mask-type": "alpha" });
+    expect(svgMaskRef(g as unknown as Element)).toBe("maskRailL");
+    expect(svgMaskMode(defaultMask as unknown as Element)).toBe("luminance");
+    expect(svgMaskMode(alphaMask as unknown as Element)).toBe("alpha");
   });
 });
 

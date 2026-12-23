@@ -1,5 +1,6 @@
 export const PUBLISHED_OPS = [
   "add-page",
+  "remove-page",
   "create-token",
   "upsert-shader",
   "insert",

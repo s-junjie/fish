@@ -192,6 +192,23 @@ describe("paintFromBackgroundImage", () => {
     expect(centred.center).toEqual({ x: 0.3, y: 0.7 });
   });
 
+  it("converts conic-gradient angle stops (deg, turn, rad, grad, 0) into 0..1 offsets", () => {
+    const degPaint = paintFromBackgroundImage(
+      "conic-gradient(from 0deg at 50% 50%, rgba(132,164,200,0.42) 0deg, rgba(132,164,200,0.5) 90deg, rgba(132,164,200,0) 180deg, rgba(132,164,200,0.42) 360deg)",
+      880,
+      880
+    ) as { type: string; stops: Array<{ offset: number }> };
+    expect(degPaint.type).toBe("angular-gradient");
+    expect(degPaint.stops.map((s) => s.offset)).toEqual([0, 0.25, 0.5, 1]);
+
+    const mixedPaint = paintFromBackgroundImage(
+      "conic-gradient(rgb(255,0,0) 0, rgb(0,255,0) 0.25turn, rgb(0,0,255) 200grad, rgb(255,255,255) 6.283185rad)",
+      100,
+      100
+    ) as { stops: Array<{ offset: number }> };
+    expect(mixedPaint.stops.map((s) => s.offset)).toEqual([0, 0.25, 0.5, 1]);
+  });
+
   /**
    * Chrome serialises a corner direction horizontal-first — `to bottom right`
    * comes back as `to right bottom` — and neither order was the one being

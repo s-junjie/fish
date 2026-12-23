@@ -8,8 +8,9 @@ import { resolveExportDocument, exportCanvasAsDataUrl, exportCanvasAsSvgString }
 import type { ExportOptions } from "../../core/export";
 import { runCheckWith, withFindings, type CheckFinding, type CheckReport } from "../../core/check-report-core";
 import { auditTextInk, DEFAULT_TOLERANCE, inkGateLevel } from "../../core/audit/text-ink";
-import { collectTextInk, scaledTolerance } from "../canvas/text-ink-samples";
+import { collectTextInk, measureTextInkForElement, scaledTolerance } from "../canvas/text-ink-samples";
 import { fontsSettled } from "../canvas/fonts-settled";
+import type { TextInkMetrics } from "../../core/plugins/plugin-contract";
 
 interface FishBridgeOptions {
   docRef: { current: DesignDocument };
@@ -41,6 +42,15 @@ function liveViewport(): ViewportBox | undefined {
     width: r.width / zoomNow,
     height: r.height / zoomNow
   };
+}
+
+export async function measureLiveTextInk(
+  doc: DesignDocument,
+  elementId: string
+): Promise<TextInkMetrics | null> {
+  await fontsSettled();
+  const liveContainer = live?.canvasContainerRef.current ?? null;
+  return measureTextInkForElement(doc, elementId, liveContainer ?? document, live?.zoom);
 }
 
 export async function runLiveCheck(

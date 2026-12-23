@@ -56,7 +56,7 @@ export function sandboxApplyDslBlocks(
   blocks: readonly CompiledBlock[],
   opts?: SandboxDslOptions
 ): SandboxDslResult {
-  const originalActivePageId = doc.activePageId;
+  let fallbackActivePageId = doc.activePageId;
   let workingDoc = doc;
   const appliedIds = new Set<string>();
   const failedCreatedIds = new Set<string>();
@@ -79,7 +79,7 @@ export function sandboxApplyDslBlocks(
       continue;
     }
 
-    const scopedPageId = block.page ? resolvePage(block.page) : originalActivePageId;
+    const scopedPageId = block.page ? resolvePage(block.page) : fallbackActivePageId;
     if (block.page && !scopedPageId) {
       for (const cid of block.createsIds) failedCreatedIds.add(cid);
       const available = (workingDoc.pages ?? [])
@@ -183,7 +183,10 @@ export function sandboxApplyDslBlocks(
     }
     if (blockWarnings.length > 0) allWarnings.push(...blockWarnings);
 
-    workingDoc = withActivePage(validated.doc, originalActivePageId);
+    if (!(validated.doc.pages ?? []).some((p) => p.id === fallbackActivePageId)) {
+      fallbackActivePageId = validated.doc.activePageId;
+    }
+    workingDoc = withActivePage(validated.doc, fallbackActivePageId);
     warningsCount += validated.warningsCount;
     const ids = [...new Set([...block.createsIds, ...touched])];
     for (const id of ids) appliedIds.add(id);

@@ -14,6 +14,14 @@ export const OP_DOCS: Record<DocumentedOpName, OpDoc> = {
     example: `{"op":"add-page","name":"Components"}`,
     notes: [`appends an empty page with a fresh or explicit "id" without changing the active page; a duplicate name fails`]
   },
+  "remove-page": {
+    shape: `{"op":"remove-page","name":"Scratch"|"id":"page_2","force":false}`,
+    example: `{"op":"remove-page","name":"Scratch"}`,
+    notes: [
+      `removes a page by "id" or "name"; refuses to delete the last remaining page`,
+      `refuses non-empty pages or pages owning masters referenced by other pages unless "force": true`
+    ]
+  },
   "create-token": {
     shape: `{"op":"create-token","name":"bg","value":"#0F172A"}`,
     example: `{"op":"create-token","name":"ink","value":"#F5F5F7"}`,

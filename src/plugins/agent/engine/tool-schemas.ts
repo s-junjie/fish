@@ -8,7 +8,7 @@ export const AGENT_TOOLS: ToolSchema[] = [
       "Purpose: compact scene brief for one page (canvas, outline depth 2, tokens/styles/components with usage counts and overridable slots, assets, selection, open comments). " +
       "When: only after external edits outside this chat or to inspect a page other than the one already in the current `<system-reminder>` snapshot. " +
       "Don't: call it for routine edits on the page already described. " +
-      "Returns: { version, activePage, pages, canvas, recon, outline, outlineTruncated?, selection, openComments } (outline caps at 30 top layers, 16 children/branch; use query_nodes if truncated). " +
+      "Returns: { version, activePage, scopedPage?, pages, canvas, recon, outline, outlineTruncated?, selection, openComments } (`activePage` is always the editor's open page matching `pages[].active`; `scopedPage` appears when `outline` describes a different page; outline caps at 30 top layers, 16 children/branch; use query_nodes if truncated). " +
       "Failure: { ok:false, error, hint, pages } when `pageId` matches no page.",
     parameters: {
       type: "object",
@@ -24,7 +24,7 @@ export const AGENT_TOOLS: ToolSchema[] = [
       "Purpose: measured box, auto-layout flow, Flat DSL view, paints, text metrics, or component slots for one node (`id`) or a batch of up to 6 nodes (`ids`). " +
       "When: you need exact geometry or props before patching, or to diagnose an unexpected layout result. " +
       "Don't: call on nodes already detailed in the current snapshot or just to discover ids (use query_nodes). " +
-      "Returns: { id, name, type, page, box, flow?, dsl, instance? } (or `{ count, nodes, missing? }` when `ids` is passed, or `css` when format='json'); `dsl` uses Flat DSL syntax matching authoring blocks. " +
+      "Returns: { id, name, type, page, box, ink?, inkSkipped?, flow?, dsl, instance? } (or `{ count, nodes, missing? }` when `ids` is passed, or `css` when format='json'); `dsl` uses Flat DSL syntax matching authoring blocks. Pass `includeInk: true` on active-page text nodes for rendered glyph ink bounds (`canvas` + `offset`). " +
       "Failure: { ok:false, error, hint } when both `id` and `ids` are missing or not found on `pageId`.",
     parameters: {
       type: "object",
@@ -34,6 +34,7 @@ export const AGENT_TOOLS: ToolSchema[] = [
         depth: { type: "number", description: "Subtree depth (1 = child summaries, 2-4 = include nested children)" },
         format: { type: "string", enum: ["dsl", "json"], description: "Output projection (default: dsl)" },
         allSlots: { type: "boolean", description: "List every overridable slot on an instance" },
+        includeInk: { type: "boolean", description: "For text nodes on the editor's active page, return rendered glyph ink bbox (`canvas` and `offset` relative to the text box)" },
         pageId: { type: "string", description: "Page id or exact name to search in (default: current page, then any page)" }
       }
     }
@@ -120,7 +121,7 @@ export const AGENT_TOOLS: ToolSchema[] = [
       "When: mid-turn only when you need current numbers before further editing; an auto-check runs after your final edit. " +
       "Don't: re-run on unchanged output or loop on pre-existing findings. " +
       "Scope: changed (default: touched/selected ids) or all; `pageId` limits findings to that page. " +
-      "Returns: { ok, errorCount, warningCount, findings:[{level,source,elementId?,message,code?}] } (up to 15), plus `inkSkipped: \"inactive-page\"` and an info finding with code `ink-skipped-inactive-page` when `pageId` is not the active page (ink checks run only on the active page; switch to it or pass ink: false to opt out). " +
+      "Returns: { ok, errorCount, warningCount, findings:[{level,source,elementId?,message,code?}] } (up to 15), plus `inkSkipped: \"inactive-page\"` and an info finding with code `ink-skipped-inactive-page` when `pageId` is not the active page (ink checks run only on the editor's open page; ask the user to open it or pass ink: false to opt out). " +
       "Failure: { ok:false, error } only when the live host is unavailable.",
     parameters: {
       type: "object",

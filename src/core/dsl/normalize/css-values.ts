@@ -59,12 +59,20 @@ export function absolutePx(raw: string): number | undefined {
   return px(value);
 }
 
-function stopOffset(raw: string, axisLength: number): number | undefined {
+function stopOffset(raw: string, axisLength: number, angleMode = false): number | undefined {
   const value = raw.trim();
   if (!value) return undefined;
+  if (value.endsWith("%")) {
+    const n = parseFloat(value);
+    return Number.isFinite(n) ? n / 100 : undefined;
+  }
+  if (angleMode) {
+    if (value === "0") return 0;
+    const deg = angleDegrees(value);
+    return deg !== undefined ? deg / 360 : undefined;
+  }
   const n = parseFloat(value);
   if (!Number.isFinite(n)) return undefined;
-  if (value.endsWith("%")) return n / 100;
   if (value.endsWith("px") && axisLength > 0) return n / axisLength;
   return n;
 }
@@ -91,14 +99,14 @@ function splitTop(raw: string): string[] {
   return out;
 }
 
-function parseStops(raw: string, axisLength: number): GradientStop[] {
+function parseStops(raw: string, axisLength: number, angleMode = false): GradientStop[] {
   const stops: Array<{ color: string; offset: number | null }> = [];
   for (const part of splitTop(raw)) {
     const tokens = splitTopLevelWhitespace(part.trim());
     if (tokens.length === 0) continue;
     const offsets: number[] = [];
     while (tokens.length > 1) {
-      const parsedOffset = stopOffset(tokens[tokens.length - 1], axisLength);
+      const parsedOffset = stopOffset(tokens[tokens.length - 1], axisLength, angleMode);
       if (parsedOffset === undefined) break;
       offsets.unshift(parsedOffset);
       tokens.pop();
@@ -286,7 +294,7 @@ export function paintFromBackgroundImage(
       centre = gradientCentre(["at", ...at[1].trim().split(/\s+/)]);
       rest = rest.slice(at[0].length);
     }
-    const stops = parseStops(rest, 1);
+    const stops = parseStops(rest, 1, true);
     if (stops.length < 2) return null;
     return {
       type: "angular-gradient",

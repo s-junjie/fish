@@ -51,6 +51,7 @@ export interface BriefOutlineNode {
 export interface SceneBrief {
   version: string;
   activePage: { id: string; name: string };
+  scopedPage?: { id: string; name: string };
   pages: Array<{ id: string; name: string; elementCount: number; active?: boolean }>;
   canvas: DesignDocument["canvas"];
   recon: Recon;
@@ -328,7 +329,8 @@ export function buildSceneBrief(
 
   return {
     version: doc.version,
-    activePage: { id: page.id, name: page.name ?? page.id },
+    activePage: { id: docActive.id, name: docActive.name ?? docActive.id },
+    ...(page.id !== docActive.id ? { scopedPage: { id: page.id, name: page.name ?? page.id } } : {}),
     pages,
     canvas: page.canvas ?? doc.canvas,
     recon: reconDocument(doc),

@@ -1,4 +1,4 @@
-import { signal } from "@preact/signals";
+import { batch, signal } from "@preact/signals";
 import { openPlugin } from "../../core/plugins/loader";
 import type { PluginManifest, PluginModule, PluginPlacement } from "../../core/plugins/manifest";
 import type { PluginHandoff } from "../../core/plugins/plugin-contract";
@@ -30,6 +30,7 @@ export const agentPlacement = signal<PluginPlacement>(readStoredAgentPlacement()
 export const agentPendingHandoff = signal<PluginHandoff | null>(null);
 
 let requested: string | null = null;
+let openSeq = 0;
 let agentRequested = false;
 
 export function loadAgentPlugin(force = false): void {
@@ -115,15 +116,16 @@ export function reloadInstalledPlugin(id: string): void {
     return;
   }
   if (activePluginId.peek() !== id) return;
+  const seq = ++openSeq;
   requested = id;
   pluginRuntime.value = { status: "loading" };
   void openPlugin(id)
     .then(({ manifest, mod }) => {
-      if (requested !== id) return;
+      if (seq !== openSeq || requested !== id) return;
       pluginRuntime.value = { status: "ready", manifest, mod };
     })
     .catch((err: unknown) => {
-      if (requested !== id) return;
+      if (seq !== openSeq || requested !== id) return;
       pluginRuntime.value = { status: "error", error: err instanceof Error ? err.message : String(err) };
     });
 }
@@ -133,21 +135,23 @@ export function openPluginPanel(id: string, handoff?: PluginHandoff): void {
     openAgentPanel(handoff);
     return;
   }
+  const seq = ++openSeq;
   requested = id;
-  activePluginId.value = id;
-  if (handoff) pendingHandoff.value = handoff;
-  if (pluginRuntime.peek().status === "ready") {
-    const current = pluginRuntime.peek();
-    if (current.status === "ready" && current.manifest.id === id) return;
-  }
-  pluginRuntime.value = { status: "loading" };
+  const current = pluginRuntime.peek();
+  const alreadyReady = current.status === "ready" && current.manifest.id === id;
+  batch(() => {
+    activePluginId.value = id;
+    if (handoff) pendingHandoff.value = handoff;
+    if (!alreadyReady) pluginRuntime.value = { status: "loading" };
+  });
+  if (alreadyReady) return;
   void openPlugin(id)
     .then(({ manifest, mod }) => {
-      if (requested !== id) return;
+      if (seq !== openSeq || requested !== id) return;
       pluginRuntime.value = { status: "ready", manifest, mod };
     })
     .catch((err: unknown) => {
-      if (requested !== id) return;
+      if (seq !== openSeq || requested !== id) return;
       pluginRuntime.value = { status: "error", error: err instanceof Error ? err.message : String(err) };
     });
 }
@@ -157,8 +161,11 @@ export function consumeHandoff(id: number): void {
 }
 
 export function closePluginPanel(): void {
+  openSeq += 1;
   requested = null;
-  activePluginId.value = null;
-  pendingHandoff.value = null;
-  pluginRuntime.value = { status: "idle" };
+  batch(() => {
+    activePluginId.value = null;
+    pendingHandoff.value = null;
+    pluginRuntime.value = { status: "idle" };
+  });
 }

@@ -145,10 +145,10 @@ describe("scene-graph memory and dirty-rect stability", () => {
 
     const dirty = diffSceneDirtyRects(scene1, scene2);
     expect(dirty).not.toBeNull();
-    expect(dirty!.length).toBe(4);
+    expect(dirty!.length).toBe(2);
     for (const r of dirty!) {
-      expect(r.minY).toBeGreaterThanOrEqual(590);
-      expect(r.maxY).toBeLessThanOrEqual(1060);
+      expect(r.minY).toBeGreaterThanOrEqual(600);
+      expect(r.maxY).toBeLessThanOrEqual(660);
     }
 
     const hits = scene2.spatial.queryRect(0, 0, 1200, 440).sort((a, b) => a - b);
@@ -160,6 +160,151 @@ describe("scene-graph memory and dirty-rect stability", () => {
       }
     }
     expect(hits).toEqual(brute);
+  });
+
+  it("dirties only the toggled child when visibility changes without invalidating ancestors or later siblings", () => {
+    const makeStage = (circleVisible: boolean) =>
+      ({
+        version: "1.0",
+        id: "doc_vis",
+        name: "Visibility Test",
+        activePageId: "p1",
+        canvas: { width: 1200, height: 900 },
+        assets: [],
+        pages: [
+          {
+            id: "p1",
+            name: "Page 1",
+            canvas: { width: 1200, height: 900 },
+            children: [
+              {
+                id: "stage",
+                type: "frame",
+                name: "stage",
+                x: 0,
+                y: 0,
+                width: 1200,
+                height: 900,
+                children: [
+                  {
+                    id: "bg",
+                    type: "rect",
+                    name: "bg",
+                    x: 0,
+                    y: 0,
+                    width: 1200,
+                    height: 900,
+                    fills: [{ type: "solid", color: "#0b0d12" }]
+                  },
+                  {
+                    id: "gauge",
+                    type: "frame",
+                    name: "svg.gauge",
+                    x: 0,
+                    y: 0,
+                    width: 1200,
+                    height: 900,
+                    children: [
+                      {
+                        id: "circle",
+                        type: "ellipse",
+                        name: "circle",
+                        x: 360,
+                        y: 210,
+                        width: 480,
+                        height: 480,
+                        visible: circleVisible,
+                        fills: [{ type: "solid", color: "#000000" }]
+                      },
+                      {
+                        id: "arc",
+                        type: "path",
+                        name: "arc",
+                        x: 200,
+                        y: 100,
+                        width: 600,
+                        height: 600,
+                        d: "M 0 300 A 300 300 0 0 1 600 300",
+                        strokes: [{ color: "#ffffff", width: 2 }]
+                      }
+                    ]
+                  },
+                  {
+                    id: "readout",
+                    type: "text",
+                    name: "38",
+                    x: 500,
+                    y: 380,
+                    width: 200,
+                    height: 120,
+                    content: "38",
+                    style: { fontSize: 96, fontFamily: "Inter" },
+                    fills: [{ type: "solid", color: "#ffffff" }]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }) as unknown as DesignDocument;
+
+    const docVisible = makeStage(true);
+    const docHidden = makeStage(false);
+    const sceneVisible = compileRenderScene(docVisible, docVisible.pages[0].children);
+    const sceneHidden = compileRenderScene(docHidden, docHidden.pages[0].children);
+
+    const hideDirty = diffSceneDirtyRects(sceneVisible, sceneHidden);
+    expect(hideDirty).not.toBeNull();
+    expect(hideDirty!.length).toBe(1);
+    expect(hideDirty![0].minX).toBeGreaterThanOrEqual(350);
+    expect(hideDirty![0].maxX).toBeLessThanOrEqual(850);
+    expect(hideDirty![0].minY).toBeGreaterThanOrEqual(200);
+    expect(hideDirty![0].maxY).toBeLessThanOrEqual(700);
+
+    const showDirty = diffSceneDirtyRects(sceneHidden, sceneVisible);
+    expect(showDirty).not.toBeNull();
+    expect(showDirty!.length).toBe(1);
+    expect(showDirty![0].minX).toBeGreaterThanOrEqual(350);
+    expect(showDirty![0].maxX).toBeLessThanOrEqual(850);
+  });
+
+  it("dirties reordered siblings when z-order changes", () => {
+    const makeDoc = (order: [string, string, string]) => {
+      const items: Record<
+        string,
+        {
+          id: string;
+          type: "rect";
+          name: string;
+          x: number;
+          y: number;
+          width: number;
+          height: number;
+          fills: { type: "solid"; color: string }[];
+        }
+      > = {
+        a: { id: "a", type: "rect", name: "A", x: 10, y: 10, width: 100, height: 100, fills: [{ type: "solid", color: "#f00" }] },
+        b: { id: "b", type: "rect", name: "B", x: 50, y: 50, width: 100, height: 100, fills: [{ type: "solid", color: "#0f0" }] },
+        c: { id: "c", type: "rect", name: "C", x: 90, y: 90, width: 100, height: 100, fills: [{ type: "solid", color: "#00f" }] }
+      };
+      return {
+        version: "1.0",
+        id: "doc_zorder",
+        name: "ZOrder Test",
+        activePageId: "p1",
+        canvas: { width: 400, height: 400 },
+        assets: [],
+        pages: [{ id: "p1", name: "P1", canvas: { width: 400, height: 400 }, children: order.map((k) => items[k]) }]
+      } as unknown as DesignDocument;
+    };
+
+    const d1 = makeDoc(["a", "b", "c"]);
+    const d2 = makeDoc(["c", "a", "b"]);
+    const s1 = compileRenderScene(d1, d1.pages[0].children);
+    const s2 = compileRenderScene(d2, d2.pages[0].children);
+    const dirty = diffSceneDirtyRects(s1, s2);
+    expect(dirty).not.toBeNull();
+    expect(dirty!.length).toBeGreaterThanOrEqual(2);
   });
 
   it("invalidates cached instance subtrees when heldMaster changes", () => {

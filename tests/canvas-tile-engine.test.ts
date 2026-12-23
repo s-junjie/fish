@@ -1611,4 +1611,112 @@ describe("Phase 1 & Phase 2 Engine Optimizations", () => {
       (globalThis as any).Path2D = prevPath;
     }
   });
+
+  it("caches blurred and masked group layers at full Retina resolution across tiles without caching large non-blurred containers", () => {
+    let conicCalls = 0;
+    const prevPath = (globalThis as any).Path2D;
+    (globalThis as any).Path2D = class {
+      rect() {}
+      addPath() {}
+      constructor(_d?: string) {}
+    };
+    (globalThis as any).OffscreenCanvas = class HaloSpyOffscreen {
+      width: number;
+      height: number;
+      private _inner: any;
+      constructor(w: number, h: number) {
+        this.width = w;
+        this.height = h;
+        this._inner = makeMockCanvas(w, h);
+        const ctx = this._inner.getContext("2d");
+        ctx.createConicGradient = () => {
+          conicCalls += 1;
+          return { addColorStop: () => {} };
+        };
+      }
+      getContext() {
+        return this._inner.getContext("2d");
+      }
+    };
+
+    try {
+      const halo: FrameElement = {
+        id: "halo_upper",
+        type: "frame",
+        name: "halo-upper",
+        x: 0,
+        y: 0,
+        width: 880,
+        height: 880,
+        effects: [{ type: "layer-blur", blur: 3.5, enabled: true }],
+        children: [
+          {
+            id: "halo_mask",
+            type: "rect",
+            name: "mask",
+            x: 0,
+            y: 0,
+            width: 880,
+            height: 880,
+            isMask: true,
+            fills: [
+              {
+                type: "radial-gradient",
+                stops: [
+                  { offset: 0, color: "#00000000" },
+                  { offset: 0.6, color: "#000000ff" },
+                  { offset: 1, color: "#00000000" }
+                ]
+              }
+            ]
+          } as unknown as RectElement,
+          {
+            id: "halo_conic",
+            type: "rect",
+            name: "inner",
+            x: 0,
+            y: 0,
+            width: 880,
+            height: 880,
+            fills: [
+              {
+                type: "angular-gradient",
+                stops: [
+                  { offset: 0, color: "#9eb8dc00" },
+                  { offset: 0.5, color: "#9eb8dcff" },
+                  { offset: 1, color: "#9eb8dc00" }
+                ]
+              }
+            ]
+          } as unknown as RectElement
+        ]
+      };
+      const stage: FrameElement = {
+        id: "stage_root",
+        type: "frame",
+        name: "stage",
+        x: 0,
+        y: 0,
+        width: 1200,
+        height: 893,
+        effects: [{ type: "drop-shadow", color: "#00000044", offset: { x: 0, y: 12 }, blur: 24, enabled: true }],
+        children: [halo]
+      };
+      const scene = compileRenderScene(makeDoc([stage]), [stage]);
+      const tileCache = new TileCache();
+      const bitmaps = new BitmapCache();
+      const blurCache = new LargeBlurCache();
+      const { tiles } = visibleTilesForViewport(0, 0, 1, 900, 900, 2, 0);
+      expect(tiles.length).toBeGreaterThanOrEqual(4);
+
+      tileCache.rasterizeBudgeted(scene, bitmaps, tiles, 500, "#000000", undefined, false, blurCache);
+      expect(blurCache.size()).toBe(1);
+      expect(conicCalls).toBe(1);
+
+      tileCache.clear();
+      blurCache.clear();
+    } finally {
+      (globalThis as any).Path2D = prevPath;
+    }
+  });
 });

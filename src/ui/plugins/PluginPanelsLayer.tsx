@@ -96,10 +96,12 @@ export function PluginPanelsLayer({
 
       {(() => {
         if (runtime.status === "idle" || !openPluginId) return null;
-        const manifest = runtime.status === "ready" ? runtime.manifest : null;
+        const isReady = runtime.status === "ready" && runtime.manifest.id === openPluginId;
+        const manifest = isReady ? runtime.manifest : null;
 
         return (
           <FloatingPluginPanel
+            key={openPluginId}
             pluginId={openPluginId}
             title={manifest?.name ?? t("plugins.loading")}
             hidden={!floatingVisible}
@@ -111,8 +113,8 @@ export function PluginPanelsLayer({
             resize={manifest?.resize ?? "none"}
             attribution={manifest?.attribution}
           >
-            {runtime.status === "ready" ? (
-              <PluginBoundary message={t("plugins.crashed")}>
+            {isReady ? (
+              <PluginBoundary key={openPluginId} message={t("plugins.crashed")}>
                 <runtime.mod.Component context={pluginContext} />
               </PluginBoundary>
             ) : runtime.status === "error" ? (

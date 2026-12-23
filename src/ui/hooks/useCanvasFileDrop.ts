@@ -61,7 +61,7 @@ function handleDrop(e: DragEvent) {
 }
 
 function guardDragOver(e: DragEvent) {
-  if (!live?.enabled) return;
+  if (!live?.enabled || e.defaultPrevented) return;
   const dt = e.dataTransfer;
   if (!dt || !acceptsDroppedFiles(dt)) return;
   e.preventDefault();
@@ -70,7 +70,7 @@ function guardDragOver(e: DragEvent) {
 
 function guardDrop(e: DragEvent) {
   const options = live;
-  if (!options?.enabled) return;
+  if (!options?.enabled || e.defaultPrevented) return;
   const files = Array.from(e.dataTransfer?.files ?? []);
   if (files.length === 0) return;
   const { media, documents } = partitionDroppedFiles(files);

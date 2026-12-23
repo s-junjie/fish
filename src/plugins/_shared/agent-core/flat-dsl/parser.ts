@@ -210,7 +210,17 @@ function readStatementHeader(text: string, pos: number): {
     if (parenDepth === 0 && bracketDepth === 0) {
       if (ch === "{") return { header: text.slice(pos, i).trim(), term: "{", end: i };
       if (ch === ";") return { header: text.slice(pos, i).trim(), term: ";", end: i + 1 };
-      if (ch === "\n") return { header: text.slice(pos, i).trim(), term: "\n", end: i + 1 };
+      if (ch === "\n") {
+        const headSoFar = text.slice(pos, i).trim();
+        if (headSoFar.toLowerCase() === "@ops") {
+          const nextPos = skipWhitespace(text, i + 1);
+          if (text[nextPos] === "[") {
+            i = nextPos - 1;
+            continue;
+          }
+        }
+        return { header: headSoFar, term: "\n", end: i + 1 };
+      }
     }
     i += 1;
   }
@@ -310,6 +320,59 @@ function parseAtRuleStatement(
       return null;
     }
     return { kind: "add-page", name: name || id!, ...(id ? { id } : {}), line };
+  }
+
+  if (keyword === "remove-page") {
+    let id: string | undefined;
+    let pageRef: string | undefined;
+    let afterTarget = "";
+    if (rest.startsWith("#")) {
+      const sel = readSelectorId(rest, 0, true);
+      if (sel) {
+        id = sel.id;
+        afterTarget = rest.slice(sel.end).trim();
+      }
+    } else if (rest.startsWith('"') || rest.startsWith("'")) {
+      const q = readQuotedString(rest, 0);
+      if (q) {
+        pageRef = q.value.trim();
+        afterTarget = rest.slice(q.end).trim();
+      }
+    } else {
+      const forceTail = /^([\s\S]+?)\s+(force)$/i.exec(rest);
+      const rawTarget = forceTail ? forceTail[1].trim() : rest.trim();
+      afterTarget = forceTail ? forceTail[2] : "";
+      if (rawTarget) pageRef = unquote(rawTarget);
+    }
+    let force = false;
+    if (afterTarget) {
+      if (/^force$/i.test(afterTarget)) force = true;
+      else {
+        diagnostics.push({
+          line,
+          severity: "error",
+          message: `unexpected @remove-page clause "${afterTarget.slice(0, 24)}"`,
+          hint: `Use: @remove-page "Page Name" [force]; or @remove-page #page_id [force];`
+        });
+        return null;
+      }
+    }
+    if (!id && !pageRef) {
+      diagnostics.push({
+        line,
+        severity: "error",
+        message: `@remove-page requires a page name or #page_id`,
+        hint: `Use: @remove-page "Scratch";`
+      });
+      return null;
+    }
+    return {
+      kind: "remove-page",
+      ...(id ? { id } : {}),
+      ...(pageRef ? { page: pageRef } : {}),
+      ...(force ? { force: true } : {}),
+      line
+    };
   }
 
   if (keyword === "page") {
@@ -778,6 +841,9 @@ export function parseFlatDsl(source: string, initialPage?: string): DslDocument 
         if (parsed) {
           if (parsed.kind === "page") activePage = parsed.page;
           if (parsed.kind === "add-page") activePage = parsed.name || parsed.id;
+          if (parsed.kind === "remove-page" && activePage && (activePage === parsed.id || activePage === parsed.page)) {
+            activePage = undefined;
+          }
           statements.push(parsed);
         }
         continue;

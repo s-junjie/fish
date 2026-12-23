@@ -1,6 +1,9 @@
 
 import type { DesignDocument, DesignElement } from "../../core/dsl/types";
 import { getActivePage } from "../../core/dsl/document-ops";
+import { findElementById } from "../../core/geometry/tree-ops";
+import { measureElement } from "../../core/measure";
+import type { TextInkMetrics } from "../../core/plugins/plugin-contract";
 import {
   authoredAlignmentOf,
   pickGroupAnchor,
@@ -181,4 +184,54 @@ function* rawElements(rawDoc: unknown): Generator<Record<string, unknown>> {
 export function scaledTolerance(collection: InkCollection, base: AuditTolerance): AuditTolerance {
   const z = Number.isFinite(collection.zoom) && collection.zoom > 0 ? collection.zoom : 1;
   return { x: base.x * z, y: base.y * z };
+}
+
+const round2 = (n: number) => Math.round(n * 100) / 100;
+
+export function measureTextInkForElement(
+  doc: DesignDocument,
+  elementId: string,
+  root: ParentNode = document,
+  viewportZoom?: number
+): TextInkMetrics | null {
+  const el = findElementById(getActivePage(doc).children, elementId);
+  if (!el || el.type !== "text" || (el as { onPath?: unknown }).onPath) return null;
+  const node = nodeOf(elementId, root);
+  const foreign = node?.querySelector("foreignObject") ?? null;
+  const container = (foreign?.firstElementChild ?? null) as HTMLElement | null;
+  if (!foreign || !container) return null;
+  const ink = unionInkRects(inkRects(container), trackingOf(container));
+  if (!ink) return null;
+  const foreignRect = rectOf(foreign.getBoundingClientRect());
+  const measured = measureElement(doc, elementId);
+  const inferredZoom =
+    el.width > 0.5 && foreignRect.width > 0.5 ? foreignRect.width / el.width : 1;
+  const zoom =
+    typeof viewportZoom === "number" && Number.isFinite(viewportZoom) && viewportZoom > 0
+      ? viewportZoom
+      : Number.isFinite(inferredZoom) && inferredZoom > 0
+        ? inferredZoom
+        : 1;
+  const left = (ink.x - foreignRect.x) / zoom;
+  const top = (ink.y - foreignRect.y) / zoom;
+  const width = ink.width / zoom;
+  const height = ink.height / zoom;
+  const right = (foreignRect.x + foreignRect.width - (ink.x + ink.width)) / zoom;
+  const bottom = (foreignRect.y + foreignRect.height - (ink.y + ink.height)) / zoom;
+  const baseX = measured?.x ?? el.x;
+  const baseY = measured?.y ?? el.y;
+  return {
+    canvas: {
+      x: round2(baseX + left),
+      y: round2(baseY + top),
+      width: round2(width),
+      height: round2(height)
+    },
+    offset: {
+      left: round2(left),
+      top: round2(top),
+      right: round2(right),
+      bottom: round2(bottom)
+    }
+  };
 }

@@ -58,11 +58,13 @@ export function ImportDropZone({ ui, locale, disabled, onFile, onText }: ImportD
         onClick={() => fileInputRef.current?.click()}
         onDragOver={(e) => {
           e.preventDefault();
+          e.stopPropagation();
           if (!disabled) setDragging(true);
         }}
         onDragLeave={() => setDragging(false)}
         onDrop={(e) => {
           e.preventDefault();
+          e.stopPropagation();
           setDragging(false);
           if (disabled) return;
           const file = e.dataTransfer?.files?.[0];
@@ -107,6 +109,7 @@ export function ImportDropZone({ ui, locale, disabled, onFile, onText }: ImportD
               const file = e.clipboardData?.files?.[0];
               if (file) {
                 e.preventDefault();
+                e.stopPropagation();
                 setFallbackPaste(false);
                 onFile(file);
                 return;
@@ -115,6 +118,7 @@ export function ImportDropZone({ ui, locale, disabled, onFile, onText }: ImportD
               const html = e.clipboardData?.getData("text/html") ?? "";
               if (plain || html) {
                 e.preventDefault();
+                e.stopPropagation();
                 setFallbackPaste(false);
                 onText(plain, html);
               }

@@ -58,6 +58,7 @@ Use `#"my node/1"` when an element id contains characters outside `[A-Za-z0-9_$:
 | :-- | :-- |
 | `@page "Page 2";` | Scope all following blocks to an existing page by id or exact name. It never creates a page; omit it for the active page. `pageId` on `edit_canvas` (or ` ```fish page="Page 2" ` on legacy fenced blocks) sets the initial page scope. |
 | `@add-page "Components" [as #page_components];` | Create a new empty page and scope all following blocks to it (the active viewport page is unchanged). Fails when a page with that name or id already exists, and is available as the `add-page` op. |
+| `@remove-page "Scratch" [force];` | Remove a page by name or `#page_id` (refuses the last remaining page, non-empty pages, or pages owning masters referenced from other pages unless `force` is passed). Available as the `remove-page` op. |
 | `@remove #a, #b;` | Remove elements. |
 | `@move #a in #parent at 0;` | Move an element to a parent and optional index. |
 | `@duplicate #a x 3 in #parent;` | Duplicate an element (`x N` optional, default 1). |
@@ -81,7 +82,7 @@ Use `#"my node/1"` when an element id contains characters outside `[A-Za-z0-9_$:
 - Property values use CSS spellings and pass through the normalizer: `display: flex` / `grid`, `flex-direction`, `gap`, `padding`, `background`, `color`, `border`, `border-radius`, `box-shadow`, `font-size`, `letter-spacing`, `opacity`, `width: fill;`, `height: fit-content;`, `var(--token)`.
 - `font: 600 15px/1.2 Inter, sans-serif;` expands shorthands into font style/weight/size/line-height/family (Flat DSL only; `oblique` folds to `italic`, and explicit longhands win).
 - Clearing: `background: none;` → no fills, `border: none;` → no strokes, `box-shadow: none;` → no effects, `<prop>: unset;` removes a stored property. `display: none;` hides the element while preserving its auto layout.
-- Complex values such as `effects: [{"type":"liquid-glass"}];` or `network` take strict double-quoted inline JSON.
+- Complex values such as `effects: [{"type":"liquid-glass"}];`, `fills`, or `network` take strict double-quoted JSON (single-line or formatted across multiple lines, including after a newline such as `fills:\n[...]`). No trailing commas or single quotes inside JSON literals.
 - The agent host commits valid blocks and reports failures with block line numbers and hints; partial execution keeps successful sibling blocks.
 - `@ops [ ... ];` accepts any published low-level op array when no flat form exists (`insert-html`, query-based `batch-patch`, nested `@repeat` templates, or `position` on `@move`/`@duplicate`); prefer flat syntax for routine authoring.
 

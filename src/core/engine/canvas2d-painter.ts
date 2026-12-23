@@ -39,6 +39,7 @@ const MAX_PATH_CACHE = 4096;
 const path2dCache = new Map<string, Path2D>();
 const MAX_LARGE_BLUR_CACHE = 32;
 const MAX_LARGE_BLUR_BYTES = 32 * 1024 * 1024;
+export const CACHED_BLUR_THRESHOLD_PX = 4;
 const LARGE_BLUR_THRESHOLD_PX = 24;
 const MAX_BLUR_BUFFER_DIM = 512;
 
@@ -273,13 +274,14 @@ export function paintRenderNode(
   const adjustCss = !groupContentOnly && !asMaskSource && !opts?.skipAdjust ? colorFilterToCss(node.el.adjust) : null;
 
   const hasBackdropOrGlass = Boolean(effects.backdropBlur) || Boolean(!lowLod && findLiquidGlassEffect(node));
+  const blurThreshold = pctx.blurCache ? CACHED_BLUR_THRESHOLD_PX : LARGE_BLUR_THRESHOLD_PX;
   if (
     !opts?.skipLayerBlur &&
     !asMaskSource &&
     !groupContentOnly &&
     !hasBackdropOrGlass &&
     effects.layerBlur &&
-    effects.layerBlur.blur * s > LARGE_BLUR_THRESHOLD_PX &&
+    effects.layerBlur.blur * s > blurThreshold &&
     node.type !== "line" &&
     node.type !== "arrow"
   ) {
@@ -434,7 +436,17 @@ function paintLargeLayerBlur(
   const pad = blurWorld * 2.5 + 4;
   const totalW = w + pad * 2;
   const totalH = h + pad * 2;
-  const maxDim = pctx.worldScale > 1.5 ? MAX_BLUR_BUFFER_DIM * 2 : MAX_BLUR_BUFFER_DIM;
+  const isSmallOrMediumBlur = blurWorld * pctx.worldScale <= LARGE_BLUR_THRESHOLD_PX;
+  const maxDim = isSmallOrMediumBlur
+    ? 2048
+    : pctx.worldScale > 1.5
+      ? MAX_BLUR_BUFFER_DIM * 2
+      : MAX_BLUR_BUFFER_DIM;
+  if (isSmallOrMediumBlur) {
+    if (Math.ceil(totalW * pctx.worldScale) > maxDim || Math.ceil(totalH * pctx.worldScale) > maxDim) {
+      return false;
+    }
+  }
   const desiredBlurScale = Math.min(LARGE_BLUR_THRESHOLD_PX / Math.max(1, blurWorld), pctx.worldScale);
   const effScale = Math.max(
     1 / Math.max(totalW, totalH),

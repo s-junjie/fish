@@ -259,14 +259,29 @@ async function runAgentTool(
       const depth = typeof args.depth === "number" && Number.isFinite(args.depth)
         ? Math.max(1, Math.min(4, Math.floor(args.depth)))
         : 1;
-      const formatOne = (targetId: string) => {
+      const includeInk = Boolean(args.includeInk);
+      const formatOne = async (targetId: string) => {
         const found = inspectElement(doc, targetId, {
           allSlots: Boolean(args.allSlots),
           ...(pageParam ? { pageId: scope.page.id } : {})
         });
         if (!found) return null;
+        let inkField: Record<string, unknown> = {};
+        if (includeInk && found.type === "text") {
+          const activePageId = doc.activePageId;
+          const activePage = (doc.pages ?? []).find((p) => p.id === activePageId);
+          const onActivePage = Boolean(activePage && findElementById(activePage.children ?? [], targetId));
+          if (!onActivePage) {
+            inkField = { inkSkipped: "inactive-page" };
+          } else if (!exec.host.measureTextInk) {
+            inkField = { inkSkipped: "unavailable" };
+          } else {
+            const measuredInk = await exec.host.measureTextInk(targetId);
+            inkField = measuredInk ? { ink: measuredInk } : { inkSkipped: "not-rendered" };
+          }
+        }
         if (args.format === "json") {
-          return compactInspectionForAgent(found, depth);
+          return { ...compactInspectionForAgent(found, depth), ...inkField };
         }
         let targetEl = findElementById(getActivePage(scope.scoped).children, targetId);
         if (!targetEl && !pageParam) {
@@ -284,6 +299,7 @@ async function runAgentTool(
           type: found.type,
           page: found.page,
           box: found.box,
+          ...inkField,
           ...(found.flow ? { flow: found.flow } : {}),
           dsl,
           ...(found.instance ? { instance: found.instance } : {}),
@@ -294,7 +310,7 @@ async function runAgentTool(
         const nodes: unknown[] = [];
         const missing: string[] = [];
         for (const tid of rawIds) {
-          const item = formatOne(tid);
+          const item = await formatOne(tid);
           if (item) nodes.push(item);
           else missing.push(tid);
         }
@@ -314,7 +330,7 @@ async function runAgentTool(
           output: JSON.stringify({ count: nodes.length, nodes, ...(missing.length > 0 ? { missing } : {}) })
         };
       }
-      const item = formatOne(singleId);
+      const item = await formatOne(singleId);
       if (!item) {
         return {
           ok: false,
@@ -436,8 +452,8 @@ async function runAgentTool(
       }
       const finalPageId =
         run.pageId ?? (effectivePageParam ? resolveDslPageId(run.doc, effectivePageParam) : undefined);
-      if (finalPageId) rememberToolPage(exec.host, finalPageId, run.doc);
       const finalPage = finalPageId ? (run.doc.pages ?? []).find((page) => page.id === finalPageId) : undefined;
+      if (finalPage) rememberToolPage(exec.host, finalPage.id, run.doc);
       const pageInfo = finalPage
         ? { page: { id: finalPage.id, name: finalPage.name ?? finalPage.id } }
         : {};

@@ -5,7 +5,6 @@ import { elementHasStateOverrides } from "../../core/prototype/element-states";
 import { t } from "../../i18n";
 import { ChevronDown, ChevronRight, Eye, EyeOff, Link2, Globe, Loader2, Lock, LockOpen, AlertTriangle, MousePointerClick, Ungroup } from "lucide-react";
 import { getElementIcon } from "./layer-icons";
-import { DARK_RING_CLASS } from "../ring-style";
 import { INLINE_RENAME_INPUT_CLASS } from "../rename-style";
 import type { LayerDropSlot } from "./layer-reorder";
 import { textFontStatus } from "../../core/fonts/font-status";
@@ -46,10 +45,7 @@ export interface LayerRowProps {
     onToggleVisibility: () => void;
     onContextMenu: (e: MouseEvent) => void;
     onOpenExternalMenu: (anchor: HTMLElement) => void;
-    onDragStart: (e: DragEvent) => void;
-    onDragOver: (e: DragEvent) => void;
-    onDragLeave: () => void;
-    onDrop: (e: DragEvent) => void;
+    onPointerDown: (e: PointerEvent) => void;
     onMouseEnter?: () => void;
     onMouseLeave?: () => void;
   };
@@ -119,7 +115,7 @@ const titleIfElided = (node: HTMLElement) => {
         <div
           data-testid="layer-drop-indicator"
           style={{ left: `${depth * INDENT_PER_LEVEL + BASE_PADDING}px`, right: "6px" }}
-          className={`absolute -top-[1.5px] h-[2px] bg-brand z-30 pointer-events-none rounded-full flex items-center ${DARK_RING_CLASS}`}
+          className="absolute -top-[1.5px] h-[2px] bg-brand z-30 pointer-events-none rounded-full flex items-center"
         >
           <div className="absolute -left-1 w-2 h-2 rounded-full bg-brand border border-surface" />
         </div>
@@ -128,7 +124,7 @@ const titleIfElided = (node: HTMLElement) => {
         <div
           data-testid="layer-drop-indicator"
           style={{ left: `${depth * INDENT_PER_LEVEL + BASE_PADDING}px`, right: "6px" }}
-          className={`absolute -bottom-[1.5px] h-[2px] bg-brand z-30 pointer-events-none rounded-full flex items-center ${DARK_RING_CLASS}`}
+          className="absolute -bottom-[1.5px] h-[2px] bg-brand z-30 pointer-events-none rounded-full flex items-center"
         >
           <div className="absolute -left-1 w-2 h-2 rounded-full bg-brand border border-surface" />
         </div>
@@ -140,11 +136,7 @@ const titleIfElided = (node: HTMLElement) => {
       <div
         data-layer-row={el.id}
         title={isDerived && !derivedCanOverride ? t("component.derivedChildLocked") : undefined}
-        draggable={!isRenaming && !el.locked && !isDerived}
-        onDragStart={handlers.onDragStart}
-        onDragOver={handlers.onDragOver}
-        onDragLeave={handlers.onDragLeave}
-        onDrop={handlers.onDrop}
+        onPointerDown={handlers.onPointerDown}
         onClick={handlers.onSelect}
         onContextMenu={handlers.onContextMenu}
         onMouseEnter={handlers.onMouseEnter}

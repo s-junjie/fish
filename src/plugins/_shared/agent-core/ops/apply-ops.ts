@@ -80,6 +80,71 @@ export function applyOps(doc: DesignDocument, input: unknown, options?: ApplyOps
         };
       }
 
+      case "remove-page": {
+        const activePage = getActivePage(cur);
+        const existingPages = Array.isArray(cur.pages) && cur.pages.length > 0 ? cur.pages : [activePage];
+        const requestedId = str(raw.id)?.trim();
+        const requestedName = str(raw.name)?.trim() ?? str(raw.page)?.trim();
+        const ref = requestedId ?? requestedName;
+        if (!ref) return fail("remove-page needs `id` or `name`");
+        const targetPage =
+          (requestedId ? existingPages.find((p) => p.id === requestedId) : undefined) ??
+          existingPages.find((p) => p.id === ref) ??
+          existingPages.find((p) => p.name === ref) ??
+          existingPages.find((p) => p.name.toLowerCase() === ref.toLowerCase());
+        if (!targetPage) {
+          const available = existingPages.map((p) => `${p.name} (${p.id})`).join(", ");
+          return fail(`no page matching "${ref}" (available: ${available})`);
+        }
+        if (existingPages.length <= 1) {
+          return fail(`cannot remove the only page "${targetPage.name}"`);
+        }
+        const force = raw.force === true;
+        const pageChildren = targetPage.children ?? [];
+        const masterIds = new Set<string>();
+        const collectMasters = (nodes: readonly DesignElement[] | undefined) => {
+          for (const node of nodes ?? []) {
+            if (node.type === "component" || node.type === "componentSet") masterIds.add(node.id);
+            const kids = (node as { children?: DesignElement[] }).children;
+            if (kids?.length) collectMasters(kids);
+          }
+        };
+        collectMasters(pageChildren);
+        const externalRefs: string[] = [];
+        if (masterIds.size > 0) {
+          const collectRefs = (nodes: readonly DesignElement[] | undefined) => {
+            for (const node of nodes ?? []) {
+              if (node.type === "instance") {
+                const compId = (node as { componentId?: string }).componentId;
+                if (compId && masterIds.has(compId)) externalRefs.push(`${node.id}→${compId}`);
+              }
+              const kids = (node as { children?: DesignElement[] }).children;
+              if (kids?.length) collectRefs(kids);
+            }
+          };
+          for (const p of existingPages) {
+            if (p.id !== targetPage.id) collectRefs(p.children);
+          }
+        }
+        if (!force && externalRefs.length > 0) {
+          return fail(
+            `page "${targetPage.name}" owns component(s) referenced from other pages (${externalRefs.slice(0, 4).join(", ")}) — detach/reassign those instances or pass force: true to remove anyway`
+          );
+        }
+        if (!force && pageChildren.length > 0) {
+          return fail(
+            `page "${targetPage.name}" is not empty (${pageChildren.length} top-level element(s)) — remove its elements first or pass force: true / @remove-page "${targetPage.name}" force;`
+          );
+        }
+        const remaining = existingPages.filter((p) => p.id !== targetPage.id);
+        const nextActiveId = cur.activePageId === targetPage.id ? remaining[0].id : cur.activePageId;
+        const warn = externalRefs.length > 0 ? ` (warning: ${externalRefs.length} cross-page instance ref(s) left dangling)` : "";
+        return {
+          doc: { ...cur, pages: remaining, activePageId: nextActiveId },
+          outcome: { op, ok: true, detail: `removed page "${targetPage.name}" (${targetPage.id})${warn}`, id: targetPage.id }
+        };
+      }
+
       case "create-token": {
         const name = str(raw.name);
         if (!name) return fail("create-token needs `name`");

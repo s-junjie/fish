@@ -523,7 +523,7 @@ export function compileRenderScene(
       if (posterAssetId) recordAssetRect(posterAssetId, paintRect);
       if (el.type === "video" && el.assetId) recordAssetRect(el.assetId, paintRect);
 
-      node.contentSig = computeContentSig(node, assetSigById);
+      node.contentSig = computeContentSig(node, nodes, assetSigById);
     }
   };
 
@@ -720,20 +720,37 @@ export function diffSceneDirtyRects(
 ): SceneRect[] | null {
   if (!prev) return null;
   const dirty: SceneRect[] = [];
+  const surviving: Array<{ node: RenderNode; old: RenderNode }> = [];
+  const dirtyIds = new Set<string>();
+
+  const pushNodeDirty = (node: RenderNode, old: RenderNode | null) => {
+    if (dirtyIds.has(node.id)) return;
+    dirtyIds.add(node.id);
+    if (old) {
+      dirty.push({ minX: old.paintMinX, minY: old.paintMinY, maxX: old.paintMaxX, maxY: old.paintMaxY });
+    }
+    dirty.push({ minX: node.paintMinX, minY: node.paintMinY, maxX: node.paintMaxX, maxY: node.paintMaxY });
+  };
 
   for (const node of next.nodes) {
     const ignored = Boolean(ignoreIds && ignoreIds.has(node.id));
     const old = prev.byId.get(node.id);
+    if (old) surviving.push({ node, old });
     if (old === node) continue;
     if (!old) {
       if (!ignored) {
+        dirtyIds.add(node.id);
         dirty.push({ minX: node.paintMinX, minY: node.paintMinY, maxX: node.paintMaxX, maxY: node.paintMaxY });
       }
       continue;
     }
+    const groupOrMaskMutated =
+      !node.isDerived &&
+      !old.isDerived &&
+      old.el !== node.el &&
+      (node.needsGroupLayer || old.needsGroupLayer || node.isMask || old.isMask);
     if (
-      (!node.isDerived && !old.isDerived && old.el !== node.el) ||
-      old.index !== node.index ||
+      groupOrMaskMutated ||
       old.paintMinX !== node.paintMinX ||
       old.paintMinY !== node.paintMinY ||
       old.paintMaxX !== node.paintMaxX ||
@@ -742,9 +759,31 @@ export function diffSceneDirtyRects(
       old.contentSig !== node.contentSig
     ) {
       if (!ignored) {
-        dirty.push({ minX: old.paintMinX, minY: old.paintMinY, maxX: old.paintMaxX, maxY: old.paintMaxY });
-        dirty.push({ minX: node.paintMinX, minY: node.paintMinY, maxX: node.paintMaxX, maxY: node.paintMaxY });
+        pushNodeDirty(node, old);
       }
+    }
+  }
+
+  let maxOldIndex = -1;
+  for (let i = 0; i < surviving.length; i++) {
+    const { node, old } = surviving[i];
+    if (old.index < maxOldIndex) {
+      if (!ignoreIds || !ignoreIds.has(node.id)) {
+        pushNodeDirty(node, old);
+      }
+    } else {
+      maxOldIndex = old.index;
+    }
+  }
+  let minOldIndex = Infinity;
+  for (let i = surviving.length - 1; i >= 0; i--) {
+    const { node, old } = surviving[i];
+    if (old.index > minOldIndex) {
+      if (!ignoreIds || !ignoreIds.has(node.id)) {
+        pushNodeDirty(node, old);
+      }
+    } else {
+      minOldIndex = old.index;
     }
   }
 
@@ -919,7 +958,11 @@ function hashMatrix(h: number, m: Matrix2D): number {
   return hashMixNumber(h, m.f);
 }
 
-function computeContentSig(node: RenderNode, assetSigById: ReadonlyMap<string, string>): string {
+function computeContentSig(
+  node: RenderNode,
+  nodes: readonly RenderNode[],
+  assetSigById: ReadonlyMap<string, string>
+): string {
   let h1 = 0x811c9dc5;
   h1 = hashMixString(h1, node.theme);
   h1 = hashMixString(h1, node.numberMode);
@@ -934,6 +977,9 @@ function computeContentSig(node: RenderNode, assetSigById: ReadonlyMap<string, s
   if (node.shapePathD.length > 0) {
     h1 = hashMixString(h1, objectHash(node.el, node.shapePathD));
   }
+  if (node.el.rotateX) h1 = hashMixNumber(h1, node.el.rotateX);
+  if (node.el.rotateY) h1 = hashMixNumber(h1, node.el.rotateY);
+  if (node.el.perspective) h1 = hashMixNumber(h1, node.el.perspective);
   if (node.type === "text") {
     const t = node.el as { content?: string; style?: unknown; spans?: unknown; runs?: unknown; onPath?: unknown };
     h1 = hashMixString(h1, "T");
@@ -946,6 +992,13 @@ function computeContentSig(node: RenderNode, assetSigById: ReadonlyMap<string, s
     const l = node.el as { dx?: number; dy?: number };
     h1 = hashMixNumber(h1, l.dx ?? node.width);
     h1 = hashMixNumber(h1, l.dy ?? node.height);
+  } else if (node.type === "path") {
+    const p = node.el as PathElement;
+    if (p.network) h1 = hashMixValue(h1, p.network);
+    if (p.fillEnabled === false) h1 = hashMixNumber(h1, 0);
+  } else if (node.type === "video") {
+    const vid = (node.el as { assetId?: string }).assetId;
+    if (vid) h1 = hashMixString(h1, assetSigById.get(vid) ?? vid);
   }
   let h2 = 0x9e3779b1;
   if (node.fills.length > 0) {
@@ -968,7 +1021,17 @@ function computeContentSig(node: RenderNode, assetSigById: ReadonlyMap<string, s
   if (node.masks.length > 0) {
     for (let i = 0; i < node.masks.length; i++) {
       const m = node.masks[i];
-      h2 = hashMixNumber(h2, m.maskNodeIndex);
+      const maskNode = nodes[m.maskNodeIndex];
+      if (maskNode) {
+        h2 = hashMixString(h2, maskNode.id);
+        h2 = hashMixString(h2, maskNode.contentSig);
+        for (let k = maskNode.index + 1; k <= maskNode.subtreeEndIndex; k++) {
+          const child = nodes[k];
+          if (child) h2 = hashMixString(h2, child.contentSig);
+        }
+      } else {
+        h2 = hashMixNumber(h2, m.maskNodeIndex);
+      }
       h2 = hashMatrix(h2, m.worldMatrix);
       h2 = hashMixNumber(h2, (m.invert ? 1 : 0) | (m.isSimpleClip ? 2 : 0) | (m.isZeroAlpha ? 4 : 0));
       h2 = hashMixString(h2, m.mode ?? "alpha");

@@ -11,7 +11,7 @@ import { injectPluginStyles } from "../../core/plugins/plugin-styles";
 import { getLanguage } from "../../i18n";
 import { Button } from "../Button";
 import { ColorField } from "../ColorField";
-import { runLiveCheck } from "../hooks/useFishBridge";
+import { measureLiveTextInk, runLiveCheck } from "../hooks/useFishBridge";
 import { PAINT_SWATCH_CHECKER } from "../inspector/paint-row-style";
 import { SegmentedControl } from "../SegmentedControl";
 import { canvasElementDragging } from "../workspace-state";
@@ -46,6 +46,10 @@ export function usePluginContexts(p: UsePluginContextsParams): {
   const checkLive = useCallback(
     (options?: { strict?: boolean; geometry?: boolean; ink?: boolean; strictAssets?: boolean }) =>
       runLiveCheck(p.docRef.current, options),
+    [p.docRef]
+  );
+  const measureTextInk = useCallback(
+    (elementId: string) => measureLiveTextInk(p.docRef.current, elementId),
     [p.docRef]
   );
   const exportCanvas = useCallback(
@@ -88,6 +92,7 @@ export function usePluginContexts(p: UsePluginContextsParams): {
       locale,
       dropTopLeft: p.dropTopLeft,
       checkLive,
+      measureTextInk,
       exportCanvasPng,
       exportCanvasSvg,
       mcpBootstrap: mcpBootstrapBridge,
@@ -111,6 +116,7 @@ export function usePluginContexts(p: UsePluginContextsParams): {
       locale,
       p.dropTopLeft,
       checkLive,
+      measureTextInk,
       exportCanvasPng,
       exportCanvasSvg,
       p.commentsBridge

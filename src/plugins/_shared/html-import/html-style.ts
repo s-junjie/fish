@@ -67,6 +67,7 @@ export interface VisualStyle {
   skewX?: number;
   skewY?: number;
   visible?: boolean;
+  maskPaint?: Paint;
   border: BorderWidths;
   tokenBindings?: Record<string, string>;
 }
@@ -411,7 +412,16 @@ export function visualStyleOf(
     sink("outline", `${cs.outlineWidth} ${cs.outlineStyle} ${cs.outlineColor}`.trim());
   }
   const masked = cssProperty(cs, "maskImage") || cssProperty(cs, "webkitMaskImage");
-  if (masked && masked !== "none") sink("mask-image", masked);
+  let maskPaint: Paint | undefined;
+  if (masked && masked !== "none") {
+    const layers = backgroundLayers(masked);
+    const parsed = layers.length === 1 ? paintFromBackgroundImage(layers[0], box.width, box.height) : null;
+    if (parsed) {
+      maskPaint = parsed;
+    } else {
+      sink("mask-image", masked);
+    }
+  }
   if (cs.direction === "rtl") sink("direction", cs.direction);
   const columns = Number.parseFloat(cs.columnCount);
   if (Number.isFinite(columns) && columns > 1) sink("column-count", cs.columnCount);
@@ -454,6 +464,7 @@ export function visualStyleOf(
   if (skewX !== undefined && Math.abs(skewX) > 1e-6) style.skewX = round2(skewX);
   if (skewY !== undefined && Math.abs(skewY) > 1e-6) style.skewY = round2(skewY);
   if (cs.visibility === "hidden" || cs.visibility === "collapse") style.visible = false;
+  if (maskPaint) style.maskPaint = maskPaint;
   return style;
 }
 

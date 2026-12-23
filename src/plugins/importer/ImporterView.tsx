@@ -1,5 +1,6 @@
 import type { PluginHandoff, PluginHandoffPlacement, PluginHostContext } from "../../core/plugins/plugin-contract";
 import { useRef, useState } from "../_host";
+import { useRefEffect } from "../_host/ref-effect";
 import { detectInputFile, detectInputText } from "./detect-input";
 import { getStrings } from "./i18n";
 import { ImportDropZone } from "./ImportDropZone";
@@ -22,6 +23,15 @@ export function ImporterView({ context }: { context: PluginHostContext }) {
   const busyRef = useRef(false);
   const abortRef = useRef<AbortController | null>(null);
   const lastHandoffRef = useRef<number | null>(null);
+  const mountedRef = useRef(true);
+
+  const lifecycleHost = useRefEffect<HTMLDivElement>(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      abortRef.current?.abort();
+    };
+  }, []);
 
   const busy = status.kind === "figma-progress" || status.kind === "html-progress";
 
@@ -39,6 +49,7 @@ export function ImporterView({ context }: { context: PluginHostContext }) {
   };
 
   const handleHtmlError = (err: unknown, signal: AbortSignal) => {
+    if (!mountedRef.current) return;
     if ((err as Error)?.name === "AbortError" || signal.aborted) {
       context.notify(s.htmlCancelled);
       setStatus({ kind: "idle" });
@@ -54,12 +65,13 @@ export function ImporterView({ context }: { context: PluginHostContext }) {
     pasteMode: boolean,
     placement?: PluginHandoffPlacement
   ) => {
-    if (busyRef.current) return;
+    if (busyRef.current || !mountedRef.current) return;
     busyRef.current = true;
     const controller = new AbortController();
     abortRef.current = controller;
     try {
       const detected = await detectInputFile(file);
+      if (!mountedRef.current || controller.signal.aborted) return;
       if (detected.kind === "figma-file") {
         setStatus({ kind: "figma-progress", done: 0, total: 0 });
         const summary = await runFigmaImport(
@@ -67,9 +79,12 @@ export function ImporterView({ context }: { context: PluginHostContext }) {
           { file: detected.file, envelope: detected.envelope },
           {
             paste: pasteMode,
-            onProgress: (done, total) => setStatus({ kind: "figma-progress", done, total })
+            onProgress: (done, total) => {
+              if (mountedRef.current) setStatus({ kind: "figma-progress", done, total });
+            }
           }
         );
+        if (!mountedRef.current) return;
         setMissingAssets(null);
         setStatus({ kind: "done", summary });
         return;
@@ -81,9 +96,11 @@ export function ImporterView({ context }: { context: PluginHostContext }) {
           const outcome = await runHtmlFileImport(context, detected.file, {
             signal: controller.signal,
             placement,
-            onProgress: (stage, percent) =>
-              setStatus({ kind: "html-progress", name: displayName, stage, percent })
+            onProgress: (stage, percent) => {
+              if (mountedRef.current) setStatus({ kind: "html-progress", name: displayName, stage, percent });
+            }
           });
+          if (!mountedRef.current) return;
           setMissingAssets(outcome.pendingAssets);
           setStatus({ kind: "done", summary: outcome.summary });
         } catch (err) {
@@ -91,13 +108,14 @@ export function ImporterView({ context }: { context: PluginHostContext }) {
         }
         return;
       }
-      setStatus({ kind: "error", message: s.unsupportedInput });
+      if (mountedRef.current) setStatus({ kind: "error", message: s.unsupportedInput });
     } catch (err) {
+      if (!mountedRef.current) return;
       const message = err instanceof Error && err.message ? err.message : s.figmaFailed;
       setStatus({ kind: "error", message });
     } finally {
       busyRef.current = false;
-      abortRef.current = null;
+      if (abortRef.current === controller) abortRef.current = null;
     }
   };
 
@@ -107,7 +125,7 @@ export function ImporterView({ context }: { context: PluginHostContext }) {
     pasteMode: boolean,
     placement?: PluginHandoffPlacement
   ) => {
-    if (busyRef.current) return;
+    if (busyRef.current || !mountedRef.current) return;
     const primary = detectInputText(plain);
     const detected = primary.kind !== "unknown" ? primary : htmlData ? detectInputText(htmlData) : primary;
     if (detected.kind === "unknown") {
@@ -126,9 +144,12 @@ export function ImporterView({ context }: { context: PluginHostContext }) {
           { text: detected.text },
           {
             paste: pasteMode,
-            onProgress: (done, total) => setStatus({ kind: "figma-progress", done, total })
+            onProgress: (done, total) => {
+              if (mountedRef.current) setStatus({ kind: "figma-progress", done, total });
+            }
           }
         );
+        if (!mountedRef.current) return;
         setMissingAssets(null);
         setStatus({ kind: "done", summary });
         return;
@@ -139,9 +160,11 @@ export function ImporterView({ context }: { context: PluginHostContext }) {
           const outcome = await runHtmlClipImport(context, detected.text, {
             signal: controller.signal,
             placement,
-            onProgress: (stage, percent) =>
-              setStatus({ kind: "html-progress", name: s.htmlUntitled, stage, percent })
+            onProgress: (stage, percent) => {
+              if (mountedRef.current) setStatus({ kind: "html-progress", name: s.htmlUntitled, stage, percent });
+            }
           });
+          if (!mountedRef.current) return;
           setMissingAssets(outcome.pendingAssets);
           setStatus({ kind: "done", summary: outcome.summary });
         } catch (err) {
@@ -149,20 +172,21 @@ export function ImporterView({ context }: { context: PluginHostContext }) {
         }
       }
     } catch (err) {
+      if (!mountedRef.current) return;
       const message = err instanceof Error && err.message ? err.message : s.figmaFailed;
       setStatus({ kind: "error", message });
     } finally {
       busyRef.current = false;
-      abortRef.current = null;
+      if (abortRef.current === controller) abortRef.current = null;
     }
   };
 
   const handleAttachFolder = async (files: FileList) => {
-    if (!missingAssets || busyRef.current) return;
+    if (!missingAssets || busyRef.current || !mountedRef.current) return;
     busyRef.current = true;
     try {
       const remaining = await attachHtmlAssetFolder(context, missingAssets, files);
-      setMissingAssets(remaining);
+      if (mountedRef.current) setMissingAssets(remaining);
     } finally {
       busyRef.current = false;
     }
@@ -180,6 +204,7 @@ export function ImporterView({ context }: { context: PluginHostContext }) {
   if (handoff && handoff.id !== lastHandoffRef.current) {
     lastHandoffRef.current = handoff.id;
     queueMicrotask(() => {
+      if (!mountedRef.current) return;
       context.consumeHandoff?.(handoff.id);
       void processHandoff(handoff);
     });
@@ -187,6 +212,7 @@ export function ImporterView({ context }: { context: PluginHostContext }) {
 
   return (
     <div
+      ref={lifecycleHost}
       className="p-3 flex flex-col gap-3 font-sans"
       onPaste={(e) => {
         const target = e.target as HTMLElement | null;
@@ -196,6 +222,7 @@ export function ImporterView({ context }: { context: PluginHostContext }) {
         const file = e.clipboardData?.files?.[0];
         if (file) {
           e.preventDefault();
+          e.stopPropagation();
           void handleDetectedFile(file, true);
           return;
         }
@@ -203,6 +230,7 @@ export function ImporterView({ context }: { context: PluginHostContext }) {
         const html = e.clipboardData?.getData("text/html") ?? "";
         if (plain || html) {
           e.preventDefault();
+          e.stopPropagation();
           void handleDetectedText(plain, html, true);
         }
       }}
