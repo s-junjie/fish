@@ -385,7 +385,7 @@ const sourceDoc = store.getDoc();
     try {
       const res = await saveInPlace(doc);
       if (res.success) {
-        await noteSavedBestEffort(doc, res.payloadHash);
+        await noteSavedBestEffort(sourceDoc, res.payloadHash);
         if (res.method === "fsa") {
           void persistHandle(getFileId()).catch(() => undefined);
           armWriteback(controllerRef.current);
@@ -503,7 +503,7 @@ const triggerSaveAs = useCallback(async () => {
         writebackWantedRef.current = false;
         tabRef.current?.setFileId(getFileId());
         void persistHandle(getFileId()).catch(() => undefined);
-        await noteSavedBestEffort(doc, res.payloadHash);
+        await noteSavedBestEffort(sourceDoc, res.payloadHash);
         armWriteback(controllerRef.current);
         setShowActivateAutosave(false);
         if (tabRef.current?.isSuperseded() !== true) {
@@ -664,10 +664,11 @@ const dismissFileUpdated = useCallback(() => {
 
 const noteUpdatedFile = useCallback(
   async (payloadHash?: string) => {
-    markSaved(store.getDoc());
-    await noteSavedBestEffort(fileDoc(), payloadHash);
+    const sourceDoc = store.getDoc();
+    markSaved(sourceDoc);
+    await noteSavedBestEffort(sourceDoc, payloadHash);
   },
-  [store, fileDoc, markSaved, noteSavedBestEffort]
+  [store, markSaved, noteSavedBestEffort]
 );
 
 return {
