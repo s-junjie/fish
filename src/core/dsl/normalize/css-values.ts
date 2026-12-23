@@ -199,18 +199,24 @@ export function paintFromBackgroundImage(
     const centre = gradientCentre(tokens);
     const cx = centre?.x ?? 0.5;
     const cy = centre?.y ?? 0.5;
-    const isCircle = tokens.includes("circle");
-    const extent = tokens.find(
+    const atIndex = tokens.indexOf("at");
+    const shapeTokens = atIndex >= 0 ? tokens.slice(0, atIndex) : tokens;
+    const isCircle = shapeTokens.includes("circle");
+    const extent = shapeTokens.find(
       (t) => t === "closest-side" || t === "farthest-side" || t === "closest-corner" || t === "farthest-corner"
     );
+    const sizes = shapeTokens
+      .map((t) => /^(\d*\.?\d+)(px|%)$/.exec(t))
+      .filter((m): m is RegExpExecArray => m !== null)
+      .map((m) => ({ v: Number(m[1]), unit: m[2] as "px" | "%" }));
     let rx: number | undefined;
     let ry: number | undefined;
+    const r4 = (n: number) => Math.round(n * 10000) / 10000;
     if (extent && width > 0 && height > 0) {
       const dxNear = Math.min(cx, 1 - cx) * width;
       const dxFar = Math.max(cx, 1 - cx) * width;
       const dyNear = Math.min(cy, 1 - cy) * height;
       const dyFar = Math.max(cy, 1 - cy) * height;
-      const r4 = (n: number) => Math.round(n * 10000) / 10000;
       if (isCircle) {
         const px =
           extent === "closest-side"
@@ -232,6 +238,17 @@ export function paintFromBackgroundImage(
         const scale = Math.SQRT2;
         rx = r4(((extent === "closest-corner" ? dxNear : dxFar) * scale) / width);
         ry = r4(((extent === "closest-corner" ? dyNear : dyFar) * scale) / height);
+      }
+    } else if (!extent && width > 0 && height > 0 && sizes.length > 0) {
+      if (isCircle) {
+        const s = sizes[0];
+        const px = s.unit === "px" ? s.v : (s.v / 100) * Math.min(width, height);
+        rx = r4(px / width);
+        ry = r4(px / height);
+      } else if (sizes.length >= 2) {
+        const [sx, sy] = sizes;
+        rx = r4((sx.unit === "px" ? sx.v : (sx.v / 100) * width) / width);
+        ry = r4((sy.unit === "px" ? sy.v : (sy.v / 100) * height) / height);
       }
     } else if (extent === "closest-side") {
       rx = Math.round(Math.min(cx, 1 - cx) * 10000) / 10000;

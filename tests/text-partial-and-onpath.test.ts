@@ -3,10 +3,8 @@ import { paintTextNode } from "../src/core/engine/canvas2d-text";
 import { baselineOffsetOf } from "../src/core/geometry/text-measure";
 import { resolveDynamicLineHeight } from "../src/core/compile";
 import { reconcileSpansOnTextChange, spanRangeMixed } from "../src/core/interactions/text-spans";
-import { SvgTextNode } from "../src/ui/canvas/SvgTextNode";
-import { hitTestOnPathCharIndex, measureOnPathCaret, OnPathTextCaret, OnPathTextInput } from "../src/ui/canvas/OnPathTextCaret";
+import { hitTestOnPathCharIndex, measureOnPathCaret } from "../src/ui/canvas/OnPathTextCaret";
 import type { TextElement } from "../src/core/dsl/types";
-import type { NodeRenderContext } from "../src/ui/canvas/NodeRenderContext";
 
 function mock2DContext() {
   const calls: Array<{ op: string; args: unknown[]; fillStyle: unknown; font: string }> = [];
@@ -35,30 +33,6 @@ function mock2DContext() {
   return { ctx, calls };
 }
 
-function makeCtx(overrides: Partial<NodeRenderContext> = {}): NodeRenderContext {
-  return {
-    docRef: { current: { pages: [], activePageId: "p1", canvas: { width: 800, height: 600 } } as any },
-    zoom: 1,
-    rasterScale: 1,
-    worldBounds: new Map(),
-    viewportBox: null,
-    selectedIds: new Set(),
-    setSelectedIds: vi.fn(),
-    activeTool: "select",
-    dragOverFrameId: null,
-    editingCanvasTextId: null,
-    canvasTextDraft: "Curved Text",
-    setCanvasTextDraft: vi.fn(),
-    canvasTextInputRef: { current: null },
-    onElementMouseDown: vi.fn(),
-    onStartCanvasTextEdit: vi.fn(),
-    onTextSelect: vi.fn(),
-    onCommitCanvasText: vi.fn(),
-    onCancelCanvasText: vi.fn(),
-    onPathGuides: new Map(),
-    ...overrides
-  };
-}
 
 describe("Canvas 2D partial text spans rendering", () => {
   it("renders a single styled span instead of ignoring el.spans.length === 1", () => {
@@ -159,96 +133,7 @@ describe("Canvas 2D partial text spans rendering", () => {
   });
 });
 
-describe("SvgTextNode selection & inline editing guards", () => {
-  it("prevents foreignObject mousedown from hijacking regular text editing", () => {
-    const onElementMouseDown = vi.fn();
-    const stopPropagation = vi.fn();
-    const el: TextElement = {
-      id: "t_norm",
-      type: "text",
-      name: "Body",
-      x: 10,
-      y: 20,
-      width: 240,
-      height: 60,
-      content: "Hello World",
-      fills: [{ type: "solid", color: "#000000" }],
-      style: { fontFamily: "Inter", fontSize: 24, fontWeight: 400, color: "#000000" }
-    };
-
-    const editingVnode = SvgTextNode({
-      el,
-      isEditingText: true,
-      activeFills: el.fills ?? [],
-      activeStrokes: [],
-      fillLayerIndex: (_f, i) => i,
-      strokeLayerIndex: (_s, i) => i,
-      ctx: makeCtx({ onElementMouseDown })
-    }) as any;
-
-    editingVnode.props.onMouseDown({ stopPropagation });
-    expect(stopPropagation).toHaveBeenCalledTimes(1);
-    expect(onElementMouseDown).not.toHaveBeenCalled();
-  });
-
-  it("enables full glyph-cell selection when idle and isolates textarea when editing text on path", () => {
-    const onElementMouseDown = vi.fn();
-    const onTextSelect = vi.fn();
-    const el: TextElement = {
-      id: "tp1",
-      type: "text",
-      name: "Text on Arc",
-      x: 100,
-      y: 100,
-      width: 240,
-      height: 48,
-      content: "Curved Text",
-      fills: [{ type: "solid", color: "#000000" }],
-      style: { fontFamily: "Inter", fontSize: 24, fontWeight: 400, color: "#000000" },
-      onPath: { pathId: "arc1", startOffset: 0 }
-    };
-
-    const idleFrag = SvgTextNode({
-      el,
-      isEditingText: false,
-      activeFills: el.fills ?? [],
-      activeStrokes: [],
-      fillLayerIndex: (_f, i) => i,
-      strokeLayerIndex: (_s, i) => i,
-      ctx: makeCtx({ onElementMouseDown })
-    }) as any;
-    const idleText = idleFrag.props.children[0];
-    expect(idleText.props.style.pointerEvents).toBe("all");
-    idleText.props.onMouseDown({ stopPropagation: vi.fn() });
-    expect(onElementMouseDown).toHaveBeenCalledTimes(1);
-
-    onElementMouseDown.mockClear();
-    const stopPropagation = vi.fn();
-    const editFrag = SvgTextNode({
-      el,
-      isEditingText: true,
-      activeFills: el.fills ?? [],
-      activeStrokes: [],
-      fillLayerIndex: (_f, i) => i,
-      strokeLayerIndex: (_s, i) => i,
-      ctx: makeCtx({ onElementMouseDown, onTextSelect })
-    }) as any;
-
-    const editText = editFrag.props.children[0];
-    const editFo = editFrag.props.children[1];
-    const inputVnode = editFo.props.children;
-
-    expect(editText.props.style.pointerEvents).toBe("none");
-    editText.props.onMouseDown({ stopPropagation });
-    expect(stopPropagation).toHaveBeenCalledTimes(1);
-    expect(onElementMouseDown).not.toHaveBeenCalled();
-
-    expect(editFo.props.style.pointerEvents).toBe("auto");
-    expect(inputVnode?.type).toBe(OnPathTextInput);
-    expect(inputVnode.props.onSelectRange).toBe(onTextSelect);
-    const caretVnode = editFrag.props.children[2];
-    expect(caretVnode?.type).toBe(OnPathTextCaret);
-  });
+describe("OnPath caret & partial span reconciliation", () => {
 
   it("measures text-on-path caret position and rotation at cursor index", () => {
     const mockText: any = {

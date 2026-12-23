@@ -6,7 +6,6 @@ import { GapHorizontal, GapVertical } from "lucide-react";
 import { useState } from "preact/hooks";
 import { t } from "../../i18n";
 import { findNumberToken } from "../../core/interactions/number-token-ops";
-import { addTokenToDoc } from "../../core/interactions/style-ops";
 import { NumberTokenPicker } from "./NumberTokenPicker";
 import { spacingScrubHooks } from "../hooks/spacing-scrub";
 import { PadMode, PadTuple } from "./pad-fields";
@@ -15,6 +14,7 @@ import { ROW_SPREAD_CLASS } from "../row-style";
 import { DEFAULT_FLEX_ALIGN, layoutOf } from "../../core/dsl/layout-flat";
 import { flexCrossAlignReason } from "../../core/layout/flex-layout";
 import { LayoutPaddingBlock } from "./layout-controls-shared";
+import { ensureDocToken } from "./doc-token";
 
 const JUSTIFY_OPTIONS = [
   { value: "start", label: t("stack.distributeStart") },
@@ -224,9 +224,7 @@ export function FlexLayoutControls({
           currentValue={mainGap}
           category="spacing"
           onSelect={(tok) => {
-            if (docRef && !docRef.current.tokens?.some((t) => t.id === tok.id)) {
-              docRef.current = addTokenToDoc(docRef.current, tok);
-            }
+            ensureDocToken(docRef, tok);
             onLayout({ gap: tok.value, columnGap: undefined, rowGap: undefined }, true, {
               gap: tok.id
             });
@@ -246,9 +244,7 @@ export function FlexLayoutControls({
           currentValue={pad[0]}
           category="spacing"
           onSelect={(tok) => {
-            if (docRef && !docRef.current.tokens?.some((t) => t.id === tok.id)) {
-              docRef.current = addTokenToDoc(docRef.current, tok);
-            }
+            ensureDocToken(docRef, tok);
             onLayout({ padding: [tok.value, tok.value, tok.value, tok.value] }, true, {
               padding: tok.id
             });

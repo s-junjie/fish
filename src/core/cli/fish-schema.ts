@@ -38,7 +38,7 @@ function dslDocPath(script = process.argv[1]): string | null {
   const candidates = [
     ...(script ? [path.join(dir, "..", "references", "dsl.md"), path.join(dir, "references", "dsl.md")] : []),
     path.resolve("references", "dsl.md"),
-    path.resolve("agent-kit", "references", "dsl.md")
+    path.resolve("src", "plugins", "_shared", "agent-core", "dsl.md")
   ];
   return candidates.find((candidate) => fs.existsSync(candidate)) ?? null;
 }

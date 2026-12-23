@@ -1,4 +1,5 @@
-import type { DesignDocument, DesignStyle, FontSpec, AssetRef, HtmlSource, Page, CanvasSpec, DesignElement, Stroke } from "../types";
+import type { DesignDocument, DesignStyle, FontSpec, AssetRef, HtmlSource, Page, CanvasSpec, DesignElement, Stroke, ShaderDef, ShaderInput } from "../types";
+import { SHADER_CHOICE_MAX, SHADER_SOURCE_MAX_BYTES } from "../../shader/presets";
 import versions from "../versions.json";
 import { normalizePageViewport } from "../../geometry/viewport";
 import { asNumber, isPlainObject, NormalizeContext, NormalizeResult, NormalizationRepair, type RawComponentBoxes } from "./shared";
@@ -61,6 +62,70 @@ export function normalizeHtmlSources(raw: unknown): Record<string, HtmlSource> |
   }
   if (kept === 0) return undefined;
   return untouched ? (raw as Record<string, HtmlSource>) : out;
+}
+
+export function normalizeShaderDefs(raw: unknown): ShaderDef[] {
+  if (!Array.isArray(raw)) return [];
+  const out: ShaderDef[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    if (!isPlainObject(item)) continue;
+    const id = typeof item.id === "string" ? item.id.trim() : "";
+    const source = typeof item.source === "string" ? item.source : "";
+    if (!id || seen.has(id) || !source || source.length > SHADER_SOURCE_MAX_BYTES) continue;
+    seen.add(id);
+    const name = typeof item.name === "string" && item.name.trim() ? item.name.trim() : id;
+    const inputs: ShaderInput[] = [];
+    if (Array.isArray(item.inputs)) {
+      for (const inp of item.inputs) {
+        if (!isPlainObject(inp)) continue;
+        const inName = typeof inp.name === "string" ? inp.name.trim() : "";
+        if (!inName || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(inName)) continue;
+        const label = typeof inp.label === "string" && inp.label.trim() ? inp.label.trim() : undefined;
+        if (inp.kind === "number") {
+          const def = asNumber(inp.default);
+          if (def === undefined) continue;
+          const min = asNumber(inp.min);
+          const max = asNumber(inp.max);
+          const step = asNumber(inp.step);
+          inputs.push({
+            name: inName,
+            ...(label ? { label } : {}),
+            kind: "number",
+            default: def,
+            ...(min !== undefined ? { min } : {}),
+            ...(max !== undefined ? { max } : {}),
+            ...(step !== undefined && step > 0 ? { step } : {})
+          });
+        } else if (inp.kind === "color") {
+          if (typeof inp.default !== "string" || !inp.default.trim()) continue;
+          inputs.push({ name: inName, ...(label ? { label } : {}), kind: "color", default: inp.default.trim() });
+        } else if (inp.kind === "point") {
+          if (!Array.isArray(inp.default) || inp.default.length !== 2) continue;
+          const x = asNumber(inp.default[0]);
+          const y = asNumber(inp.default[1]);
+          if (x === undefined || y === undefined) continue;
+          inputs.push({ name: inName, ...(label ? { label } : {}), kind: "point", default: [x, y] });
+        } else if (inp.kind === "choice") {
+          const opts = Array.isArray(inp.options)
+            ? inp.options.filter((o): o is string => typeof o === "string" && o.length > 0).slice(0, SHADER_CHOICE_MAX)
+            : [];
+          if (opts.length === 0) continue;
+          const def = typeof inp.default === "string" && opts.includes(inp.default) ? inp.default : opts[0];
+          inputs.push({ name: inName, ...(label ? { label } : {}), kind: "choice", options: opts, default: def });
+        }
+      }
+    }
+    out.push({
+      id,
+      name,
+      kind: "fill",
+      lang: "glsl",
+      source,
+      ...(inputs.length > 0 ? { inputs } : {})
+    });
+  }
+  return out;
 }
 
 const ASSET_REF_KEYS = new Set(["id", "name", "uri", "width", "height", "duration", "credit"]);
@@ -182,7 +247,7 @@ export function normalizeStyles(
         style: declaration
       });
     } else if (styleType === "effect") {
-      const effects = normalizeEffects(item.effects);
+      const effects = normalizeEffects(item.effects, `/styles/${out.length}/effects`, repairs);
       out.push({
         id,
         name,
@@ -242,6 +307,7 @@ export const KNOWN_TOP_LEVEL_KEYS = new Set([
   "elements",
   "assets",
   "htmlSources",
+  "shaders",
   "fonts",
   "metadata",
   "variables",
@@ -481,6 +547,9 @@ export function normalizeDocumentCore(
 
   const htmlSources = normalizeHtmlSources(source.htmlSources);
   if (htmlSources) document.htmlSources = htmlSources;
+
+  const shaders = normalizeShaderDefs(source.shaders);
+  if (shaders.length > 0) document.shaders = shaders;
 
   const fonts = normalizeFontSpecs(source.fonts);
   if (fonts.length > 0) document.fonts = fonts;

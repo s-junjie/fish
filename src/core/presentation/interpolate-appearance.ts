@@ -89,6 +89,7 @@ function mergeable(a: Paint, b: Paint): boolean {
   if (a.type !== b.type) return false;
   if (a.type === "image" && b.type === "image") return a.assetId === b.assetId;
   if (a.type === "pattern" && b.type === "pattern") return a.motif === b.motif;
+  if (a.type === "shader" && b.type === "shader") return a.shader === b.shader;
   return true;
 }
 
@@ -135,6 +136,32 @@ function lerpPaint(a: Paint, b: Paint, p: number): Paint {
     lerpNumbers(out, pa, pb, ["scale", "weight", "angle"], p);
     lerpNested(out, "tile", pa, pb, ["width", "height"], p);
     lerpNested(out, "spacing", pa, pb, ["x", "y"], p);
+    return out as unknown as Paint;
+  }
+
+  if (a.type === "shader" && b.type === "shader") {
+    lerpNumbers(out, pa, pb, ["time", "speed"], p);
+    const paramsA = a.params ?? {};
+    const paramsB = b.params ?? {};
+    const keys = new Set([...Object.keys(paramsA), ...Object.keys(paramsB)]);
+    if (keys.size > 0) {
+      const nextParams: Record<string, number | string | [number, number]> = {};
+      for (const k of keys) {
+        const va = paramsA[k];
+        const vb = paramsB[k];
+        if (typeof va === "number" && typeof vb === "number") {
+          nextParams[k] = round2(lerp(va, vb, p));
+        } else if (typeof va === "string" && typeof vb === "string" && va.startsWith("#") && vb.startsWith("#")) {
+          nextParams[k] = lerpColor(va, vb, p);
+        } else if (Array.isArray(va) && Array.isArray(vb)) {
+          nextParams[k] = [round2(lerp(va[0], vb[0], p)), round2(lerp(va[1], vb[1], p))];
+        } else {
+          const chosen = pick(va, vb, p);
+          if (chosen !== undefined) nextParams[k] = chosen;
+        }
+      }
+      out.params = nextParams;
+    }
     return out as unknown as Paint;
   }
 

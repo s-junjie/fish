@@ -15,13 +15,13 @@ export const GRADIENT_KINDS: GradientKind[] = [
 export const isGradientKind = (kind: PaintKind): kind is GradientKind =>
   (GRADIENT_KINDS as PaintKind[]).includes(kind);
 
-export type PaintTab = "solid" | "gradient" | "image" | "pattern";
+export type PaintTab = "solid" | "gradient" | "image" | "pattern" | "shader";
 
-export const ALL_PAINT_TABS: PaintTab[] = ["solid", "gradient", "image", "pattern"];
+export const ALL_PAINT_TABS: PaintTab[] = ["solid", "gradient", "image", "pattern", "shader"];
 
 export const COLOR_TABS: PaintTab[] = ["solid", "gradient"];
 
-export const STROKE_PAINT_TABS: PaintTab[] = ["solid", "gradient", "pattern"];
+export const STROKE_PAINT_TABS: PaintTab[] = ["solid", "gradient", "pattern", "shader"];
 
 export const tabOf = (kind: PaintKind): PaintTab => (isGradientKind(kind) ? "gradient" : kind);
 
@@ -29,7 +29,8 @@ const TAB_LABEL_KEY: Record<PaintTab, string> = {
   solid: "paint.solid",
   gradient: "paint.gradient",
   image: "paint.image",
-  pattern: "paint.pattern"
+  pattern: "paint.pattern",
+  shader: "paint.shader"
 };
 
 const GRADIENT_LABEL_KEY: Record<GradientKind, string> = {

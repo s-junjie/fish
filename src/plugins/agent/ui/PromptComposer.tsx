@@ -73,6 +73,7 @@ interface PromptComposerProps {
   visionCapable: boolean;
   selectionActive: boolean;
   queuedText?: string;
+  draftPrefill?: { id: number; text: string } | null;
   contextPct: number;
   contextUsageTitle: string;
   contextOpen: boolean;
@@ -94,6 +95,7 @@ export function PromptComposer({
   visionCapable,
   selectionActive,
   queuedText,
+  draftPrefill,
   contextPct,
   contextUsageTitle,
   contextOpen,
@@ -110,6 +112,15 @@ export function PromptComposer({
   const [pickMode, setPickMode] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const editorRef = useRef<InlineMentionEditorHandle | null>(null);
+  const lastPrefillIdRef = useRef<number | null>(null);
+
+  const prefillHost = useRefEffect<HTMLDivElement>(() => {
+    if (!draftPrefill || draftPrefill.id === lastPrefillIdRef.current) return;
+    lastPrefillIdRef.current = draftPrefill.id;
+    queueMicrotask(() => {
+      editorRef.current?.setText(draftPrefill.text);
+    });
+  }, [draftPrefill?.id]);
 
   const doc = context.docRef.current;
   const hostSelIds = [...(context.selectedIds ?? [])];
@@ -187,6 +198,7 @@ export function PromptComposer({
     const prompt = trimmed || strings.imageOnlyPrompt;
     if (busy) {
       editorRef.current?.clear();
+      editorRef.current?.syncCurrentSelection();
       setImages([]);
       setPickMode(false);
       onQueue(prompt, attached, extraIds, excludedIds);
@@ -195,6 +207,7 @@ export function PromptComposer({
     const accepted = onSend(prompt, attached, extraIds, excludedIds);
     if (accepted === false) return;
     editorRef.current?.clear();
+    editorRef.current?.syncCurrentSelection();
     setImages([]);
     setPickMode(false);
   };
@@ -249,6 +262,7 @@ export function PromptComposer({
         void appendImageFiles(e.dataTransfer.files);
       }}
     >
+      <div ref={prefillHost} className="hidden" aria-hidden="true" />
       {queuedText && (
         <div className="px-1 flex items-center gap-1.5 text-meta font-mono text-ink-muted min-w-0">
           <span className="text-ink-dim shrink-0">{strings.queuedNotice}</span>

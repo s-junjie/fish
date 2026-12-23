@@ -59,10 +59,11 @@ export function hitTestScene(
   for (let i = 0; i < candidates.length; i++) {
     const node = scene.nodes[candidates[i]];
     if (!node || node.isMask || node.el.visible === false) continue;
-    if (node.el.locked === true) continue;
+    if (node.locked || node.el.locked === true) continue;
+    if (options?.allowDerived === false && node.isDerived) continue;
     if (excludeIds && excludeIds.has(node.id)) continue;
     if (!passesClipChain(node.clips, worldX, worldY)) continue;
-    if (node.mask && !passesMaskClip(node.mask, worldX, worldY)) continue;
+    if (node.masks.length > 0 && !passesMasks(node.masks, worldX, worldY)) continue;
     if (hitTestNode(node, worldX, worldY, tolerance)) {
       return node;
     }
@@ -80,6 +81,7 @@ export function hitTestElement(
 }
 
 function passesClipChain(clips: readonly ClipStep[], wx: number, wy: number): boolean {
+  const ctx = getHitContext();
   for (let i = 0; i < clips.length; i++) {
     const clip = clips[i];
     if (!clip.invMatrix) continue;
@@ -87,18 +89,37 @@ function passesClipChain(clips: readonly ClipStep[], wx: number, wy: number): bo
     if (local.x < 0 || local.y < 0 || local.x > clip.width || local.y > clip.height) {
       return false;
     }
+    if (ctx && clip.pathD) {
+      const cp = getCachedPath2D(clip.pathD);
+      if (cp && typeof ctx.isPointInPath === "function" && !ctx.isPointInPath(cp, local.x, local.y)) {
+        return false;
+      }
+    }
   }
   return true;
 }
 
-function passesMaskClip(
-  mask: { invMatrix: RenderNode["invMatrix"]; width: number; height: number },
+function passesMasks(
+  masks: RenderNode["masks"],
   wx: number,
   wy: number
 ): boolean {
-  if (!mask.invMatrix) return true;
-  const local = transformPoint(mask.invMatrix, { x: wx, y: wy });
-  return local.x >= 0 && local.y >= 0 && local.x <= mask.width && local.y <= mask.height;
+  const ctx = getHitContext();
+  for (let i = 0; i < masks.length; i++) {
+    const mask = masks[i];
+    if (mask.isZeroAlpha) return false;
+    if (!mask.invMatrix) continue;
+    const local = transformPoint(mask.invMatrix, { x: wx, y: wy });
+    let inside = local.x >= 0 && local.y >= 0 && local.x <= mask.width && local.y <= mask.height;
+    if (inside && ctx && mask.maskPathD) {
+      const mp = getCachedPath2D(mask.maskPathD);
+      if (mp && typeof ctx.isPointInPath === "function") {
+        inside = ctx.isPointInPath(mp, local.x, local.y, mask.fillRule);
+      }
+    }
+    if (!inside) return false;
+  }
+  return true;
 }
 
 function hitTestNode(node: RenderNode, wx: number, wy: number, tolerance: number): boolean {
@@ -173,6 +194,12 @@ function hitTestNode(node: RenderNode, wx: number, wy: number, tolerance: number
 
   if (node.strokes.length > 0) {
     const sw = Math.max(tolerance, maxStrokeWidth(node.strokes));
+    const ctx = getHitContext();
+    const path = node.shapePathD ? getCachedPath2D(node.shapePathD) : null;
+    if (ctx && path && typeof ctx.isPointInStroke === "function") {
+      ctx.lineWidth = sw * 2;
+      return ctx.isPointInStroke(path, local.x, local.y);
+    }
     const insideOuter = local.x >= -sw && local.y >= -sw && local.x <= node.width + sw && local.y <= node.height + sw;
     const insideInner = local.x >= sw && local.y >= sw && local.x <= node.width - sw && local.y <= node.height - sw;
     return insideOuter && !insideInner;
@@ -185,6 +212,11 @@ function maxStrokeWidth(strokes: readonly any[]): number {
   let max = 0;
   for (const s of strokes) {
     if (typeof s.width === "number" && s.width > max) max = s.width;
+    if (s.side === "custom" && s.sides) {
+      for (const v of Object.values(s.sides)) {
+        if (typeof v === "number" && v > max) max = v;
+      }
+    }
   }
   return max;
 }

@@ -26,6 +26,8 @@ export interface CollectApi {
   collectLineHeight(props: unknown): Record<string, number>;
   collectLetterSpacing(props: unknown): number | undefined;
   collectTextOverrides(textNode: unknown, nodeStyle: unknown): Record<string, unknown>;
+  collectVariables(variables: unknown[]): Array<Record<string, unknown>> | undefined;
+  collectVariableCollections(collections: unknown[]): Array<Record<string, unknown>> | undefined;
   collectStyles(styles: unknown[]): Array<Record<string, unknown>> | undefined;
   buildExport(nodes: unknown[], meta?: unknown): Record<string, unknown>;
 }

@@ -1,9 +1,6 @@
 import { useCallback, useMemo } from "preact/hooks";
 import type { DesignDocument, DesignElement } from "../../core/dsl/types";
-import { getActivePage } from "../../core/dsl/document-ops";
-import { exportCanvasAsDataUrl, resolveExportDocument } from "../../core/export";
-import { resolvePageExportBounds } from "../../core/geometry/page-bounds";
-import { withExportSource } from "../canvas/export-source";
+import { exportCanvasAsDataUrl, exportCanvasAsSvgString, resolveExportDocument } from "../../core/export";
 import type {
   PluginCommentsBridge,
   PluginHandoff,
@@ -17,6 +14,8 @@ import { ColorField } from "../ColorField";
 import { runLiveCheck } from "../hooks/useFishBridge";
 import { PAINT_SWATCH_CHECKER } from "../inspector/paint-row-style";
 import { SegmentedControl } from "../SegmentedControl";
+import { canvasElementDragging } from "../workspace-state";
+import { mcpBootstrapBridge, reportMcpLiveStatus, saveDocumentToBridge } from "../../core/plugins/mcp-bootstrap";
 
 interface UsePluginContextsParams {
   docRef: { current: DesignDocument };
@@ -49,18 +48,21 @@ export function usePluginContexts(p: UsePluginContextsParams): {
       runLiveCheck(p.docRef.current, options),
     [p.docRef]
   );
-  const exportCanvasPng = useCallback(
-    (options?: Parameters<typeof exportCanvasAsDataUrl>[2]) => {
-      const baseDoc = p.docRef.current;
-      const doc = resolveExportDocument(baseDoc, options?.pageId);
+  const exportCanvas = useCallback(
+    (kind: "png" | "svg", options?: Parameters<typeof exportCanvasAsDataUrl>[2]) => {
+      const doc = resolveExportDocument(p.docRef.current, options?.pageId);
       if (!doc) return Promise.resolve(null);
-      const crop = options?.bounds ?? resolvePageExportBounds(doc, getActivePage(doc), { includeEffects: true });
-      const docRef = doc === baseDoc ? p.docRef : { current: doc };
-      return withExportSource(doc, docRef, p.canvasContainerRef.current, [crop], (source) =>
-        exportCanvasAsDataUrl(doc, source, options)
-      );
+      return (kind === "png" ? exportCanvasAsDataUrl : exportCanvasAsSvgString)(doc, null, options);
     },
-    [p.docRef, p.canvasContainerRef]
+    [p.docRef]
+  );
+  const exportCanvasPng = useCallback(
+    (options?: Parameters<typeof exportCanvasAsDataUrl>[2]) => exportCanvas("png", options),
+    [exportCanvas]
+  );
+  const exportCanvasSvg = useCallback(
+    (options?: Parameters<typeof exportCanvasAsSvgString>[2]) => exportCanvas("svg", options),
+    [exportCanvas]
   );
 
   const sharedContext = useMemo(
@@ -87,6 +89,11 @@ export function usePluginContexts(p: UsePluginContextsParams): {
       dropTopLeft: p.dropTopLeft,
       checkLive,
       exportCanvasPng,
+      exportCanvasSvg,
+      mcpBootstrap: mcpBootstrapBridge,
+      reportMcpStatus: reportMcpLiveStatus,
+      saveToBridge: () => saveDocumentToBridge(p.docRef.current),
+      isCanvasDragging: () => canvasElementDragging.peek(),
       comments: p.commentsBridge
     }),
     [
@@ -105,6 +112,7 @@ export function usePluginContexts(p: UsePluginContextsParams): {
       p.dropTopLeft,
       checkLive,
       exportCanvasPng,
+      exportCanvasSvg,
       p.commentsBridge
     ]
   );

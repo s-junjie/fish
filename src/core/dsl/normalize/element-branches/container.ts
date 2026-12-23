@@ -18,7 +18,7 @@ export const normalizeContainer: ElementBranch = ({ el, base, sizing, path, repa
   });
   base.children = children;
 
-  const fills = normalizeFillStack(el, path, repairs, authoredHooks);
+  const fills = normalizeFillStack(el, path, repairs, authoredHooks, box);
   if (fills && fills.length > 0) base.fills = fills;
 
   Object.assign(base, normalizeOverflow(el, path, repairs));

@@ -287,6 +287,110 @@ function collectStyleDef(style) {
   return out;
 }
 
+function collectVariableValue(value) {
+  if (value === null || value === undefined || isMixed(value)) return undefined;
+  var kind = typeof value;
+  if (kind === "boolean" || kind === "number" || kind === "string") return value;
+  if (kind !== "object") return undefined;
+  if (value.type === "VARIABLE_ALIAS" && typeof value.id === "string") {
+    return { type: "VARIABLE_ALIAS", id: value.id };
+  }
+  if (typeof value.r === "number" && typeof value.g === "number" && typeof value.b === "number") {
+    var color = { r: value.r, g: value.g, b: value.b };
+    if (typeof value.a === "number") color.a = value.a;
+    return color;
+  }
+  return undefined;
+}
+
+function collectVariable(variable) {
+  if (!variable || typeof variable !== "object") return null;
+  var id;
+  try {
+    id = variable.id;
+  } catch (err) {
+    return null;
+  }
+  if (typeof id !== "string" || !id) return null;
+
+  var out = { id: id };
+  try {
+    put(out, "name", variable.name);
+    put(out, "key", variable.key);
+    if (variable.remote === true) out.remote = true;
+    put(out, "resolvedType", variable.resolvedType);
+    put(out, "variableCollectionId", variable.variableCollectionId);
+    var rawValues = variable.valuesByMode;
+    if (rawValues && typeof rawValues === "object") {
+      var values = {};
+      var count = 0;
+      for (var modeId in rawValues) {
+        if (!Object.prototype.hasOwnProperty.call(rawValues, modeId)) continue;
+        var v = collectVariableValue(rawValues[modeId]);
+        if (v !== undefined) {
+          values[modeId] = v;
+          count += 1;
+        }
+      }
+      if (count > 0) out.valuesByMode = values;
+    }
+  } catch (err) {
+  }
+  return out;
+}
+
+function collectVariables(list) {
+  if (!Array.isArray(list)) return undefined;
+  var out = [];
+  for (var i = 0; i < list.length; i++) {
+    var entry = collectVariable(list[i]);
+    if (entry) out.push(entry);
+  }
+  return out.length > 0 ? out : undefined;
+}
+
+function collectVariableCollection(collection) {
+  if (!collection || typeof collection !== "object") return null;
+  var id;
+  try {
+    id = collection.id;
+  } catch (err) {
+    return null;
+  }
+  if (typeof id !== "string" || !id) return null;
+
+  var out = { id: id };
+  try {
+    put(out, "name", collection.name);
+    put(out, "key", collection.key);
+    if (collection.remote === true) out.remote = true;
+    put(out, "defaultModeId", collection.defaultModeId);
+    if (Array.isArray(collection.modes) && collection.modes.length > 0) {
+      var modes = [];
+      for (var m = 0; m < collection.modes.length; m++) {
+        var mode = collection.modes[m];
+        if (!mode || typeof mode.modeId !== "string" || !mode.modeId) continue;
+        var entry = { modeId: mode.modeId };
+        put(entry, "name", mode.name);
+        modes.push(entry);
+      }
+      if (modes.length > 0) out.modes = modes;
+    }
+  } catch (err) {
+  }
+  return out;
+}
+
+function collectVariableCollections(list) {
+  if (!Array.isArray(list)) return undefined;
+  var out = [];
+  for (var i = 0; i < list.length; i++) {
+    var entry = collectVariableCollection(list[i]);
+    if (entry) out.push(entry);
+  }
+  return out.length > 0 ? out : undefined;
+}
+
 function collectStyles(styles) {
   if (!Array.isArray(styles)) return undefined;
   var out = [];
@@ -534,6 +638,15 @@ function collectNode(node, ctx) {
 
   if (node.constraints) {
     out.constraints = { horizontal: node.constraints.horizontal, vertical: node.constraints.vertical };
+  }
+  try {
+    var tar = node.targetAspectRatio;
+    if (tar && typeof tar === "object" && typeof tar.x === "number" && typeof tar.y === "number" && tar.x > 0 && tar.y > 0) {
+      out.preserveRatio = true;
+    } else if (node.preserveRatio === true || node.constrainProportions === true) {
+      out.preserveRatio = true;
+    }
+  } catch (err) {
   }
   put(out, "isMask", node.isMask);
   put(out, "maskType", node.maskType);
@@ -802,6 +915,10 @@ function buildExport(groups, meta) {
   if (info.variableCollections && info.variableCollections.length > 0) {
     out.variableCollections = info.variableCollections;
   }
+  var variableDefs = collectVariables(info.variables);
+  if (variableDefs) out.variables = variableDefs;
+  var collectionDefs = collectVariableCollections(info.variableCollections);
+  if (collectionDefs) out.variableCollections = collectionDefs;
   var styleDefs = collectStyles(info.styles);
   if (styleDefs) out.styles = styleDefs;
   return out;
@@ -823,6 +940,10 @@ if (typeof module !== "undefined" && module.exports) {
     collectLayoutGrids: collectLayoutGrids,
     collectAlias: collectAlias,
     collectBoundVariables: collectBoundVariables,
+    collectVariable: collectVariable,
+    collectVariables: collectVariables,
+    collectVariableCollection: collectVariableCollection,
+    collectVariableCollections: collectVariableCollections,
     collectStyleDef: collectStyleDef,
     collectStyles: collectStyles,
     collectTypeStyle: collectTypeStyle,

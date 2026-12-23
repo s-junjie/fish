@@ -203,6 +203,66 @@ describe("agent multi-page tools", () => {
     expect((JSON.parse(wrongPage.output) as { hint: string }).hint).toContain("query_nodes");
   });
 
+  it("remembers the page reached by @add-page/@page across edit_canvas calls and scopes read tools to it", async () => {
+    const doc = makeDoc();
+    const { exec, getDoc } = makeExec(doc);
+    const first = await executeAgentTool(
+      "edit_canvas",
+      {
+        dsl: [
+          "@add-page 'Card Library' as #page_cards;",
+          "#board frame 'Board' { width: 300px; height: 200px; }",
+          "#card_1 frame 'Card 1' in #board { width: 120px; height: 80px; }"
+        ].join("\n")
+      },
+      exec
+    );
+    expect(first.ok, first.output).toBe(true);
+    const firstOut = JSON.parse(first.output) as { page?: { id: string; name: string } };
+    expect(firstOut.page).toEqual({ id: "page_cards", name: "Card Library" });
+    expect(getDoc().activePageId).toBe("page_1");
+
+    const second = await executeAgentTool(
+      "edit_canvas",
+      { dsl: "#card_2 frame 'Card 2' in #board { width: 120px; height: 80px; }" },
+      exec
+    );
+    expect(second.ok, second.output).toBe(true);
+    const secondOut = JSON.parse(second.output) as { page?: { id: string; name: string } };
+    expect(secondOut.page?.id).toBe("page_cards");
+    const cardsPage = getDoc().pages.find((p) => p.id === "page_cards")!;
+    const board = cardsPage.children.find((c) => c.id === "board") as { children?: Array<{ id: string }> };
+    expect(board.children?.map((c) => c.id)).toEqual(["card_1", "card_2"]);
+
+    const queried = await executeAgentTool("query_nodes", { type: "frame" }, exec);
+    expect((JSON.parse(queried.output) as { nodes: Array<{ id: string }> }).nodes.map((n) => n.id)).toEqual([
+      "board",
+      "card_1",
+      "card_2"
+    ]);
+    const brief = await executeAgentTool("get_brief", {}, exec);
+    expect((JSON.parse(brief.output) as { activePage: { id: string } }).activePage.id).toBe("page_cards");
+
+    const switched = await executeAgentTool(
+      "edit_canvas",
+      { dsl: "@page 'Home';\n#home_note frame 'Note' { width: 40px; height: 40px; opacity: 0.5; }" },
+      exec
+    );
+    expect(switched.ok, switched.output).toBe(true);
+    expect((JSON.parse(switched.output) as { page?: { id: string } }).page?.id).toBe("page_1");
+    const homeNote = getDoc().pages[0].children.find((c) => c.id === "home_note") as { opacity?: number };
+    expect(homeNote?.opacity).toBe(0.5);
+    const afterSwitch = await executeAgentTool("edit_canvas", { dsl: "#home_note { opacity: 0.75; }" }, exec);
+    expect(afterSwitch.ok, afterSwitch.output).toBe(true);
+    expect((getDoc().pages[0].children.find((c) => c.id === "home_note") as { opacity?: number }).opacity).toBe(0.75);
+
+    exec.setDoc({ ...getDoc(), activePageId: "page_kit" });
+    const manualSwitch = await executeAgentTool("query_nodes", { type: "frame" }, exec);
+    expect((JSON.parse(manualSwitch.output) as { nodes: Array<{ id: string }> }).nodes.map((n) => n.id)).toEqual([
+      "kit_box"
+    ]);
+  });
+
   it("check_design and capture_preview respect pageId", async () => {
     const base = makeDoc();
     const kitBox = base.pages[1].children[0] as unknown as Record<string, unknown> & { children: unknown[] };
@@ -247,12 +307,21 @@ describe("agent multi-page tools", () => {
       errorCount: number;
       warningCount: number;
       inkSkipped?: string;
-      findings: Array<{ elementId?: string; message: string; level: string }>;
+      findings: Array<{ elementId?: string; message: string; level: string; code?: string }>;
     };
     expect(kitSummary.errorCount).toBe(0);
     expect(kitSummary.warningCount).toBe(0);
     expect(kitSummary.inkSkipped).toBe("inactive-page");
     expect(kitSummary.findings.some((f) => Boolean(f.elementId?.startsWith("kit_")))).toBe(true);
+    expect(
+      kitSummary.findings.some(
+        (f) => f.code === "ink-skipped-inactive-page" && f.level === "info" && f.message.includes("Components")
+      )
+    ).toBe(true);
+
+    const kitSilent = await executeAgentTool("check_design", { pageId: "Components", scope: "all", ink: false }, exec);
+    const kitSilentSummary = JSON.parse(kitSilent.output) as { findings: Array<{ code?: string }> };
+    expect(kitSilentSummary.findings.some((f) => f.code === "ink-skipped-inactive-page")).toBe(false);
 
     const homeCheck = await executeAgentTool("check_design", { pageId: "Home", scope: "all" }, exec);
     expect(homeCheck.ok).toBe(false);

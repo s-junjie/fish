@@ -170,7 +170,7 @@ export function GridLayoutControls({
   onLayout
 }: GridLayoutControlsProps) {
   const layout = layoutOf(frame)!;
-  const [pt, pr] = pad;
+  const [, pr] = pad;
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const advancedRef = useRef<HTMLDivElement | null>(null);
   const advancedTrigger = useRef<HTMLButtonElement | null>(null);

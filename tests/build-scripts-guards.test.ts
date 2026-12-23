@@ -49,12 +49,7 @@ describe("build script, packaging, and doc fixes", () => {
     }
   });
 
-  it("keeps shot.ps1, probe-instance.mjs, package.json, and docs aligned", () => {
-    const shot = read("scripts/shot.ps1");
-    expect(shot).toContain(".\\shot.ps1 design.fish.html out.png -DebugMode");
-    expect(shot).not.toMatch(/-Debug\b(?=\s|$)/);
-    expect(shot).toContain("(?<o>\\{)|(?<-o>\\})");
-
+  it("keeps probe-instance.mjs and docs aligned", () => {
     expect(read("scripts/probe-instance.mjs")).toContain('mkdirSync("figma-imports"');
 
     expect(read("docs/PLUGINS.md")).toContain('import { useState } from "../_host";');

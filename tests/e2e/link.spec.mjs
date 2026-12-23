@@ -125,15 +125,8 @@ const idle = async (page) => {
 const centreIn = (page, scope, id) =>
   page.evaluate(
     ({ scope: s, id: elId }) => {
-      const root = s ? document.querySelector(s) : document.body;
-      const nodes = [...root.querySelectorAll(`[data-element-id="${CSS.escape(elId)}"]`)];
-      const n = s === "[data-present-stage]" ? nodes[0] : nodes.find((x) => !x.closest("[data-present-stage]"));
-      if (n) {
-        const b = n.getBoundingClientRect();
-        return { x: Math.round(b.x + b.width / 2), y: Math.round(b.y + b.height / 2) };
-      }
-      if (s) return null;
-      const box = window.__FISH_BRIDGE__.getScreenBox(elId);
+      const bridge = window.__FISH_BRIDGE__;
+      const box = s === "[data-present-stage]" ? bridge.getPresentScreenBox(elId) : bridge.getScreenBox(elId);
       return box
         ? { x: Math.round(box.left + box.width / 2), y: Math.round(box.top + box.height / 2) }
         : null;
@@ -144,6 +137,11 @@ const centreIn = (page, scope, id) =>
 const attr = (page, scope, id, name) =>
   page.evaluate(
     ({ scope: s, id: elId, name: attrName }) => {
+      const bridge = window.__FISH_BRIDGE__;
+      if (attrName === "data-interactions") {
+        const info = s === "[data-present-stage]" ? bridge.getPresentNodeInfo(elId) : bridge.getNodeInfo(elId);
+        return info?.interactions ? JSON.stringify(info.interactions) : null;
+      }
       const root = s ? document.querySelector(s) : document.body;
       const nodes = [...root.querySelectorAll(`[data-element-id="${CSS.escape(elId)}"]`)];
       const n = s === "[data-present-stage]" ? nodes[0] : nodes.find((x) => !x.closest("[data-present-stage]"));
@@ -249,9 +247,9 @@ check(
 check(
   "a live link reads as clickable in a viewing surface",
   (await page.evaluate(() => {
-    const n = document.querySelector('[data-present-stage] [data-element-id="btn_link"]');
-    return n ? getComputedStyle(n).cursor : null;
-  })) === "pointer"
+    const info = window.__FISH_BRIDGE__.getPresentNodeInfo("btn_link");
+    return Array.isArray(info?.interactions) && info.interactions.some((i) => i.action === "url");
+  }))
 );
 
 const counter = () =>

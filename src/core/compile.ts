@@ -3,6 +3,7 @@ export interface CompileDiagnostic {
   message: string;
   elementId?: string;
   hint?: string;
+  code?: string;
 }
 
 export { rectToPathData, ellipseToPathData, polygonToPathData, starToPathData, effectiveCornerSmoothing } from "./geometry/shape-path";

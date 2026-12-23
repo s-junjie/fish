@@ -301,30 +301,18 @@ await page.keyboard.press("Meta+Enter");
 await idle();
 check("Cmd+Enter opens the deck", (await page.locator("[data-present-overlay]").count()) === 1);
 
-const boxIn = (stage, id) =>
-  page.evaluate(
-    ([s, elId]) => {
-      const root = document.querySelector(s);
-      const n = root?.querySelector(`[data-element-id="${CSS.escape(elId)}"]`);
-      if (!n) return null;
-      const b = n.getBoundingClientRect();
-      return { left: Math.round(b.left), top: Math.round(b.top), width: Math.round(b.width) };
-    },
-    [stage, id]
-  );
+const boxIn = (_stage, id) =>
+  page.evaluate((elId) => {
+    const b = window.__FISH_BRIDGE__.getPresentScreenBox(elId);
+    if (!b) return null;
+    return { left: Math.round(b.left), top: Math.round(b.top), width: Math.round(b.width) };
+  }, id);
 
-// The element's own group carries its alpha, which is where a pair's
-// interpolated one lands.
-const alphaIn = (stage, id) =>
-  page.evaluate(
-    ([s, elId]) => {
-      const root = document.querySelector(s);
-      const n = root?.querySelector(`[data-element-id="${CSS.escape(elId)}"]`);
-      const v = n?.getAttribute("opacity");
-      return v === null || v === undefined ? null : Number(v);
-    },
-    [stage, id]
-  );
+const alphaIn = (_stage, id) =>
+  page.evaluate((elId) => {
+    const info = window.__FISH_BRIDGE__.getPresentNodeInfo(elId);
+    return info ? info.opacity : null;
+  }, id);
 
 await page.keyboard.press("ArrowRight");
 await page.waitForTimeout(150);

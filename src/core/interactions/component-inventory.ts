@@ -56,8 +56,8 @@ function componentSetNodes(doc: DesignDocument): Map<string, ComponentSetElement
   const nodes = new Map<string, ComponentSetElement>();
   const pages = doc.pages ?? [];
   for (const page of pages) {
-    for (const el of flattenElements(page.children || [])) {
-      if (el.type === "componentSet") nodes.set(el.id, el as ComponentSetElement);
+    for (const [id, setNode] of scanPage(page).setNodes) {
+      nodes.set(id, setNode);
     }
   }
   return nodes;
@@ -214,29 +214,22 @@ export function propertyValue(el: DesignElement, property: ComponentOverride["pr
   return (el as unknown as Record<string, unknown>)[property];
 }
 
-const masterIndexCache = new WeakMap<DesignDocument, Map<string, DesignElement>[]>();
+const pageElementIndexCache = new WeakMap<Page, Map<string, DesignElement>>();
 
-function masterPageIndex(doc: DesignDocument): Map<string, DesignElement>[] {
-  const cached = masterIndexCache.get(doc);
+function pageElementIndex(page: Page): Map<string, DesignElement> {
+  const cached = pageElementIndexCache.get(page);
   if (cached) return cached;
-
-  const pageIndex = (els: DesignElement[] | undefined): Map<string, DesignElement> => {
-    const map = new Map<string, DesignElement>();
-    for (const el of flattenElements(els || [])) {
-      if (!map.has(el.id)) map.set(el.id, el);
-    }
-    return map;
-  };
-
-  const pages = (doc.pages ?? []).map((page) => pageIndex(page.children));
-
-  masterIndexCache.set(doc, pages);
-  return pages;
+  const map = new Map<string, DesignElement>();
+  for (const el of flattenElements(page.children || [])) {
+    if (!map.has(el.id)) map.set(el.id, el);
+  }
+  pageElementIndexCache.set(page, map);
+  return map;
 }
 
 export function findMasterComponent(doc: DesignDocument, componentId: string): ComponentElement | null {
-  for (const page of masterPageIndex(doc)) {
-    const found = page.get(componentId);
+  for (const page of doc.pages ?? []) {
+    const found = pageElementIndex(page).get(componentId);
     if (found && found.type === "component") return found as ComponentElement;
   }
   return null;
@@ -245,6 +238,7 @@ export function findMasterComponent(doc: DesignDocument, componentId: string): C
 interface PageComponentScan {
   entries: Array<Omit<ComponentEntry, "instanceCount">>;
   instanceCounts: Map<string, number>;
+  setNodes: Map<string, ComponentSetElement>;
 }
 
 const pageScanCache = new WeakMap<Page, PageComponentScan>();
@@ -254,6 +248,7 @@ function scanPage(page: Page): PageComponentScan {
   if (hit) return hit;
   const entries: Array<Omit<ComponentEntry, "instanceCount">> = [];
   const instanceCounts = new Map<string, number>();
+  const setNodes = new Map<string, ComponentSetElement>();
   for (const el of flattenElements(page.children || [])) {
     if (el.type === "instance") {
       const cid = (el as InstanceElement).componentId;
@@ -271,9 +266,11 @@ function scanPage(page: Page): PageComponentScan {
         setId: comp.setId,
         variantProperties: comp.variantProperties
       });
+    } else if (el.type === "componentSet") {
+      setNodes.set(el.id, el as ComponentSetElement);
     }
   }
-  const scan = { entries, instanceCounts };
+  const scan = { entries, instanceCounts, setNodes };
   pageScanCache.set(page, scan);
   return scan;
 }

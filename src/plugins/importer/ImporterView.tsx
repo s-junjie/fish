@@ -46,7 +46,6 @@ export function ImporterView({ context }: { context: PluginHostContext }) {
     }
     console.error("Failed to import HTML:", err);
     const message = err instanceof Error && err.message ? s.htmlFailedWithError(err.message) : s.htmlFailed;
-    context.notify(message);
     setStatus({ kind: "error", message });
   };
 
@@ -95,7 +94,6 @@ export function ImporterView({ context }: { context: PluginHostContext }) {
       setStatus({ kind: "error", message: s.unsupportedInput });
     } catch (err) {
       const message = err instanceof Error && err.message ? err.message : s.figmaFailed;
-      context.notify(message);
       setStatus({ kind: "error", message });
     } finally {
       busyRef.current = false;
@@ -152,7 +150,6 @@ export function ImporterView({ context }: { context: PluginHostContext }) {
       }
     } catch (err) {
       const message = err instanceof Error && err.message ? err.message : s.figmaFailed;
-      context.notify(message);
       setStatus({ kind: "error", message });
     } finally {
       busyRef.current = false;

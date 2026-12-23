@@ -176,6 +176,8 @@ export function splitDeclarations(body: string, baseLine: number): Array<{ text:
   let buf = "";
   let quote: string | null = null;
   let parenDepth = 0;
+  let braceDepth = 0;
+  let bracketDepth = 0;
   let line = baseLine;
   let declLine = baseLine;
 
@@ -217,12 +219,25 @@ export function splitDeclarations(body: string, baseLine: number): Array<{ text:
       buf += ch;
       continue;
     }
-    if (ch === ";" && parenDepth === 0) {
+    if (ch === "{" || ch === "[") {
+      if (buf.trim().length === 0) declLine = line;
+      if (ch === "{") braceDepth += 1;
+      else bracketDepth += 1;
+      buf += ch;
+      continue;
+    }
+    if (ch === "}" || ch === "]") {
+      if (ch === "}" && braceDepth > 0) braceDepth -= 1;
+      if (ch === "]" && bracketDepth > 0) bracketDepth -= 1;
+      buf += ch;
+      continue;
+    }
+    if (ch === ";" && parenDepth === 0 && braceDepth === 0 && bracketDepth === 0) {
       flush();
       continue;
     }
     if (ch === "\n") {
-      if (parenDepth === 0) {
+      if (parenDepth === 0 && braceDepth === 0 && bracketDepth === 0) {
         flush();
         line += 1;
         declLine = line;

@@ -467,16 +467,43 @@ export async function loadByokConfig(): Promise<ByokConfig> {
   }
 }
 
+function normalizeEndpoint(url: string): string {
+  return url.trim().replace(/\/+$/, "");
+}
+
+function endpointMoved(previous: ProviderProfile | undefined, next: ProviderProfile): boolean {
+  if (!previous) return false;
+  return (
+    previous.provider !== next.provider ||
+    normalizeEndpoint(previous.baseUrl) !== normalizeEndpoint(next.baseUrl)
+  );
+}
+
+async function previousPersistedProfiles(): Promise<ProviderProfile[]> {
+  const raw = await readPersistedByokConfig();
+  if (!raw) return [];
+  try {
+    return listProfiles(hydrateConfig(raw));
+  } catch {
+    return [];
+  }
+}
+
 async function persistByokConfig(cfg: ByokConfig): Promise<void> {
   const profiles = listProfiles(cfg);
   const profileIds = new Set(profiles.map((p) => p.profileId));
   const storedIds = await listStoredSecretIds();
+  const previous = await previousPersistedProfiles();
   for (const profile of profiles) {
     const key = (profile.apiKey ?? "").trim();
+    const moved = endpointMoved(
+      previous.find((p) => p.profileId === profile.profileId),
+      profile
+    );
     if (key) {
       const sealed = await sealSecret(profile.profileId, key);
       if (sealed) storedIds.add(profile.profileId);
-    } else if (profile.apiKeyCleared && storedIds.has(profile.profileId)) {
+    } else if ((moved || profile.apiKeyCleared) && storedIds.has(profile.profileId)) {
       await deleteStoredSecret(profile.profileId);
       storedIds.delete(profile.profileId);
     }

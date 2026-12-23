@@ -1,6 +1,6 @@
 import {
   ComponentElement,
-  ContainerElement,
+  ComponentSetElement,
   DesignDocument,
   DesignElement,
   Effect,
@@ -8,17 +8,20 @@ import {
   Paint,
   PaintStyle,
   PathElement,
-  RectElement
+  RectElement,
+  ShaderDef
 } from "../dsl/types";
+import { isAnimatedShaderPaint } from "./canvas2d-shader";
+import { isNeutralColorFilter } from "../dsl/color-filter";
 import { clipsAxes, clipsContent, resolveOverflow } from "../dsl/overflow";
-import { isContainer } from "../geometry/tree-ops";
 import { childScrollOffset } from "../geometry/scroll-bounds";
 import { elementPivot, elementTransformMatrix } from "../geometry/transforms";
 import { identityMatrix, invert, Matrix2D, multiply, translation } from "../geometry/matrix";
 import { transformBoundsToAABB } from "../geometry/bounds";
 import { getShapeLocalPath } from "../geometry/gradient-utils";
 import { compileBooleanElement } from "../geometry/boolean-compile";
-import { rectToPathData } from "../compile";
+import { resolveInstanceShapePath } from "../geometry/shape-path";
+import { visibleVariants } from "../layout/component-set";
 import {
   resolveInstanceBox,
   resolveInstanceNumberMode,
@@ -29,9 +32,23 @@ import {
 import { resolveInstanceContent } from "../interactions/instance-resolve";
 import { getActiveNumberMode, getActiveTheme } from "../interactions/mode-ops";
 import { styleTables } from "../interactions/style-tables";
-import { heldMaster } from "../interactions/detached-masters";
+import { getHeldMastersVersion, heldMaster } from "../interactions/detached-masters";
+import { onPathGuide } from "../geometry/on-path";
+import { tiltParamsOf, tiltProjectedAABB } from "../geometry/projection";
+import { findElementById } from "../geometry/tree-ops";
 import { buildReferenceRegistry, findMasterComponentFast, type ReferenceRegistry } from "../../ui/canvas/reference-registry";
-import { SpatialIndex } from "./spatial-index";
+import { objectHash } from "../persistence/hash";
+import type { SceneOnPathGuide } from "./canvas2d-on-path";
+import {
+  buildLocalSpatial,
+  getCachedRootSubtree,
+  hashMixNumber,
+  hashMixString,
+  hashMixValue,
+  setCachedRootSubtree,
+  shiftRenderNodes
+} from "./scene-cache";
+import { CompositeSpatialIndex, SpatialIndex, type SpatialChunk, type SpatialQuery } from "./spatial-index";
 
 export interface ClipStep {
   worldMatrix: Matrix2D;
@@ -44,12 +61,22 @@ export interface ClipStep {
 export interface MaskBinding {
   maskNodeIndex: number;
   maskPathD: string;
+  fillRule: CanvasFillRule;
   worldMatrix: Matrix2D;
   invMatrix: Matrix2D | null;
   width: number;
   height: number;
   invert?: boolean;
   mode?: "alpha" | "luminance";
+  isSimpleClip: boolean;
+  isZeroAlpha: boolean;
+}
+
+export interface SceneRect {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
 }
 
 export interface RenderNode {
@@ -71,6 +98,7 @@ export interface RenderNode {
   paintMaxX: number;
   paintMaxY: number;
   opacity: number;
+  localOpacity: number;
   effectiveOpacity: number;
   blendMode: string;
   fills: Paint[];
@@ -79,23 +107,32 @@ export interface RenderNode {
   shapePathD: string;
   fillRule: CanvasFillRule;
   clips: ClipStep[];
-  mask: MaskBinding | null;
+  masks: MaskBinding[];
   isMask: boolean;
   isDerived: boolean;
+  locked: boolean;
+  isMissingMaster: boolean;
+  needsGroupLayer: boolean;
   instanceBox: InstanceBox | null;
   theme: string;
   numberMode: string;
   depth: number;
   parentIndex: number;
   subtreeEndIndex: number;
+  contentSig: string;
 }
 
 export interface RenderScene {
   revision: number;
   nodes: RenderNode[];
   byId: Map<string, RenderNode>;
-  spatial: SpatialIndex;
+  spatial: SpatialQuery;
   assetUriById: Map<string, string>;
+  assetRectsByUri: Map<string, SceneRect[]>;
+  onPathGuides: Map<string, SceneOnPathGuide>;
+  textRects: SceneRect[];
+  shaders?: readonly ShaderDef[];
+  hasAnimatedShaders: boolean;
   totalMinX: number;
   totalMinY: number;
   totalMaxX: number;
@@ -107,42 +144,95 @@ let nextRevision = 1;
 export function compileRenderScene(
   doc: DesignDocument,
   elements: DesignElement[],
-  options?: { theme?: string; numberMode?: string; booleanPreview?: boolean }
+  options?: {
+    theme?: string;
+    numberMode?: string;
+    booleanPreview?: boolean;
+    applyNodeState?: (el: DesignElement) => DesignElement;
+  }
 ): RenderScene {
   const registry = buildReferenceRegistry(doc);
   const tables = styleTables(doc);
   const rootTheme = options?.theme ?? getActiveTheme(doc);
   const rootNumberMode = options?.numberMode ?? getActiveNumberMode(doc);
+  const applyNodeState = options?.applyNodeState;
 
   const assetUriById = new Map<string, string>();
+  const assetSigById = new Map<string, string>();
   for (const asset of doc.assets ?? []) {
-    if (asset.id && asset.uri) assetUriById.set(asset.id, asset.uri);
+    if (asset.id && asset.uri) {
+      const u = asset.uri;
+      assetUriById.set(asset.id, u);
+      const sig =
+        u.length > 65536
+          ? `${u.length}:${hashString(u.slice(0, 1024))}:${hashString(u.slice(u.length >> 1, (u.length >> 1) + 1024))}:${hashString(u.slice(-1024))}`
+          : `${u.length}:${objectHash(asset, u)}`;
+      assetSigById.set(asset.id, sig);
+    }
   }
 
   const nodes: RenderNode[] = [];
   const byId = new Map<string, RenderNode>();
+  const assetRectsByUri = new Map<string, SceneRect[]>();
+  const onPathGuides = new Map<string, SceneOnPathGuide>();
+  const textRects: SceneRect[] = [];
+  collectOnPathGuides(elements, elements, onPathGuides);
+  const shadersSig = doc.shaders?.length
+    ? doc.shaders.map((s) => `${s.id}:${hashString(s.source)}`).join(",")
+    : "";
+  const envKey = `${rootTheme}|${rootNumberMode}|${options?.booleanPreview ? 1 : 0}|${shadersSig}`;
+  const heldMastersVersion = getHeldMastersVersion();
+  const canUseRootCache = !applyNodeState && onPathGuides.size === 0;
+  let activeSubtreeHasInstance = false;
+  let activeSubtreeHasStyleRef = false;
+  let activeSubtreeAssetIds: Set<string> | null = null;
+  let activeSubtreeTextRects: SceneRect[] | null = null;
+  let activeSubtreeAssetRects: Array<{ assetId: string; rect: SceneRect }> | null = null;
 
   const findMaster = (componentId: string): ComponentElement | null =>
     (findMasterComponentFast(doc, componentId, registry) ?? heldMaster(componentId)) as ComponentElement | null;
+
+  const recordAssetRect = (assetId: string | undefined, rect: SceneRect) => {
+    if (!assetId) return;
+    activeSubtreeAssetIds?.add(assetId);
+    activeSubtreeAssetRects?.push({ assetId, rect });
+    const uri = assetUriById.get(assetId);
+    if (!uri) return;
+    let list = assetRectsByUri.get(uri);
+    if (!list) {
+      list = [];
+      assetRectsByUri.set(uri, list);
+    }
+    list.push(rect);
+  };
 
   const visitList = (
     list: DesignElement[],
     parentMatrix: Matrix2D,
     parentOpacity: number,
     parentClips: ClipStep[],
+    parentMasks: MaskBinding[],
+    parentLocked: boolean,
     inheritedTheme: string,
     inheritedNumberMode: string,
     depth: number,
     parentIndex: number,
-    isDerived: boolean
+    isDerived: boolean,
+    parentIsMask = false
   ) => {
     let activeMask: MaskBinding | null = null;
 
     for (let i = 0; i < list.length; i++) {
-      const el = list[i];
-      if (!el) continue;
+      const rawEl = list[i];
+      if (!rawEl) continue;
+      const el = isDerived && applyNodeState ? applyNodeState(rawEl) : rawEl;
       if (el.visible === false && !el.isMask) continue;
 
+      if (el.type === "instance") activeSubtreeHasInstance = true;
+      const styleRefEl = el as { fillStyleId?: string; strokeStyleId?: string; textStyleId?: string; effectStyleId?: string; layoutGuideStyleId?: string };
+      if (styleRefEl.fillStyleId || styleRefEl.strokeStyleId || styleRefEl.textStyleId || styleRefEl.effectStyleId || styleRefEl.layoutGuideStyleId) {
+        activeSubtreeHasStyleRef = true;
+      }
       const master = el.type === "instance" ? findMaster((el as InstanceElement).componentId) : null;
       const elTheme =
         el.type === "instance"
@@ -162,6 +252,7 @@ export function compileRenderScene(
         el.type === "instance" && master
           ? resolveInstanceBox(el as InstanceElement, master, instanceContent ?? undefined, resolveOpts)
           : null;
+      const isMissingMaster = el.type === "instance" && (!master || !instanceBox);
 
       const boxW = Number.isFinite(instanceBox ? instanceBox.width : el.width)
         ? (instanceBox ? instanceBox.width : el.width)
@@ -186,7 +277,27 @@ export function compileRenderScene(
       const fillRule: CanvasFillRule =
         el.type === "boolean" || (el as PathElement).fillRule === "evenodd" ? "evenodd" : "nonzero";
 
-      const localRect = computeLocalGeometryRect(el, boxW, boxH);
+      let localRect = computeLocalGeometryRect(el, boxW, boxH);
+      const tilted = tiltParamsOf(el) !== null;
+      if (tilted) {
+        const proj = tiltProjectedAABB(
+          { x: 0, y: 0, width: boxW, height: boxH, rotateX: el.rotateX, rotateY: el.rotateY, perspective: el.perspective },
+          localRect
+        );
+        if (proj) localRect = proj;
+      }
+      if (el.type === "text" && onPathGuides.has(el.id)) {
+        const target = findElementById(elements, el.onPath!.pathId);
+        if (target) {
+          const fs = el.style?.fontSize || 24;
+          localRect = {
+            x: (target.x || 0) - safeX - fs,
+            y: (target.y || 0) - safeY - fs,
+            width: Math.max(1, target.width || 0) + fs * 2,
+            height: Math.max(1, target.height || 0) + fs * 2
+          };
+        }
+      }
       const worldAABB = transformBoundsToAABB(localRect, worldMatrix) ?? {
         x: worldMatrix.e,
         y: worldMatrix.f,
@@ -194,7 +305,7 @@ export function compileRenderScene(
         height: Math.max(1, boxH)
       };
 
-      const pad = computePaintOutset(strokes, effects);
+      const pad = computePaintOutset(el, strokes, effects);
       const scaleEstimate = Math.max(
         Math.hypot(worldMatrix.a, worldMatrix.b),
         Math.hypot(worldMatrix.c, worldMatrix.d),
@@ -203,10 +314,35 @@ export function compileRenderScene(
       const worldPad = pad * scaleEstimate;
 
       const opacity = typeof el.opacity === "number" ? el.opacity : 1;
-      const effectiveOpacity = parentOpacity * opacity;
       const blendMode = el.blendMode || "normal";
+      const nodeLocked = parentLocked || el.locked === true;
+
+      const isFrameLike = el.type === "frame" || el.type === "component" || el.type === "componentSet";
+      const containerChildren =
+        el.type === "componentSet"
+          ? visibleVariants(el as ComponentSetElement)
+          : isFrameLike
+            ? el.children ?? []
+            : el.type === "instance" && instanceContent
+              ? instanceContent.children
+              : null;
+      const hasChildren = Boolean(containerChildren && containerChildren.length > 0);
+      const needsGroupLayer = tilted || (hasChildren && containerNeedsGroupLayer(opacity, blendMode, el.adjust, effects));
+
+      const nodeIsMask = parentIsMask || Boolean(el.isMask);
+      const effectiveOpacity = parentOpacity * opacity;
+      const nodeMasks = el.isMask
+        ? parentMasks
+        : activeMask
+          ? [...parentMasks, activeMask]
+          : parentMasks;
 
       const nodeIndex = nodes.length;
+      const paintMinX = worldAABB.x - worldPad;
+      const paintMinY = worldAABB.y - worldPad;
+      const paintMaxX = worldAABB.x + worldAABB.width + worldPad;
+      const paintMaxY = worldAABB.y + worldAABB.height + worldPad;
+
       const node: RenderNode = {
         index: nodeIndex,
         id: el.id,
@@ -221,11 +357,12 @@ export function compileRenderScene(
         minY: worldAABB.y,
         maxX: worldAABB.x + worldAABB.width,
         maxY: worldAABB.y + worldAABB.height,
-        paintMinX: worldAABB.x - worldPad,
-        paintMinY: worldAABB.y - worldPad,
-        paintMaxX: worldAABB.x + worldAABB.width + worldPad,
-        paintMaxY: worldAABB.y + worldAABB.height + worldPad,
+        paintMinX,
+        paintMinY,
+        paintMaxX,
+        paintMaxY,
         opacity,
+        localOpacity: opacity,
         effectiveOpacity,
         blendMode,
         fills,
@@ -234,34 +371,31 @@ export function compileRenderScene(
         shapePathD,
         fillRule,
         clips: parentClips,
-        mask: el.isMask ? null : activeMask,
-        isMask: Boolean(el.isMask),
+        masks: nodeMasks,
+        isMask: nodeIsMask,
         isDerived: isDerived || Boolean((el as { __instanceId?: string }).__instanceId),
+        locked: nodeLocked,
+        isMissingMaster,
+        needsGroupLayer,
         instanceBox,
         theme: elTheme,
         numberMode: elNumberMode,
         depth,
         parentIndex,
-        subtreeEndIndex: nodeIndex
+        subtreeEndIndex: nodeIndex,
+        contentSig: ""
       };
 
       nodes.push(node);
       byId.set(el.id, node);
 
-      if (el.isMask) {
-        activeMask = {
-          maskNodeIndex: nodeIndex,
-          maskPathD: shapePathD,
-          worldMatrix,
-          invMatrix,
-          width: boxW,
-          height: boxH,
-          invert: Boolean(el.maskInvert),
-          mode: el.maskMode ?? "alpha"
-        };
+      if (!parentIsMask && el.isMask) {
+        activeMask = buildMaskBinding(el, nodeIndex, shapePathD, fillRule, worldMatrix, invMatrix, boxW, boxH, fills, effects, hasChildren);
       }
 
-      if ((el.type === "frame" || el.type === "component" || el.type === "componentSet") && el.children?.length) {
+      const childParentOpacity = needsGroupLayer ? 1 : effectiveOpacity;
+
+      if (isFrameLike && containerChildren && containerChildren.length > 0) {
         const clipped = el.type !== "componentSet" && clipsContent(el);
         const childClips = clipped && shapePathD
           ? [...parentClips, { worldMatrix, invMatrix, pathD: shapePathD, width: boxW, height: boxH }]
@@ -272,83 +406,262 @@ export function compileRenderScene(
 
         if (!hasScroll) {
           visitList(
-            el.children,
+            containerChildren,
             worldMatrix,
-            effectiveOpacity,
+            childParentOpacity,
             childClips,
+            nodeMasks,
+            nodeLocked,
             elTheme,
             elNumberMode,
             depth + 1,
             nodeIndex,
-            node.isDerived
+            node.isDerived,
+            nodeIsMask
           );
         } else {
-          for (const child of el.children) {
+          for (const child of containerChildren) {
             const { offsetX, offsetY } = childScrollOffset(child, el as any, sx, sy);
             const childBase = offsetX !== 0 || offsetY !== 0 ? multiply(worldMatrix, translation(offsetX, offsetY)) : worldMatrix;
             visitList(
               [child],
               childBase,
-              effectiveOpacity,
+              childParentOpacity,
               childClips,
+              nodeMasks,
+              nodeLocked,
               elTheme,
               elNumberMode,
               depth + 1,
               nodeIndex,
-              node.isDerived
+              node.isDerived,
+              nodeIsMask
             );
           }
         }
       } else if (el.type === "instance" && instanceContent && instanceContent.children.length > 0) {
-        const clipped = clipsAxes(resolveOverflow(el, instanceBox ?? null));
+        const inst = el as InstanceElement;
+        const clipped = clipsAxes(resolveOverflow(inst, instanceBox ?? null));
         const childClips = clipped && shapePathD
           ? [...parentClips, { worldMatrix, invMatrix, pathD: shapePathD, width: boxW, height: boxH }]
           : parentClips;
-        visitList(
-          instanceContent.children,
-          worldMatrix,
-          effectiveOpacity,
-          childClips,
-          elTheme,
-          elNumberMode,
-          depth + 1,
-          nodeIndex,
-          true
-        );
+        const sx = (inst.scrollX !== undefined ? inst.scrollX : instanceBox?.scrollX) || 0;
+        const sy = (inst.scrollY !== undefined ? inst.scrollY : instanceBox?.scrollY) || 0;
+        const hasScroll = (sx !== 0 || sy !== 0) && clipped;
+
+        if (!hasScroll) {
+          visitList(
+            instanceContent.children,
+            worldMatrix,
+            childParentOpacity,
+            childClips,
+            nodeMasks,
+            nodeLocked,
+            elTheme,
+            elNumberMode,
+            depth + 1,
+            nodeIndex,
+            true,
+            nodeIsMask
+          );
+        } else {
+          for (const child of instanceContent.children) {
+            const { offsetX, offsetY } = childScrollOffset(child, inst as any, sx, sy, master ?? undefined);
+            const childBase = offsetX !== 0 || offsetY !== 0 ? multiply(worldMatrix, translation(offsetX, offsetY)) : worldMatrix;
+            visitList(
+              [child],
+              childBase,
+              childParentOpacity,
+              childClips,
+              nodeMasks,
+              nodeLocked,
+              elTheme,
+              elNumberMode,
+              depth + 1,
+              nodeIndex,
+              true,
+              nodeIsMask
+            );
+          }
+        }
       }
 
       node.subtreeEndIndex = nodes.length - 1;
+
+      if (needsGroupLayer && node.subtreeEndIndex > nodeIndex) {
+        let gMinX = node.paintMinX;
+        let gMinY = node.paintMinY;
+        let gMaxX = node.paintMaxX;
+        let gMaxY = node.paintMaxY;
+        for (let k = nodeIndex + 1; k <= node.subtreeEndIndex; k++) {
+          const desc = nodes[k];
+          if (desc.paintMinX < gMinX) gMinX = desc.paintMinX;
+          if (desc.paintMinY < gMinY) gMinY = desc.paintMinY;
+          if (desc.paintMaxX > gMaxX) gMaxX = desc.paintMaxX;
+          if (desc.paintMaxY > gMaxY) gMaxY = desc.paintMaxY;
+        }
+        node.paintMinX = gMinX - worldPad;
+        node.paintMinY = gMinY - worldPad;
+        node.paintMaxX = gMaxX + worldPad;
+        node.paintMaxY = gMaxY + worldPad;
+      }
+
+      const paintRect: SceneRect = {
+        minX: node.paintMinX,
+        minY: node.paintMinY,
+        maxX: node.paintMaxX,
+        maxY: node.paintMaxY
+      };
+      if (el.type === "text") {
+        textRects.push(paintRect);
+        activeSubtreeTextRects?.push(paintRect);
+      }
+      for (const fill of fills) {
+        if (fill.type === "image") recordAssetRect(fill.assetId, paintRect);
+      }
+      const posterAssetId = (el as { posterAssetId?: string }).posterAssetId;
+      if (posterAssetId) recordAssetRect(posterAssetId, paintRect);
+      if (el.type === "video" && el.assetId) recordAssetRect(el.assetId, paintRect);
+
+      node.contentSig = computeContentSig(node, assetSigById);
     }
   };
 
-  visitList(elements, identityMatrix(), 1, [], rootTheme, rootNumberMode, 0, -1, false);
-
-  const count = nodes.length;
-  const minXs = new Float64Array(count);
-  const minYs = new Float64Array(count);
-  const maxXs = new Float64Array(count);
-  const maxYs = new Float64Array(count);
+  const chunks: SpatialChunk[] = [];
   let totalMinX = Infinity;
   let totalMinY = Infinity;
   let totalMaxX = -Infinity;
   let totalMaxY = -Infinity;
+  let rootHasPriorMask = false;
 
-  for (let i = 0; i < count; i++) {
-    const n = nodes[i];
-    const x0 = Number.isFinite(n.paintMinX) ? n.paintMinX : 0;
-    const y0 = Number.isFinite(n.paintMinY) ? n.paintMinY : 0;
-    const x1 = Number.isFinite(n.paintMaxX) ? n.paintMaxX : x0;
-    const y1 = Number.isFinite(n.paintMaxY) ? n.paintMaxY : y0;
-    minXs[i] = x0;
-    minYs[i] = y0;
-    maxXs[i] = x1;
-    maxYs[i] = y1;
-    if (x0 < totalMinX) totalMinX = x0;
-    if (y0 < totalMinY) totalMinY = y0;
-    if (x1 > totalMaxX) totalMaxX = x1;
-    if (y1 > totalMaxY) totalMaxY = y1;
+  for (let r = 0; r < elements.length; r++) {
+    const rootEl = elements[r];
+    if (!rootEl) continue;
+    if (rootEl.isMask) {
+      rootHasPriorMask = true;
+    }
+    if (rootHasPriorMask) {
+      const restStart = nodes.length;
+      activeSubtreeAssetIds = null;
+      activeSubtreeTextRects = null;
+      activeSubtreeAssetRects = null;
+      visitList(elements.slice(r), identityMatrix(), 1, [], [], false, rootTheme, rootNumberMode, 0, -1, false);
+      if (nodes.length > restStart) {
+        const built = buildLocalSpatial(nodes, restStart, nodes.length);
+        chunks.push({
+          baseIndex: restStart,
+          minX: built.minX,
+          minY: built.minY,
+          maxX: built.maxX,
+          maxY: built.maxY,
+          index: built.spatial
+        });
+        if (built.minX < totalMinX) totalMinX = built.minX;
+        if (built.minY < totalMinY) totalMinY = built.minY;
+        if (built.maxX > totalMaxX) totalMaxX = built.maxX;
+        if (built.maxY > totalMaxY) totalMaxY = built.maxY;
+      }
+      break;
+    }
+
+    if (canUseRootCache) {
+      const cached = getCachedRootSubtree(rootEl, envKey, doc.styles, doc.components, doc.pages, heldMastersVersion, assetSigById);
+      if (cached) {
+        const baseIndex = nodes.length;
+        const shifted = shiftRenderNodes(cached.nodes, baseIndex);
+        for (let k = 0; k < shifted.length; k++) {
+          const n = shifted[k];
+          nodes.push(n);
+          byId.set(n.id, n);
+        }
+        for (let k = 0; k < cached.textRects.length; k++) {
+          textRects.push(cached.textRects[k]);
+        }
+        for (let k = 0; k < cached.assetRects.length; k++) {
+          const ar = cached.assetRects[k];
+          const uri = assetUriById.get(ar.assetId);
+          if (!uri) continue;
+          let list = assetRectsByUri.get(uri);
+          if (!list) {
+            list = [];
+            assetRectsByUri.set(uri, list);
+          }
+          list.push(ar.rect);
+        }
+        if (shifted.length > 0) {
+          chunks.push({
+            baseIndex,
+            minX: cached.minX,
+            minY: cached.minY,
+            maxX: cached.maxX,
+            maxY: cached.maxY,
+            index: cached.localSpatial
+          });
+          if (cached.minX < totalMinX) totalMinX = cached.minX;
+          if (cached.minY < totalMinY) totalMinY = cached.minY;
+          if (cached.maxX > totalMaxX) totalMaxX = cached.maxX;
+          if (cached.maxY > totalMaxY) totalMaxY = cached.maxY;
+        }
+        continue;
+      }
+    }
+
+    const startIdx = nodes.length;
+    activeSubtreeHasInstance = false;
+    activeSubtreeHasStyleRef = false;
+    activeSubtreeAssetIds = canUseRootCache ? new Set<string>() : null;
+    activeSubtreeTextRects = canUseRootCache ? [] : null;
+    activeSubtreeAssetRects = canUseRootCache ? [] : null;
+
+    visitList([rootEl], identityMatrix(), 1, [], [], false, rootTheme, rootNumberMode, 0, -1, false);
+
+    const endIdx = nodes.length;
+    if (endIdx > startIdx) {
+      const built = buildLocalSpatial(nodes, startIdx, endIdx);
+      chunks.push({
+        baseIndex: startIdx,
+        minX: built.minX,
+        minY: built.minY,
+        maxX: built.maxX,
+        maxY: built.maxY,
+        index: built.spatial
+      });
+      if (built.minX < totalMinX) totalMinX = built.minX;
+      if (built.minY < totalMinY) totalMinY = built.minY;
+      if (built.maxX > totalMaxX) totalMaxX = built.maxX;
+      if (built.maxY > totalMaxY) totalMaxY = built.maxY;
+
+      if (canUseRootCache) {
+        const subNodes = startIdx === 0 ? nodes.slice(0, endIdx) : shiftRenderNodes(nodes.slice(startIdx, endIdx), -startIdx);
+        const assetDeps: Array<[string, string]> = [];
+        if (activeSubtreeAssetIds) {
+          for (const id of activeSubtreeAssetIds) {
+            assetDeps.push([id, assetSigById.get(id) ?? ""]);
+          }
+        }
+        setCachedRootSubtree(rootEl, {
+          envKey,
+          hasInstance: activeSubtreeHasInstance,
+          hasStyleRef: activeSubtreeHasStyleRef,
+          heldMastersVersion,
+          stylesRef: doc.styles,
+          componentsRef: doc.components,
+          pagesRef: doc.pages,
+          assetDeps,
+          nodes: subNodes,
+          localSpatial: built.spatial,
+          textRects: activeSubtreeTextRects ?? [],
+          assetRects: activeSubtreeAssetRects ?? [],
+          minX: built.minX,
+          minY: built.minY,
+          maxX: built.maxX,
+          maxY: built.maxY
+        });
+      }
+    }
   }
 
+  const count = nodes.length;
   if (count === 0) {
     totalMinX = 0;
     totalMinY = 0;
@@ -356,12 +669,43 @@ export function compileRenderScene(
     totalMaxY = 0;
   }
 
+  const spatial: SpatialQuery =
+    chunks.length === 0
+      ? new SpatialIndex(0, new Float64Array(0), new Float64Array(0), new Float64Array(0), new Float64Array(0))
+      : chunks.length === 1 && chunks[0].baseIndex === 0
+        ? chunks[0].index
+        : new CompositeSpatialIndex(chunks, count);
+
+  let hasAnimatedShaders = false;
+  for (let i = 0; i < nodes.length && !hasAnimatedShaders; i++) {
+    const n = nodes[i];
+    for (let j = 0; j < n.fills.length; j++) {
+      if (isAnimatedShaderPaint(n.fills[j])) {
+        hasAnimatedShaders = true;
+        break;
+      }
+    }
+    if (!hasAnimatedShaders) {
+      for (let j = 0; j < n.strokes.length; j++) {
+        if (isAnimatedShaderPaint(n.strokes[j]?.paint)) {
+          hasAnimatedShaders = true;
+          break;
+        }
+      }
+    }
+  }
+
   return {
     revision: nextRevision++,
     nodes,
     byId,
-    spatial: new SpatialIndex(count, minXs, minYs, maxXs, maxYs),
+    spatial,
     assetUriById,
+    assetRectsByUri,
+    onPathGuides,
+    textRects,
+    shaders: doc.shaders,
+    hasAnimatedShaders,
     totalMinX,
     totalMinY,
     totalMaxX,
@@ -371,38 +715,270 @@ export function compileRenderScene(
 
 export function diffSceneDirtyRects(
   prev: RenderScene | null,
-  next: RenderScene
-): Array<{ minX: number; minY: number; maxX: number; maxY: number }> | null {
+  next: RenderScene,
+  ignoreIds?: ReadonlySet<string> | null
+): SceneRect[] | null {
   if (!prev) return null;
-  const dirty: Array<{ minX: number; minY: number; maxX: number; maxY: number }> = [];
+  const dirty: SceneRect[] = [];
 
   for (const node of next.nodes) {
+    const ignored = Boolean(ignoreIds && ignoreIds.has(node.id));
     const old = prev.byId.get(node.id);
+    if (old === node) continue;
     if (!old) {
-      dirty.push({ minX: node.paintMinX, minY: node.paintMinY, maxX: node.paintMaxX, maxY: node.paintMaxY });
+      if (!ignored) {
+        dirty.push({ minX: node.paintMinX, minY: node.paintMinY, maxX: node.paintMaxX, maxY: node.paintMaxY });
+      }
       continue;
     }
     if (
-      old.el !== node.el ||
+      (!node.isDerived && !old.isDerived && old.el !== node.el) ||
       old.index !== node.index ||
       old.paintMinX !== node.paintMinX ||
       old.paintMinY !== node.paintMinY ||
       old.paintMaxX !== node.paintMaxX ||
       old.paintMaxY !== node.paintMaxY ||
-      old.effectiveOpacity !== node.effectiveOpacity
+      old.effectiveOpacity !== node.effectiveOpacity ||
+      old.contentSig !== node.contentSig
     ) {
-      dirty.push({ minX: old.paintMinX, minY: old.paintMinY, maxX: old.paintMaxX, maxY: old.paintMaxY });
-      dirty.push({ minX: node.paintMinX, minY: node.paintMinY, maxX: node.paintMaxX, maxY: node.paintMaxY });
+      if (!ignored) {
+        dirty.push({ minX: old.paintMinX, minY: old.paintMinY, maxX: old.paintMaxX, maxY: old.paintMaxY });
+        dirty.push({ minX: node.paintMinX, minY: node.paintMinY, maxX: node.paintMaxX, maxY: node.paintMaxY });
+      }
     }
   }
 
   for (const old of prev.nodes) {
     if (!next.byId.has(old.id)) {
+      if (ignoreIds && ignoreIds.has(old.id)) continue;
       dirty.push({ minX: old.paintMinX, minY: old.paintMinY, maxX: old.paintMaxX, maxY: old.paintMaxY });
     }
   }
 
+  if (dirty.length > 0) {
+    expandBackdropBlurDirtyRects(dirty, next);
+    expandBackdropBlurDirtyRects(dirty, prev);
+  }
+
   return dirty;
+}
+
+function expandBackdropBlurDirtyRects(dirty: SceneRect[], scene: RenderScene): void {
+  const baseCount = dirty.length;
+  for (let i = 0; i < scene.nodes.length; i++) {
+    const node = scene.nodes[i];
+    if (!node.effects || node.effects.length === 0) continue;
+    let blur = 0;
+    for (let j = 0; j < node.effects.length; j++) {
+      const ef = node.effects[j];
+      if (!ef || ef.enabled === false) continue;
+      if (ef.type === "backdrop-blur") {
+        const b = Number((ef as { blur?: number }).blur) || 0;
+        if (b > blur) blur = b;
+      } else if (ef.type === "liquid-glass") {
+        const b = Math.max(16, Number((ef as { frost?: number }).frost) || 0);
+        if (b > blur) blur = b;
+      }
+    }
+    if (blur <= 0) continue;
+    const pad = blur * 1.5 + 4;
+    for (let k = 0; k < baseCount; k++) {
+      const r = dirty[k];
+      if (
+        r.maxX >= node.paintMinX - pad &&
+        r.minX <= node.paintMaxX + pad &&
+        r.maxY >= node.paintMinY - pad &&
+        r.minY <= node.paintMaxY + pad
+      ) {
+        dirty.push({
+          minX: node.paintMinX - pad,
+          minY: node.paintMinY - pad,
+          maxX: node.paintMaxX + pad,
+          maxY: node.paintMaxY + pad
+        });
+        break;
+      }
+    }
+  }
+}
+
+function containerNeedsGroupLayer(
+  opacity: number,
+  blendMode: string,
+  adjust: DesignElement["adjust"],
+  effects: readonly Effect[]
+): boolean {
+  if (opacity < 1) return true;
+  if (blendMode && blendMode !== "normal" && blendMode !== "pass-through") return true;
+  if (adjust && !isNeutralColorFilter(adjust)) return true;
+  for (let i = 0; i < effects.length; i++) {
+    const t = effects[i]?.type;
+    if (t === "layer-blur" || t === "drop-shadow" || t === "inner-shadow" || t === "tear" || t === "liquid-glass") {
+      return true;
+    }
+  }
+  return false;
+}
+
+function buildMaskBinding(
+  el: DesignElement,
+  maskNodeIndex: number,
+  shapePathD: string,
+  fillRule: CanvasFillRule,
+  worldMatrix: Matrix2D,
+  invMatrix: Matrix2D | null,
+  boxW: number,
+  boxH: number,
+  fills: readonly Paint[],
+  effects: readonly Effect[],
+  hasChildren: boolean
+): MaskBinding {
+  const opacity = typeof el.opacity === "number" ? el.opacity : 1;
+  const mode: "alpha" | "luminance" = el.maskMode ?? "alpha";
+  const invertFlag = Boolean(el.maskInvert) && mode === "luminance";
+  const isZeroAlpha =
+    opacity <= 0 ||
+    (fills.length > 0 && fills.every((f) => typeof f.opacity === "number" && f.opacity <= 0));
+  const hasBlur = effects.some((ef) => ef.type === "layer-blur" && (Number((ef as { blur?: number }).blur) || 0) > 0);
+  const maskPathD = el.type === "text" ? ((el as { outline?: { d?: string } }).outline?.d ?? "") : shapePathD;
+  const effectiveFillRule: CanvasFillRule =
+    el.type === "text" && (el as { outline?: { fillRule?: string } }).outline?.fillRule === "evenodd"
+      ? "evenodd"
+      : fillRule;
+  const allOpaqueSolid =
+    fills.length === 0 ||
+    fills.every((f) => f.type === "solid" && (f.opacity ?? 1) === 1);
+  const luminanceWhiteOk =
+    mode !== "luminance" ||
+    fills.every((f) => f.type === "solid" && f.color.trim().toUpperCase() === "#FFFFFF");
+  const isSimpleClip =
+    !isZeroAlpha &&
+    !invertFlag &&
+    el.type !== "text" &&
+    opacity === 1 &&
+    !hasBlur &&
+    allOpaqueSolid &&
+    luminanceWhiteOk &&
+    Boolean(maskPathD) &&
+    !(hasChildren && fills.length === 0);
+
+  return {
+    maskNodeIndex,
+    maskPathD,
+    fillRule: effectiveFillRule,
+    worldMatrix,
+    invMatrix,
+    width: boxW,
+    height: boxH,
+    invert: invertFlag,
+    mode,
+    isSimpleClip,
+    isZeroAlpha
+  };
+}
+
+function hashString(s: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return (h >>> 0).toString(36);
+}
+
+function collectOnPathGuides(
+  list: readonly DesignElement[],
+  roots: DesignElement[],
+  out: Map<string, SceneOnPathGuide>
+): void {
+  for (let i = 0; i < list.length; i++) {
+    const el = list[i];
+    if (!el) continue;
+    if (el.type === "text" && el.onPath?.pathId) {
+      const guide = onPathGuide(roots, el);
+      if (guide) {
+        const target = findElementById(roots, el.onPath.pathId);
+        if (target) {
+          out.set(el.id, { ...guide, targetX: target.x || 0, targetY: target.y || 0 });
+        }
+      }
+    }
+    const children = (el as { children?: DesignElement[] }).children;
+    if (children && children.length > 0) {
+      collectOnPathGuides(children, roots, out);
+    }
+  }
+}
+
+function hashMatrix(h: number, m: Matrix2D): number {
+  h = hashMixNumber(h, m.a);
+  h = hashMixNumber(h, m.b);
+  h = hashMixNumber(h, m.c);
+  h = hashMixNumber(h, m.d);
+  h = hashMixNumber(h, m.e);
+  return hashMixNumber(h, m.f);
+}
+
+function computeContentSig(node: RenderNode, assetSigById: ReadonlyMap<string, string>): string {
+  let h1 = 0x811c9dc5;
+  h1 = hashMixString(h1, node.theme);
+  h1 = hashMixString(h1, node.numberMode);
+  h1 = hashMixString(h1, node.blendMode);
+  h1 = hashMixNumber(h1, node.localOpacity);
+  h1 = hashMixNumber(
+    h1,
+    (node.isMask ? 1 : 0) | (node.isMissingMaster ? 2 : 0) | (node.needsGroupLayer ? 4 : 0) | (node.fillRule === "evenodd" ? 8 : 0)
+  );
+  h1 = hashMatrix(h1, node.worldMatrix);
+  h1 = hashMixNumber(h1, node.shapePathD.length);
+  if (node.shapePathD.length > 0) {
+    h1 = hashMixString(h1, objectHash(node.el, node.shapePathD));
+  }
+  if (node.type === "text") {
+    const t = node.el as { content?: string; style?: unknown; spans?: unknown; runs?: unknown; onPath?: unknown };
+    h1 = hashMixString(h1, "T");
+    if (t.content) h1 = hashMixString(h1, t.content);
+    if (t.style) h1 = hashMixValue(h1, t.style);
+    if (t.spans) h1 = hashMixValue(h1, t.spans);
+    if (t.runs) h1 = hashMixValue(h1, t.runs);
+    if (t.onPath) h1 = hashMixValue(h1, t.onPath);
+  } else if (node.type === "line" || node.type === "arrow") {
+    const l = node.el as { dx?: number; dy?: number };
+    h1 = hashMixNumber(h1, l.dx ?? node.width);
+    h1 = hashMixNumber(h1, l.dy ?? node.height);
+  }
+  let h2 = 0x9e3779b1;
+  if (node.fills.length > 0) {
+    h2 = hashMixValue(h2, node.fills);
+    for (let i = 0; i < node.fills.length; i++) {
+      const f = node.fills[i];
+      if (f.type === "image") h2 = hashMixString(h2, assetSigById.get(f.assetId) ?? "");
+    }
+  }
+  if (node.strokes.length > 0) h2 = hashMixValue(h2, node.strokes);
+  if (node.effects.length > 0) h2 = hashMixValue(h2, node.effects);
+  if (node.el.adjust) h2 = hashMixValue(h2, node.el.adjust);
+  if (node.clips.length > 0) {
+    for (let i = 0; i < node.clips.length; i++) {
+      const c = node.clips[i];
+      h2 = hashMatrix(h2, c.worldMatrix);
+      h2 = hashMixString(h2, c.pathD);
+    }
+  }
+  if (node.masks.length > 0) {
+    for (let i = 0; i < node.masks.length; i++) {
+      const m = node.masks[i];
+      h2 = hashMixNumber(h2, m.maskNodeIndex);
+      h2 = hashMatrix(h2, m.worldMatrix);
+      h2 = hashMixNumber(h2, (m.invert ? 1 : 0) | (m.isSimpleClip ? 2 : 0) | (m.isZeroAlpha ? 4 : 0));
+      h2 = hashMixString(h2, m.mode ?? "alpha");
+      h2 = hashMixString(h2, m.fillRule);
+      h2 = hashMixString(h2, m.maskPathD);
+    }
+  }
+  const poster = (node.el as { posterAssetId?: string }).posterAssetId;
+  if (poster) h2 = hashMixString(h2, assetSigById.get(poster) ?? "");
+  return `${(h1 >>> 0).toString(36)}:${(h2 >>> 0).toString(36)}`;
 }
 
 function resolveActiveFills(
@@ -455,16 +1031,10 @@ function resolveShapePath(
     return compileBooleanElement(el, booleanPreview ? { preview: true } : undefined).d;
   }
   if (el.type === "instance") {
-    return rectToPathData({
-      width: w,
-      height: h,
-      borderRadius: instanceBox ? instanceBox.borderRadius : (el as any).borderRadius,
-      cornerSmoothing: instanceBox?.cornerSmoothing ?? (el as any).cornerSmoothing,
-      borderRadiusY: instanceBox?.borderRadiusY
-    } as RectElement);
+    return resolveInstanceShapePath(el as InstanceElement, instanceBox, w, h);
   }
   if (el.type === "componentSet") {
-    return rectToPathData({ width: w, height: h, borderRadius: 5 } as RectElement);
+    return `M 5 0 H ${w - 5} A 5 5 0 0 1 ${w} 5 V ${h - 5} A 5 5 0 0 1 ${w - 5} ${h} H 5 A 5 5 0 0 1 0 ${h - 5} V 5 A 5 5 0 0 1 5 0 Z`;
   }
   return getShapeLocalPath(el);
 }
@@ -485,13 +1055,24 @@ function computeLocalGeometryRect(el: DesignElement, w: number, h: number): { x:
   return { x: 0, y: 0, width: Math.max(1, w), height: Math.max(1, h) };
 }
 
-function computePaintOutset(strokes: any[], effects: Effect[]): number {
+function computePaintOutset(el: DesignElement, strokes: any[], effects: Effect[]): number {
   let pad = 2;
+  let maxStroke = 0;
   for (const s of strokes) {
-    const sw = typeof s.width === "number" ? s.width : 0;
+    let sw = typeof s.width === "number" ? s.width : 0;
+    if (s.side === "custom" && s.sides) {
+      for (const v of Object.values(s.sides)) {
+        if (typeof v === "number" && v > sw) sw = v;
+      }
+    }
+    if (sw > maxStroke) maxStroke = sw;
     const align = s.align || "center";
     const strokeOut = align === "outside" ? sw : align === "center" ? sw * 0.5 : 0;
     if (strokeOut + 2 > pad) pad = strokeOut + 2;
+  }
+  if (el.type === "arrow") {
+    const arrowOverhang = Math.max(12, maxStroke * 5);
+    if (arrowOverhang > pad) pad = arrowOverhang;
   }
   for (const ef of effects) {
     if (ef.type === "drop-shadow") {
@@ -503,7 +1084,11 @@ function computePaintOutset(strokes: any[], effects: Effect[]): number {
       if (reach > pad) pad = reach;
     } else if (ef.type === "layer-blur") {
       const blur = Number((ef as any).blur) || 0;
-      if (blur * 2 + 4 > pad) pad = blur * 2 + 4;
+      if (blur * 2.5 + 4 > pad) pad = blur * 2.5 + 4;
+    } else if (ef.type === "tear") {
+      const scale = Number((ef as { scale?: number }).scale) || 12;
+      const reach = Math.max(16, scale * 2);
+      if (reach > pad) pad = reach;
     }
   }
   return pad;

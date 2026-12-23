@@ -9,7 +9,7 @@ import {
 } from "./agent-db";
 
 export const PBKDF2_ITERATIONS = 600_000;
-export const MIN_PASSPHRASE_LENGTH = 12;
+export const MIN_PASSPHRASE_LENGTH = 8;
 
 export type VaultMode = "device" | "passphrase" | "unavailable";
 export type VaultError = "unavailable" | "locked" | "wrong" | "too_short" | "failed";

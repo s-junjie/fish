@@ -42,7 +42,7 @@ import {
 } from "../hooks/useAnchoredPosition";
 import { useDismiss } from "../hooks/useDismiss";
 import { useDraftHistory } from "../hooks/useDraftHistory";
-import { setPickerOpen, usePickerFocus } from "../hooks/picker-focus";
+import { setPickerOpen } from "../hooks/picker-focus";
 import { focusOnMount, mergeRefs, useLiveRef, useRefEffect } from "../hooks/lifecycle";
 import { POPOVER_SURFACE_CLASS } from "../menu-style";
 

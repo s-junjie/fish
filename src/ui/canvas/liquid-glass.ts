@@ -1,7 +1,6 @@
 import { DesignElement, Effect, LiquidGlassEffect, RectElement } from "../../core/dsl/types";
 import type { CornerRadius } from "../../core/dsl/types";
 import {
-  GLASS_RIM_FLOOR,
   GlassDerived,
   LiquidGlassParams,
   glassDerived,
@@ -13,6 +12,9 @@ import { cornerRadiiOf, effectiveCornerSmoothing, rectToPathData } from "../../c
 import { isContainer } from "../../core/geometry/tree-ops";
 import { BAKE_CACHE_BYTES, createBakeCache, dataUriCost } from "./glass-bake-cache";
 import { AnalyticShape, evalAnalyticSdf, getWorkCanvas, samplePathField } from "./glass-field";
+import { GlassOverlay, GlassOverlayPair, bakeGlassOverlays } from "./glass-optics";
+
+export type { GlassOverlay } from "./glass-optics";
 
 export interface GlassField {
 
@@ -25,12 +27,6 @@ export interface GlassField {
   scaleR: number;
   scaleG: number;
   scaleB: number;
-}
-
-export interface GlassOverlay {
-  uri: string;
-  width: number;
-  height: number;
 }
 
 export interface GlassBake {
@@ -65,7 +61,7 @@ const fieldSubCache = createBakeCache<GlassField>(
   Math.floor(BAKE_CACHE_BYTES / 2),
   (f) => dataUriCost([f.uri], 128)
 );
-const overlaySubCache = createBakeCache<{ light: GlassOverlay | null; dark: GlassOverlay | null }>(
+const overlaySubCache = createBakeCache<GlassOverlayPair>(
   Math.floor(BAKE_CACHE_BYTES / 2),
   (o) => dataUriCost([o.light?.uri, o.dark?.uri], 128)
 );
@@ -163,14 +159,21 @@ export function bakeGlass(
       }
     }
 
-    let overlays: { light: GlassOverlay | null; dark: GlassOverlay | null } = { light: null, dark: null };
+    let overlays: GlassOverlayPair = { light: null, dark: null };
     if (dv.intensity > 0.001) {
       const oKey = `${width}|${height}|${shapeKey}|${scale}|${dv.depth}|${dv.lx.toFixed(4)}|${dv.ly.toFixed(4)}|${dv.intensity.toFixed(4)}|${dv.spread.toFixed(4)}`;
       const cachedOv = overlaySubCache.get(oKey);
       if (cachedOv) {
         overlays = cachedOv;
       } else {
-        overlays = buildOverlays(width, height, pathD, analytic, dv, scale);
+        overlays = bakeGlassOverlays({
+          width,
+          height,
+          dv,
+          scale: fitScale(Math.max(OVERLAY_SCALE, deviceScale), Math.max(width, height)),
+          analytic,
+          pathD
+        });
         overlaySubCache.set(oKey, overlays);
       }
     }
@@ -358,158 +361,4 @@ function buildField(
     scaleG: 2 * dv.peakG,
     scaleB: 2 * dv.peakB
   };
-}
-
-function buildOverlays(
-  width: number,
-  height: number,
-  pathD: string,
-  analytic: AnalyticShape | null,
-  dv: GlassDerived,
-  deviceScale: number
-): { light: GlassOverlay | null; dark: GlassOverlay | null } {
-  const scale = fitScale(Math.max(OVERLAY_SCALE, deviceScale), Math.max(width, height));
-  const w = Math.max(1, Math.round(width * scale));
-  const h = Math.max(1, Math.round(height * scale));
-
-  const rimReachPx = Math.max(1.5, dv.depth * dv.spread);
-  const invRimReach = 1 / rimReachPx;
-
-  const work = getWorkCanvas(w, h);
-  if (!work) return { light: null, dark: null };
-  const image = work.ctx.createImageData(w, h);
-  const ld = image.data;
-  let hasLight = false;
-
-  if (analytic) {
-    let skipRect = false;
-    let innerX0 = 0;
-    let innerX1 = 0;
-    let innerY0 = 0;
-    let innerY1 = 0;
-    let skipEllipse = false;
-    const cx = width * 0.5;
-    const cy = height * 0.5;
-    let ellAIn = 0;
-    let ellBIn = 0;
-
-    if (analytic.kind === "rect") {
-      const maxR = Math.max(...analytic.radii);
-      const band = Math.max(rimReachPx, maxR) + 1;
-      if (width > band * 2 && height > band * 2) {
-        skipRect = true;
-        innerX0 = band;
-        innerX1 = width - band;
-        innerY0 = band;
-        innerY1 = height - band;
-      }
-    } else if (analytic.kind === "ellipse") {
-      const band = rimReachPx + 1;
-      const minSemi = Math.min(cx, cy);
-      if (minSemi > band + 1) {
-        const k = 1 - band / minSemi;
-        ellAIn = cx * k;
-        ellBIn = cy * k;
-        skipEllipse = ellAIn > 1 && ellBIn > 1;
-      }
-    }
-
-    const invScale = 1 / scale;
-
-    for (let j = 0; j < h; j++) {
-      const y = (j + 0.5) * invScale;
-      let rowSkip = false;
-      let rowX0 = innerX0;
-      let rowX1 = innerX1;
-      if (skipRect && y >= innerY0 && y <= innerY1) {
-        rowSkip = true;
-      } else if (skipEllipse) {
-        const dy = Math.abs(y - cy);
-        if (dy < ellBIn) {
-          const t = dy / ellBIn;
-          const dx = ellAIn * Math.sqrt(1 - t * t);
-          rowX0 = cx - dx;
-          rowX1 = cx + dx;
-          rowSkip = dx > 1;
-        }
-      }
-      const rowBase = j * w;
-
-      for (let i = 0; i < w; i++) {
-        const x = (i + 0.5) * invScale;
-        if (rowSkip && x > rowX0 && x < rowX1) {
-          i = Math.max(i, Math.floor(rowX1 * scale) - 1);
-          continue;
-        }
-        const sSample = evalAnalyticSdf(x, y, width, height, analytic);
-        const cov = clamp01(0.5 - sSample.d * scale);
-        if (cov <= 0) continue;
-
-        const distIn = -sSample.d;
-        const lim = distIn * invRimReach;
-        if (lim >= 1) continue;
-
-        const u = 1 - lim;
-        const fall = lim <= 0 ? 1 : u * u * Math.sqrt(u);
-        const dot = sSample.nx * dv.lx + sSample.ny * dv.ly;
-
-        const dotp = dot >= 0 ? Math.pow(dot, 2.2) : 0.22 * Math.pow(-dot, 2.6);
-        const env = GLASS_RIM_FLOOR + (1 - GLASS_RIM_FLOOR) * dotp;
-        const alpha = Math.round(clamp01(dv.intensity * env * fall * cov) * 255);
-        if (alpha > 0) {
-          const o = (rowBase + i) * 4;
-          ld[o] = 255;
-          ld[o + 1] = 255;
-          ld[o + 2] = 255;
-          ld[o + 3] = alpha;
-          hasLight = true;
-        }
-      }
-    }
-  } else {
-    const pad = Math.max(4, Math.ceil(dv.darkW) + 2);
-    const padPx = Math.round(pad * scale);
-    const field = samplePathField(width, height, pad, pathD, scale);
-    if (!field) return { light: null, dark: null };
-
-    for (let j = 0; j < h; j++) {
-      const sj = Math.min(field.h - 1, j + padPx);
-      for (let i = 0; i < w; i++) {
-        const si = Math.min(field.w - 1, i + padPx);
-        const k = si + sj * field.w;
-        const cov = field.cov[k];
-        if (cov <= 0) continue;
-
-        const distIn = -field.d[k];
-        const lim = distIn * invRimReach;
-        if (lim >= 1) continue;
-
-        const u = 1 - lim;
-        const fall = lim <= 0 ? 1 : u * u * Math.sqrt(u);
-        const dot = field.nx[k] * dv.lx + field.ny[k] * dv.ly;
-        const dotp = dot >= 0 ? Math.pow(dot, 2.2) : 0.22 * Math.pow(-dot, 2.6);
-        const env = GLASS_RIM_FLOOR + (1 - GLASS_RIM_FLOOR) * dotp;
-        const alpha = Math.round(clamp01(dv.intensity * env * fall * cov) * 255);
-        if (alpha > 0) {
-          const o = (i + j * w) * 4;
-          ld[o] = 255;
-          ld[o + 1] = 255;
-          ld[o + 2] = 255;
-          ld[o + 3] = alpha;
-          hasLight = true;
-        }
-      }
-    }
-  }
-
-  if (!hasLight) return { light: null, dark: null };
-  work.ctx.putImageData(image, 0, 0);
-  return {
-    light: { uri: work.canvas.toDataURL("image/png"), width, height },
-    dark: null
-  };
-}
-
-function clamp01(v: number): number {
-  return v < 0 ? 0 : v > 1 ? 1 : v;
 }

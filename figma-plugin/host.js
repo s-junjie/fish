@@ -267,6 +267,20 @@ async function resolveStyles() {
   return styles.length > 0 ? styles : null;
 }
 
+function hasAspectRatioProperty(node) {
+  try {
+    return Boolean(
+      node &&
+      typeof node === "object" &&
+      (node.targetAspectRatio !== undefined ||
+        node.preserveRatio !== undefined ||
+        node.constrainProportions !== undefined)
+    );
+  } catch (err) {
+    return false;
+  }
+}
+
 function scanNodes(nodes) {
   var instances = [];
   var counts = {};
@@ -280,6 +294,7 @@ function scanNodes(nodes) {
     var lost = UNREADABLE_BY_TYPE[node.type];
     if (lost) {
       for (var k = 0; k < lost.length; k++) {
+        if (lost[k] === "preserveRatio" && hasAspectRatioProperty(node)) continue;
         counts[lost[k]] = (counts[lost[k]] || 0) + 1;
       }
     }

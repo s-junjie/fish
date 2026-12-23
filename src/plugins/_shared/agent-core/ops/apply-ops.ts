@@ -1,4 +1,4 @@
-import type { DesignDocument, DesignElement, DesignToken } from "../../../../core/dsl/types";
+import type { DesignDocument, DesignElement, DesignToken, ShaderDef, ShaderInput } from "../../../../core/dsl/types";
 import type { BooleanOp } from "../../../../core/geometry/boolean-ops";
 import type { InstanceSelection } from "../../../../core/interactions/instance-resolve";
 import { pxLength } from "../../../../core/dsl/normalize/shared";
@@ -58,8 +58,7 @@ export function applyOps(doc: DesignDocument, input: unknown, options?: ApplyOps
         const duplicateName = existingPages.find((page) => page.name === name);
         if (duplicateName) {
           return fail(
-            `a page named "${name}" already exists (#${duplicateName.id})`,
-            `Use @page "${name}"; to scope blocks to it, or choose another page name`
+            `a page named "${name}" already exists (#${duplicateName.id}) — use @page "${name}"; to scope blocks to it, or choose another page name`
           );
         }
         const requestedId = str(raw.id)?.trim();
@@ -134,6 +133,39 @@ export function applyOps(doc: DesignDocument, input: unknown, options?: ApplyOps
         return {
           doc: { ...cur, tokens },
           outcome: { op, ok: true, detail: mode ? `token ${name} [${mode}]` : `token ${name}`, id: idx >= 0 ? prev[idx].id : tok.id }
+        };
+      }
+
+      case "upsert-shader": {
+        const id = str(raw.id)?.trim();
+        if (!id) return fail("upsert-shader needs `id`");
+        if (id.startsWith("fish:")) {
+          return fail(
+            `cannot overwrite built-in shader "${id}" — use a custom id such as "custom-${id.slice(5)}" and reference it in fills[]`
+          );
+        }
+        const source = str(raw.source)?.trim();
+        if (!source) return fail("upsert-shader needs `source` (GLSL fragment body defining vec4 shade(vec2 uv))");
+        if (source.length > 16384) return fail("upsert-shader `source` exceeds 16KB limit");
+        const name = str(raw.name)?.trim() || id;
+        const rawInputs = Array.isArray(raw.inputs) ? raw.inputs : undefined;
+        const inputs: ShaderInput[] | undefined = rawInputs
+          ? rawInputs.filter((item): item is ShaderInput => isObj(item) && typeof item.name === "string" && typeof item.kind === "string")
+          : undefined;
+        const nextDef: ShaderDef = {
+          id,
+          name,
+          kind: "fill",
+          lang: "glsl",
+          source,
+          ...(inputs && inputs.length > 0 ? { inputs } : {})
+        };
+        const prev = cur.shaders ?? [];
+        const idx = prev.findIndex((s) => s.id === id);
+        const shaders = idx >= 0 ? prev.map((s, i) => (i === idx ? nextDef : s)) : [...prev, nextDef];
+        return {
+          doc: { ...cur, shaders },
+          outcome: { op, ok: true, detail: idx >= 0 ? `updated shader "${id}"` : `created shader "${id}"`, id }
         };
       }
 

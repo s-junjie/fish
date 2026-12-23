@@ -408,11 +408,11 @@ const armState = async (page, mode) => {
 const centreIn = (page, scope, id) =>
   page.evaluate(
     ({ s, elId }) => {
-      const root = s ? document.querySelector(s) : document.body;
-      const n = root?.querySelector(`[data-element-id="${CSS.escape(elId)}"]`);
-      if (!n) return null;
-      const b = n.getBoundingClientRect();
-      return { x: Math.round(b.x + b.width / 2), y: Math.round(b.y + b.height / 2) };
+      const b = s && s.includes("present")
+        ? window.__FISH_BRIDGE__.getPresentScreenBox(elId)
+        : window.__FISH_BRIDGE__.getScreenBox(elId);
+      if (!b) return null;
+      return { x: Math.round(b.left + b.width / 2), y: Math.round(b.top + b.height / 2) };
     },
     { s: scope, elId: id }
   );
@@ -522,13 +522,13 @@ await idle(page);
 check("navigate jumps to frame f2", (await counter(page)) === "2 / 3", `got ${await counter(page)}`);
 
 const beforeScrollY = await page.evaluate(
-  () => document.querySelector('[data-present-stage] [data-element-id="scroll_item_3"]')?.getBoundingClientRect().y ?? 0
+  () => window.__FISH_BRIDGE__.getPresentScreenBox("scroll_item_3")?.top ?? 0
 );
 const scrollBtnPos = await centreIn(page, "[data-present-stage]", "btn_scroll_bottom");
 await page.mouse.click(scrollBtnPos.x, scrollBtnPos.y);
 await page.waitForTimeout(340);
 const afterScrollY = await page.evaluate(
-  () => document.querySelector('[data-present-stage] [data-element-id="scroll_item_3"]')?.getBoundingClientRect().y ?? 0
+  () => window.__FISH_BRIDGE__.getPresentScreenBox("scroll_item_3")?.top ?? 0
 );
 check(
   "scroll-to smoothly scrolls target element inside scrollable container into view",
@@ -541,17 +541,17 @@ await page.mouse.move(10, 10);
 await page.mouse.move(swPos.x, swPos.y);
 await idle(page);
 const hoveredToYellow = await page.evaluate(
-  () => !!document.querySelector('[data-present-stage] [data-element-id="inst_sw_sw_bg_hover"]')
+  () => window.__FISH_BRIDGE__.getPresentElementIds().includes("inst_sw_sw_bg_hover")
 );
 await page.mouse.move(10, 10);
 await idle(page);
 const revertedToOff = await page.evaluate(
-  () => !!document.querySelector('[data-present-stage] [data-element-id="inst_sw_sw_bg_off"]')
+  () => window.__FISH_BRIDGE__.getPresentElementIds().includes("inst_sw_sw_bg_off")
 );
 await page.mouse.click(swPos.x, swPos.y);
 await idle(page);
 const clickedToOn = await page.evaluate(
-  () => !!document.querySelector('[data-present-stage] [data-element-id="inst_sw_sw_bg_on"]')
+  () => window.__FISH_BRIDGE__.getPresentElementIds().includes("inst_sw_sw_bg_on")
 );
 check(
   "change-to toggles ComponentSet variant on click and reverts hover variant on leave",
@@ -638,7 +638,16 @@ await page.click("[data-present-button]");
 await idle(page);
 const sheetPos = await centreIn(page, "[data-present-stage]", "btn_open_sheet");
 await page.mouse.click(sheetPos.x, sheetPos.y);
-await page.waitForTimeout(45);
+await page
+  .waitForFunction(
+    () => {
+      const stage = document.querySelector('[data-present-overlay-stage="f2"]');
+      return Boolean(stage && stage.style.transform.includes("translate3d("));
+    },
+    null,
+    { timeout: 1000 }
+  )
+  .catch(() => {});
 const midTransform = await page.evaluate(() => {
   const stage = document.querySelector('[data-present-overlay-stage="f2"]');
   return stage ? stage.style.transform : "";
@@ -838,11 +847,11 @@ const customPos = await centreIn(page, "[data-present-stage]", "btn_custom_ov");
 await page.mouse.click(customPos.x, customPos.y);
 await idle(page);
 const customPlacement = await page.evaluate(() => {
-  const slide = document.querySelector('[data-present-stage="true"] [data-element-id="f1"]')?.getBoundingClientRect();
+  const slide = window.__FISH_BRIDGE__.getPresentScreenBox("f1");
   const stage = document.querySelector('[data-present-overlay-stage="ov_modal"]')?.getBoundingClientRect();
   const f1 = window.__FISH_BRIDGE__.getDoc().pages[0].children.find((c) => c.id === "f1");
   const ov = f1.children.find((c) => c.id === "btn_custom_ov").interactions[0].overlay;
-  return slide && stage ? { slideX: slide.x, slideY: slide.y, stageX: stage.x, stageY: stage.y, ovX: ov.x, ovY: ov.y } : null;
+  return slide && stage ? { slideX: slide.left, slideY: slide.top, stageX: stage.x, stageY: stage.y, ovX: ov.x, ovY: ov.y } : null;
 });
 check(
   "custom overlay opens at dragged offset relative to host slide",
@@ -941,10 +950,9 @@ await page.keyboard.press("Escape");
 await idle(page);
 
 const leaveCardBox = await page.evaluate(() => {
-  const el = document.querySelector('[data-present-stage] [data-element-id="card_leave"]');
-  if (!el) return null;
-  const r = el.getBoundingClientRect();
-  return { edgeX: Math.round(r.x + 6), edgeY: Math.round(r.y + r.height / 2) };
+  const r = window.__FISH_BRIDGE__.getPresentScreenBox("card_leave");
+  if (!r) return null;
+  return { edgeX: Math.round(r.left + 6), edgeY: Math.round(r.top + r.height / 2) };
 });
 const leaveChildPos = await centreIn(page, "[data-present-stage]", "card_leave_child");
 await page.mouse.move(10, 10);
@@ -1104,20 +1112,19 @@ await idle(page);
 await page.click("[data-present-button]");
 await idle(page);
 const swBox = await page.evaluate(() => {
-  const r = document.querySelector('[data-present-stage] [data-element-id="inst_sw"]').getBoundingClientRect();
-  return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+  const r = window.__FISH_BRIDGE__.getPresentScreenBox("inst_sw");
+  return r ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null;
 });
 await page.mouse.click(swBox.x, swBox.y);
 await page.waitForTimeout(80);
 const midFlightAnimated = await page.evaluate(() => {
-  const g = document.querySelector('[data-present-stage] [data-element-id="inst_sw"]');
-  return !!g?.querySelector('[data-element-id="inst_sw__from"]') && !!g?.querySelector('[data-element-id="inst_sw__to"]');
+  const ids = window.__FISH_BRIDGE__.getPresentElementIds();
+  return ids.includes("inst_sw__from") && ids.includes("inst_sw__to");
 });
 await page.waitForTimeout(420);
 const settledGreen = await page.evaluate(() => {
-  const bg = document.querySelector('[data-present-stage] [data-element-id="inst_sw_sw_bg_on"]');
-  const shape = bg?.querySelector('rect[fill]:not([fill="transparent"]), path[fill]:not([fill="transparent"])');
-  return shape?.getAttribute("fill")?.toLowerCase() === "#30a46c";
+  const info = window.__FISH_BRIDGE__.getPresentNodeInfo("inst_sw_sw_bg_on");
+  return info?.fills?.[0]?.color?.toLowerCase() === "#30a46c";
 });
 check(
   "change-to dissolve animates mid-flight and settles onto target variant",
@@ -1148,9 +1155,14 @@ await page.evaluate(() => {
 await idle(page);
 await page.click("[data-present-button]");
 await idle(page);
+const txtChildPos = await centreIn(page, "[data-present-stage]", "btn_txt_child");
+if (txtChildPos) {
+  await page.mouse.move(txtChildPos.x, txtChildPos.y);
+  await idle(page);
+}
 const textCursorInPresent = await page.evaluate(() => {
-  const editable = document.querySelector('[data-present-stage] [data-element-id="btn_txt_child"] [contenteditable="false"]');
-  return editable ? getComputedStyle(editable).cursor : null;
+  const overlay = document.querySelector("[data-present-overlay]");
+  return overlay ? getComputedStyle(overlay).cursor : null;
 });
 check(
   "text inside interactive element keeps cursor: pointer in present mode",
@@ -1168,12 +1180,12 @@ const swSetBox = await centreIn(page, "[data-present-stage]", "sw_off");
 await page.mouse.move(swSetBox.x, swSetBox.y);
 await page.waitForTimeout(100);
 const compHoverActive = await page.evaluate(
-  () => !!document.querySelector('[data-present-stage] [data-element-id="sw_off_sw_bg_hover"]')
+  () => window.__FISH_BRIDGE__.getPresentElementIds().includes("sw_off_sw_bg_hover")
 );
 await page.mouse.click(swSetBox.x, swSetBox.y);
 await page.waitForTimeout(420);
 const compClickOn = await page.evaluate(
-  () => !!document.querySelector('[data-present-stage] [data-element-id="sw_off_sw_bg_on"]')
+  () => window.__FISH_BRIDGE__.getPresentElementIds().includes("sw_off_sw_bg_on")
 );
 check(
   "playing ComponentSet slide supports hover and click variant interactions",
@@ -1439,19 +1451,16 @@ check(
 await page.click("[data-present-button]");
 await idle(page);
 const stateBox = await centreIn(page, "[data-present-stage]", "btn_state_demo");
-const stateCursor = await page.evaluate(() => {
-  const g = document.querySelector('[data-present-stage] [data-element-id="btn_state_demo"]');
-  return g ? getComputedStyle(g).cursor : null;
-});
 const fillOfStateBtn = () =>
   page.evaluate(
-    () =>
-      document
-        .querySelector('[data-present-stage] [data-element-id="btn_state_demo"] :is(rect, path)[fill]:not([fill="transparent"])')
-        ?.getAttribute("fill")
+    () => window.__FISH_BRIDGE__.getPresentNodeInfo("btn_state_demo")?.fills?.[0]?.color ?? null
   );
 await page.mouse.move(stateBox.x, stateBox.y);
 await page.waitForTimeout(80);
+const stateCursor = await page.evaluate(() => {
+  const overlay = document.querySelector("[data-present-overlay]");
+  return overlay ? getComputedStyle(overlay).cursor : null;
+});
 const runtimeHoverFill = await fillOfStateBtn();
 await page.mouse.down();
 await page.waitForTimeout(80);
@@ -1461,9 +1470,7 @@ await page.mouse.move(10, 10);
 await page.waitForTimeout(80);
 const runtimeDefaultFill = await fillOfStateBtn();
 const followBox = await page.evaluate(() => {
-  const rect = document
-    .querySelector('[data-present-stage] [data-element-id="follow_btn"] :is(rect, path)[fill]:not([fill="transparent"])')
-    ?.getBoundingClientRect();
+  const rect = window.__FISH_BRIDGE__.getPresentScreenBox("follow_btn");
   return rect ? { x: Math.round(rect.left + 8), y: Math.round(rect.top + rect.height / 2) } : null;
 });
 if (followBox) {
@@ -1472,16 +1479,13 @@ if (followBox) {
 }
 const readFollowColors = () =>
   page.evaluate(() => {
-    const btnFill = document
-      .querySelector('[data-present-stage] [data-element-id="follow_btn"] :is(rect, path)[fill]:not([fill="transparent"])')
-      ?.getAttribute("fill");
-    const textFo = document.querySelector('[data-present-stage] [data-element-id="follow_btn_text"] foreignObject');
-    const textFill = textFo?.getAttribute("data-text-fill");
-    const textDecoEl = textFo?.querySelector("div");
-    const textDeco = textDecoEl ? getComputedStyle(textDecoEl).textDecorationLine : null;
-    const iconStroke = document
-      .querySelector('[data-present-stage] [data-element-id="follow_btn_icon"] :is(path, rect)[stroke]:not([stroke="transparent"])')
-      ?.getAttribute("stroke");
+    const btn = window.__FISH_BRIDGE__.getPresentNodeInfo("follow_btn");
+    const txt = window.__FISH_BRIDGE__.getPresentNodeInfo("follow_btn_text");
+    const icon = window.__FISH_BRIDGE__.getPresentNodeInfo("follow_btn_icon");
+    const btnFill = btn?.fills?.[0]?.color ?? null;
+    const textFill = txt?.fills?.[0]?.color ?? txt?.textColor ?? null;
+    const textDeco = txt?.textDecoration?.[0] ?? "none";
+    const iconStroke = icon?.strokes?.[0]?.color ?? null;
     return { btnFill, textFill, textDeco, iconStroke };
   });
 const followHoverColors = await readFollowColors();
@@ -1490,9 +1494,7 @@ await idle(page);
 const followLeaveColors = await readFollowColors();
 
 const instFollowBox = await page.evaluate(() => {
-  const rect = document
-    .querySelector('[data-present-stage] [data-element-id="inst_follow_btn"] :is(rect, path)[fill]:not([fill="transparent"])')
-    ?.getBoundingClientRect();
+  const rect = window.__FISH_BRIDGE__.getPresentScreenBox("inst_follow_btn");
   return rect ? { x: Math.round(rect.left + 8), y: Math.round(rect.top + rect.height / 2) } : null;
 });
 if (instFollowBox) {
@@ -1501,12 +1503,10 @@ if (instFollowBox) {
 }
 const readInstFollow = () =>
   page.evaluate(() => {
-    const btnFill = document
-      .querySelector('[data-present-stage] [data-element-id="inst_follow_btn"] :is(rect, path)[fill]:not([fill="transparent"])')
-      ?.getAttribute("fill");
-    const textFill = document
-      .querySelector('[data-present-stage] [data-element-id="inst_follow_btn_cmp_follow_txt"] foreignObject')
-      ?.getAttribute("data-text-fill");
+    const btn = window.__FISH_BRIDGE__.getPresentNodeInfo("inst_follow_btn");
+    const txt = window.__FISH_BRIDGE__.getPresentNodeInfo("inst_follow_btn_cmp_follow_txt");
+    const btnFill = btn?.fills?.[0]?.color ?? null;
+    const textFill = txt?.fills?.[0]?.color ?? txt?.textColor ?? null;
     return { btnFill, textFill };
   });
 const instFollowHover = await readInstFollow();

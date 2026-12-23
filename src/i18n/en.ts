@@ -138,6 +138,7 @@ export const en = {
     beforeRestore: "Before restore",
     restored: "Restored",
     restoreDone: "Version restored",
+    previewNotice: "Viewing an earlier version",
     missingAssets: "Version is missing its assets",
     moreMenu: "Version actions"
   },
@@ -473,7 +474,7 @@ export const en = {
     editStyle: "This colour comes from a style — click to use another style, or unlink it",
     selectUsing: "Select item using this color",
     noneOnCanvas: "No layer on this page uses that color",
-    kind: { solid: "Solid", gradient: "Gradient", pattern: "Pattern" }
+    kind: { solid: "Solid", gradient: "Gradient", pattern: "Pattern", shader: "Shader" }
   },
   scale: {
     title: "Scale",
@@ -783,6 +784,7 @@ export const en = {
     diamondGradient: "Diamond Gradient",
     image: "Image",
     pattern: "Pattern",
+    shader: "Shader",
     angle: "Angle",
     stop: "Stop",
     addStopHint: "Click to add a color stop, drag a stop to move it",
@@ -890,6 +892,22 @@ export const en = {
     angle: "Angle",
     color: "Color",
     backgroundOn: "Background"
+  },
+  shader: {
+    preset: "Preset",
+    custom: "Custom",
+    seed: "Seed",
+    rerollSeed: "Randomize seed",
+    time: "Time",
+    speed: "Speed",
+    play: "Play shader preview",
+    pause: "Pause shader preview",
+    editGlsl: "Edit GLSL",
+    forkCustom: "Customize GLSL",
+    applyGlsl: "Apply",
+    editWithAi: "Edit with AI",
+    fixWithAi: "Fix with AI",
+    webglUnavailable: "WebGL2 unavailable — showing fallback color"
   },
   layoutGuide: {
     title: "Layout guide",
@@ -1396,11 +1414,21 @@ export const en = {
     agentReinstallAction: "Reinstall / upgrade plugin",
     agentUpgradeAction: "Upgrade plugin (v{from} → v{to})",
     agentCatalogMissing: "Agent plugin is not available in the current catalog.",
-    quickPromptPlaceholder: "Ask AI to edit or create…",
-    quickPromptSend: "Send (Enter)",
-    quickSelectedCount: "{n} selected",
-    quickAllPage: "Page",
-    openAgentPanel: "Open full Agent panel"
+    mcpTitle: "External Agent requests access to this document",
+    mcpAllow: "Allow",
+    mcpWorking: "Connecting…",
+    mcpDismiss: "Dismiss",
+    mcpError: "Could not connect: {message}",
+    mcpConnected: "MCP Server active · {endpoint}",
+    mcpPanelTitle: "MCP Server",
+    mcpInstallHint: "Install the AI Agent plugin to connect external agents via MCP.",
+    mcpInstallAction: "Install Agent Plugin",
+    mcpUpgradeRequired: "Update the AI Agent plugin to open the dedicated MCP panel.",
+    mcpToggleOff: "MCP · Off",
+    mcpToggleConnecting: "MCP · Connecting…",
+    mcpToggleConnected: "MCP · Connected",
+    mcpToggleActive: "MCP · Running {tool}",
+    mcpToggleError: "MCP · Unavailable"
   },
   workspace: {
     toggleLeft: "Toggle left panel (⌘L)",

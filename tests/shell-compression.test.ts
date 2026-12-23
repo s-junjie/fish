@@ -212,8 +212,8 @@ describe.skipIf(!statSync(SHELL, { throwIfNoEntry: false }))("the built shell", 
     }
   });
 
-  it("reaches the agent kit and a document spliced into the built shell", () => {
-    const blank = readFileSync(join(REPO, "dist/fish-agent-kit/templates/blank.fish.html"), "utf-8");
+  it("reaches the built shell and a document spliced into it", () => {
+    const blank = readFileSync(join(REPO, "dist/index.html"), "utf-8");
     expect(blank).not.toContain('<script type="module"');
     expect(blank).toContain('type="fish/deflate-b86"');
 

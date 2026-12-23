@@ -4,6 +4,7 @@ import { effectiveStrokes, topLayer, topPaint } from "../dsl/paint-stack";
 import { parseColorAlpha } from "../geometry/color-utils";
 import { buildCssGradient, isGradientPaint } from "../geometry/gradient-utils";
 import { patternCssBackground } from "../geometry/pattern-tile";
+import { shaderFallbackColor } from "../shader/fallback";
 import { childrenOf, flattenElements, mapElements } from "../geometry/tree-ops";
 import { InstanceBox, resolveInstanceBox } from "./instance-inherit";
 import { findMasterComponent } from "./component-inventory";
@@ -16,7 +17,7 @@ export interface SelectedColor {
   count: number;
   elementIds: string[];
   channel?: PaintChannel;
-  kind: "solid" | "gradient" | "pattern";
+  kind: "solid" | "gradient" | "pattern" | "shader";
   paint: Paint;
   tokenId?: string;
 }
@@ -94,6 +95,13 @@ export function collectSelectedColors(
             { hex: css, alpha: 100, count: 1, elementIds: [], channel, kind: "pattern", paint },
             el.id
           );
+        } else if (paint.type === "shader") {
+          const sig = `${paint.shader}|${paint.seed ?? 0}|${JSON.stringify(paint.params ?? {})}`;
+          record(
+            `shader:${sig}`,
+            { hex: shaderFallbackColor(paint, doc.shaders), alpha: 100, count: 1, elementIds: [], channel, kind: "shader", paint },
+            el.id
+          );
         }
       }
     }
@@ -140,6 +148,14 @@ export function paintMatchesTarget(paint: Paint | undefined, target: SelectedCol
   if (target.kind === "pattern") {
     if (paint.type !== "pattern") return false;
     return patternCssBackground(paint) === target.hex;
+  }
+  if (target.kind === "shader") {
+    if (paint.type !== "shader" || target.paint.type !== "shader") return false;
+    return (
+      paint.shader === target.paint.shader &&
+      (paint.seed ?? 0) === (target.paint.seed ?? 0) &&
+      JSON.stringify(paint.params ?? {}) === JSON.stringify(target.paint.params ?? {})
+    );
   }
   return false;
 }

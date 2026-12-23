@@ -21,6 +21,7 @@
     "tests/**/*",
     "scripts/**/*.ts",
     "scripts/**/*.mts",
-    "scripts/lib/*.d.ts"
+    "scripts/lib/*.d.ts",
+    "packages/fish-mcp-bridge/src/**/*.ts"
   ]
 }

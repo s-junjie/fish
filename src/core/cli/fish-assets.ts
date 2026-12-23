@@ -245,7 +245,7 @@ function sourceName(source: string): string {
 }
 
 async function fetchRemoteBytes(url: string): Promise<{ bytes: Uint8Array; mime: string | null; sourceBytes: number }> {
-  const res = await fetch(url, { redirect: "follow", headers: { "user-agent": "fish-agent-kit" } });
+  const res = await fetch(url, { redirect: "follow", headers: { "user-agent": "fish-design" } });
   if (!res.ok) throw new Error(`${res.status} ${res.statusText} — ${url}`);
   const mime = res.headers.get("content-type");
   if (mime && !mime.toLowerCase().startsWith("image/")) {

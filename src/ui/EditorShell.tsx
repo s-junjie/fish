@@ -11,6 +11,7 @@ import type { ViewportBox } from "../core/geometry/cull";
 import { TITLE_BAR_HEIGHT } from "./toolbar/titlebar-layout";
 import { t } from "../i18n";
 import { TopNoticeStack } from "./TopNoticeStack";
+import { McpConnectBanner } from "./McpConnectBanner";
 import { FileMismatchDialog } from "./toolbar/FileMismatchDialog";
 import { ImportJsonDialog } from "./toolbar/ImportJsonDialog";
 import { HistoryPanel } from "./HistoryPanel";
@@ -23,6 +24,7 @@ import { CommentsRail } from "./comments/CommentsRail";
 import { ContextMenu } from "./context-menu/ContextMenu";
 import { InspectorPanel } from "./inspector/InspectorPanel";
 import { BottomToolbar } from "./toolbar/BottomToolbar";
+import { BottomAgentPill } from "./toolbar/BottomAgentPill";
 import { BottomControlsPill } from "./toolbar/BottomControlsPill";
 import { ContextualHud } from "./canvas-hud/ContextualHud";
 import { GlobalTooltip } from "./GlobalTooltip";
@@ -30,7 +32,6 @@ import { canvasElementDragging } from "./workspace-state";
 import { PresentOverlay } from "./present/PresentOverlay";
 import { TitleBar } from "./toolbar/TitleBar";
 import { PluginPanelsLayer } from "./plugins/PluginPanelsLayer";
-import { QuickPromptBar } from "./plugins/QuickPromptBar";
 import { usePluginContexts } from "./plugins/usePluginContexts";
 import type { PluginCommentsBridge, PluginTransactionHandle } from "../core/plugins/plugin-contract";
 import {
@@ -41,7 +42,6 @@ import {
   openAgentPanel,
   openPluginPanel,
   pendingHandoff,
-  quickPromptOpen,
   toggleAgentPanel
 } from "./plugins/plugin-runtime";
 import { useUpdateStatus } from "./hooks/useUpdateStatus";
@@ -516,7 +516,6 @@ const hit = findElementAtPoint(page.children, worldX, worldY, { includeLocked: t
   const handoff = useSignalValue(pendingHandoff);
   const agentOpen = useSignalValue(agentPanelOpen);
   const agentHandoff = useSignalValue(agentPendingHandoff);
-  const quickPrompt = useSignalValue(quickPromptOpen);
   const isCanvasDragging = useSignalValue(canvasElementDragging);
   const [inspectorCollapsed, setInspectorCollapsed] = useState(false);
   const commentsMode = Boolean(p.commentsOpen && p.commentsPanelProps);
@@ -563,6 +562,14 @@ const hit = findElementAtPoint(page.children, worldX, worldY, { includeLocked: t
     consumeAgentHandoff
   });
 
+  const restoreVersion = (id: string) => {
+    void file.controllerRef.current?.restoreVersion(id).then((ok) => {
+      if (!ok) return;
+      file.closeHistory();
+      hint.showHint(t("history.restoreDone"));
+    });
+  };
+
   return (
     <MutateContext.Provider value={mutate}>
       <div ref={p.shellRef} className="relative h-screen w-screen bg-paper text-ink overflow-hidden select-none">
@@ -601,6 +608,8 @@ const hit = findElementAtPoint(page.children, worldX, worldY, { includeLocked: t
           updates={updates}
         />
 
+        <McpConnectBanner />
+
         <TopNoticeStack
           pendingRecovery={file.pendingRecovery}
           onRecover={p.onRecover}
@@ -611,6 +620,8 @@ const hit = findElementAtPoint(page.children, worldX, worldY, { includeLocked: t
           busyMessage={hint.busyMessage}
           saveStatus={file.saveStatus}
           historyOpen={file.showHistory}
+          previewingId={file.previewingId}
+          onRestorePreview={restoreVersion}
           fileConflict={file.fileConflict}
           fileUpdated={file.fileUpdated}
           onLoadFromDisk={file.loadFromDisk}
@@ -654,13 +665,7 @@ onRetry={() => {
             onPreview={file.previewVersion}
             onExitPreview={file.exitPreview}
             onClose={file.closeHistory}
-onRestore={(id) =>
-              void file.controllerRef.current?.restoreVersion(id).then((ok) => {
-                if (!ok) return;
-                file.closeHistory();
-                hint.showHint(t("history.restoreDone"));
-              })
-            }
+            onRestore={restoreVersion}
             onName={(id, label) => file.controllerRef.current?.nameVersion(id, label)}
             onDelete={(id) => file.controllerRef.current?.deleteVersion(id)}
             onExport={(id) => file.controllerRef.current?.exportVersion(id)}
@@ -904,14 +909,17 @@ onRestore={(id) =>
           onHtmlCodeSelect={handleInsertHtmlCodeToolbar}
           onSetScaleTool={tool.scaleTool.toggle}
           onOpenPlugin={handleOpenPluginToolbar}
+          onExitPathEdit={inline.exitPathEdit}
+        />
+
+        <BottomAgentPill
+          hidden={!isUiVisible || file.showHistory}
           agentOpen={agentDocked ? agentOpen && inspectorTab === "agent" : agentOpen}
           onToggleAgent={toggleAgentPanel}
           onExitPathEdit={inline.exitPathEdit}
         />
 
         <GlobalTooltip />
-
-        {quickPrompt && <QuickPromptBar selectedIds={selectedIds} />}
 
         <ContextualHud
           visible={isUiVisible && inspectorTab !== "prototype" && !commentsMode && !editingPathElement && !isCanvasDragging && !present.active && !file.showHistory}

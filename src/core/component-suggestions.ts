@@ -57,7 +57,7 @@ function collectPageSuggestions(page: Page, out: ReuseSuggestion[]): void {
   if (page.name.trim().toLowerCase() === "components") return;
   const groups = new Map<
     string,
-    { size: number; occurrences: Array<{ id: string; name: string; type: string; ids: string[] }> }
+    { size: number; occurrences: Array<{ id: string; name: string; type: string; ids: string[]; node: DesignElement }> }
   >();
 
   const walk = (el: DesignElement): SubtreeShape => {
@@ -76,7 +76,8 @@ function collectPageSuggestions(page: Page, out: ReuseSuggestion[]): void {
         id: el.id,
         name: (el as { name?: string }).name ?? "",
         type: el.type,
-        ids: shape.ids
+        ids: shape.ids,
+        node: el
       });
     }
     return shape;
@@ -104,14 +105,49 @@ function collectPageSuggestions(page: Page, out: ReuseSuggestion[]): void {
     const more = extraCount > 0 ? ` (+${extraCount} more)` : "";
     const label = first.name ? `"${first.name}" (#${first.id})` : `#${first.id}`;
     const masterId = `${first.id}_master`;
+    const caveats = collectOverrideCaveats(uncovered.map((u) => u.node));
+    const caveatSuffix = caveats.length > 0 ? ` Note: ${caveats.join("; ")}.` : "";
     out.push({
       elementId: first.id,
       code: "component-candidate",
-      message: `Repeated structure: ${uncovered.length} elements share the same ${group.size}-layer structure as ${label} (matches: ${others.join(", ")}${more}). Run: @extract #${first.id} as #${masterId} to 'Components'; then @swap ${others[0]} of #${masterId};`
+      message: `Repeated structure: ${uncovered.length} elements share the same ${group.size}-layer structure as ${label} (matches: ${others.join(", ")}${more}). Run: @extract #${first.id} as #${masterId} to 'Components'; then @swap ${others[0]} of #${masterId};${caveatSuffix}`
     });
     for (const occ of uncovered) for (const id of occ.ids) covered.add(id);
     emitted += 1;
   }
+}
+
+function flattenSubtree(el: DesignElement, out: DesignElement[] = []): DesignElement[] {
+  out.push(el);
+  for (const child of childrenOf(el)) flattenSubtree(child, out);
+  return out;
+}
+
+function collectOverrideCaveats(occurrences: readonly DesignElement[]): string[] {
+  if (occurrences.length < 2) return [];
+  const trees = occurrences.map((occ) => flattenSubtree(occ));
+  const caveats: string[] = [];
+  let hasSizeDiff = false;
+  let hasPathDiff = false;
+  const base = trees[0];
+  for (let i = 1; i < trees.length; i += 1) {
+    const cur = trees[i];
+    for (let j = 0; j < Math.min(base.length, cur.length); j += 1) {
+      const a = base[j];
+      const b = cur[j];
+      if (Math.abs((a.width ?? 0) - (b.width ?? 0)) > 1 || Math.abs((a.height ?? 0) - (b.height ?? 0)) > 1) {
+        hasSizeDiff = true;
+      }
+      if (a.type === "path" && b.type === "path") {
+        const ad = (a as { d?: string }).d;
+        const bd = (b as { d?: string }).d;
+        if (ad !== bd) hasPathDiff = true;
+      }
+    }
+  }
+  if (hasSizeDiff) caveats.push("child width/height differ and cannot be overridden on instances");
+  if (hasPathDiff) caveats.push("vector path glyphs differ; wrap icons as component instances to swap via componentId");
+  return caveats;
 }
 
 export function reuseSuggestions(doc: DesignDocument): ReuseSuggestion[] {

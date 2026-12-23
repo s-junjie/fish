@@ -41,7 +41,7 @@ export function normalizeElementStateStyle(
       el.fills === undefined && el.fill !== undefined
         ? { ...el, fills: Array.isArray(el.fill) ? el.fill : [el.fill] }
         : el;
-    const fills = normalizeFillStack(fillInput, path, repairs, authoredHooks);
+    const fills = normalizeFillStack(fillInput, path, repairs, authoredHooks, box);
     if (fills !== undefined) out.fills = fills;
   }
 
@@ -55,7 +55,7 @@ export function normalizeElementStateStyle(
   }
 
   if (el.effects !== undefined) {
-    out.effects = normalizeEffects(el.effects);
+    out.effects = normalizeEffects(el.effects, `${path}/effects`, repairs);
   }
 
   const opacity = opacityValue(el.opacity);
@@ -86,7 +86,7 @@ export function normalizeElementStateStyle(
   const sweep = asNumber(el.sweep);
   if (sweep !== undefined) out.sweep = Math.min(360, Math.max(0, sweep));
   const startAngle = asNumber(el.startAngle);
-  if (startAngle !== undefined) out.startAngle = Math.min(360, Math.max(0, startAngle));
+  if (startAngle !== undefined) out.startAngle = ((startAngle % 360) + 360) % 360;
   const innerRadius = asNumber(el.innerRadius);
   if (innerRadius !== undefined) out.innerRadius = Math.min(0.99, Math.max(0, innerRadius));
   const gap = asNumber(el.gap);

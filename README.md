@@ -38,35 +38,36 @@ FISH requires no installation, accounts, or cloud setup:
 
 ### 2. Design with AI Agents
 
-FISH supports AI-assisted design both **inside the editor** via the AI Agent plugin and **outside the editor** via the Agent Kit for coding agents.
+FISH supports AI-assisted design both **inside the editor** via the built-in AI Agent plugin and **outside the editor** via the local **MCP Server** (`fish-mcp-bridge`).
 
 #### Option A: In-App AI Agent (BYOK)
 
 Design and iterate directly on the canvas using your own model API key:
 
-1. **Install & Open**: Click the **AI Agent** button in the bottom toolbar (or press `Cmd/Ctrl + J`) and install the plugin from the catalog *(or load a local build via `npm run plugin:build`)*.
+1. **Install & Open**: Click the **AI Agent** button in the bottom toolbar and install the plugin from the catalog *(or load a local build via `npm run plugin:build`)*.
 2. **Configure Provider (BYOK)**: Open the plugin settings to connect **OpenRouter**, **Gemini**, **Anthropic**, **OpenAI**, local **Ollama** (no key required), or a **Custom** endpoint. Your API key stays local in your browser.
-3. **Edit on Canvas**: Chat in the Agent panel (dockable in the right Inspector or floating) or press `Cmd/Ctrl + K` to launch **Quick Prompt**. Use `@` layer mentions, the element picker, and image attachments to give context, then review or undo edits with the diff bar.
+3. **Edit on Canvas**: Chat in the Agent panel (dockable in the right Inspector or floating). Use `@` layer mentions, the element picker, and image attachments to give context, then review or undo edits with the diff bar.
 
-#### Option B: External Coding Agents (Agent Kit)
+#### Option B: External Coding Agents (MCP Server)
 
-AI coding agents (Claude Code, ChatGPT, Cursor, etc.) can also inspect, generate, and verify `.fish.html` vector documents programmatically.
+Connect Claude Code, Cursor, Codex, or any MCP-compatible client directly to a live FISH canvas:
 
-**Install the Skill:**
-
-```bash
-npx skills add https://dl.fish.themindstudio.cc/stable/fish-agent-kit.zip --skill fish-design -y
+```json
+{
+  "mcpServers": {
+    "fish": {
+      "command": "npx",
+      "args": ["-y", "fish-mcp-bridge"]
+    }
+  }
+}
 ```
 
-*(Alternatively, paste `https://dl.fish.themindstudio.cc/skill.md` into ChatGPT, Claude, or any chat that can read a link. Or download the kit from [Releases](https://github.com/s-junjie/fish/releases/latest)).*
+Or read the published single-file skill guide directly at [`https://dl.fish.themindstudio.cc/skill.md`](https://dl.fish.themindstudio.cc/skill.md).
 
 **Sample Prompt for Your Agent:**
 
-Once the skill is installed, simply point your agent at what you have and tell it which file to make:
-
-> *"Use the fish-design skill. Read brand.md and the photos in assets/shots/. Design a pricing page for a two-person photo studio, three plans, the middle one highlighted. Save it as pricing.fish.html."*
-
-The agent will read the DSL guidelines, construct the vector document, validate the layout headlessly, and hand over a ready-to-open `pricing.fish.html` file.
+> *"Use `fish-mcp-bridge` to open `pricing.fish.html`, inspect the brief, and design a pricing page for a two-person photo studio with three plans and the middle one highlighted. Verify layout with `check_design` and inspect with `capture_preview`."*
 
 ### 3. Import from Figma & the Web (Companion Plugins)
 

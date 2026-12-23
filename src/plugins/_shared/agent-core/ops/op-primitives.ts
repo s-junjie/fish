@@ -5,6 +5,7 @@ export interface OpOutcome {
   detail: string;
   id?: string;
   ids?: string[];
+  notes?: string[];
 }
 
 export const isObj = (v: unknown): v is Record<string, unknown> =>

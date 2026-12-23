@@ -40,7 +40,6 @@ import { resolveEffectiveContextWindow } from "../src/plugins/agent/transport/mo
 import { splitTimelineForDisplay } from "../src/plugins/agent/ui/TurnTimeline";
 import { formatNetworkError } from "../src/plugins/agent/transport/cors-guard";
 import { lookupSchema } from "../src/plugins/_shared/agent-core/schema-lookup";
-import { QUICK_AGENT_PROMPT, TOGGLE_AGENT } from "../src/ui/hooks/shortcuts/view";
 import { CLIPBOARD } from "../src/ui/hooks/shortcuts/edit";
 
 let realFetch: typeof globalThis.fetch;
@@ -336,21 +335,6 @@ describe("Agent audit fixes regression suite (P0/P1/P2)", () => {
     expect(prev).not.toBeNull();
     const parentAfter = prev?.doc.pages[0].children.find((e) => e.id === "good_card");
     expect(parentAfter && "children" in parentAfter ? parentAfter.children.length : 0).toBe(1);
-  });
-
-  it("P1 #6: ignores Cmd+J and Cmd+K global shortcuts when focus is inside an editable input or textarea", () => {
-    const prevDoc = (globalThis as { document?: unknown }).document;
-    const fakeInput = { tagName: "TEXTAREA", isContentEditable: false } as unknown as EventTarget;
-    (globalThis as { document?: unknown }).document = { activeElement: fakeInput };
-    try {
-      const ctx = { presentation: null, editingPathId: null, onToggleAgent: () => {}, onQuickAgentPrompt: () => {} } as never;
-      const evJ = { target: fakeInput, key: "j", code: "KeyJ", metaKey: true, ctrlKey: false, altKey: false, shiftKey: false } as unknown as KeyboardEvent;
-      const evK = { target: fakeInput, key: "k", code: "KeyK", metaKey: true, ctrlKey: false, altKey: false, shiftKey: false } as unknown as KeyboardEvent;
-      expect(TOGGLE_AGENT.when(evJ, ctx)).toBe(false);
-      expect(QUICK_AGENT_PROMPT.when(evK, ctx)).toBe(false);
-    } finally {
-      (globalThis as { document?: unknown }).document = prevDoc;
-    }
   });
 
   it("retries transient HTTP 429 in streamSse and succeeds cleanly on subsequent attempt", async () => {

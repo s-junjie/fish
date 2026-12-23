@@ -1,6 +1,9 @@
 import type { BitmapCache } from "./bitmap-cache";
-import type { Any2DContext, AnyCanvas } from "./canvas2d-effects";
-import { paintRenderNode } from "./canvas2d-painter";
+import { MAX_SHADOW_BLUR_PX, type Any2DContext, type AnyCanvas } from "./canvas2d-effects";
+import { paintNodeList } from "./canvas2d-group";
+import type { LargeBlurCache } from "./canvas2d-painter";
+import { LOW_LOD_EFFECT_SCALE } from "./display-list";
+import type { EngineMemoryBudget } from "./memory-budget";
 import type { RenderScene } from "./scene-graph";
 import {
   ancestorTileSlice,
@@ -13,7 +16,11 @@ import {
   type TileCoord
 } from "./tile-key";
 
-const MAX_CACHED_TILES = 384;
+const MAX_CACHED_TILES = 192;
+const TILE_BYTES = TILE_PX * TILE_PX * 4;
+const MAX_TILE_PAD_PX = 384;
+const MAX_PAD_SURFACE_DIM = TILE_PX + MAX_TILE_PAD_PX * 2;
+const GESTURE_DEFER_NODE_LIMIT = 320;
 
 export interface CachedTile {
   key: string;
@@ -25,8 +32,8 @@ export interface CachedTile {
   worldSize: number;
   revision: number;
   stale: boolean;
-  canvas: AnyCanvas;
-  ctx: Any2DContext;
+  canvas: AnyCanvas | null;
+  ctx: Any2DContext | null;
   lastUsed: number;
   empty: boolean;
 }
@@ -38,7 +45,6 @@ export interface FallbackHit {
 
 export interface DescendantFallbackHit {
   tile: CachedTile;
-  // Normalized sub-rect [0..1] inside the parent tile
   nx: number;
   ny: number;
   nw: number;
@@ -64,8 +70,14 @@ function createTileSurface(): { canvas: AnyCanvas; ctx: Any2DContext } | null {
 export class TileCache {
   private readonly tiles = new Map<string, CachedTile>();
   private readonly pool: Array<{ canvas: AnyCanvas; ctx: Any2DContext }> = [];
+  private readonly budget: EngineMemoryBudget | null;
   private padSurface: { canvas: AnyCanvas; ctx: Any2DContext } | null = null;
+  private cachedSurfaceBytes = 0;
   private tick = 0;
+
+  constructor(budget?: EngineMemoryBudget) {
+    this.budget = budget ?? null;
+  }
 
   get(key: string, revision: number): CachedTile | null {
     const tile = this.tiles.get(key);
@@ -120,9 +132,11 @@ export class TileCache {
 
   invalidateAll(): void {
     for (const tile of this.tiles.values()) {
-      this.recycleSurface(tile.canvas, tile.ctx);
+      if (tile.canvas && tile.ctx) this.recycleSurface(tile.canvas, tile.ctx);
     }
     this.tiles.clear();
+    this.cachedSurfaceBytes = 0;
+    this.syncBudget();
   }
 
   markAllStale(): void {
@@ -133,6 +147,7 @@ export class TileCache {
 
   invalidateRects(rects: ReadonlyArray<{ minX: number; minY: number; maxX: number; maxY: number }>): void {
     if (rects.length === 0) return;
+    let changed = false;
     for (const [key, tile] of this.tiles) {
       const tx0 = tile.worldX;
       const ty0 = tile.worldY;
@@ -142,11 +157,31 @@ export class TileCache {
         const r = rects[i];
         if (r.maxX >= tx0 && r.minX <= tx1 && r.maxY >= ty0 && r.minY <= ty1) {
           this.tiles.delete(key);
-          this.recycleSurface(tile.canvas, tile.ctx);
+          if (tile.canvas && tile.ctx) {
+            this.cachedSurfaceBytes = Math.max(0, this.cachedSurfaceBytes - TILE_BYTES);
+            this.recycleSurface(tile.canvas, tile.ctx);
+            changed = true;
+          }
           break;
         }
       }
     }
+    if (changed) this.syncBudget();
+  }
+
+  trimToBudget(): void {
+    this.evictIfNeeded("");
+    this.syncBudget();
+  }
+
+  totalSurfaceBytes(): number {
+    const poolBytes = this.pool.length * TILE_BYTES;
+    const padBytes = this.padSurface ? this.padSurface.canvas.width * this.padSurface.canvas.height * 4 : 0;
+    return this.cachedSurfaceBytes + poolBytes + padBytes;
+  }
+
+  private syncBudget(): void {
+    this.budget?.setTileBytes(this.totalSurfaceBytes());
   }
 
   markRectsStale(rects: ReadonlyArray<{ minX: number; minY: number; maxX: number; maxY: number }>): void {
@@ -178,7 +213,9 @@ export class TileCache {
     coords: readonly TileCoord[],
     budgetMs: number,
     backgroundColor: string,
-    excludeIds?: ReadonlySet<string>
+    excludeIds?: ReadonlySet<string>,
+    isGesturing = false,
+    blurCache?: LargeBlurCache
   ): { rasterized: number; remaining: number } {
     const start = nowMs();
     let rasterized = 0;
@@ -189,16 +226,28 @@ export class TileCache {
       const existing = this.tiles.get(coord.key);
       if (existing && !existing.stale && existing.revision === scene.revision) continue;
 
+      const hasFallback = isGesturing && this.hasAnyFallback(coord, scene.revision);
+      if (hasFallback && (nowMs() - start >= budgetMs || tileShouldDeferInGesture(scene, coord, excludeIds))) {
+        remaining += 1;
+        continue;
+      }
+
       if (rasterized > 0 && nowMs() - start >= budgetMs) {
         remaining += 1;
         continue;
       }
 
-      this.rasterizeOne(scene, bitmaps, coord, backgroundColor, excludeIds);
+      this.rasterizeOne(scene, bitmaps, coord, backgroundColor, excludeIds, isGesturing, blurCache);
       rasterized += 1;
     }
 
     return { rasterized, remaining };
+  }
+
+  private hasAnyFallback(coord: TileCoord, revision: number): boolean {
+    if (this.tiles.has(coord.key)) return true;
+    if (this.findDescendantFallbacks(coord.lod, coord.tx, coord.ty).length > 0) return true;
+    return this.findFallback(coord.lod, coord.tx, coord.ty, revision) !== null;
   }
 
   size(): number {
@@ -209,6 +258,8 @@ export class TileCache {
     this.tiles.clear();
     this.pool.length = 0;
     this.padSurface = null;
+    this.cachedSurfaceBytes = 0;
+    this.budget?.setTileBytes(0);
   }
 
   private rasterizeOne(
@@ -216,7 +267,9 @@ export class TileCache {
     bitmaps: BitmapCache,
     coord: TileCoord,
     backgroundColor: string,
-    excludeIds?: ReadonlySet<string>
+    excludeIds?: ReadonlySet<string>,
+    isGesturing = false,
+    blurCache?: LargeBlurCache
   ): void {
     const bounds = tileWorldBounds(coord.lod, coord.tx, coord.ty);
     const minX = bounds.x;
@@ -225,6 +278,32 @@ export class TileCache {
     const maxY = bounds.y + bounds.size;
 
     const hitIndices = scene.spatial.queryRect(minX, minY, maxX, maxY);
+    if (hitIndices.length === 0) {
+      const oldEmpty = this.tiles.get(coord.key);
+      if (oldEmpty && oldEmpty.canvas && oldEmpty.ctx) {
+        this.cachedSurfaceBytes = Math.max(0, this.cachedSurfaceBytes - TILE_BYTES);
+        this.recycleSurface(oldEmpty.canvas, oldEmpty.ctx);
+      }
+      this.tiles.set(coord.key, {
+        key: coord.key,
+        lod: coord.lod,
+        tx: coord.tx,
+        ty: coord.ty,
+        worldX: minX,
+        worldY: minY,
+        worldSize: bounds.size,
+        revision: scene.revision,
+        stale: false,
+        canvas: null,
+        ctx: null,
+        lastUsed: ++this.tick,
+        empty: true
+      });
+      this.evictIfNeeded(coord.key);
+      this.syncBudget();
+      return;
+    }
+
     const surface = this.acquireSurface();
     if (!surface) return;
 
@@ -233,112 +312,83 @@ export class TileCache {
     ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = "source-over";
     ctx.filter = "none";
-    if (backgroundColor) {
+    const transparentBg = !backgroundColor || backgroundColor === "transparent";
+    if (transparentBg) {
+      ctx.clearRect(0, 0, TILE_PX, TILE_PX);
+    } else {
       ctx.fillStyle = backgroundColor;
       ctx.fillRect(0, 0, TILE_PX, TILE_PX);
-    } else {
-      ctx.clearRect(0, 0, TILE_PX, TILE_PX);
     }
 
     if (hitIndices.length > 0) {
       hitIndices.sort((a, b) => a - b);
 
-      let maxBlurPx = 0;
-      for (let i = 0; i < hitIndices.length; i++) {
-        const node = scene.nodes[hitIndices[i]];
-        if (!node || !node.effects || node.effects.length === 0) continue;
-        if (excludeIds && excludeIds.has(node.id)) continue;
-        for (let j = 0; j < node.effects.length; j++) {
-          const ef = node.effects[j];
-          if (ef && ef.enabled !== false && ef.type === "backdrop-blur") {
-            const blurPx = (Number((ef as { blur?: number }).blur) || 0) * bounds.scale;
-            if (blurPx > maxBlurPx) maxBlurPx = blurPx;
-          }
-        }
-      }
-
-      if (maxBlurPx >= 0.5) {
-        const padPx = Math.min(128, Math.ceil(maxBlurPx * 1.5) + 4);
+      const padPx = computeTilePadPx(scene, hitIndices, bounds.scale, excludeIds);
+      const scratch = padPx > 0 ? this.acquirePadSurface(TILE_PX + padPx * 2) : null;
+      if (padPx > 0 && scratch) {
         const padWorld = padPx / Math.max(1e-4, bounds.scale);
         const padSize = TILE_PX + padPx * 2;
-        const scratch = this.acquirePadSurface(padSize);
-        if (scratch) {
-          const pIndices = scene.spatial.queryRect(
-            minX - padWorld,
-            minY - padWorld,
-            maxX + padWorld,
-            maxY + padWorld
-          );
-          pIndices.sort((a, b) => a - b);
-          const sctx = scratch.ctx;
-          sctx.setTransform(1, 0, 0, 1, 0, 0);
-          sctx.globalAlpha = 1;
-          sctx.globalCompositeOperation = "source-over";
-          sctx.filter = "none";
-          if (backgroundColor) {
-            sctx.fillStyle = backgroundColor;
-            sctx.fillRect(0, 0, padSize, padSize);
-          } else {
-            sctx.clearRect(0, 0, padSize, padSize);
-          }
-          const pctx = {
-            scene,
-            bitmaps,
-            targetCanvas: scratch.canvas,
-            tileOriginX: minX - padWorld,
-            tileOriginY: minY - padWorld,
-            worldScale: bounds.scale,
-            excludeIds
-          };
-          for (let i = 0; i < pIndices.length; i++) {
-            const node = scene.nodes[pIndices[i]];
-            if (node) paintRenderNode(sctx, node, pctx);
-          }
-          ctx.drawImage(
-            scratch.canvas as CanvasImageSource,
-            padPx,
-            padPx,
-            TILE_PX,
-            TILE_PX,
-            0,
-            0,
-            TILE_PX,
-            TILE_PX
-          );
+        const pIndices = scene.spatial.queryRect(
+          minX - padWorld,
+          minY - padWorld,
+          maxX + padWorld,
+          maxY + padWorld
+        );
+        pIndices.sort((a, b) => a - b);
+        const sctx = scratch.ctx;
+        sctx.setTransform(1, 0, 0, 1, 0, 0);
+        sctx.globalAlpha = 1;
+        sctx.globalCompositeOperation = "source-over";
+        sctx.filter = "none";
+        if (transparentBg) {
+          sctx.clearRect(0, 0, padSize, padSize);
         } else {
-          const pctx = {
-            scene,
-            bitmaps,
-            targetCanvas: canvas,
-            tileOriginX: minX,
-            tileOriginY: minY,
-            worldScale: bounds.scale,
-            excludeIds
-          };
-          for (let i = 0; i < hitIndices.length; i++) {
-            const node = scene.nodes[hitIndices[i]];
-            if (node) paintRenderNode(ctx, node, pctx);
-          }
+          sctx.fillStyle = backgroundColor;
+          sctx.fillRect(0, 0, padSize, padSize);
         }
-      } else {
-        const pctx = {
+        paintNodeList(sctx, pIndices, {
           scene,
           bitmaps,
+          blurCache,
+          targetCanvas: scratch.canvas,
+          tileOriginX: minX - padWorld,
+          tileOriginY: minY - padWorld,
+          worldScale: bounds.scale,
+          excludeIds,
+          isGesturing,
+          activeTileRect: { minX, minY, maxX, maxY }
+        });
+        ctx.drawImage(
+          scratch.canvas as CanvasImageSource,
+          padPx,
+          padPx,
+          TILE_PX,
+          TILE_PX,
+          0,
+          0,
+          TILE_PX,
+          TILE_PX
+        );
+      } else {
+        paintNodeList(ctx, hitIndices, {
+          scene,
+          bitmaps,
+          blurCache,
           targetCanvas: canvas,
           tileOriginX: minX,
           tileOriginY: minY,
           worldScale: bounds.scale,
-          excludeIds
-        };
-        for (let i = 0; i < hitIndices.length; i++) {
-          const node = scene.nodes[hitIndices[i]];
-          if (node) paintRenderNode(ctx, node, pctx);
-        }
+          excludeIds,
+          isGesturing
+        });
       }
     }
 
     const old = this.tiles.get(coord.key);
-    if (old) this.recycleSurface(old.canvas, old.ctx);
+    if (old && old.canvas && old.ctx) {
+      this.cachedSurfaceBytes = Math.max(0, this.cachedSurfaceBytes - TILE_BYTES);
+      this.recycleSurface(old.canvas, old.ctx);
+    }
 
     this.tiles.set(coord.key, {
       key: coord.key,
@@ -353,10 +403,11 @@ export class TileCache {
       canvas,
       ctx,
       lastUsed: ++this.tick,
-      empty: hitIndices.length === 0
+      empty: false
     });
-
+    this.cachedSurfaceBytes += TILE_BYTES;
     this.evictIfNeeded(coord.key);
+    this.syncBudget();
   }
 
   private acquireSurface(): { canvas: AnyCanvas; ctx: Any2DContext } | null {
@@ -364,7 +415,7 @@ export class TileCache {
   }
 
   private acquirePadSurface(size: number): { canvas: AnyCanvas; ctx: Any2DContext } | null {
-    const dim = Math.max(TILE_PX, Math.min(1024, Math.ceil(size)));
+    const dim = Math.max(TILE_PX, Math.min(MAX_PAD_SURFACE_DIM, Math.ceil(size)));
     if (this.padSurface) {
       if (this.padSurface.canvas.width < dim || this.padSurface.canvas.height < dim) {
         this.padSurface.canvas.width = dim;
@@ -394,28 +445,112 @@ export class TileCache {
   }
 
   private recycleSurface(canvas: AnyCanvas, ctx: Any2DContext): void {
-    if (this.pool.length < 32) {
+    if (this.pool.length < 24) {
       this.pool.push({ canvas, ctx });
     }
   }
 
   private evictIfNeeded(keepKey: string): void {
-    if (this.tiles.size <= MAX_CACHED_TILES) return;
-    let oldestKey: string | null = null;
-    let oldestTick = Infinity;
-    for (const [key, tile] of this.tiles) {
-      if (key === keepKey) continue;
-      if (tile.lastUsed < oldestTick) {
-        oldestTick = tile.lastUsed;
-        oldestKey = key;
-      }
+    const maxBytes = this.budget ? this.budget.maxTileBytes() : MAX_CACHED_TILES * TILE_BYTES;
+    while (this.pool.length > 0 && this.totalSurfaceBytes() > maxBytes) {
+      this.pool.pop();
     }
-    if (oldestKey) {
+    if (this.padSurface && this.totalSurfaceBytes() > maxBytes) {
+      this.padSurface = null;
+    }
+    while (this.tiles.size > MAX_CACHED_TILES || this.totalSurfaceBytes() > maxBytes) {
+      let oldestKey: string | null = null;
+      let oldestTick = Infinity;
+      const overBytes = this.totalSurfaceBytes() > maxBytes;
+      for (const [key, tile] of this.tiles) {
+        if (key === keepKey) continue;
+        if (overBytes && !tile.canvas) continue;
+        if (tile.lastUsed < oldestTick) {
+          oldestTick = tile.lastUsed;
+          oldestKey = key;
+        }
+      }
+      if (!oldestKey) break;
       const evicted = this.tiles.get(oldestKey);
       this.tiles.delete(oldestKey);
-      if (evicted) this.recycleSurface(evicted.canvas, evicted.ctx);
+      if (evicted && evicted.canvas && evicted.ctx) {
+        this.cachedSurfaceBytes = Math.max(0, this.cachedSurfaceBytes - TILE_BYTES);
+        if (!overBytes) this.recycleSurface(evicted.canvas, evicted.ctx);
+      }
     }
   }
+}
+
+function computeTilePadPx(
+  scene: RenderScene,
+  hitIndices: readonly number[],
+  scale: number,
+  excludeIds?: ReadonlySet<string>
+): number {
+  const lowLod = scale < LOW_LOD_EFFECT_SCALE;
+  let maxPadPx = 0;
+  for (let i = 0; i < hitIndices.length; i++) {
+    const node = scene.nodes[hitIndices[i]];
+    if (!node || !node.effects || node.effects.length === 0) continue;
+    if (excludeIds && excludeIds.has(node.id)) continue;
+    for (let j = 0; j < node.effects.length; j++) {
+      const ef = node.effects[j];
+      if (!ef || ef.enabled === false) continue;
+      if (ef.type === "layer-blur") {
+        const blurPx = (Number((ef as { blur?: number }).blur) || 0) * scale;
+        if (blurPx >= 0.5 && (node.needsGroupLayer || blurPx <= 24)) {
+          const pad = Math.min(256, blurPx) * 1.5 + 4;
+          if (pad > maxPadPx) maxPadPx = pad;
+        }
+      } else if (!lowLod && ef.type === "backdrop-blur") {
+        const blurPx = (Number((ef as { blur?: number }).blur) || 0) * scale;
+        if (blurPx >= 0.5) {
+          const pad = blurPx * 1.5 + 4;
+          if (pad > maxPadPx) maxPadPx = pad;
+        }
+      } else if (!lowLod && ef.type === "drop-shadow") {
+        const sh = ef as { blur?: number; spread?: number; offset?: { x?: number; y?: number } };
+        const blurPx = Math.min(MAX_SHADOW_BLUR_PX, (Number(sh.blur) || 0) * scale);
+        const oxPx = Math.abs(Number(sh.offset?.x) || 0) * scale;
+        const oyPx = Math.abs(Number(sh.offset?.y) || 0) * scale;
+        const spreadPx = Math.max(0, Number(sh.spread) || 0) * scale;
+        const pad = blurPx * 1.5 + Math.max(oxPx, oyPx) + spreadPx + 4;
+        if (pad > maxPadPx) maxPadPx = pad;
+      } else if (!lowLod && ef.type === "inner-shadow") {
+        const sh = ef as { blur?: number; offset?: { x?: number; y?: number } };
+        const blurPx = Math.min(MAX_SHADOW_BLUR_PX, (Number(sh.blur) || 0) * scale);
+        const oxPx = Math.abs(Number(sh.offset?.x) || 0) * scale;
+        const oyPx = Math.abs(Number(sh.offset?.y) || 0) * scale;
+        if (blurPx >= 0.5 || oxPx >= 0.5 || oyPx >= 0.5) {
+          const pad = blurPx * 1.5 + Math.max(oxPx, oyPx) + 4;
+          if (pad > maxPadPx) maxPadPx = pad;
+        }
+      }
+    }
+  }
+  return maxPadPx > 0 ? Math.min(MAX_TILE_PAD_PX, Math.ceil(maxPadPx)) : 0;
+}
+
+function tileShouldDeferInGesture(
+  scene: RenderScene,
+  coord: TileCoord,
+  excludeIds?: ReadonlySet<string>
+): boolean {
+  const bounds = tileWorldBounds(coord.lod, coord.tx, coord.ty);
+  const hits = scene.spatial.queryRect(bounds.x, bounds.y, bounds.x + bounds.size, bounds.y + bounds.size);
+  if (hits.length > GESTURE_DEFER_NODE_LIMIT) return true;
+  if (bounds.scale < LOW_LOD_EFFECT_SCALE) return false;
+  for (let i = 0; i < hits.length; i++) {
+    const node = scene.nodes[hits[i]];
+    if (!node || !node.effects || node.effects.length === 0) continue;
+    if (excludeIds && excludeIds.has(node.id)) continue;
+    for (let j = 0; j < node.effects.length; j++) {
+      const ef = node.effects[j];
+      if (!ef || ef.enabled === false) continue;
+      if (ef.type === "liquid-glass" || ef.type === "backdrop-blur") return true;
+    }
+  }
+  return false;
 }
 
 function nowMs(): number {

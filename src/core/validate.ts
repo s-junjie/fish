@@ -21,6 +21,7 @@ import { estimatedTextWidth } from "./geometry/text-advance";
 import { measureText, textMeasurementMode } from "./geometry/text-measure";
 import { textSpec } from "./layout/text-sizing";
 import { resolveInstanceContent } from "./interactions/instance-resolve";
+import { getShaderDef, SHADER_SOURCE_MAX_BYTES } from "./shader/presets";
 
 const PAINT_TYPES: ReadonlySet<string> = new Set(PAINT_TYPE_LIST);
 
@@ -270,7 +271,7 @@ function paintableColors(paints: Paint[] | undefined, fallback?: string): string
   for (let i = paints.length - 1; i >= 0; i--) {
     const paint = paints[i];
     if (!paint || paint.enabled === false) continue;
-    if (paint.type === "image" || paint.type === "pattern") return undefined;
+    if (paint.type === "image" || paint.type === "pattern" || paint.type === "shader") return undefined;
     const opacity = typeof paint.opacity === "number" ? paint.opacity : 1;
     const colors = paint.type === "solid" ? [paint.color] : getGradientStops(paint).map((s) => s.color);
     const painted = colors.filter((c) => (parseColorAlpha(c).alphaPct / 100) * opacity >= 0.5);
@@ -414,11 +415,14 @@ function checkInvisibleText(el: DesignElement, backdrop: string[] | null, out: C
     if (!worst || lowest < worst.ratio) worst = { ink: hex6, surface: at, ratio: lowest, best: highest };
   }
   if (!worst) return;
+  const hasGlow = (el.effects ?? []).some((ef) => ef && ef.enabled !== false && ef.type === "drop-shadow" && (ef.blur ?? 0) > 0);
+  const verdict = hasGlow ? "backdrop estimate ignores text glow/shadow" : "below readable 3:1; will not read";
   out.push({
     level: "info",
+    code: "low-contrast",
     message: gradient
-      ? `Text "${el.name || el.id}" contrast ratio is ${worst.best.toFixed(1)}:1 at best across the backdrop gradient (${worst.ratio.toFixed(1)}:1 at ${worst.surface.toUpperCase()}; below readable 3:1 on every stop; will not read).`
-      : `Text "${el.name || el.id}" contrast ratio is ${worst.ratio.toFixed(1)}:1 against backdrop ${worst.surface.toUpperCase()} (below readable 3:1; will not read). Recommended readable color: ${suggestAccessibleColor(worst.ink, worst.surface)}.`,
+      ? `Text "${el.name || el.id}" contrast ratio is ${worst.best.toFixed(1)}:1 at best across the backdrop gradient (${worst.ratio.toFixed(1)}:1 at ${worst.surface.toUpperCase()}; ${verdict}).`
+      : `Text "${el.name || el.id}" contrast ratio is ${worst.ratio.toFixed(1)}:1 against backdrop ${worst.surface.toUpperCase()} (${verdict}).${hasGlow ? "" : ` Recommended readable color: ${suggestAccessibleColor(worst.ink, worst.surface)}.`}`,
     elementId: el.id
   });
 }
@@ -812,6 +816,33 @@ export function validateDocument(
     }
     const children = getActivePage(doc).children ?? [];
     walkSiblings(children, null, out, canvasBackdropColor(doc.canvas?.background) ?? null, layoutBoxes(children), false, true, false, componentById);
+  }
+
+  for (const shader of doc.shaders ?? []) {
+    if (shader.source.length > SHADER_SOURCE_MAX_BYTES) {
+      out.push({
+        level: "warning",
+        message: `Shader "${shader.id}" source exceeds ${SHADER_SOURCE_MAX_BYTES} byte limit`
+      });
+    }
+    if (!/vec4\s+shade\s*\(/.test(shader.source)) {
+      out.push({
+        level: "warning",
+        message: `Shader "${shader.id}" is missing a "vec4 shade(vec2 uv)" entry point`
+      });
+    }
+  }
+  for (const el of nodeById.values()) {
+    for (const paint of [...(el.fills ?? []), ...strokePaintsOf(el)]) {
+      if (paint.type !== "shader") continue;
+      if (!getShaderDef(paint.shader, doc.shaders)) {
+        out.push({
+          level: "warning",
+          message: `Shader fill references unknown shader "${paint.shader}"; falling back to solid color`,
+          elementId: el.id
+        });
+      }
+    }
   }
 
   out.push(...validateTokenRefs(doc));

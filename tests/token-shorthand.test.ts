@@ -856,7 +856,7 @@ describe("P1-7: var() token bridge, sizing, padding sides, and spans", () => {
 });
 
 describe("the published dialect keeps up", () => {
-  const dsl = fs.readFileSync(path.join(root, "agent-kit/references/dsl.md"), "utf-8");
+  const dsl = fs.readFileSync(path.join(root, "src/plugins/_shared/agent-core/dsl.md"), "utf-8");
 
   it("documents every property the shorthand can bind", () => {
     const row = dsl

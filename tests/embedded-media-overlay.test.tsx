@@ -2,7 +2,13 @@ import { describe, expect, it } from "vitest";
 import type { DesignDocument, FrameElement, HtmlEmbedElement, VideoElement } from "../src/core/dsl/types";
 import { identityMatrix, multiply, translation } from "../src/core/geometry/matrix";
 import { getShapeLocalPath } from "../src/core/geometry/gradient-utils";
-import { collectMediaItems } from "../src/ui/canvas/EmbeddedMediaOverlay";
+import { compileRenderScene } from "../src/core/engine/scene-graph";
+import {
+  collectMediaItems,
+  collectMountedMediaIds,
+  computeMediaLayerSplit,
+  shouldMountLiveHtmlEmbed
+} from "../src/ui/canvas/EmbeddedMediaOverlay";
 import { SvgHtmlEmbedNode } from "../src/ui/canvas/SvgHtmlEmbedNode";
 import { SvgVideoNode } from "../src/ui/canvas/SvgVideoNode";
 import type { NodeRenderContext } from "../src/ui/canvas/NodeRenderContext";
@@ -193,6 +199,95 @@ describe("EmbeddedMediaOverlay", () => {
     expect(items[0].worldMatrix).toEqual({ a: 1, b: 0, c: 0, d: 1, e: 110, f: 70 });
     expect(items[0].clips).toHaveLength(1);
     expect(items[0].clips[0].id).toBe("em_clip_card");
+  });
+
+  it("mounts live html embed when selected (including from LayerPanel without interactiveMediaId)", () => {
+    const htmlEl: HtmlEmbedElement = {
+      id: "html_sel",
+      type: "html",
+      name: "Widget",
+      x: 0,
+      y: 0,
+      width: 400,
+      height: 300,
+      srcdoc: "<div>Hello</div>"
+    };
+    expect(shouldMountLiveHtmlEmbed(htmlEl, { presentMode: false, isInteractive: false, isSelected: false, zoom: 1 })).toBe(false);
+    expect(shouldMountLiveHtmlEmbed(htmlEl, { presentMode: false, isInteractive: false, isSelected: true, zoom: 1 })).toBe(true);
+
+    const doc = makeDoc([htmlEl]);
+    const mountedWhenUnselected = collectMountedMediaIds(doc.pages[0].children, doc, {
+      presentMode: false,
+      zoom: 1,
+      selectedIds: new Set(),
+      interactiveMediaId: null
+    });
+    expect(mountedWhenUnselected).toBeNull();
+
+    const mountedWhenSelected = collectMountedMediaIds(doc.pages[0].children, doc, {
+      presentMode: false,
+      zoom: 1,
+      selectedIds: new Set(["html_sel"]),
+      interactiveMediaId: null
+    });
+    expect(mountedWhenSelected).toEqual(new Set(["html_sel"]));
+  });
+
+  it("splits canvas layers around mounted html embeds so elements above html remain visible", () => {
+    const bgHtml: HtmlEmbedElement = {
+      id: "html_bg",
+      type: "html",
+      name: "BG",
+      x: 0,
+      y: 0,
+      width: 800,
+      height: 600,
+      srcdoc: "<div>BG</div>"
+    };
+    const frame: FrameElement = {
+      id: "slide_1",
+      type: "frame",
+      name: "Slide 1",
+      x: 0,
+      y: 0,
+      width: 800,
+      height: 600,
+      children: [
+        bgHtml,
+        { id: "card_top", type: "rect", name: "Card", x: 40, y: 40, width: 200, height: 100 },
+        {
+          id: "title_top",
+          type: "text",
+          name: "Title",
+          x: 60,
+          y: 60,
+          width: 160,
+          height: 32,
+          content: "Hello",
+          style: { fontFamily: "Inter", fontSize: 16, fontWeight: 400 }
+        }
+      ]
+    };
+    const doc = makeDoc([frame]);
+    const scene = compileRenderScene(doc, doc.pages[0].children);
+    const mounted = collectMountedMediaIds(doc.pages[0].children, doc, { presentMode: true, zoom: 1 });
+    const split = computeMediaLayerSplit(scene, mounted);
+
+    expect(split).not.toBeNull();
+    expect(split!.aboveMediaIds).toEqual(new Set(["card_top", "title_top"]));
+    expect(split!.belowAndMediaIds).toEqual(new Set(["slide_1", "html_bg"]));
+
+    const topHtmlFrame: FrameElement = {
+      ...frame,
+      children: [
+        { id: "card_below", type: "rect", name: "Card", x: 40, y: 40, width: 200, height: 100 },
+        bgHtml
+      ]
+    };
+    const topDoc = makeDoc([topHtmlFrame]);
+    const topScene = compileRenderScene(topDoc, topDoc.pages[0].children);
+    const topMounted = collectMountedMediaIds(topDoc.pages[0].children, topDoc, { presentMode: true, zoom: 1 });
+    expect(computeMediaLayerSplit(topScene, topMounted)).toBeNull();
   });
 });
 

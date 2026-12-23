@@ -32,13 +32,34 @@ export interface FloatingWindowProps {
   headerBadge?: ComponentChildren;
   hidden?: boolean;
   storageKey?: string;
+  persistPositionOnly?: boolean;
 }
 
-interface StoredWindowRect {
+interface StoredWindowPos {
   x: number;
   y: number;
+}
+
+interface StoredWindowRect extends StoredWindowPos {
   width: number;
   height: number;
+}
+
+function readStoredPosition(storageKey?: string): StoredWindowPos | null {
+  if (!storageKey) return null;
+  try {
+    const raw = typeof localStorage !== "undefined" ? localStorage.getItem(storageKey) : null;
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<StoredWindowPos>;
+    if (
+      typeof parsed.x === "number" && Number.isFinite(parsed.x) &&
+      typeof parsed.y === "number" && Number.isFinite(parsed.y)
+    ) {
+      return { x: parsed.x, y: parsed.y };
+    }
+  } catch {
+  }
+  return null;
 }
 
 function readStoredRect(storageKey?: string): StoredWindowRect | null {
@@ -70,6 +91,16 @@ function writeStoredRect(storageKey: string | undefined, rect: StoredWindowRect)
   }
 }
 
+function writeStoredPosition(storageKey: string | undefined, pos: StoredWindowPos): void {
+  if (!storageKey) return;
+  try {
+    if (typeof localStorage !== "undefined") {
+      localStorage.setItem(storageKey, JSON.stringify(pos));
+    }
+  } catch {
+  }
+}
+
 function getViewport(): WindowViewport {
   if (typeof window === "undefined") return { width: 1280, height: 800 };
   return { width: window.innerWidth, height: window.innerHeight };
@@ -94,7 +125,8 @@ export function FloatingWindow({
   headerActions,
   headerBadge,
   hidden = false,
-  storageKey
+  storageKey,
+  persistPositionOnly = false
 }: FloatingWindowProps) {
   const winIdRef = useRef<number>(0);
   if (winIdRef.current === 0) winIdRef.current = nextWindowId++;
@@ -108,11 +140,15 @@ export function FloatingWindow({
   const targetHeight = height || 480;
 
   const targetKey = `${targetWidth}|${targetHeight}|${minWidth}|${minHeight}|${hasExplicitHeight}`;
+  const [sharedPos, setSharedPos] = useState<StoredWindowPos | null>(() =>
+    persistPositionOnly ? readStoredPosition(storageKey) : null
+  );
   const [edited, setEdited] = useState<{
     key: string;
     size: { width: number; height: number };
     pos: { x: number; y: number };
   } | null>(() => {
+    if (persistPositionOnly) return null;
     const saved = readStoredRect(storageKey);
     if (!saved) return null;
     const vp = getViewport();
@@ -127,24 +163,22 @@ export function FloatingWindow({
   const [resizeEpoch, setResizeEpoch] = useState(0);
   void resizeEpoch;
 
+  const vp = getViewport();
   const size =
     edited && edited.key === targetKey
       ? edited.size
-      : clampWindowSize({ width: targetWidth, height: targetHeight }, getViewport(), { minWidth, minHeight });
-  const posRaw =
-    edited && edited.key === targetKey
+      : clampWindowSize({ width: targetWidth, height: targetHeight }, vp, { minWidth, minHeight });
+  const hasSavedPos = persistPositionOnly ? sharedPos !== null : edited !== null && edited.key === targetKey;
+  const posRaw = persistPositionOnly
+    ? sharedPos ?? { x: initialX, y: initialY }
+    : edited && edited.key === targetKey
       ? edited.pos
-      : clampWindowPosition(
-          { x: initialX, y: initialY },
-          { width: size.width, height: hasExplicitHeight ? size.height : undefined },
-          getViewport(),
-          { fitHeight: hasExplicitHeight }
-        );
+      : { x: initialX, y: initialY };
   const pos = clampWindowPosition(
     posRaw,
     { width: size.width, height: hasExplicitHeight ? size.height : undefined },
-    getViewport(),
-    { fitHeight: edited ? false : hasExplicitHeight }
+    vp,
+    { fitHeight: hasSavedPos ? false : hasExplicitHeight }
   );
 
   const posRef = useRef(pos);
@@ -155,8 +189,13 @@ export function FloatingWindow({
   boundsRef.current = { minWidth, minHeight };
   const storageKeyRef = useRef(storageKey);
   storageKeyRef.current = storageKey;
+  const persistPositionOnlyRef = useRef(persistPositionOnly);
+  persistPositionOnlyRef.current = persistPositionOnly;
 
-  const setPos = (next: { x: number; y: number }) => setEdited({ key: targetKey, size, pos: next });
+  const setPos = (next: { x: number; y: number }) => {
+    if (persistPositionOnlyRef.current) setSharedPos(next);
+    setEdited({ key: targetKey, size, pos: next });
+  };
 
   const isDraggingRef = useRef(false);
   const dragStartRef = useRef({ mouseX: 0, mouseY: 0, startX: 0, startY: 0 });
@@ -208,6 +247,7 @@ export function FloatingWindow({
         );
         posRef.current = { x: nextRect.x, y: nextRect.y };
         sizeRef.current = { width: nextRect.width, height: nextRect.height };
+        if (persistPositionOnlyRef.current) setSharedPos({ x: nextRect.x, y: nextRect.y });
         setEdited({
           key: targetKey,
           size: { width: nextRect.width, height: nextRect.height },
@@ -223,12 +263,19 @@ export function FloatingWindow({
       window.removeEventListener("pointerup", endGesture);
       window.removeEventListener("pointercancel", endGesture);
       if (movedOrResized) {
-        writeStoredRect(storageKeyRef.current, {
-          x: posRef.current.x,
-          y: posRef.current.y,
-          width: sizeRef.current.width,
-          height: sizeRef.current.height
-        });
+        if (persistPositionOnlyRef.current) {
+          writeStoredPosition(storageKeyRef.current, {
+            x: posRef.current.x,
+            y: posRef.current.y
+          });
+        } else {
+          writeStoredRect(storageKeyRef.current, {
+            x: posRef.current.x,
+            y: posRef.current.y,
+            width: sizeRef.current.width,
+            height: sizeRef.current.height
+          });
+        }
       }
     };
     window.addEventListener("pointermove", onPointerMove);

@@ -153,33 +153,37 @@ export function ApiVaultPanel({
 
   return (
     <div data-api-vault="true" className="flex flex-col gap-1.5 pt-2 border-t border-rule">
-      <div className="flex items-start justify-between gap-2">
-        <span className="text-meta text-ink-dim leading-snug">{statusText}</span>
-        <div className="flex items-center gap-2 shrink-0 flex-wrap justify-end">
-          {vault.mode === "device" && form === null && (
-            <button type="button" className={linkClass} onClick={() => openForm("enable")}>
-              {strings.vaultSetPassphrase}
-            </button>
-          )}
-          {vault.mode === "passphrase" && !vault.locked && form === null && (
-            <>
-              <button type="button" className={linkClass} onClick={() => void handleLock()}>
-                {strings.vaultLockNow}
+      <div className="flex flex-col gap-1.5">
+        <div className="flex items-start justify-between gap-2">
+          <span className="text-meta text-ink-dim leading-snug">{statusText}</span>
+          <div className="flex items-center gap-2 shrink-0 flex-wrap justify-end">
+            {vault.mode === "passphrase" && !vault.locked && form === null && (
+              <>
+                <button type="button" className={linkClass} onClick={() => void handleLock()}>
+                  {strings.vaultLockNow}
+                </button>
+                <button type="button" className={linkClass} onClick={() => openForm("change")}>
+                  {strings.vaultChangePassphrase}
+                </button>
+                <button type="button" className={linkClass} onClick={() => openForm("disable")}>
+                  {strings.vaultDisablePassphrase}
+                </button>
+              </>
+            )}
+            {vault.mode === "passphrase" && form === null && (
+              <button type="button" className={dangerClass} onClick={() => openForm("reset")}>
+                {strings.vaultReset}
               </button>
-              <button type="button" className={linkClass} onClick={() => openForm("change")}>
-                {strings.vaultChangePassphrase}
-              </button>
-              <button type="button" className={linkClass} onClick={() => openForm("disable")}>
-                {strings.vaultDisablePassphrase}
-              </button>
-            </>
-          )}
-          {vault.mode === "passphrase" && form === null && (
-            <button type="button" className={dangerClass} onClick={() => openForm("reset")}>
-              {strings.vaultReset}
-            </button>
-          )}
+            )}
+          </div>
         </div>
+        {vault.mode === "device" && form === null && (
+          <div>
+            <Button variant="boxed" size="text" onClick={() => openForm("enable")}>
+              {strings.vaultSetPassphrase}
+            </Button>
+          </div>
+        )}
       </div>
 
       {vault.mode === "passphrase" && vault.locked && form === null && (

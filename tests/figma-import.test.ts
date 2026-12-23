@@ -10,7 +10,7 @@ import {
   mapFigmaStrokes
 } from "../src/plugins/importer/figma/figma-paint";
 import { importFigmaFile } from "../src/plugins/importer/figma/figma-import";
-import { extractFigmaRoot, shiftTree } from "../src/plugins/importer/figma/figma-document";
+import { extractFigmaRoot, promoteFigmaInstances, shiftTree } from "../src/plugins/importer/figma/figma-document";
 import { mapFigmaAutoLayout, mapFigmaNode, type NodeWalkState } from "../src/plugins/importer/figma/figma-node";
 import { sanitizeElementId } from "../src/core/id";
 import { figmaFillCrop, figmaFillIsTurned } from "../src/plugins/importer/figma/figma-image-fill";
@@ -2920,5 +2920,101 @@ describe("Figma import fidelity regressions", () => {
     expect(ellipse.sweep).toBeCloseTo((0.66 * 180) / Math.PI, 1);
     expect(ellipse.startAngle).toBeCloseTo(((-0.592 * 180) / Math.PI) + 90, 1);
     expect(ellipse.innerRadius).toBeCloseTo(0.94, 2);
+  });
+
+  it("imports SLOT nodes as frames without reporting an unmapped node type", () => {
+    const state = freshState();
+    const el = mapFigmaNode(
+      {
+        id: "1:800",
+        name: "Sidebar Items",
+        type: "SLOT",
+        absoluteBoundingBox: { x: 0, y: 0, width: 200, height: 100 },
+        children: [
+          {
+            id: "1:801",
+            name: "Item",
+            type: "RECTANGLE",
+            absoluteBoundingBox: { x: 10, y: 10, width: 40, height: 20 }
+          }
+        ]
+      },
+      0,
+      0,
+      state
+    );
+    expect(el?.type).toBe("frame");
+    expect((el as { children?: DesignElement[] })?.children).toHaveLength(1);
+    expect(state.gaps.filter((g) => g.property === "node:type:SLOT")).toEqual([]);
+  });
+
+  it("assigns unique IDs to cloned descendants when promoting nested Figma instances", () => {
+    const promoted = promoteFigmaInstances([
+      {
+        id: "page_1",
+        name: "Examples",
+        canvas: { width: 1440, height: 900, unit: "px", background: { type: "solid", color: "#FFFFFF" } },
+        children: [
+          {
+            id: "outer_inst",
+            type: "frame",
+            name: "Control Center",
+            x: 0,
+            y: 0,
+            width: 300,
+            height: 300,
+            metadata: { figmaComponentId: "outer_cmp" },
+            children: [
+              {
+                id: "inner_inst",
+                type: "frame",
+                name: "2x2 - Floor Lamp",
+                x: 10,
+                y: 10,
+                width: 142,
+                height: 142,
+                metadata: { figmaComponentId: "inner_cmp" },
+                children: [
+                  {
+                    id: "leaf_bg",
+                    type: "frame",
+                    name: "BG",
+                    x: 0,
+                    y: 0,
+                    width: 142,
+                    height: 142,
+                    metadata: { figmaComponentId: "bg_cmp" },
+                    children: [
+                      {
+                        id: "leaf_fill",
+                        type: "rect",
+                        name: "Fill",
+                        x: 0,
+                        y: 0,
+                        width: 142,
+                        height: 142
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          } as unknown as DesignElement
+        ]
+      }
+    ]);
+
+    const seen = new Set<string>();
+    const dups: string[] = [];
+    const walk = (els: readonly DesignElement[]) => {
+      for (const el of els) {
+        if (seen.has(el.id)) dups.push(el.id);
+        seen.add(el.id);
+        const children = (el as { children?: DesignElement[] }).children;
+        if (children) walk(children);
+      }
+    };
+    for (const page of promoted) walk(page.children);
+    expect(dups).toEqual([]);
   });
 });

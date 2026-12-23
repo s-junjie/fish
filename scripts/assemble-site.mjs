@@ -9,29 +9,25 @@ import {
   DEFAULT_ORIGIN,
   HEADERS,
   HEADERS_PATH,
-  STABLE_KIT,
   STABLE_MANIFEST,
   STABLE_SHELL,
   STABLE_SKILL,
   SUMS_PATH,
   assertSafeRelative,
-  kitPath,
   manifestPath,
   parseSums,
   pluginPath,
   sha256,
   shellPath,
   skillPath,
-  skillRefPath,
   toPosix
 } from "./lib/release-layout.mjs";
-import { SKILL_REFERENCES, renderSkill, skillVariables } from "./lib/skill-render.mjs";
+import { assertSkillClean, stampSkillVersion } from "./lib/skill-render.mjs";
 import { assertPayload, parseEnvelope, verifyManifest } from "./lib/release-manifest.mjs";
 import { buildCatalog, readPlugins } from "./lib/plugin-catalog.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
-const docVersion = JSON.parse(fs.readFileSync(path.join(root, "src/core/dsl/versions.json"), "utf8")).current;
 
 const opts = {
   out: "release-site",
@@ -40,7 +36,6 @@ const opts = {
   shell: "dist/index.html",
   manifest: "dist/manifest.json",
   plugins: "dist-plugins",
-  kit: "",
   carryFrom: DEFAULT_ORIGIN,
   promote: "",
   publicKey: process.env.FISH_UPDATE_PUBLIC_KEY ?? ""
@@ -55,7 +50,6 @@ for (let i = 0; i < args.length; i++) {
   else if (arg === "--shell") opts.shell = args[++i] ?? opts.shell;
   else if (arg === "--manifest") opts.manifest = args[++i] ?? opts.manifest;
   else if (arg === "--plugins") opts.plugins = args[++i] ?? opts.plugins;
-  else if (arg === "--kit") opts.kit = args[++i] ?? opts.kit;
   else if (arg === "--carry-from") opts.carryFrom = args[++i] ?? opts.carryFrom;
   else if (arg === "--promote") opts.promote = args[++i] ?? "";
   else if (arg === "--public-key") opts.publicKey = args[++i] ?? "";
@@ -72,7 +66,6 @@ function usage() {
   --shell <path>       Shell to publish. Default dist/index.html
   --manifest <path>    Signed manifest. Default dist/manifest.json
   --plugins <dir>      Signed plugin builds. Default dist-plugins
-  --kit <path>         Kit zip. Default dist/fish-agent-kit-<version>.zip
   --carry-from <url>   Carry forward what the live origin serves, or "off"
   --promote <semver>   Re-point stable/ at an already published version
   --public-key <jwk>   Verify the manifest signature (env FISH_UPDATE_PUBLIC_KEY)
@@ -148,12 +141,12 @@ function parseManifestText(text) {
   return JSON.parse(parseEnvelope(text).payload);
 }
 
-function assertSkillPage(text, { version, kitBytes }) {
-  const unresolved = text.match(/\{\{[A-Z0-9_]+\}\}/);
-  if (unresolved) fail(`${skillPath(version)} left ${unresolved[0]} unrendered`);
-  const archiveUrl = `${origin}/${kitPath(version)}`;
-  if (!text.includes(archiveUrl)) fail(`${skillPath(version)} does not name ${archiveUrl}`);
-  if (!text.includes(sha256(kitBytes))) fail(`${skillPath(version)} does not pin the archive digest`);
+function assertSkillPage(text, { version }) {
+  try {
+    assertSkillClean(text);
+  } catch (error) {
+    fail(`${skillPath(version)}: ${error instanceof Error ? error.message : String(error)}`);
+  }
 }
 
 function assertSignatureKey() {
@@ -190,20 +183,17 @@ function promote(version) {
   });
   assertSignatureKey();
   const skillFile = path.join(outDir, skillPath(version));
-  const kitFile = path.join(outDir, kitPath(version));
-  if (!fs.existsSync(skillFile) || !fs.existsSync(kitFile)) {
+  if (!fs.existsSync(skillFile)) {
     fail(
-      `${skillPath(version)} or ${kitPath(version)} is not on the origin and not in the carry set.\n` +
-        `       Restore them from the GitHub Release archive first, then promote.`
+      `${skillPath(version)} is not on the origin and not in the carry set.\n` +
+        `       Restore it from the GitHub Release archive first, then promote.`
     );
   }
   const skillText = fs.readFileSync(skillFile, "utf8");
-  const kitBytes = fs.readFileSync(kitFile);
-  assertSkillPage(skillText, { version, kitBytes });
+  assertSkillPage(skillText, { version });
   writePointer(STABLE_MANIFEST, fs.readFileSync(manifestFile));
   writePointer(STABLE_SHELL, bytes);
   writePointer(STABLE_SKILL, Buffer.from(skillText));
-  writePointer(STABLE_KIT, kitBytes);
   finish(version, { mode: "promote" });
 }
 
@@ -232,21 +222,10 @@ async function release() {
   const plugins = readPlugins(path.resolve(root, opts.plugins));
   if (plugins.length === 0) fail(`no signed plugins under ${opts.plugins}`);
 
-  const kitFile = path.resolve(root, opts.kit || `dist/fish-agent-kit-${version}.zip`);
-  if (!fs.existsSync(kitFile)) fail(`${path.relative(root, kitFile)} not found — run "npm run release:kit" first`);
-  const kitBytes = fs.readFileSync(kitFile);
-  const skillText = renderSkill(
-    fs.readFileSync(path.join(root, "agent-kit/SKILL.md"), "utf8"),
-    skillVariables({
-      origin,
-      version,
-      docVersion,
-      kitFile: kitPath(version),
-      kitSha256: sha256(kitBytes),
-      hosted: true
-    })
-  );
-  assertSkillPage(skillText, { version, kitBytes });
+  const skillSourceFile = path.join(root, "packages/fish-mcp-bridge/SKILL.md");
+  if (!fs.existsSync(skillSourceFile)) fail("packages/fish-mcp-bridge/SKILL.md not found");
+  const skillText = stampSkillVersion(fs.readFileSync(skillSourceFile, "utf8"), version);
+  assertSkillPage(skillText, { version });
 
   writeVersioned(shellPath(version), bytes);
   writeVersioned(manifestPath(version), Buffer.from(manifestText));
@@ -254,21 +233,16 @@ async function release() {
     writeVersioned(pluginPath(entry.manifest.id, entry.manifest.version), fs.readFileSync(entry.file));
   }
   writeVersioned(skillPath(version), Buffer.from(skillText));
-  for (const name of SKILL_REFERENCES) {
-    writeVersioned(skillRefPath(version, name), fs.readFileSync(path.join(root, "agent-kit/references", name)));
-  }
   writePointer(CATALOG_PATH, Buffer.from(`${JSON.stringify(buildCatalog(version, plugins), null, 2)}\n`));
-  writeVersioned(kitPath(version), kitBytes);
   writePointer(STABLE_MANIFEST, Buffer.from(manifestText));
   writePointer(STABLE_SHELL, bytes);
   writePointer(STABLE_SKILL, Buffer.from(skillText));
-  writePointer(STABLE_KIT, kitBytes);
 
   if (opts.carryFrom !== "off") {
     carried = await carry(outDir, opts.carryFrom.replace(/\/+$/, ""));
   }
 
-  finish(version, { mode: "release", plugins: plugins.length, kitBytes: kitBytes.length });
+  finish(version, { mode: "release", plugins: plugins.length });
 }
 
 function finish(version, extra) {

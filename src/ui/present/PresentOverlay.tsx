@@ -2,9 +2,12 @@ import { useState, useRef, useCallback, useMemo } from "preact/hooks";
 import { DesignDocument, DesignElement, Interaction, Page, SlideSpec } from "../../core/dsl/types";
 import { presentationBackdrop } from "../../core/presentation/backdrop";
 import { mergeStageAllElements, PresentationFrame } from "../../core/presentation/frames";
+import { interactionTriggerOf } from "../../core/dsl/interactions";
+import type { RenderScene } from "../../core/engine/scene-graph";
 import { runInteractions } from "../../core/prototype/engine";
 import { ActiveOverlay } from "../../core/prototype/session";
-import { DocumentStage } from "../canvas/DocumentStage";
+import { PresentCanvasStage } from "./PresentCanvasStage";
+import { isPointInteractive, type PresentStageHitTarget } from "./present-hit";
 import { useElementSize } from "../hooks/useElementSize";
 import { mergeRefs, useRefEffect } from "../hooks/lifecycle";
 import { openLinkInNewTab } from "../link-activation";
@@ -30,7 +33,7 @@ import { PRESENT_VOID_BG, chromeClusterClass, chromeRoundClass } from "./present
 import { ScaleMenu } from "./ScaleMenu";
 import { PageMenu } from "./PageMenu";
 import { PresentHud } from "./PresentHud";
-import { OverlayLayers } from "./OverlayLayers";
+import { OverlayLayers, type OverlayStageRegistration } from "./OverlayLayers";
 import { usePresentScroll } from "./usePresentScroll";
 import { targetTriggersPressedState, useElementStateTransitions } from "./useElementStateTransitions";
 
@@ -97,6 +100,9 @@ export function PresentOverlay({
   onSelectPage
 }: PresentOverlayProps) {
   const screenRef = useRef<HTMLDivElement>(null);
+  const mainStageContainerRef = useRef<HTMLDivElement | null>(null);
+  const mainStageSceneRef = useRef<RenderScene | null>(null);
+  const overlayStagesRef = useRef<Map<string, OverlayStageRegistration>>(new Map());
   const scaleButtonRef = useRef<HTMLButtonElement>(null);
   const scaleMenuRef = useRef<HTMLDivElement>(null);
   const pageButtonRef = useRef<HTMLButtonElement>(null);
@@ -109,6 +115,7 @@ export function PresentOverlay({
   const [pageMenuOpen, setPageMenuOpen] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(Boolean(document.fullscreenElement));
   const [uiVisible, setUiVisible] = useState(true);
+  const [pointerCursor, setPointerCursor] = useState(false);
 
   const [touch] = useState(
     () => typeof window !== "undefined" && typeof window.matchMedia === "function"
@@ -182,8 +189,9 @@ export function PresentOverlay({
     onExit();
   }, [onExit]);
 
-  const stageVideoHost = useRefEffect<SVGSVGElement>(
+  const stageVideoHost = useRefEffect<HTMLDivElement>(
     (stageEl) => {
+      mainStageContainerRef.current = stageEl;
       const videos = stageEl.querySelectorAll("video");
       videos.forEach((v) => {
         const vid = v.getAttribute("data-video-id");
@@ -301,20 +309,69 @@ export function PresentOverlay({
     [onJumpToFrame, onOpenOverlay, onSwapOverlay, onCloseOverlay, onChangeTo, onBack, scrollTo]
   );
 
+  const mainPan = fit ? { x: fit.pan.x + paint.inShift.x, y: fit.pan.y - scrollY + paint.inShift.y } : { x: 0, y: 0 };
+  const mainZoom = fit?.zoom ?? 1;
+  const mainPanRef = useRef(mainPan);
+  mainPanRef.current = mainPan;
+  const mainZoomRef = useRef(mainZoom);
+  mainZoomRef.current = mainZoom;
+
+  const handleOverlayStageUpdate = useCallback((reg: OverlayStageRegistration) => {
+    const prev = overlayStagesRef.current.get(reg.id);
+    overlayStagesRef.current.set(reg.id, {
+      id: reg.id,
+      frameId: reg.frameId,
+      scene: reg.scene ?? prev?.scene ?? null,
+      container: reg.container ?? prev?.container ?? null,
+      pan: reg.pan,
+      zoom: reg.zoom
+    });
+  }, []);
+
+  const getStages = useCallback((): PresentStageHitTarget[] => {
+    const list: PresentStageHitTarget[] = [
+      {
+        kind: "main",
+        frameId: frame?.id ?? null,
+        scene: mainStageSceneRef.current,
+        container: mainStageContainerRef.current,
+        pan: mainPanRef.current,
+        zoom: mainZoomRef.current
+      }
+    ];
+    for (const ov of overlays) {
+      const reg = overlayStagesRef.current.get(ov.id);
+      if (reg) {
+        list.push({
+          kind: "overlay",
+          frameId: ov.frameId,
+          scene: reg.scene,
+          container: reg.container,
+          pan: reg.pan,
+          zoom: reg.zoom
+        });
+      }
+    }
+    return list;
+  }, [frame?.id, overlays]);
+
   const triggers = usePrototypeTriggers({
     host: prototypeHost,
     frameId: frame?.id ?? null,
     pageId: page.id,
     overlays,
     settled: transition.outgoing === null && overlayTransition === null,
-    touch
+    touch,
+    docRef,
+    getStages
   });
 
-  const { applyStates, host: statesHost } = useElementStateTransitions({
+  const { applyStates, applyNodeState, host: statesHost } = useElementStateTransitions({
     elements: stageAllElements,
     doc: docRef.current,
     resetKey: `${page.id}:${index}:${frame?.id ?? ""}`,
-    holdReset: transition.outgoing !== null
+    holdReset: transition.outgoing !== null,
+    getStages
   });
 
   const rootHost = useMemo(() => mergeRefs(fullscreenHost, autoHideHost, keyHost), [fullscreenHost, autoHideHost, keyHost]);
@@ -340,11 +397,20 @@ export function PresentOverlay({
       aria-modal="true"
       aria-label={t("present.title")}
       style={{ backgroundColor: presentationBg ?? PRESENT_VOID_BG }}
-      className={`fixed inset-0 z-[100] select-none overflow-hidden text-ink ${uiVisible ? "cursor-default" : "cursor-none"
+      className={`fixed inset-0 z-[100] select-none overflow-hidden text-ink ${!uiVisible ? "cursor-none" : pointerCursor ? "cursor-pointer" : "cursor-default"
         }`}
       onMouseMove={resetAutoHide}
-      onPointerMove={triggers.handlePointerMove}
-      onPointerLeave={triggers.handlePointerLeave}
+      onPointerMove={(e: any) => {
+        triggers.handlePointerMove(e);
+        if (typeof e.clientX === "number" && typeof e.clientY === "number") {
+          const next = isPointInteractive(getStages(), e.clientX, e.clientY, docRef.current);
+          setPointerCursor((prev) => (prev === next ? prev : next));
+        }
+      }}
+      onPointerLeave={() => {
+        setPointerCursor(false);
+        triggers.handlePointerLeave();
+      }}
       onPointerCancel={triggers.clearPressConsumed}
       onPointerDown={(e: any) => {
         resetAutoHide();
@@ -366,6 +432,17 @@ export function PresentOverlay({
         if (scaleMenuOpen || pageMenuOpen) {
           setScaleMenuOpen(false);
           setPageMenuOpen(false);
+          return;
+        }
+        const resolvedClick = triggers.resolveChain(e).find((item) =>
+          item.list.some((it) => interactionTriggerOf(it) === "click")
+        );
+        if (
+          resolvedClick &&
+          runInteractions(resolvedClick.list, "click", prototypeHost, {
+            sourceElementId: resolvedClick.id || undefined
+          })
+        ) {
           return;
         }
         const clickMatch = firstListForTrigger(interactiveChainAt(e.target), "click");
@@ -415,65 +492,42 @@ export function PresentOverlay({
       <div ref={screenHost} className="absolute inset-0">
         <div ref={triggers.gestureHost} className="absolute inset-0" style={stageClip}>
           {transition.outgoing && fitOut && paint.drawOutgoing && (
-            <svg
-              data-present-stage="outgoing"
-              className="absolute inset-0 h-full w-full"
-              style={{
-                transform: `translate(${fitOut.pan.x + paint.outShift.x}px, ${fitOut.pan.y + paint.outShift.y}px) scale(${fitOut.zoom})`,
-                transformOrigin: "0 0",
-                display: "block",
-                overflow: "visible",
-                opacity: paint.outOpacity,
-                zIndex: paint.outAbove ? 2 : 0
-              }}
-            >
-              <DocumentStage
-                elements={applyStates(
-                  applyInstanceVariants(
-                    transition.outgoing.elements,
-                    instanceVariants,
-                    docRef.current,
-                    variantTransitions
-                  )
-                )}
-                allElements={mergeStageAllElements(pageElements, transition.outgoing.elements)}
-                docRef={docRef}
-                zoom={fitOut.zoom}
-                viewportBox={null}
-                assets={docRef.current.assets}
-                applyRuntimeStates={applyStates}
-                frameTitles={false}
-                defsPrefix="present_out_"
-              />
-            </svg>
+            <PresentCanvasStage
+              elements={applyStates(
+                applyInstanceVariants(
+                  transition.outgoing.elements,
+                  instanceVariants,
+                  docRef.current,
+                  variantTransitions
+                )
+              )}
+              doc={docRef.current}
+              docRef={docRef}
+              pan={{ x: fitOut.pan.x + paint.outShift.x, y: fitOut.pan.y + paint.outShift.y }}
+              zoom={fitOut.zoom}
+              opacity={paint.outOpacity}
+              zIndex={paint.outAbove ? 2 : 0}
+              stageAttr="outgoing"
+              applyNodeState={applyNodeState}
+            />
           )}
 
           {frame && fit && (
-            <svg
-              ref={stageVideoHost}
-              data-present-stage="true"
-              className="absolute inset-0 h-full w-full"
-              style={{
-                transform: `translate(${fit.pan.x + paint.inShift.x}px, ${fit.pan.y - scrollY + paint.inShift.y}px) scale(${fit.zoom})`,
-                transformOrigin: "0 0",
-                display: "block",
-                overflow: "visible",
-                opacity: paint.inOpacity,
-                zIndex: 1
+            <PresentCanvasStage
+              elements={renderedElements}
+              doc={docRef.current}
+              docRef={docRef}
+              pan={mainPan}
+              zoom={mainZoom}
+              opacity={paint.inOpacity}
+              zIndex={1}
+              stageAttr="true"
+              applyNodeState={applyNodeState}
+              onStageRef={stageVideoHost}
+              onSceneReady={(scene) => {
+                mainStageSceneRef.current = scene;
               }}
-            >
-              <DocumentStage
-                elements={renderedElements}
-                allElements={renderedAllElements}
-                docRef={docRef}
-                zoom={fit.zoom}
-                viewportBox={null}
-                assets={docRef.current.assets}
-                applyRuntimeStates={applyStates}
-                frameTitles={false}
-                defsPrefix="present_in_"
-              />
-            </svg>
+            />
           )}
         </div>
 
@@ -490,6 +544,8 @@ export function PresentOverlay({
           instanceVariants={instanceVariants}
           variantTransitions={variantTransitions}
           applyStates={applyStates}
+          applyNodeState={applyNodeState}
+          onOverlayStageUpdate={handleOverlayStageUpdate}
         />
       </div>
 

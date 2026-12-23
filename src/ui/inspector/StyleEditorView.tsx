@@ -2,7 +2,6 @@ import type { Ref } from "preact";
 import type { DesignDocument, Effect, LayoutGuide, Paint, Stroke, StyleType, TextStyleDeclaration } from "../../core/dsl/types";
 import { parseColorAlpha, composeColorAlpha } from "../../core/geometry/color-utils";
 import { t } from "../../i18n";
-import { addTokenToDoc } from "../../core/interactions/style-ops";
 import { colorTokenColor } from "../../core/interactions/token-ops";
 import { EffectRows } from "../EffectRows";
 import { Plus } from "lucide-react";
@@ -14,6 +13,7 @@ import { ROW_CLASS } from "../row-style";
 import { DraftPaintRows, DraftStrokeRows, DraftTextRows } from "./style-draft-rows";
 import { GuideRows } from "./style-guide-rows";
 import { EffectBanner, GuideBanner, PaintBanner, StrokeBanner, TextBanner } from "./style-preview-banners";
+import { ensureDocToken } from "./doc-token";
 
 export interface StyleDrafts {
   paints: Paint[];
@@ -199,9 +199,7 @@ export function StyleEditorView({
           onDragStart={onDragStart}
           onDragEnd={onDragEnd}
           onBindToken={(idx, token) => {
-            if (docRef && !docRef.current.tokens?.some((t) => t.id === token.id)) {
-              docRef.current = addTokenToDoc(docRef.current, token);
-            }
+            ensureDocToken(docRef, token);
             const activeDoc = docRef?.current ?? doc;
             const color = colorTokenColor(token, activeDoc?.activeTheme, activeDoc?.tokens);
             setDrafts((cur) => {

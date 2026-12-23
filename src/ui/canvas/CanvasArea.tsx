@@ -5,17 +5,22 @@ import { DesignDocument, DesignElement, FrameElement, TextElement, PathElement, 
 import { getActivePage } from "../../core/dsl/document-ops";
 import { GuideLine } from "../../core/geometry/snap-guides";
 import type { TextEditRange } from "../../core/interactions/text-spans";
-import { DocumentStage } from "./DocumentStage";
 import { CanvasStage } from "./CanvasStage";
 import { hitTestScene } from "../../core/engine/hit-test";
-import type { RenderScene } from "../../core/engine/scene-graph";
-import { EmbeddedMediaOverlay } from "./EmbeddedMediaOverlay";
-import { CanvasChromeAndSpecialOverlay, collectSpecialSvgNodeIds } from "./CanvasChromeAndSpecialOverlay";
+import { compileRenderScene, type RenderScene } from "../../core/engine/scene-graph";
+import {
+  collectMountedMediaIds,
+  computeMediaLayerSplit,
+  EmbeddedMediaOverlay
+} from "./EmbeddedMediaOverlay";
+import {
+  CanvasChromeAndSpecialOverlay,
+  collectOverlayHiddenIds,
+  collectPromotedOverlayIds
+} from "./CanvasChromeAndSpecialOverlay";
 import { InlineTextEditOverlay } from "./InlineTextEditOverlay";
-import { SelectionOverlay } from "./SelectionOverlay";
-import { useInspectorOverlayHidden } from "../hooks/inspector-activity";
+import { CanvasOverlays } from "./CanvasOverlays";
 import { tidyBadgeReach } from "./SmartSelectionOverlay";
-import { ImageCropOverlay } from "./ImageCropOverlay";
 import type { GradientHandle } from "../hooks/canvas-gestures/gradient-gesture";
 import type { MarqueeRect } from "../hooks/useCanvasGestures";
 import type { CropCorner, CropHandle } from "../../core/geometry/image-crop";
@@ -25,33 +30,20 @@ import { activeMediaId, canvasElementDragging, canvasGestureArmed } from "../wor
 import { MeasureResult } from "../../core/geometry/measure-guides";
 import { LIVE_CHROME_SELECTOR } from "../../core/chrome-markers";
 import { documentNeedsFilterLod } from "./filter-lod-presence";
-import { MeasurementOverlay } from "./MeasurementOverlay";
-import { GridCellOverlay } from "./GridCellOverlay";
-import { LayoutGuideLayer } from "./LayoutGuideLayer";
-import { SpacingOverlay } from "./SpacingOverlay";
 import { SmartSelectionInfo } from "../../core/geometry/smart-selection";
 import type { PaddingSide } from "../../core/geometry/padding-handles";
-import { VectorEditOverlay } from "./vector-edit/VectorEditOverlay";
 import { vectorBendModSignal, vectorModeCursor } from "./vector-edit/vector-cursors";
 import { ViewportBox } from "../../core/geometry/cull";
 import { ShapeDraftGeometry } from "../../core/geometry/shape-creation";
 import type { VectorEditTool } from "../../core/tools";
-import { ShapeDrawOverlay } from "./ShapeDrawOverlay";
-import { HoverOutlineOverlay } from "./HoverOutlineOverlay";
 import { elementAABB } from "../../core/geometry/element-bounds";
 import { resolvePageExportBounds } from "../../core/geometry/page-bounds";
 import { findElementById, isContainer } from "../../core/geometry/tree-ops";
-import { identityMatrix } from "../../core/geometry/matrix";
 import { transformBoundsToAABB } from "../../core/geometry/bounds";
 import { worldMatrixOf, worldShapeMatrixOf } from "../../core/interactions/component-swap";
-import { openLinkFromEvent } from "../link-activation";
+import { openLinkFromEvent, openLinkInNewTab } from "../link-activation";
+import { staticExportUrlOf } from "../../core/dsl/interactions";
 import { DEFAULT_CANVAS_BACKGROUND } from "../../core/dsl/defaults";
-import { t } from "../../i18n";
-import { CANVAS_SELECT, withAlpha } from "./canvas-colors";
-import { pageNeedsBackdropSafeStage } from "./stage-transform-mode";
-import { MorphPairOverlay } from "./MorphPairOverlay";
-import { FlowConnectionsOverlay } from "./FlowConnectionsOverlay";
-import { OverlayPositionOverlay } from "./OverlayPositionOverlay";
 import { applyBackdropLod } from "./backdrop-lod";
 import { applyShadowLod } from "./shadow-lod";
 import { matchSlides } from "../../core/presentation/morph";
@@ -206,22 +198,7 @@ frameResizeKey?: boolean;
   booleanPreview?: boolean;
 }
 
-const NO_SELECTION: Set<string> = new Set();
 const noop = () => {};
-const EMPTY_ANCHOR_SELECTION = new Set<number>();
-
-function SelectionOverlayGate(props: {
-  suppressed?: boolean;
-  children: preact.ComponentChildren;
-}) {
-  const inspectorHidden = useInspectorOverlayHidden();
-  if (props.suppressed || inspectorHidden) return null;
-  return (
-    <g data-overlay="true" data-selection-overlay="true">
-      {props.children}
-    </g>
-  );
-}
 
 export function CanvasArea({
   canvasContainerRef,
@@ -348,7 +325,6 @@ export function CanvasArea({
       canvasSizeHost?.(null);
     };
   }, [canvasSizeHost]);
-  const isMeasuring = Boolean(measurement);
 
   const flowConnectSource =
     prototypeMode &&
@@ -531,7 +507,7 @@ const [hitZoomAtMount] = useState(zoom);
     (isCanvasPanning || tiltGesture || pan.x !== settledPan.x || pan.y !== settledPan.y);
   const needsFilterLod = useMemo(() => documentNeedsFilterLod(docRef.current), [docRef.current]);
 
-  const useCanvasEngine = !isCanvasOnlyView;
+  const useCanvasEngine = true;
   const isDraggingElement = useSignalValue(canvasElementDragging);
   const isGestureArmed = useSignalValue(canvasGestureArmed);
   const activeMedia = useSignalValue(activeMediaId);
@@ -550,6 +526,7 @@ const [hitZoomAtMount] = useState(zoom);
   }, [staleActiveMedia, activeMedia]);
 
   const interactiveMediaId =
+    !isCanvasOnlyView &&
     !presentActive &&
     !isPanMode &&
     !isCanvasPanning &&
@@ -563,14 +540,7 @@ const [hitZoomAtMount] = useState(zoom);
       ? primarySelected.id
       : null;
 
-  const pageNeedsGroup = useMemo(
-    () =>
-      useCanvasEngine
-        ? false
-        : pageNeedsBackdropSafeStage(activePage.children, isCanvasOnlyView ? undefined : settledZoom),
-    [activePage.children, isCanvasOnlyView, settledZoom, useCanvasEngine]
-  );
-  const stageNeedsGroup = isCanvasOnlyView || (pageNeedsGroup && !isViewportGesturing);
+  const stageNeedsGroup = Boolean(isCanvasOnlyView);
   const stageElements = useMemo(
     () =>
       isCanvasOnlyView || editingElementState === "default"
@@ -579,10 +549,81 @@ const [hitZoomAtMount] = useState(zoom);
     [isCanvasOnlyView, editingElementState, activePage.children, selectedIds, docRef]
   );
 
-  const specialSvgIds = useMemo(
-    () => (useCanvasEngine && !presentActive ? collectSpecialSvgNodeIds(stageElements) : null),
-    [useCanvasEngine, presentActive, stageElements]
+  const renderScene = useMemo(
+    () => (useCanvasEngine && !presentActive ? compileRenderScene(doc, stageElements, { booleanPreview }) : null),
+    [useCanvasEngine, presentActive, doc, stageElements, booleanPreview]
   );
+  renderSceneRef.current = renderScene;
+
+  const promotedOverlayIds = useMemo(
+    () => (useCanvasEngine && !presentActive ? collectPromotedOverlayIds(renderScene) : null),
+    [useCanvasEngine, presentActive, renderScene]
+  );
+
+  const specialSvgIds = useMemo(
+    () =>
+      useCanvasEngine && !presentActive
+        ? collectOverlayHiddenIds(stageElements, doc, renderScene, promotedOverlayIds)
+        : null,
+    [useCanvasEngine, presentActive, stageElements, doc, renderScene, promotedOverlayIds]
+  );
+
+  const mediaSplit = useMemo(() => {
+    if (!useCanvasEngine || presentActive || !renderScene) return null;
+    const mounted = collectMountedMediaIds(stageElements, doc, {
+      presentMode: false,
+      zoom: isCanvasOnlyView ? 1 : settledZoom,
+      selectedIds,
+      interactiveMediaId,
+      viewportBox
+    });
+    return computeMediaLayerSplit(renderScene, mounted);
+  }, [
+    useCanvasEngine,
+    presentActive,
+    renderScene,
+    stageElements,
+    doc,
+    isCanvasOnlyView,
+    settledZoom,
+    selectedIds,
+    interactiveMediaId,
+    viewportBox
+  ]);
+
+  const baseHiddenIds = useMemo(() => {
+    if (!mediaSplit) return specialSvgIds;
+    if (!specialSvgIds || specialSvgIds.size === 0) return mediaSplit.aboveMediaIds;
+    const merged = new Set<string>(specialSvgIds);
+    for (const id of mediaSplit.aboveMediaIds) merged.add(id);
+    return merged;
+  }, [specialSvgIds, mediaSplit]);
+
+  const overlayHiddenIds = useMemo(() => {
+    if (!mediaSplit) return null;
+    if (!specialSvgIds || specialSvgIds.size === 0) return mediaSplit.belowAndMediaIds;
+    const merged = new Set<string>(specialSvgIds);
+    for (const id of mediaSplit.belowAndMediaIds) merged.add(id);
+    return merged;
+  }, [specialSvgIds, mediaSplit]);
+
+  const dragExcludedIds = useMemo(() => {
+    if (!isDraggingElement || !renderScene || selectedIds.size === 0 || selectedIds.size > 32) {
+      return null;
+    }
+    const out = new Set<string>();
+    for (const id of selectedIds) {
+      const node = renderScene.byId.get(id);
+      if (!node) continue;
+      for (let k = node.index; k <= node.subtreeEndIndex; k++) {
+        const nid = renderScene.nodes[k].id;
+        if (!specialSvgIds || !specialSvgIds.has(nid)) {
+          out.add(nid);
+        }
+      }
+    }
+    return out.size > 0 ? out : null;
+  }, [isDraggingElement, renderScene, selectedIds, specialSvgIds]);
 
 const editingPathShapeMatrix = useMemo(
     () => (editingPathElement ? worldShapeMatrixOf(doc, editingPathElement) : null),
@@ -638,7 +679,27 @@ useLayoutEffect(() => {
       onMouseLeave={isCanvasOnlyView ? undefined : onCanvasMouseLeave}
       onWheel={isCanvasOnlyView ? undefined : onWheel}
       onClick={
-isCanvasOnlyView ? (e: any) => void openLinkFromEvent(e) : onCanvasClick
+        isCanvasOnlyView
+          ? (e: any) => {
+              if (openLinkFromEvent(e)) return;
+              const scene = renderSceneRef.current;
+              const container = canvasContainerRef.current;
+              if (!scene || !container) return;
+              const rect = container.getBoundingClientRect();
+              const ox = effectiveOrigin ? effectiveOrigin.x : 0;
+              const oy = effectiveOrigin ? effectiveOrigin.y : 0;
+              let hit = hitTestScene(scene, e.clientX - rect.left + ox, e.clientY - rect.top + oy, { zoom: 1 });
+              while (hit) {
+                const ints = (hit.el as { interactions?: import("../../core/dsl/types").Interaction[] }).interactions;
+                const url = ints ? staticExportUrlOf(ints) : undefined;
+                if (url) {
+                  openLinkInNewTab(url);
+                  return;
+                }
+                hit = hit.parentIndex >= 0 ? scene.nodes[hit.parentIndex] : null;
+              }
+            }
+          : onCanvasClick
       }
       onContextMenu={isCanvasOnlyView ? undefined : onContextMenu}
       onDragOver={isCanvasOnlyView ? undefined : handleDragOver}
@@ -699,28 +760,79 @@ isCanvasOnlyView ? (e: any) => void openLinkFromEvent(e) : onCanvasClick
           elements={stageElements}
           doc={doc}
           docRef={docRef}
-          zoom={zoom}
-          pan={pan}
+          scene={renderScene}
+          zoom={isCanvasOnlyView ? 1 : zoom}
+          pan={isCanvasOnlyView ? (effectiveOrigin ? { x: -effectiveOrigin.x, y: -effectiveOrigin.y } : { x: 0, y: 0 }) : pan}
           isGesturing={isViewportGesturing}
-          backgroundColor={editorBgColor}
+          backgroundColor={isCanvasOnlyView ? canvasBgColor : editorBgColor}
           editingCanvasTextId={editingCanvasTextId}
-          hiddenIds={specialSvgIds}
+          hiddenIds={baseHiddenIds}
+          excludedIds={dragExcludedIds}
+          selectedIds={isCanvasOnlyView ? null : selectedIds}
           booleanPreview={booleanPreview}
-          onElementMouseDown={onElementMouseDown}
-          onDoubleClickElement={(_e, el) => {
-            if (
-              el.type !== "text" &&
-              !isContainer(el) &&
-              el.type !== "instance" &&
-              !(el as { __instanceId?: string }).__instanceId
-            ) {
-              setSelectedIds(new Set([el.id]));
-            }
-          }}
+          onElementMouseDown={isCanvasOnlyView ? noop : onElementMouseDown}
+          onDoubleClickElement={
+            isCanvasOnlyView
+              ? undefined
+              : (e, el) => {
+                  e.stopPropagation();
+                  if (
+                    el.type !== "text" &&
+                    !isContainer(el) &&
+                    el.type !== "instance" &&
+                    !(el as { __instanceId?: string }).__instanceId
+                  ) {
+                    setSelectedIds(new Set([el.id]));
+                  }
+                }
+          }
           overlaySvgRef={rootSvgRef}
           onSceneReady={(scene) => {
             renderSceneRef.current = scene;
           }}
+        />
+      )}
+      {useCanvasEngine && !presentActive && (
+        <EmbeddedMediaOverlay
+          elements={stageElements}
+          doc={doc}
+          docRef={docRef}
+          pan={
+            isCanvasOnlyView
+              ? effectiveOrigin
+                ? { x: -effectiveOrigin.x, y: -effectiveOrigin.y }
+                : { x: 0, y: 0 }
+              : pan
+          }
+          zoom={isCanvasOnlyView ? 1 : zoom}
+          lodZoom={isCanvasOnlyView ? 1 : settledZoom}
+          viewportBox={viewportBox}
+          selectedIds={selectedIds}
+          setSelectedIds={setSelectedIds}
+          activeTool={activeTool}
+          interactiveMediaId={interactiveMediaId}
+          canvasContainerRef={canvasContainerRef}
+          onEmbedWheel={onWheel}
+          onElementMouseDown={onElementMouseDown}
+        />
+      )}
+      {useCanvasEngine && !presentActive && mediaSplit && (
+        <CanvasStage
+          elements={stageElements}
+          doc={doc}
+          docRef={docRef}
+          scene={renderScene}
+          zoom={isCanvasOnlyView ? 1 : zoom}
+          pan={isCanvasOnlyView ? (effectiveOrigin ? { x: -effectiveOrigin.x, y: -effectiveOrigin.y } : { x: 0, y: 0 }) : pan}
+          isGesturing={isViewportGesturing}
+          backgroundColor="transparent"
+          editingCanvasTextId={editingCanvasTextId}
+          hiddenIds={overlayHiddenIds}
+          excludedIds={dragExcludedIds}
+          selectedIds={isCanvasOnlyView ? null : selectedIds}
+          booleanPreview={booleanPreview}
+          isOverlayLayer={true}
+          onElementMouseDown={noop}
         />
       )}
       <svg
@@ -749,11 +861,7 @@ isCanvasOnlyView ? (e: any) => void openLinkFromEvent(e) : onCanvasClick
                 "--fish-zoom": hitZoom
               }
         }
-        className={
-          isCanvasOnlyView
-            ? ""
-            : "absolute inset-0 w-full h-full pointer-events-none"
-        }
+        className="absolute inset-0 w-full h-full pointer-events-none"
       >
         <g
           ref={pageHost}
@@ -761,61 +869,16 @@ isCanvasOnlyView ? (e: any) => void openLinkFromEvent(e) : onCanvasClick
           data-stage-transform="true"
           style={useCanvasEngine ? { pointerEvents: "auto" } : undefined}
         >
-          {!presentActive && !useCanvasEngine && (
-            <DocumentStage
-              elements={stageElements}
-              allElements={allElements}
-              docRef={docRef}
-              zoom={isCanvasOnlyView ? 1 : zoom}
-              tiltGesture={tiltGesture}
-              viewportBox={isCanvasOnlyView ? null : viewportBox}
-              frameTitles={!isCanvasOnlyView}
-              startFrameTag={!isCanvasOnlyView && prototypeMode}
-              skipFrameTag={!isCanvasOnlyView && prototypeMode}
-              assets={docRef.current.assets}
-              selectedIds={isCanvasOnlyView ? NO_SELECTION : selectedIds}
-              setSelectedIds={isCanvasOnlyView ? noop : setSelectedIds}
-              activeTool={activeTool}
-              dragOverFrameId={isCanvasOnlyView ? null : dragOverFrameId}
-              editingCanvasTextId={editingCanvasTextId}
-              canvasTextDraft={canvasTextDraft}
-              setCanvasTextDraft={setCanvasTextDraft}
-              canvasTextInputRef={canvasTextInputRef}
-              onElementMouseDown={isCanvasOnlyView ? noop : onElementMouseDown}
-              onSetStartFrame={isCanvasOnlyView ? undefined : onSetStartFrame}
-              onStartCanvasTextEdit={isCanvasOnlyView ? noop : onStartCanvasTextEdit}
-              onTextSelect={isCanvasOnlyView ? undefined : onTextSelect}
-              onCommitCanvasText={onCommitCanvasText}
-              onCancelCanvasText={onCancelCanvasText}
-              onUndoCanvasText={onUndoCanvasText}
-              onRedoCanvasText={onRedoCanvasText}
-              onOnPathTextBounds={isCanvasOnlyView ? undefined : onOnPathTextBounds}
-              editingPathId={editingPathElement ? editingPathElement.id : null}
-              booleanPreview={booleanPreview}
-            />
-          )}
-          {useCanvasEngine && !presentActive && (
-            <EmbeddedMediaOverlay
-              elements={stageElements}
-              doc={doc}
-              docRef={docRef}
-              zoom={settledZoom}
-              viewportBox={viewportBox}
-              selectedIds={selectedIds}
-              setSelectedIds={setSelectedIds}
-              activeTool={activeTool}
-              interactiveMediaId={interactiveMediaId}
-              canvasContainerRef={canvasContainerRef}
-              onEmbedWheel={onWheel}
-              onElementMouseDown={onElementMouseDown}
-            />
-          )}
-          {useCanvasEngine && !presentActive && (
+
+
+          {useCanvasEngine && !presentActive && !isCanvasOnlyView && (
             <CanvasChromeAndSpecialOverlay
               elements={stageElements}
               allElements={allElements}
               doc={doc}
               docRef={docRef}
+              scene={renderScene}
+              promotedIds={promotedOverlayIds}
               zoom={settledZoom}
               tiltGesture={tiltGesture}
               viewportBox={viewportBox}
@@ -823,6 +886,7 @@ isCanvasOnlyView ? (e: any) => void openLinkFromEvent(e) : onCanvasClick
               setSelectedIds={setSelectedIds}
               activeTool={activeTool}
               dragOverFrameId={dragOverFrameId}
+              isDraggingElement={isDraggingElement}
               editingCanvasTextId={editingCanvasTextId}
               editingPathId={editingPathElement ? editingPathElement.id : null}
               prototypeMode={prototypeMode}
@@ -858,179 +922,94 @@ isCanvasOnlyView ? (e: any) => void openLinkFromEvent(e) : onCanvasClick
           )}
 
           {!isCanvasOnlyView && (
-            <>
-              {((editingPathElement && editingPathShapeMatrix) || activeTool === "path") && (
-                <g data-overlay="true" data-vector-tool={editingPathElement ? vectorTool : "pen"}>
-                  <VectorEditOverlay
-                    pathElement={editingPathElement ?? null}
-                    zoom={zoom}
-                    pan={pan}
-                    shapeMatrix={editingPathShapeMatrix ?? identityMatrix()}
-                    docRef={docRef}
-                    containerRef={canvasContainerRef}
-                    vectorTool={editingPathElement ? vectorTool : "pen"}
-                    isPanMode={isPanMode}
-                    activeVertexId={activeVertexId}
-                    activeOutTangent={activeOutTangent}
-                    selectedVertexIds={selectedVertexIds ?? EMPTY_ANCHOR_SELECTION}
-                    selectedSegmentIds={selectedSegmentIds ?? EMPTY_ANCHOR_SELECTION}
-                    selectedRegionIdxs={selectedRegionIdxs ?? EMPTY_ANCHOR_SELECTION}
-                    onSelectOnlyVertex={onSelectOnlyVertex ?? noop}
-                    onToggleVertex={onToggleVertex ?? noop}
-                    onSelectOnlySegment={onSelectOnlySegment ?? noop}
-                    onToggleSegment={onToggleSegment ?? noop}
-                    onSelectOnlyRegion={onSelectOnlyRegion ?? noop}
-                    onToggleRegion={onToggleRegion ?? noop}
-                    onSetActiveVertex={onSetActiveVertex ?? noop}
-                    onStartPenAt={onStartPenAt}
-                    onCommitNetwork={onCommitNetwork ?? noop}
-                    onCommitNetworkById={onCommitNetworkById}
-                    onDeleteSelection={onDeleteSelection ?? noop}
-                    onHealDeleteSelection={onHealDeleteSelection ?? noop}
-                    onJoinSelection={onJoinSelection ?? noop}
-                    onNudgeSelection={onNudgeSelection ?? noop}
-                    onDragStart={onPathDragStart}
-                    onDragEnd={onPathDragEnd}
-                    onExit={onExitPathEdit ?? noop}
-                  />
-                </g>
-              )}
-
-              {shapeDraft && <ShapeDrawOverlay draft={shapeDraft} zoom={zoom} />}
-
-              {dropSlot && (
-                <rect
-                  data-overlay="true"
-                  data-drop-slot="true"
-                  x={dropSlot.x}
-                  y={dropSlot.y}
-                  width={dropSlot.width <= 2 ? Math.max(dropSlot.width, 2 / zoom) : dropSlot.width}
-                  height={dropSlot.height <= 2 ? Math.max(dropSlot.height, 2 / zoom) : dropSlot.height}
-                  fill={withAlpha(CANVAS_SELECT, 0.3)}
-                  stroke={CANVAS_SELECT}
-                  strokeWidth={1 / zoom}
-                  rx={2 / zoom}
-                  style={{ pointerEvents: "none" }}
-                />
-              )}
-
-              {prototypeMode && !isMeasuring && (
-                <g data-overlay="true" data-flow-overlay="true">
-                  <FlowConnectionsOverlay
-                    doc={doc}
-                    zoom={zoom}
-                    pan={pan}
-                    containerRef={canvasContainerRef}
-                    selection={selectedElements}
-                    connectSource={flowConnectSource}
-                    onConnect={onFlowConnect}
-                    onSelectEdge={onFlowEdgeSelect}
-                  />
-                </g>
-              )}
-
-              {!isMeasuring && (
-                <SelectionOverlayGate suppressed={overlaySuppressed}>
-                  <SelectionOverlay
-                    doc={doc}
-                    primarySelected={primarySelected}
-                    selectedElements={selectedElements}
-                    activeTool={activeTool}
-                    zoom={zoom}
-                    frameResizeKey={frameResizeKey}
-                    handlesHidden={prototypeMode}
-                    multiBounds={multiBounds}
-                    activeGuides={activeGuides}
-                    marqueeRect={marqueeRect}
-                    smartSelection={smartSelection}
-                    isEditingPath={Boolean(editingPathElement)}
-                    isEditingText={Boolean(editingCanvasTextId)}
-                    transformLocked={transformLocked}
-                    hideSmart={Boolean(isSmartDragActive) || transformLocked}
-                    smartHoverActive={smartHover}
-                    gapDragActive={Boolean(isGapDragActive)}
-                    dropBox={swapDropBox}
-                    onGapDragStart={onGapDragStart}
-                    onPaddingDragStart={onPaddingDragStart}
-                    onTidySpacing={onTidySpacing}
-                    onDotDragStart={onDotDragStart}
-                    onResizePointerDown={onResizePointerDown}
-                    onElementMouseDown={onElementMouseDown}
-                    onMultiResizePointerDown={onMultiResizePointerDown}
-                    onRotatePointerDown={onRotatePointerDown}
-                    onEndpointPointerDown={onEndpointPointerDown}
-                    onRadiusPointerDown={onRadiusPointerDown}
-                    onStartOffsetPointerDown={onStartOffsetPointerDown}
-                    onGradientHandlePointerDown={onGradientHandlePointerDown}
-                    onGradientStopPointerDown={onGradientStopPointerDown}
-                    onGradientStopInsert={onGradientStopInsert}
-                    onGradientStopDelete={onGradientStopDelete}
-                  />
-                </SelectionOverlayGate>
-              )}
-
-              {!isMeasuring && cropTarget && cropElement && onCropMovePointerDown && onCropHandlePointerDown && (
-                <ImageCropOverlay
-                  doc={doc}
-                  el={cropElement}
-                  paintIndex={cropTarget.paintIndex}
-                  zoom={zoom}
-                  onMovePointerDown={onCropMovePointerDown}
-                  onHandlePointerDown={onCropHandlePointerDown}
-                  onRotatePointerDown={onCropRotatePointerDown}
-                />
-              )}
-
-              <LayoutGuideLayer doc={doc} zoom={zoom} />
-
-              {!isMeasuring && !cropTarget && [...gridOverlayIds].map((id) => {
-                const frame = findElementById(allElements, id);
-                return frame && isContainer(frame)
-                  ? <GridCellOverlay key={id} doc={doc} frame={frame} zoom={zoom} />
-                  : null;
-              })}
-
-              <SpacingOverlay doc={doc} zoom={zoom} />
-
-              {!presentActive && (
-                <HoverOutlineOverlay
-                  doc={doc}
-                  allElements={allElements}
-                  zoom={zoom}
-                  activeTool={activeTool}
-                  selectedIds={selectedIds}
-                  hoverSelectId={hoverSelectId}
-                />
-              )}
-
-              {prototypeMode && !isMeasuring && selectedElements.length === 1 && primarySelected && (
-                <OverlayPositionOverlay
-                  doc={doc}
-                  source={primarySelected}
-                  zoom={zoom}
-                  onDragStart={onCustomOverlayDragStart}
-                  onDragEnd={onCustomOverlayDragEnd}
-                  onUpdateOffset={onCustomOverlayOffsetChange}
-                  onResizeOverlay={onCustomOverlayResize}
-                />
-              )}
-
-              {prototypeMode && morphPairs && showMorphLines && (
-                <MorphPairOverlay
-                  pairs={morphPairs.match.pairs}
-                  fromOrigin={morphPairs.fromOrigin}
-                  toOrigin={morphPairs.toOrigin}
-                  zoom={zoom}
-                  highlightId={morphHighlightId}
-                />
-              )}
-
-              {measurement && (
-                <g data-overlay="true">
-                  <MeasurementOverlay measurement={measurement} zoom={zoom} />
-                </g>
-              )}
-            </>
+            <CanvasOverlays
+              doc={doc}
+              docRef={docRef}
+              allElements={allElements}
+              canvasContainerRef={canvasContainerRef}
+              zoom={zoom}
+              pan={pan}
+              isPanMode={isPanMode}
+              activeTool={activeTool}
+              selectedIds={selectedIds}
+              selectedElements={selectedElements}
+              primarySelected={primarySelected}
+              multiBounds={multiBounds}
+              activeGuides={activeGuides}
+              marqueeRect={marqueeRect}
+              shapeDraft={shapeDraft}
+              dropSlot={dropSlot}
+              measurement={measurement}
+              smartSelection={smartSelection}
+              isDraggingElement={isDraggingElement}
+              isSmartDragActive={isSmartDragActive}
+              isGapDragActive={isGapDragActive}
+              overlaySuppressed={overlaySuppressed}
+              presentActive={presentActive}
+              prototypeMode={prototypeMode}
+              showMorphLines={showMorphLines}
+              morphHighlightId={morphHighlightId}
+              morphPairs={morphPairs}
+              flowConnectSource={flowConnectSource}
+              swapDropBox={swapDropBox}
+              frameResizeKey={frameResizeKey}
+              transformLocked={transformLocked}
+              smartHover={smartHover}
+              hoverSelectId={hoverSelectId}
+              editingCanvasTextId={editingCanvasTextId}
+              editingPathElement={editingPathElement}
+              editingPathShapeMatrix={editingPathShapeMatrix}
+              vectorTool={vectorTool}
+              activeVertexId={activeVertexId}
+              activeOutTangent={activeOutTangent}
+              selectedVertexIds={selectedVertexIds}
+              selectedSegmentIds={selectedSegmentIds}
+              selectedRegionIdxs={selectedRegionIdxs}
+              cropTarget={cropTarget}
+              cropElement={cropElement}
+              gridOverlayIds={gridOverlayIds}
+              onSelectOnlyVertex={onSelectOnlyVertex}
+              onToggleVertex={onToggleVertex}
+              onSelectOnlySegment={onSelectOnlySegment}
+              onToggleSegment={onToggleSegment}
+              onSelectOnlyRegion={onSelectOnlyRegion}
+              onToggleRegion={onToggleRegion}
+              onSetActiveVertex={onSetActiveVertex}
+              onStartPenAt={onStartPenAt}
+              onCommitNetwork={onCommitNetwork}
+              onCommitNetworkById={onCommitNetworkById}
+              onDeleteSelection={onDeleteSelection}
+              onHealDeleteSelection={onHealDeleteSelection}
+              onJoinSelection={onJoinSelection}
+              onNudgeSelection={onNudgeSelection}
+              onPathDragStart={onPathDragStart}
+              onPathDragEnd={onPathDragEnd}
+              onExitPathEdit={onExitPathEdit}
+              onFlowConnect={onFlowConnect}
+              onFlowEdgeSelect={onFlowEdgeSelect}
+              onGapDragStart={onGapDragStart}
+              onPaddingDragStart={onPaddingDragStart}
+              onTidySpacing={onTidySpacing}
+              onDotDragStart={onDotDragStart}
+              onResizePointerDown={onResizePointerDown}
+              onElementMouseDown={onElementMouseDown}
+              onMultiResizePointerDown={onMultiResizePointerDown}
+              onRotatePointerDown={onRotatePointerDown}
+              onEndpointPointerDown={onEndpointPointerDown}
+              onRadiusPointerDown={onRadiusPointerDown}
+              onStartOffsetPointerDown={onStartOffsetPointerDown}
+              onGradientHandlePointerDown={onGradientHandlePointerDown}
+              onGradientStopPointerDown={onGradientStopPointerDown}
+              onGradientStopInsert={onGradientStopInsert}
+              onGradientStopDelete={onGradientStopDelete}
+              onCropMovePointerDown={onCropMovePointerDown}
+              onCropHandlePointerDown={onCropHandlePointerDown}
+              onCropRotatePointerDown={onCropRotatePointerDown}
+              onCustomOverlayDragStart={onCustomOverlayDragStart}
+              onCustomOverlayDragEnd={onCustomOverlayDragEnd}
+              onCustomOverlayOffsetChange={onCustomOverlayOffsetChange}
+              onCustomOverlayResize={onCustomOverlayResize}
+            />
           )}
         </g>
       </svg>

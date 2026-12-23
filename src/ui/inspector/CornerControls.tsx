@@ -11,8 +11,8 @@ import {
   findNumberToken,
   unbindNumberTokenFromElement
 } from "../../core/interactions/number-token-ops";
-import { addTokenToDoc } from "../../core/interactions/style-ops";
 import { NumberTokenPicker } from "./NumberTokenPicker";
+import { ensureDocToken } from "./doc-token";
 
 interface CornerControlsProps {
 
@@ -60,6 +60,26 @@ const CORNER_TITLES = {
   bottomRight: "properties.cornerBottomRight"
 } as const;
 
+type CornerKey = keyof typeof CORNERS;
+type CornerBindings = NonNullable<DesignElement["tokenBindings"]>;
+
+const cornerBinding = (bindings: CornerBindings | undefined, corner: CornerKey) =>
+  bindings?.[CORNER_TOKEN_PROPS[corner]] ?? bindings?.[CORNER_TOKEN_ALIASES[corner]];
+
+const uniformCornerBinding = (bindings: CornerBindings | undefined) => {
+  const ids = CORNER_ORDER.map((corner) => cornerBinding(bindings, corner));
+  return ids[0] && ids.every((id) => id === ids[0]) ? ids[0] : undefined;
+};
+
+const clearCornerBindings = (bindings: CornerBindings) => {
+  const next = { ...bindings };
+  for (const corner of CORNER_ORDER) {
+    delete next[CORNER_TOKEN_PROPS[corner]];
+    delete next[CORNER_TOKEN_ALIASES[corner]];
+  }
+  return next;
+};
+
 function cornerLabel(corner: keyof typeof CORNERS) {
   return <SquareRoundCorner size={11} className={`shrink-0 ${CORNERS[corner].rotation}`} />;
 }
@@ -86,32 +106,15 @@ export function IndependentCornersToggle({
       data-corner-independent="true"
       aria-pressed={is4Corners}
       onClick={() => {
-        const current = isBorderRadiusHolder(selected) ? selected.borderRadius : undefined;
         if (is4Corners) {
-          const radii = parseCornerRadii(current);
           onToggle4Corners(false);
           onMutate((el) => {
             if (!isBorderRadiusHolder(el)) return el;
-            const r = parseCornerRadii(el.borderRadius);
-            const nextEl: any = { ...el, borderRadius: r[0] ?? 0 };
+            const nextEl: any = { ...el, borderRadius: parseCornerRadii(el.borderRadius)[0] ?? 0 };
             if (el.tokenBindings) {
-              const b = el.tokenBindings;
-              const tl = b.topLeftRadius ?? b.borderTopLeftRadius;
-              const tr = b.topRightRadius ?? b.borderTopRightRadius;
-              const br = b.bottomRightRadius ?? b.borderBottomRightRadius;
-              const bl = b.bottomLeftRadius ?? b.borderBottomLeftRadius;
-              const nextBindings = { ...b };
-              delete nextBindings.topLeftRadius;
-              delete nextBindings.borderTopLeftRadius;
-              delete nextBindings.topRightRadius;
-              delete nextBindings.borderTopRightRadius;
-              delete nextBindings.bottomRightRadius;
-              delete nextBindings.borderBottomRightRadius;
-              delete nextBindings.bottomLeftRadius;
-              delete nextBindings.borderBottomLeftRadius;
-              if (tl && tl === tr && tl === br && tl === bl) {
-                nextBindings.borderRadius = tl;
-              }
+              const uniform = uniformCornerBinding(el.tokenBindings);
+              const nextBindings = clearCornerBindings(el.tokenBindings);
+              if (uniform) nextBindings.borderRadius = uniform;
               nextEl.tokenBindings = Object.keys(nextBindings).length > 0 ? nextBindings : undefined;
             }
             return nextEl;
@@ -124,12 +127,9 @@ export function IndependentCornersToggle({
             const nextEl: any = { ...el, borderRadius: [r[0], r[1], r[2], r[3]] };
             const boundId = el.tokenBindings?.borderRadius;
             if (boundId) {
-              const nextBindings = { ...el.tokenBindings };
+              const nextBindings: CornerBindings = { ...el.tokenBindings };
               delete nextBindings.borderRadius;
-              nextBindings.topLeftRadius = boundId;
-              nextBindings.topRightRadius = boundId;
-              nextBindings.bottomRightRadius = boundId;
-              nextBindings.bottomLeftRadius = boundId;
+              for (const corner of CORNER_ORDER) nextBindings[CORNER_TOKEN_PROPS[corner]] = boundId;
               nextEl.tokenBindings = nextBindings;
             }
             return nextEl;
@@ -170,20 +170,9 @@ export function CornerControls({
   );
   if (!storesBorderRadius && !isGeneratedOutline) return null;
 
-  const cornerProp = "borderRadius";
   const boundTokenId =
-    selected.tokenBindings?.[cornerProp] ??
-    (() => {
-      if (isBorderRadiusHolder(selected) && selected.tokenBindings) {
-        const b = selected.tokenBindings;
-        const tl = b.topLeftRadius ?? b.borderTopLeftRadius;
-        const tr = b.topRightRadius ?? b.borderTopRightRadius;
-        const br = b.bottomRightRadius ?? b.borderBottomRightRadius;
-        const bl = b.bottomLeftRadius ?? b.borderBottomLeftRadius;
-        if (tl && tl === tr && tl === br && tl === bl) return tl;
-      }
-      return undefined;
-    })();
+    selected.tokenBindings?.borderRadius ??
+    (isBorderRadiusHolder(selected) ? uniformCornerBinding(selected.tokenBindings) : undefined);
   const boundToken = doc ? findNumberToken(doc.tokens ?? [], boundTokenId) : undefined;
   const isMissingToken = Boolean(boundTokenId && !boundToken);
 
@@ -230,8 +219,7 @@ export function CornerControls({
             {CORNER_ORDER.map((corner) => {
               const slot = CORNERS[corner].slot;
               const prop = CORNER_TOKEN_PROPS[corner];
-              const alias = CORNER_TOKEN_ALIASES[corner];
-              const boundId = selected.tokenBindings?.[prop] ?? selected.tokenBindings?.[alias];
+              const boundId = cornerBinding(selected.tokenBindings, corner);
               const boundTok = doc ? findNumberToken(doc.tokens ?? [], boundId) : undefined;
               const isMissing = Boolean(boundId && !boundTok);
 
@@ -276,10 +264,7 @@ export function CornerControls({
               doc={doc}
               docRef={docRef}
               anchor={cornerPicker.anchor}
-              boundTokenId={
-                selected.tokenBindings?.[CORNER_TOKEN_PROPS[cornerPicker.corner]] ??
-                selected.tokenBindings?.[CORNER_TOKEN_ALIASES[cornerPicker.corner]]
-              }
+              boundTokenId={cornerBinding(selected.tokenBindings, cornerPicker.corner)}
               currentValue={
                 isBorderRadiusHolder(selected)
                   ? parseCornerRadii(selected.borderRadius)[CORNERS[cornerPicker.corner].slot] ?? 0
@@ -287,9 +272,7 @@ export function CornerControls({
               }
               category="radius"
               onSelect={(tok) => {
-                if (docRef && !docRef.current.tokens?.some((t) => t.id === tok.id)) {
-                  docRef.current = addTokenToDoc(docRef.current, tok);
-                }
+                ensureDocToken(docRef, tok);
                 onMutate((el) => {
                   const prop = CORNER_TOKEN_PROPS[cornerPicker.corner];
                   return bindNumberTokenToElement(el, prop, tok.id, tok.value);
@@ -336,9 +319,7 @@ export function CornerControls({
               currentValue={radius.value}
               category="radius"
               onSelect={(tok) => {
-                if (docRef && !docRef.current.tokens?.some((t) => t.id === tok.id)) {
-                  docRef.current = addTokenToDoc(docRef.current, tok);
-                }
+                ensureDocToken(docRef, tok);
                 onMutate((el) => bindNumberTokenToElement(el, "borderRadius", tok.id, tok.value), true);
               }}
               onDetach={() => {

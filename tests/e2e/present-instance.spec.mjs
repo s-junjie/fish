@@ -106,16 +106,16 @@ const idle = async () => {
 
 const state = () =>
   page.evaluate(() => {
-    const stage = document.querySelector('svg[data-present-stage="true"]');
-    const has = (selector) => !!stage?.querySelector(selector);
-    const node = stage?.querySelector('[data-element-id="inst1"]');
-    const box = node?.getBoundingClientRect();
+    const bridge = window.__FISH_BRIDGE__;
+    const stage = document.querySelector('[data-present-stage="true"]');
+    const ids = new Set(bridge.getPresentElementIds());
+    const box = bridge.getPresentScreenBox("inst1");
     return {
       counter: document.querySelector("[data-present-counter]")?.textContent?.trim() ?? null,
-      instance: has('[data-element-id="inst1"]'),
-      instanceChild: has('[data-element-id="inst1_badge"]'),
-      placeholder: has("[data-instance-placeholder]"),
-      frame: has('[data-element-id="frame2"]'),
+      instance: ids.has("inst1"),
+      instanceChild: ids.has("inst1_badge"),
+      placeholder: !!stage?.querySelector("[data-instance-placeholder]"),
+      frame: ids.has("frame2"),
       box: box ? { width: Math.round(box.width), height: Math.round(box.height) } : null
     };
   });

@@ -1,3 +1,3 @@
-import rawDslDoc from "../../../../agent-kit/references/dsl.md?raw";
+import rawDslDoc from "./dsl.md?raw";
 
 export { rawDslDoc };

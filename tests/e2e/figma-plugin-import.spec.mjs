@@ -197,17 +197,13 @@ check(
   landed.flat.find((e) => e.type === "path")?.d === "M12 2 L22 12 L12 22 L2 12 Z"
 );
 
-// --- the toast can be read and dismissed by hand ---------------------------------
-//
-// The timer is the fallback, not the only way down: an import report is the hint
-// a designer most wants to close by hand, because it is the one worth reading
-// twice and the file is still loading. Without the button the only escape is
-// waiting out a timeout that scales with the message.
-const hintButton = page.locator("[data-hint] button");
-check("the import left its report up as a toast", (await hintButton.count()) === 1);
-await hintButton.click();
-await page.waitForTimeout(200);
-check("and the close button took it down at once", (await page.locator("[data-hint]").count()) === 0);
+const reportText = await page.locator('[data-fish-plugin="fish.importer"]').innerText();
+check(
+  "the importer panel shows the import report",
+  /Imported 3 layers from Card as 1 page/.test(reportText),
+  reportText
+);
+check("the import left no redundant toast", (await page.locator("[data-hint]").count()) === 0);
 
 // --- the two claims the plugin line is made of ---------------------------------
 const pagesAfter = await page.evaluate(() => window.__FISH_BRIDGE__.getDoc().pages.length);

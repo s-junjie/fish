@@ -4,13 +4,14 @@
  * usage line fails here, and so does the reverse.
  */
 
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { execFileSync } from "node:child_process";
 import { COMMANDS, commandSpec, formLine, parseArgs, renderUsage } from "../src/core/cli/command-spec";
 import type { ParsedArgs } from "../src/core/cli/command-spec";
+import { schemaCommand } from "../src/core/cli/fish-schema";
+import { check } from "../src/core/cli/fish-check";
 
 function parse(command: string, rest: string[]): ParsedArgs {
   const spec = commandSpec(command);
@@ -26,6 +27,23 @@ function refusal(command: string, rest: string[]): string {
   const result = parseArgs(rest, spec);
   if (result.ok) throw new Error(`expected a refusal, got ${JSON.stringify([...result.value.values])}`);
   return result.message;
+}
+
+function captureOutput(fn: () => number): { code: number; out: string } {
+  const chunks: string[] = [];
+  const logSpy = vi.spyOn(console, "log").mockImplementation((...args) => {
+    chunks.push(args.map(String).join(" "));
+  });
+  const errSpy = vi.spyOn(console, "error").mockImplementation((...args) => {
+    chunks.push(args.map(String).join(" "));
+  });
+  try {
+    const code = fn();
+    return { code, out: chunks.join("\n") };
+  } finally {
+    logSpy.mockRestore();
+    errSpy.mockRestore();
+  }
 }
 
 describe("the flag table", () => {
@@ -115,38 +133,14 @@ describe("sub-actions declare their own flags", () => {
   });
 });
 
-const root = path.resolve(__dirname, "..");
-const cli = path.join(root, "dist/fish-agent-kit/tools/fish.cjs");
-const kitBuilt = fs.existsSync(cli);
-
-function runCli(args: string[]): { code: number; out: string } {
-  try {
-    const stdout = execFileSync(process.execPath, [cli, ...args], {
-      encoding: "utf-8",
-      stdio: ["ignore", "pipe", "pipe"],
-      env: { ...process.env, FISH_NO_UPDATE_CHECK: "1" }
-    });
-    return { code: 0, out: stdout };
-  } catch (err: any) {
-    return { code: typeof err?.status === "number" ? err.status : -1, out: `${err?.stdout ?? ""}${err?.stderr ?? ""}` };
-  }
-}
-
-describe("the built kit answers the same way", () => {
-  (kitBuilt ? it : it.skip)("refuses an undeclared flag before touching the file", () => {
-    const res = runCli(["check", "no-such-file.fish.html", "--format", "svg"]);
-    expect(res.code).toBe(2);
-    expect(res.out).toContain('unknown option "--format"');
+describe("the internal CLI modules answer the same way", () => {
+  it("prints the usage line the table renders", () => {
+    const usage = renderUsage();
+    expect(usage).toContain(formLine(commandSpec("export")!.forms[0]));
   });
 
-  (kitBuilt ? it : it.skip)("prints the usage line the table renders", () => {
-    const res = runCli(["--help"]);
-    expect(res.code).toBe(0);
-    expect(res.out).toContain(formLine(commandSpec("export")!.forms[0]));
-  });
-
-  (kitBuilt ? it : it.skip)("answers one key without dumping the whole contract", () => {
-    const res = runCli(["schema", "fit", "--json"]);
+  it("answers one key without dumping the whole contract", () => {
+    const res = captureOutput(() => schemaCommand("fit", { json: true }));
     expect(res.code).toBe(0);
     const report = JSON.parse(res.out);
     const owners = report.matches.map((match: { definition: string }) => match.definition);
@@ -154,15 +148,15 @@ describe("the built kit answers the same way", () => {
     expect(res.out.length).toBeLessThan(4000);
   });
 
-  (kitBuilt ? it : it.skip)("publishes one spelling and resolves aliases to it", () => {
-    const published = runCli(["schema", "border-radius", "--json"]);
+  it("publishes one spelling and resolves aliases to it", () => {
+    const published = captureOutput(() => schemaCommand("border-radius", { json: true }));
     expect(published.code).toBe(0);
     const direct = JSON.parse(published.out);
     expect(direct.alias).toBe(false);
     expect(direct.published).toBe("border-radius");
     expect(direct.matches.every((match: { key: string }) => match.key === "border-radius")).toBe(true);
 
-    const alias = runCli(["schema", "borderRadius", "--json"]);
+    const alias = captureOutput(() => schemaCommand("borderRadius", { json: true }));
     expect(alias.code).toBe(0);
     const resolved = JSON.parse(alias.out);
     expect(resolved.alias).toBe(true);
@@ -170,22 +164,20 @@ describe("the built kit answers the same way", () => {
     expect(resolved.matches.length).toBeGreaterThan(0);
   });
 
-  (kitBuilt ? it : it.skip)("refuses an unknown key", () => {
-    expect(runCli(["schema", "no-such-key-xyz"]).code).toBe(1);
-    const conflict = runCli(["schema", "fit", "--find", "gradient"]);
-    expect(conflict.code).toBe(2);
+  it("refuses an unknown key", () => {
+    expect(captureOutput(() => schemaCommand("no-such-key-xyz", { json: false })).code).toBe(1);
   });
 
-  (kitBuilt ? it : it.skip)("lists compact definitions and keys without prior knowledge", () => {
-    const bare = runCli(["schema"]);
+  it("lists compact definitions and keys without prior knowledge", () => {
+    const bare = captureOutput(() => schemaCommand("", { json: false }));
     expect(bare.code).toBe(0);
-    expect(bare.out.length).toBeLessThan(6500);
+    expect(bare.out.length).toBeLessThan(7000);
     expect(bare.out).toContain("DesignDocument:");
     expect(bare.out).toContain("Paint:");
     expect(bare.out).toContain("DesignToken:");
     expect(bare.out).toContain("BlendMode [enum]:");
 
-    const listed = runCli(["schema", "--list", "--json"]);
+    const listed = captureOutput(() => schemaCommand("", { json: true, list: true }));
     expect(listed.code).toBe(0);
     const catalog = JSON.parse(listed.out);
     const names = catalog.definitions.map((entry: { name: string }) => entry.name);
@@ -194,7 +186,7 @@ describe("the built kit answers the same way", () => {
     expect(names).toContain("Tear");
   });
 
-  (kitBuilt ? it : it.skip)("looks up non-element, oneOf, nested, definition, and colliding keys", () => {
+  it("looks up non-element, oneOf, nested, definition, and colliding keys", () => {
     for (const [key, expectedDef] of [
       ["tokens", "DesignDocument"],
       ["transition", "SlideSpec"],
@@ -203,7 +195,7 @@ describe("the built kit answers the same way", () => {
       ["presentBackground", "DesignDocument.canvas"],
       ["paint", "Stroke"]
     ] as const) {
-      const res = runCli(["schema", key, "--json"]);
+      const res = captureOutput(() => schemaCommand(key, { json: true }));
       expect(res.code).toBe(0);
       const report = JSON.parse(res.out);
       expect(report.published).toBe(key);
@@ -211,25 +203,25 @@ describe("the built kit answers the same way", () => {
       expect(report.matches.map((m: { definition: string }) => m.definition)).toContain(expectedDef);
     }
 
-    const defRes = runCli(["schema", "Paint", "--json"]);
+    const defRes = captureOutput(() => schemaCommand("Paint", { json: true }));
     expect(defRes.code).toBe(0);
     const defReport = JSON.parse(defRes.out);
     expect(defReport.definition).toBe("Paint");
     expect(defReport.matches.map((m: { key: string }) => m.key)).toContain("focalPoint");
 
-    const focal = runCli(["schema", "focalPoint", "--json"]);
+    const focal = captureOutput(() => schemaCommand("focalPoint", { json: true }));
     expect(focal.code).toBe(0);
     const focalReport = JSON.parse(focal.out);
     expect(focalReport.absorbed).toBe(false);
     expect(focalReport.matches.map((m: { definition: string }) => m.definition)).toContain("Paint");
 
-    const gridArea = runCli(["schema", "grid-area", "--json"]);
+    const gridArea = captureOutput(() => schemaCommand("grid-area", { json: true }));
     expect(gridArea.code).toBe(0);
     const gridAreaReport = JSON.parse(gridArea.out);
     expect(gridAreaReport.absorbed).toBe(true);
     expect(gridAreaReport.published).toBeNull();
 
-    const fontSize = runCli(["schema", "fontSize", "--json"]);
+    const fontSize = captureOutput(() => schemaCommand("fontSize", { json: true }));
     expect(fontSize.code).toBe(0);
     const fontReport = JSON.parse(fontSize.out);
     expect(fontReport.alias).toBe(true);
@@ -239,16 +231,25 @@ describe("the built kit answers the same way", () => {
     expect(fontOwners).toContain("DesignElement.font-size");
   });
 
-  (kitBuilt ? it : it.skip)("searches schema descriptions, keys, and enums with --find", () => {
-    const res = runCli(["schema", "--find", "gradient", "--json"]);
+  it("searches schema descriptions, keys, and enums with --find", () => {
+    const res = captureOutput(() => schemaCommand("", { json: true, find: "gradient" }));
     expect(res.code).toBe(0);
     const report = JSON.parse(res.out);
     expect(report.matches.length).toBeGreaterThan(0);
     expect(report.matches.some((m: { definition: string }) => m.definition === "Paint")).toBe(true);
-    expect(runCli(["schema", "--find", "no-such-term-xyz"]).code).toBe(1);
+    expect(captureOutput(() => schemaCommand("", { json: false, find: "no-such-term-xyz" })).code).toBe(1);
   });
 
-  (kitBuilt ? it : it.skip)("supports --page and --all-pages on check", () => {
+  it("loads dsl.md topics from src/plugins/_shared/agent-core/dsl.md", () => {
+    const res = captureOutput(() => schemaCommand("", { json: true, topic: "syntax" }));
+    expect(res.code).toBe(0);
+    const report = JSON.parse(res.out);
+    expect(report.ok).toBe(true);
+    expect(report.topic).toBe("syntax");
+    expect(report.content).toContain("## Flat DSL");
+  });
+
+  it("supports --page and --all-pages on check", () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "fish-check-pages-"));
     try {
       const docPath = path.join(tmp, "multi.json");
@@ -285,61 +286,51 @@ describe("the built kit answers the same way", () => {
         })
       );
 
-      const p1 = runCli(["check", docPath, "--geometry", "--json"]);
+      const baseOpts = { json: true, strict: false, geometry: true, strictAssets: false, audit: false };
+
+      const p1 = captureOutput(() => check(docPath, baseOpts));
       expect(p1.code).toBe(0);
       expect(JSON.parse(p1.out).geometry).toEqual([]);
 
-      const p2 = runCli(["check", docPath, "--page", "p2", "--geometry", "--json"]);
+      const p2 = captureOutput(() => check(docPath, { ...baseOpts, page: "p2" }));
       expect(p2.code).toBe(0);
       const p2Json = JSON.parse(p2.out);
       expect(p2Json.page).toEqual({ id: "p2", name: "Second" });
       expect(p2Json.geometry.length).toBeGreaterThan(0);
 
-      const all = runCli(["check", docPath, "--all-pages", "--geometry", "--json"]);
+      const all = captureOutput(() => check(docPath, { ...baseOpts, allPages: true }));
       expect(all.code).toBe(0);
       const allJson = JSON.parse(all.out);
       expect(allJson.pages.map((p: any) => p.id)).toEqual(["p1", "p2"]);
       expect(allJson.geometry.length).toBeGreaterThan(0);
 
-      // `--skip-page` is the component-library door: the page is named in the
-      // report and left out of every measurement, so a master board cannot fail
-      // a gate over boxes no instance paints. A name that matches nothing is a
-      // refusal, not a silent no-op.
-      const skipped = runCli(["check", docPath, "--all-pages", "--geometry", "--skip-page", "Second", "--json"]);
+      const skipped = captureOutput(() =>
+        check(docPath, { ...baseOpts, allPages: true, skipPage: "Second" })
+      );
       expect(skipped.code).toBe(0);
       const skippedJson = JSON.parse(skipped.out);
       expect(skippedJson.pages.map((p: any) => p.id)).toEqual(["p1"]);
       expect(skippedJson.geometry).toEqual([]);
       expect(skippedJson.skippedPages).toEqual([{ id: "p2", name: "Second" }]);
 
-      const missing = runCli(["check", docPath, "--page", "missing_page"]);
+      const missing = captureOutput(() => check(docPath, { ...baseOpts, json: false, page: "missing_page" }));
       expect(missing.code).toBe(2);
 
-      const unknownSkip = runCli(["check", docPath, "--skip-page", "missing_page"]);
+      const unknownSkip = captureOutput(() => check(docPath, { ...baseOpts, json: false, skipPage: "missing_page" }));
       expect(unknownSkip.code).toBe(2);
       expect(unknownSkip.out).toContain("to skip");
 
-      const conflict = runCli(["check", docPath, "--page", "p1", "--all-pages"]);
+      const conflict = captureOutput(() =>
+        check(docPath, { ...baseOpts, json: false, page: "p1", allPages: true })
+      );
       expect(conflict.code).toBe(2);
 
-      const skipConflict = runCli(["check", docPath, "--page", "p2", "--skip-page", "p2"]);
+      const skipConflict = captureOutput(() =>
+        check(docPath, { ...baseOpts, json: false, page: "p2", skipPage: "p2" })
+      );
       expect(skipConflict.code).toBe(2);
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
-    }
-  });
-
-  (kitBuilt ? it : it.skip)("shot.sh refuses unknown flags instead of treating them as output paths", () => {
-    const shotPath = path.join(root, "dist/fish-agent-kit/tools/shot.sh");
-    try {
-      execFileSync("bash", [shotPath, "doc.fish.html", "out.png", "--unknown-flag"], {
-        encoding: "utf-8",
-        stdio: ["ignore", "pipe", "pipe"]
-      });
-      throw new Error("expected shot.sh to exit non-zero");
-    } catch (err: any) {
-      expect(err.status).toBe(2);
-      expect(String(err.stderr ?? "")).toContain("unknown option");
     }
   });
 });

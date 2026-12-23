@@ -1,7 +1,7 @@
 import type { ComponentChildren } from "preact";
 import { useRef, useState } from "preact/hooks";
 import { createPortal } from "preact/compat";
-import { AssetRef, ColorToken, DesignDocument, GradientStop, ImagePaint, Paint, PatternPaint } from "../core/dsl/types";
+import { AssetRef, ColorToken, DesignDocument, GradientStop, ImagePaint, Paint, PatternPaint, ShaderDef, ShaderPaint } from "../core/dsl/types";
 import {
   HSV,
   composeColorAlpha,
@@ -24,6 +24,7 @@ import { useDismiss } from "./hooks/useDismiss";
 import { startPanelDrag } from "./panel-drag";
 import { ImagePaintBody } from "./ImagePaintBody";
 import { PatternPaintBody } from "./PatternPaintBody";
+import { ShaderPaintBody } from "./ShaderPaintBody";
 import {
   ALL_PAINT_TABS,
   GRADIENT_KINDS,
@@ -42,6 +43,7 @@ import {
   imageSwitchPaint,
   patternSwitchPaint,
   rememberPaint,
+  shaderSwitchPaint,
   type KindMemory
 } from "./color-panel/kind-memory";
 import { withStops, detachedStop } from "./color-panel/stop-edit";
@@ -80,6 +82,8 @@ cropActive?: boolean;
 doc?: DesignDocument;
   docRef?: { current: DesignDocument };
   tokenBindable?: boolean;
+  onUpdateShaders?: (nextShaders: ShaderDef[], nextPaint?: ShaderPaint) => void;
+  shaderTarget?: { id: string; name?: string } | null;
 }
 
 export function ColorPanel({
@@ -98,7 +102,9 @@ export function ColorPanel({
   cropActive = false,
   doc,
   docRef,
-  tokenBindable = false
+  tokenBindable = false,
+  onUpdateShaders,
+  shaderTarget
 }: ColorPanelProps) {
   const panelRef = useRef<HTMLDivElement | null>(null);
   const svRef = useRef<HTMLDivElement | null>(null);
@@ -138,7 +144,7 @@ const stopIndexRaw = useSignalValue(gradientStopIndex);
     setStopIndex(Math.max(0, index - 1));
   });
 
-  const activeColor = kind === "image"
+  const activeColor = kind === "image" || kind === "shader"
     ? "#FFFFFF"
     : kind === "pattern"
       ? (paint as PatternPaint).foreground
@@ -312,6 +318,10 @@ const nextPaint = imageSwitchPaint(memory.current, assetList);
       onChange(patternSwitchPaint(memory.current, activeColor), true, "kind");
       return;
     }
+    if (next === "shader") {
+      onChange(shaderSwitchPaint(memory.current), true, "kind");
+      return;
+    }
     if (next === "solid") {
       onChange({ type: "solid", color: activeColor }, true, "kind");
       return;
@@ -440,6 +450,16 @@ slidersMaxHeight={ADJUST_LIST_MAX_HEIGHT}
         <PatternPaintBody
           paint={paint as PatternPaint}
           onChange={onChange}
+          onGestureStart={onGestureStart}
+          onGestureEnd={onGestureEnd}
+        />
+      ) : activeTab === "shader" && kind === "shader" ? (
+        <ShaderPaintBody
+          paint={paint as ShaderPaint}
+          doc={doc}
+          targetElement={shaderTarget}
+          onChange={onChange}
+          onUpdateShaders={onUpdateShaders}
           onGestureStart={onGestureStart}
           onGestureEnd={onGestureEnd}
         />

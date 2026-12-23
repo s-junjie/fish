@@ -280,7 +280,7 @@ export function normalizeVectorNetwork(
   };
 }
 
-export const normalizePath: ElementBranch = ({ el, base, path, repairs, authoredHooks }) => {
+export const normalizePath: ElementBranch = ({ el, base, path, repairs, box, authoredHooks }) => {
   const rawD =
     (typeof el.d === "string" && el.d.trim()) ||
     (typeof el.pathData === "string" && el.pathData.trim()) ||
@@ -372,8 +372,8 @@ export const normalizePath: ElementBranch = ({ el, base, path, repairs, authored
     }
   }
 
-  const fills = normalizeFillStack(el, path, repairs, authoredHooks);
-  if (fills && fills.length > 0) base.fills = fills;
+  const fills = normalizeFillStack(el, path, repairs, authoredHooks, box);
+  if (fills !== undefined) base.fills = fills;
 
   const strokes = normalizeStrokes(el, path, repairs);
   if (strokes) base.strokes = strokes;

@@ -81,7 +81,7 @@ async function bakeOne(
   host.replaceChildren(image);
 }
 
-async function embedRasterUri(
+export async function embedRasterUri(
   el: HtmlEmbedElement,
   doc: DesignDocument,
   scale: number

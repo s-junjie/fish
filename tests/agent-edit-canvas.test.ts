@@ -514,7 +514,7 @@ describe("edit_canvas tool", () => {
     );
     expect(setup.ok, setup.output).toBe(true);
 
-    const errRes = await executeAgentTool("edit_canvas", { dsl: "@component #nav_item;" }, state.exec);
+    const errRes = await executeAgentTool("edit_canvas", { pageId: "Page 1", dsl: "@component #nav_item;" }, state.exec);
     expect(errRes.ok).toBe(false);
     const parsed = JSON.parse(errRes.output) as { failed?: Array<{ error?: string }> };
     expect(parsed.failed?.[0]?.error).toContain('found on page "Components"');

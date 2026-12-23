@@ -9,6 +9,7 @@ import type { TextMeasureSpan } from "./geometry/text-measure";
 import { resolveDynamicLineHeight, resolveLetterSpacing } from "./compile";
 import { maxFontSizeOf } from "./layout/text-sizing";
 import { cssPaintOrder, paintLayerIndex, topPaint } from "./dsl/paint-stack";
+import { parseFloodColor } from "./geometry/color-utils";
 import { isGradientPaint } from "./geometry/gradient-utils";
 import { resolveStack } from "./font-stack";
 import {
@@ -23,6 +24,13 @@ const SVG_NS = "http://www.w3.org/2000/svg";
 
 export { applyTextTransform };
 
+interface TextShadowSpec {
+  x: number;
+  y: number;
+  blur: number;
+  color: string;
+}
+
 interface TextRun extends TextLayoutInput {
   fontStyle?: string;
   fontVariantNumeric?: string;
@@ -31,13 +39,112 @@ interface TextRun extends TextLayoutInput {
   strokeColor?: string;
   strokeWidth?: number;
   textShadow?: string;
+  textShadows?: TextShadowSpec[];
   textDecoration?: string;
   spans?: TextElement["spans"];
+}
+
+function parseCssTextShadows(raw: string | undefined): TextShadowSpec[] {
+  if (!raw || raw === "none") return [];
+  const out: TextShadowSpec[] = [];
+  for (const part of raw.split(/,(?![^(]*\))/)) {
+    const trimmed = part.trim();
+    if (!trimmed) continue;
+    const nums = trimmed.match(/-?\d+(?:\.\d+)?(?=px)/g);
+    const colorMatch = trimmed.match(/rgba?\([^)]+\)|#[0-9a-fA-F]{3,8}|[a-zA-Z]+$/);
+    if (nums && nums.length >= 2) {
+      out.push({
+        x: parseFloat(nums[0]) || 0,
+        y: parseFloat(nums[1]) || 0,
+        blur: nums[2] ? parseFloat(nums[2]) || 0 : 0,
+        color: colorMatch ? colorMatch[0] : "#000000"
+      });
+    }
+  }
+  return out;
+}
+
+function attachTextShadowFilter(
+  clone: SVGSVGElement,
+  textNode: SVGTextElement,
+  run: TextRun,
+  idIndex: number
+): void {
+  const shadows = run.textShadows;
+  if (!shadows || shadows.length === 0) return;
+  const doc = clone.ownerDocument ?? document;
+  let defs = clone.querySelector("defs");
+  if (!defs) {
+    defs = doc.createElementNS(SVG_NS, "defs");
+    clone.insertBefore(defs, clone.firstChild);
+  }
+  const filterId = `ts_filter_${idIndex}`;
+  let maxReach = 0;
+  for (const sh of shadows) {
+    const reach = Math.max(Math.abs(sh.x), Math.abs(sh.y)) + Math.max(0, sh.blur) * 3;
+    if (reach > maxReach) maxReach = reach;
+  }
+  const pad = Math.ceil(Math.max(maxReach, run.fontSize * 2, 64));
+  const filter = doc.createElementNS(SVG_NS, "filter");
+  filter.setAttribute("id", filterId);
+  filter.setAttribute("filterUnits", "userSpaceOnUse");
+  filter.setAttribute("x", String(run.x - pad));
+  filter.setAttribute("y", String(run.y - pad));
+  filter.setAttribute("width", String(Math.max(1, run.width) + pad * 2));
+  filter.setAttribute("height", String(Math.max(1, run.height) + pad * 2));
+  filter.setAttribute("color-interpolation-filters", "sRGB");
+
+  const merge = doc.createElementNS(SVG_NS, "feMerge");
+  for (let i = shadows.length - 1; i >= 0; i--) {
+    const sh = shadows[i];
+    const { floodColor, floodOpacity } = parseFloodColor(sh.color);
+    const blurId = `ts_${i}_b`;
+    const offId = `ts_${i}_o`;
+    const floodId = `ts_${i}_f`;
+    const colId = `ts_${i}_c`;
+
+    const blurEl = doc.createElementNS(SVG_NS, "feGaussianBlur");
+    blurEl.setAttribute("in", "SourceAlpha");
+    blurEl.setAttribute("stdDeviation", String(Math.max(0, sh.blur) / 2));
+    blurEl.setAttribute("result", blurId);
+    filter.appendChild(blurEl);
+
+    const offEl = doc.createElementNS(SVG_NS, "feOffset");
+    offEl.setAttribute("in", blurId);
+    offEl.setAttribute("dx", String(sh.x));
+    offEl.setAttribute("dy", String(sh.y));
+    offEl.setAttribute("result", offId);
+    filter.appendChild(offEl);
+
+    const floodEl = doc.createElementNS(SVG_NS, "feFlood");
+    floodEl.setAttribute("flood-color", floodColor);
+    floodEl.setAttribute("flood-opacity", String(floodOpacity));
+    floodEl.setAttribute("result", floodId);
+    filter.appendChild(floodEl);
+
+    const compEl = doc.createElementNS(SVG_NS, "feComposite");
+    compEl.setAttribute("in", floodId);
+    compEl.setAttribute("in2", offId);
+    compEl.setAttribute("operator", "in");
+    compEl.setAttribute("result", colId);
+    filter.appendChild(compEl);
+
+    const node = doc.createElementNS(SVG_NS, "feMergeNode");
+    node.setAttribute("in", colId);
+    merge.appendChild(node);
+  }
+  const srcNode = doc.createElementNS(SVG_NS, "feMergeNode");
+  srcNode.setAttribute("in", "SourceGraphic");
+  merge.appendChild(srcNode);
+  filter.appendChild(merge);
+  defs.appendChild(filter);
+  textNode.setAttribute("filter", `url(#${filterId})`);
 }
 
 export function convertForeignObjectsToSvg(clone: SVGSVGElement, doc: DesignDocument): void {
   const activePage = getActivePage(doc);
   const foreignObjects = Array.from(clone.querySelectorAll("foreignObject"));
+  let textShadowSeq = 0;
 
   for (const fo of foreignObjects) {
 
@@ -67,7 +174,7 @@ export function convertForeignObjectsToSvg(clone: SVGSVGElement, doc: DesignDocu
     if (el && el.type === "text") {
       const run = textRunFromElement(el as TextElement);
       alignTextPatternDef(clone, el as TextElement, run);
-      fo.replaceWith(emitTextRun(run));
+      fo.replaceWith(emitTextRun(run, clone, textShadowSeq++));
       continue;
     }
 
@@ -84,7 +191,7 @@ export function convertForeignObjectsToSvg(clone: SVGSVGElement, doc: DesignDocu
 
     const run = textRunFromPaintedNode(fo);
     if (run) {
-      fo.replaceWith(emitTextRun(run));
+      fo.replaceWith(emitTextRun(run, clone, textShadowSeq++));
       continue;
     }
 
@@ -133,16 +240,19 @@ function textRunFromElement(textEl: TextElement): TextRun {
     )
   );
   let textShadow = textEl.style?.textShadow;
+  let textShadows: TextShadowSpec[] = [];
   if (textShadowEffects.length > 0) {
-    textShadow = textShadowEffects
-      .map((ef: any) => {
-        const x = ef.offset?.x || 0;
-        const y = ef.offset?.y || 0;
-        const blur = ef.blur || 0;
-        const color = ef.color || "#000000";
-        return `${x}px ${y}px ${blur}px ${color}`;
-      })
+    textShadows = textShadowEffects.map((ef: any) => ({
+      x: Number(ef.offset?.x) || 0,
+      y: Number(ef.offset?.y) || 0,
+      blur: Number(ef.blur) || 0,
+      color: ef.color || "#000000"
+    }));
+    textShadow = textShadows
+      .map((sh) => `${sh.x}px ${sh.y}px ${sh.blur}px ${sh.color}`)
       .join(", ");
+  } else if (textShadow) {
+    textShadows = parseCssTextShadows(textShadow);
   }
 
   return {
@@ -182,6 +292,7 @@ function textRunFromElement(textEl: TextElement): TextRun {
       : undefined,
     strokeWidth: activeStroke ? activeStroke.width || 1 : undefined,
     textShadow,
+    ...(textShadows.length > 0 ? { textShadows } : {}),
 
     textDecoration:
       textEl.spans && textEl.spans.length > 0
@@ -336,6 +447,8 @@ function textRunFromPaintedNode(fo: Element): TextRun | null {
   const overflowRaw = innerStyle["text-overflow"] || style["text-overflow"];
 
   const justify = style["justify-content"];
+  const textShadowRaw = style["text-shadow"] || attr("data-text-shadow") || undefined;
+  const textShadows = parseCssTextShadows(textShadowRaw);
   return {
     content: paintedRuns.content,
     ...(paintedRuns.spans ? { spans: paintedRuns.spans, spanMetrics: measureSpansOf(paintedRuns.spans, fontSize) } : {}),
@@ -365,7 +478,8 @@ function textRunFromPaintedNode(fo: Element): TextRun | null {
     fillOpacity,
     strokeColor,
     strokeWidth,
-    textShadow: style["text-shadow"] || attr("data-text-shadow") || undefined,
+    textShadow: textShadowRaw,
+    ...(textShadows.length > 0 ? { textShadows } : {}),
 
     textDecoration: paintedRuns.spans
       ? undefined
@@ -375,7 +489,7 @@ function textRunFromPaintedNode(fo: Element): TextRun | null {
   };
 }
 
-function emitTextRun(run: TextRun): SVGTextElement {
+function emitTextRun(run: TextRun, clone?: SVGSVGElement, shadowSeq = 0): SVGTextElement {
 
   const { lines, lineRanges, lineSources, startX, startY, baselineOffset, textAnchor, placement } = layoutTextRun(run);
 
@@ -410,7 +524,9 @@ function emitTextRun(run: TextRun): SVGTextElement {
     textNode.setAttribute("stroke", run.strokeColor);
     textNode.setAttribute("stroke-width", String(run.strokeWidth));
   }
-  if (run.textShadow) {
+  if (clone && run.textShadows && run.textShadows.length > 0) {
+    attachTextShadowFilter(clone, textNode, run, shadowSeq);
+  } else if (run.textShadow) {
     textNode.setAttribute("style", `text-shadow: ${run.textShadow}`);
   }
   if (run.textDecoration && run.textDecoration !== "none") {

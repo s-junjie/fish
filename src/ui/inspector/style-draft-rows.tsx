@@ -9,13 +9,13 @@ import { StrokePanel } from "./StrokePanel";
 import { ColorRow } from "./ColorRow";
 import { NumberTokenPicker } from "./NumberTokenPicker";
 import { findNumberToken, numberTokenPropValue } from "../../core/interactions/number-token-ops";
-import { addTokenToDoc } from "../../core/interactions/style-ops";
 import { colorTokenColor } from "../../core/interactions/token-ops";
 import { ScrubInput } from "../ScrubInput";
 import { TypographyFields, type TypographyNumberProp } from "./typography-fields";
 import { Eye, EyeOff, Minus, SlidersHorizontal } from "lucide-react";
 import { Button } from "../Button";
 import { DECORATION_LINES, hasDecoration, toggledDecoration } from "../../core/dsl/text-decoration";
+import { ensureDocToken } from "./doc-token";
 
 const noop = () => {};
 
@@ -206,9 +206,7 @@ export function DraftTextRows({
           boundTokenId={bindings?.[tokenPicker.prop]}
           category="typography"
           onSelect={(tok) => {
-            if (docRef && !docRef.current.tokens?.some((t) => t.id === tok.id)) {
-              docRef.current = addTokenToDoc(docRef.current, tok);
-            }
+            ensureDocToken(docRef, tok);
             const nextBindings = { ...(bindings || {}), [tokenPicker.prop]: tok.id };
             onChange({
               [tokenPicker.prop]: numberTokenPropValue(tokenPicker.prop, tok.value),
@@ -343,9 +341,7 @@ export function DraftStrokeRows({
               onPick(isOpen ? null : { index: idx, anchor });
             }}
             onBindToken={(token) => {
-              if (docRef && !docRef.current.tokens?.some((t) => t.id === token.id)) {
-                docRef.current = addTokenToDoc(docRef.current, token);
-              }
+              ensureDocToken(docRef, token);
               const color = colorTokenColor(token, docRef?.current?.activeTheme, docRef?.current?.tokens);
               onUpdateStroke(idx, {
                 color,

@@ -29,6 +29,7 @@ export interface PluginManifest {
 export interface PluginModule {
   apiVersion: string;
   Component: (props: { context: PluginHostContext }) => JSX.Element;
+  McpComponent?: (props: { context: PluginHostContext }) => JSX.Element;
 }
 
 export class PluginRejected extends Error {

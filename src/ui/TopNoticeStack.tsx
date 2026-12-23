@@ -18,6 +18,8 @@ interface TopNoticeStackProps {
   busyMessage?: string | null;
   saveStatus: SaveStatusState | null;
   historyOpen: boolean;
+  previewingId?: string | null;
+  onRestorePreview?: (id: string) => void;
   fileConflict?: boolean;
   fileUpdated?: boolean;
   onLoadFromDisk?: () => void;
@@ -51,6 +53,8 @@ export function TopNoticeStack(props: TopNoticeStackProps) {
     busyMessage,
     saveStatus,
     historyOpen,
+    previewingId,
+    onRestorePreview,
     fileConflict,
     fileUpdated,
     onLoadFromDisk,
@@ -71,6 +75,22 @@ export function TopNoticeStack(props: TopNoticeStackProps) {
         >
           <span className="opacity-70">{hud.label}:</span>
           <span className="font-mono tabular-nums">{hud.value}</span>
+        </div>
+      );
+    }
+
+    if (previewingId && onRestorePreview) {
+      return (
+        <div data-history-preview="true" className={`${NOTICE_SHELL} pl-3.5 pr-1.5 py-1`}>
+          <div className={ROW_CLASS}>
+            <History size={14} className="text-ink-dim flex-none" />
+            <span>{t("history.previewNotice")}</span>
+          </div>
+          <div className={ROW_TIGHT_CLASS}>
+            <button type="button" onClick={() => onRestorePreview(previewingId)} className={PRIMARY_PILL}>
+              {t("history.restore")}
+            </button>
+          </div>
         </div>
       );
     }

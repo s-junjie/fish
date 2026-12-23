@@ -25,11 +25,11 @@ export interface GlassParamSpec {
 export const LIQUID_GLASS_PARAMS: readonly GlassParamSpec[] = [
   { key: "refraction", label: "Refraction", labelKey: "effects.glassRefraction", min: 0, max: 100, def: 80, unit: "%", step: 1 },
   { key: "depth", label: "Depth", labelKey: "effects.glassDepth", min: 1, max: 100, def: 10, unit: "px", step: 1 },
-  { key: "dispersion", label: "Dispersion", labelKey: "effects.glassDispersion", min: 0, max: 100, def: 30, unit: "%", step: 1 },
-  { key: "frost", label: "Frost", labelKey: "effects.glassFrost", min: 0, max: 100, def: 4, unit: "px", step: 1 },
+  { key: "dispersion", label: "Dispersion", labelKey: "effects.glassDispersion", min: 0, max: 100, def: 50, unit: "%", step: 1 },
+  { key: "frost", label: "Frost", labelKey: "effects.glassFrost", min: 0, max: 100, def: 0, unit: "px", step: 1 },
   { key: "splay", label: "Splay", labelKey: "effects.glassSplay", min: 0, max: 100, def: 20, unit: "%", step: 1 },
-  { key: "lightAngle", label: "Light angle", labelKey: "effects.glassLightAngle", min: -180, max: 180, def: -35, unit: "°", step: 1 },
-  { key: "lightIntensity", label: "Light intensity", labelKey: "effects.glassLightIntensity", min: 0, max: 100, def: 85, unit: "%", step: 1 }
+  { key: "lightAngle", label: "Light angle", labelKey: "effects.glassLightAngle", min: -180, max: 180, def: -45, unit: "°", step: 1 },
+  { key: "lightIntensity", label: "Light intensity", labelKey: "effects.glassLightIntensity", min: 0, max: 100, def: 95, unit: "%", step: 1 }
 ];
 
 export const LIQUID_GLASS_DEFAULTS: LiquidGlassParams = LIQUID_GLASS_PARAMS.reduce(
@@ -40,17 +40,15 @@ export const LIQUID_GLASS_DEFAULTS: LiquidGlassParams = LIQUID_GLASS_PARAMS.redu
   {} as LiquidGlassParams
 );
 
-export const GLASS_PEAK_RATIO = 0.55;
+export const GLASS_PEAK_RATIO = 1.9;
 
-export const GLASS_DISP_SPREAD = 0.5;
+export const GLASS_DISP_SPREAD = 0.24;
 
 export const GLASS_DARK_EDGE_RATIO = 0.1;
 
 const FACE_BLEND = 2.5;
 
 export const GLASS_MAX_DEPTH_FRACTION = 0.5;
-
-export const GLASS_RIM_FLOOR = 0.04;
 
 export function clampGlassParam(key: keyof LiquidGlassParams, value: number): number {
   const spec = LIQUID_GLASS_PARAMS.find((p) => p.key === key);
@@ -108,14 +106,12 @@ export function glassDerived(p: LiquidGlassParams, width: number, height: number
 }
 
 
-const PROFILE_A = 0.12;
-const PROFILE_B = 1.8;
-const PROFILE_PEAK_U = PROFILE_A / (PROFILE_A + PROFILE_B);
-const PROFILE_NORM = Math.pow(PROFILE_PEAK_U, PROFILE_A) * Math.pow(1 - PROFILE_PEAK_U, PROFILE_B);
+const BEND_CURVE = 1.5;
 
 export function glassProfile(u: number): number {
   if (!(u > 0) || u >= 1) return 0;
-  return (Math.pow(u, PROFILE_A) * Math.pow(1 - u, PROFILE_B)) / PROFILE_NORM;
+  const edge = 1 - u * u * (3 - 2 * u);
+  return Math.pow(edge, BEND_CURVE);
 }
 
 

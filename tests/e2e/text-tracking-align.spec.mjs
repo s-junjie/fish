@@ -214,10 +214,20 @@ const geometryOf = (id) =>
     };
   }, id);
 
-const plainMid = await geometryOf("mid_plain");
-const trackMid = await geometryOf("mid_tracked");
-const plainEnd = await geometryOf("end_plain");
-const trackEnd = await geometryOf("end_tracked");
+const readGeometry = async () => {
+  for (let attempt = 0; attempt < 100; attempt++) {
+    const plainMid = await geometryOf("mid_plain");
+    const trackMid = await geometryOf("mid_tracked");
+    const plainEnd = await geometryOf("end_plain");
+    const trackEnd = await geometryOf("end_tracked");
+    if (!plainMid.missing && !trackMid.missing && !plainEnd.missing && !trackEnd.missing) {
+      return { plainMid, trackMid, plainEnd, trackEnd };
+    }
+    await page.waitForTimeout(50);
+  }
+  return { plainMid: { missing: true }, trackMid: { missing: true }, plainEnd: { missing: true }, trackEnd: { missing: true } };
+};
+const { plainMid, trackMid, plainEnd, trackEnd } = await readGeometry();
 
 const rendered =
   !plainMid.missing && !trackMid.missing && !plainEnd.missing && !trackEnd.missing;

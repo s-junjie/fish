@@ -179,15 +179,18 @@ export function useCanvasViewport() {
     return { x: left, y: top, width: Math.max(0, right - left), height: Math.max(0, bottom - top) };
   }, []);
 
-  const fitBounds = (bounds: Rect | null) => {
-    const fit = fitRect(bounds, unobstructedArea(), {
-      margin: FIT_MARGIN,
-      minZoom: MIN_ZOOM,
-      maxZoom: MAX_ZOOM
-    });
-    if (!fit) return;
-    commitCamera({ zoom: fit.zoom, pan: fit.pan });
-  };
+  const fitBounds = useCallback(
+    (bounds: Rect | null) => {
+      const fit = fitRect(bounds, unobstructedArea(), {
+        margin: FIT_MARGIN,
+        minZoom: MIN_ZOOM,
+        maxZoom: MAX_ZOOM
+      });
+      if (!fit) return;
+      commitCamera({ zoom: fit.zoom, pan: fit.pan });
+    },
+    [unobstructedArea, commitCamera]
+  );
 
   const focusOn = useCallback(
     (bounds: Rect | null) => {
@@ -249,6 +252,54 @@ export function useCanvasViewport() {
     return visibleRectOf(area, zoomRef.current, panRef.current);
   }, [unobstructedArea]);
 
+  const revealBounds = useCallback(
+    (bounds: Rect | null) => {
+      if (!bounds) return;
+      const area = unobstructedArea();
+      if (area.width <= 0 || area.height <= 0) return;
+      const camera = currentCamera();
+      const view = visibleRectOf(area, camera.zoom, camera.pan);
+      const inside =
+        bounds.x >= view.x &&
+        bounds.y >= view.y &&
+        bounds.x + bounds.width <= view.x + view.width &&
+        bounds.y + bounds.height <= view.y + view.height;
+      if (inside) return;
+
+      const pad = Math.min(FIT_MARGIN / camera.zoom, view.width * 0.1, view.height * 0.1);
+      let shiftX = 0;
+      let shiftY = 0;
+
+      if (bounds.width + pad * 2 <= view.width) {
+        if (bounds.x < view.x + pad) shiftX = bounds.x - (view.x + pad);
+        else if (bounds.x + bounds.width > view.x + view.width - pad) {
+          shiftX = bounds.x + bounds.width - (view.x + view.width - pad);
+        }
+      } else {
+        shiftX = bounds.x + bounds.width / 2 - (view.x + view.width / 2);
+      }
+
+      if (bounds.height + pad * 2 <= view.height) {
+        if (bounds.y < view.y + pad) shiftY = bounds.y - (view.y + pad);
+        else if (bounds.y + bounds.height > view.y + view.height - pad) {
+          shiftY = bounds.y + bounds.height - (view.y + view.height - pad);
+        }
+      } else {
+        shiftY = bounds.y + bounds.height / 2 - (view.y + view.height / 2);
+      }
+
+      if (shiftX === 0 && shiftY === 0) return;
+      commitCamera({
+        zoom: camera.zoom,
+        pan: {
+          x: camera.pan.x - shiftX * camera.zoom,
+          y: camera.pan.y - shiftY * camera.zoom
+        }
+      });
+    },
+    [unobstructedArea, currentCamera, commitCamera]
+  );
+
   const dropTopLeft = useCallback(
     (size: { width: number; height: number }) => centerInRect(visibleWorldRect(), size),
     [visibleWorldRect]
@@ -274,6 +325,7 @@ export function useCanvasViewport() {
     zoomByStep,
     zoomToActualSize,
     visibleWorldRect,
+    revealBounds,
     dropTopLeft
   };
 }

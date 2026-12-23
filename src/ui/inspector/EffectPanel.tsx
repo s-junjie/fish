@@ -1,21 +1,21 @@
 import { useRef, useState } from "preact/hooks";
 import { createPortal } from "preact/compat";
 import type { DesignDocument, Effect, LiquidGlassEffect } from "../../core/dsl/types";
-import { addTokenToDoc } from "../../core/interactions/style-ops";
 import { colorTokenColor } from "../../core/interactions/token-ops";
 import { findNumberToken } from "../../core/interactions/number-token-ops";
 import { LIQUID_GLASS_PARAMS } from "../../core/dsl/liquid-glass";
-import type { TearEffect } from "../../core/dsl/types";
 import { TearEffectControls } from "./TearEffectControls";
 import { ColorField } from "../ColorField";
 import { ScrubInput } from "../ScrubInput";
-import { Button } from "../Button";
 import { PanelHeader } from "../PanelHeader";
 import { effectLabel } from "../EffectRows";
 import { NumberTokenPicker } from "./NumberTokenPicker";
-import { useAnchoredPosition, placementStyle, sidePanelCompute } from "../hooks/useAnchoredPosition";
-import { useDismiss } from "../hooks/useDismiss";
+import { usePopover } from "../hooks/usePopover";
+import { mergeRefs, useRefEffect } from "../hooks/lifecycle";
+import { pickerDepth, setPickerOpen } from "../hooks/picker-focus";
+import { isCanvasNavigation } from "../hooks/canvas-navigation";
 import { t } from "../../i18n";
+import { ensureDocToken } from "./doc-token";
 
 const PANEL_WIDTH = 268;
 
@@ -53,23 +53,54 @@ export function EffectPanel({
     anchor: HTMLElement;
   } | null>(null);
 
-  const panelRef = useRef<HTMLDivElement | null>(null);
   const anchorRef = useRef<HTMLElement | null>(anchor);
   anchorRef.current = anchor;
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  const depth = useRef(0);
 
-  const pos = useAnchoredPosition({
+  const { panelRef, host: dismissHost, style } = usePopover({
     anchorRef,
-    panelRef,
+    onClose,
+    width: PANEL_WIDTH,
+    fallbackHeight: 300,
     deps: [anchor, effect.type],
-    compute: sidePanelCompute(PANEL_WIDTH, 300)
+    keepInside: [
+      "[data-color-panel]",
+      "[data-color-token-picker]",
+      "[data-number-token-picker]",
+      "[data-number-token-editor-panel]"
+    ],
+    pickerAbove: () => pickerDepth() > depth.current,
+    ignorePress: () => isCanvasNavigation(),
+    swallowWhen: () => pickerDepth() > 1
   });
 
-  const panelHost = useDismiss(onClose, panelRef, anchorRef, [
-    "[data-color-panel]",
-    "[data-color-token-picker]",
-    "[data-number-token-picker]",
-    "[data-number-token-editor-panel]"
-  ]);
+  const panelHost = useRefEffect<HTMLDivElement>(() => {
+    setPickerOpen(true);
+    depth.current = pickerDepth();
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || (e as unknown as { keyCode?: number }).keyCode === 229) return;
+      if (e.key !== "Enter") return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target?.closest?.("[data-color-panel], [data-color-token-picker], [data-number-token-picker], [data-number-token-editor-panel]") &&
+        !panelRef.current?.contains(target)
+      ) {
+        return;
+      }
+      if (target?.tagName === "SELECT" && panelRef.current?.contains(target)) return;
+      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA") && panelRef.current?.contains(target)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      closeRef.current();
+    };
+    document.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown, true);
+      setPickerOpen(false);
+    };
+  });
 
   const isShadow = effect.type === "drop-shadow" || effect.type === "inner-shadow";
   const hasSpread = !(isText && effect.type === "drop-shadow");
@@ -89,11 +120,11 @@ export function EffectPanel({
 
   return createPortal(
     <div
-      ref={panelRef}
+      ref={mergeRefs(panelHost, dismissHost)}
       role="dialog"
       data-effect-panel="1"
       data-inspector-activity="true"
-      style={placementStyle(pos, PANEL_WIDTH)}
+      style={style}
       className="fixed z-[60] bg-panel rounded-popover shadow-popover p-2.5 space-y-2.5 text-ui text-ink select-none animate-pop-in"
     >
       <PanelHeader
@@ -113,9 +144,7 @@ export function EffectPanel({
             tokenId={(effect as any).tokenId}
             doc={doc}
             onBindToken={(token) => {
-              if (docRef && !docRef.current.tokens?.some((t) => t.id === token.id)) {
-                docRef.current = addTokenToDoc(docRef.current, token);
-              }
+              ensureDocToken(docRef, token);
               const latestDoc = docRef?.current || doc;
               onChange(
                 { ...effect, color: colorTokenColor(token, latestDoc?.activeTheme, latestDoc?.tokens), tokenId: token.id },
@@ -241,9 +270,7 @@ export function EffectPanel({
               : (effect as any).spread ?? 0
           }
           onSelect={(token) => {
-            if (docRef && !docRef.current.tokens?.some((t) => t.id === token.id)) {
-              docRef.current = addTokenToDoc(docRef.current, token);
-            }
+            ensureDocToken(docRef, token);
             const nextBindings = { ...((effect as any).tokenBindings || {}), [tokenPicker.prop]: token.id };
             if (tokenPicker.prop === "offsetX") {
               onChange({ ...effect, offset: { ...(effect as any).offset, x: token.value }, tokenBindings: nextBindings } as any, true);

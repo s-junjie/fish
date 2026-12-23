@@ -8,7 +8,7 @@ import {
   buildCssGradient
 } from "../src/core/geometry/gradient-utils";
 import { RectElement, EllipseElement } from "../src/core/dsl/types";
-import { isIdentityBlendPaint } from "../src/ui/canvas/SvgShapeNode";
+import { isIdentityBlendPaint } from "../src/core/geometry/paint-blend";
 
 describe("Styling & Gradient Utilities", () => {
   it("calculates 0° (top to bottom) linear gradient coordinates", () => {

@@ -64,7 +64,6 @@ function buildSummary(
 
   const pendingAssets =
     result.missing.length > 0 ? { name, elements: elementCount, missing: result.missing } : null;
-  if (!pendingAssets) context.notify(fullMessage);
 
   return {
     summary: {

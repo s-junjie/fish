@@ -8,6 +8,7 @@ import { relayoutDocumentTree } from "../../core/compile";
 import { layoutOf } from "../../core/dsl/layout-flat";
 import { createId } from "../../core/id";
 import { DEFAULT_FONT_FAMILY } from "../../core/font-stack";
+import { isRectNearViewport, worldBoxOfContainer } from "../../core/interactions/clipboard";
 import { loadImageFromFile, loadImageFromUrl } from "../../core/interactions/image-loader";
 import { loadVideoFromFile, loadVideoFromUrl } from "../../core/interactions/video-loader";
 import { t } from "../../i18n";
@@ -24,12 +25,16 @@ export interface PasteMediaContext {
 
 export function resolveDropTarget(
   elements: DesignElement[],
-  selectedIds: Set<string>
+  selectedIds: Set<string>,
+  viewport?: Rect
 ): ContainerElement | null {
   const containers = Array.from(selectedIds)
     .map((id) => findElementById(elements, id))
     .filter((el): el is ContainerElement => Boolean(el && isContainer(el) && !el.locked));
-  return containers.length === 1 ? containers[0] : null;
+  if (containers.length !== 1) return null;
+  const target = containers[0];
+  if (viewport && !isRectNearViewport(worldBoxOfContainer(elements, target), viewport)) return null;
+  return target;
 }
 
 function pasteDropPoint(
@@ -65,7 +70,8 @@ export function createPasteMedia(ctx: PasteMediaContext) {
 
   const pasteImageFile = async (file: File) => {
     const activeElements = activeEls();
-    const target = resolveDropTarget(activeElements, ctx.selectedIds);
+    const viewport = ctx.viewportRect();
+    const target = resolveDropTarget(activeElements, ctx.selectedIds, viewport);
     try {
       let density: number | undefined;
       const hint = ctx.lastPngCopyRef.current;
@@ -82,7 +88,7 @@ export function createPasteMedia(ctx: PasteMediaContext) {
       ctx.lastPngCopyRef.current = null;
 
       const { asset, element: rawElement } = await loadImageFromFile(file, 0, 0, "Pasted Image", density);
-      const element: DesignElement = { ...rawElement, ...pasteDropPoint(target, rawElement, ctx.viewportRect()) };
+      const element: DesignElement = { ...rawElement, ...pasteDropPoint(target, rawElement, viewport) };
       const nextDoc = {
         ...updateActivePageElements(ctx.docRef.current, insertPastedElement(activeElements, target, element)),
         assets: [...(ctx.docRef.current.assets || []), asset]
@@ -96,10 +102,11 @@ export function createPasteMedia(ctx: PasteMediaContext) {
 
   const pasteVideoFile = async (file: File | Blob) => {
     const activeElements = activeEls();
-    const target = resolveDropTarget(activeElements, ctx.selectedIds);
+    const viewport = ctx.viewportRect();
+    const target = resolveDropTarget(activeElements, ctx.selectedIds, viewport);
     try {
       const { asset, element: rawElement } = await loadVideoFromFile(file, 0, 0);
-      const element: DesignElement = { ...rawElement, ...pasteDropPoint(target, rawElement, ctx.viewportRect()) };
+      const element: DesignElement = { ...rawElement, ...pasteDropPoint(target, rawElement, viewport) };
       const nextDoc = {
         ...updateActivePageElements(ctx.docRef.current, insertPastedElement(activeElements, target, element)),
         assets: [...(ctx.docRef.current.assets || []), asset]
@@ -113,9 +120,10 @@ export function createPasteMedia(ctx: PasteMediaContext) {
 
   const pasteImageUrl = async (url: string) => {
     const activeElements = activeEls();
-    const target = resolveDropTarget(activeElements, ctx.selectedIds);
+    const viewport = ctx.viewportRect();
+    const target = resolveDropTarget(activeElements, ctx.selectedIds, viewport);
     const { asset, element: rawElement } = await loadImageFromUrl(url, 0, 0);
-    const element: DesignElement = { ...rawElement, ...pasteDropPoint(target, rawElement, ctx.viewportRect()) };
+    const element: DesignElement = { ...rawElement, ...pasteDropPoint(target, rawElement, viewport) };
     const nextDoc = {
       ...updateActivePageElements(ctx.docRef.current, insertPastedElement(activeElements, target, element)),
       assets: [...(ctx.docRef.current.assets || []), asset]
@@ -126,9 +134,10 @@ export function createPasteMedia(ctx: PasteMediaContext) {
 
   const pasteVideoUrl = async (url: string) => {
     const activeElements = activeEls();
-    const target = resolveDropTarget(activeElements, ctx.selectedIds);
+    const viewport = ctx.viewportRect();
+    const target = resolveDropTarget(activeElements, ctx.selectedIds, viewport);
     const { asset, element: rawElement } = await loadVideoFromUrl(url, 0, 0);
-    const element: DesignElement = { ...rawElement, ...pasteDropPoint(target, rawElement, ctx.viewportRect()) };
+    const element: DesignElement = { ...rawElement, ...pasteDropPoint(target, rawElement, viewport) };
     const nextDoc = {
       ...updateActivePageElements(ctx.docRef.current, insertPastedElement(activeElements, target, element)),
       assets: [...(ctx.docRef.current.assets || []), asset]
@@ -139,8 +148,9 @@ export function createPasteMedia(ctx: PasteMediaContext) {
 
   const pasteHtmlEmbed = (rawElement: HtmlEmbedElement) => {
     const activeElements = activeEls();
-    const target = resolveDropTarget(activeElements, ctx.selectedIds);
-    const element: HtmlEmbedElement = { ...rawElement, ...pasteDropPoint(target, rawElement, ctx.viewportRect()) };
+    const viewport = ctx.viewportRect();
+    const target = resolveDropTarget(activeElements, ctx.selectedIds, viewport);
+    const element: HtmlEmbedElement = { ...rawElement, ...pasteDropPoint(target, rawElement, viewport) };
     ctx.commitSnapshot(
       updateActivePageElements(ctx.docRef.current, insertPastedElement(activeElements, target, element))
     );
@@ -150,11 +160,12 @@ export function createPasteMedia(ctx: PasteMediaContext) {
 
   const pastePlainText = (text: string) => {
     const activeElements = activeEls();
-    const target = resolveDropTarget(activeElements, ctx.selectedIds);
+    const viewport = ctx.viewportRect();
+    const target = resolveDropTarget(activeElements, ctx.selectedIds, viewport);
 
     const box = { width: 240, height: 40 };
 
-    const dropPoint = pasteDropPoint(target, box, ctx.viewportRect());
+    const dropPoint = pasteDropPoint(target, box, viewport);
     const targetOrigin = target ? computeParentOrigin(activeElements, target.id) : { x: 0, y: 0 };
     const anchor = target ? { x: targetOrigin.x + target.x, y: targetOrigin.y + target.y } : { x: 0, y: 0 };
     const ink = newTextInkAt(ctx.docRef.current, {

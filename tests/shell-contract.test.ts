@@ -27,8 +27,6 @@ import { writeDemoFixture } from "./helpers/demo-fixture";
  */
 const REPO = join(__dirname, "..");
 const SHELL = join(REPO, "dist/index.html");
-const KIT = join(REPO, "dist/fish-agent-kit");
-const BLANK = join(KIT, "templates/blank.fish.html");
 
 /** The opening tag every splicer matches on, verbatim. Renaming either half
  *  strands every file written before the rename. */
@@ -83,7 +81,6 @@ describe.skipIf(!statSync(SHELL, { throwIfNoEntry: false }))("the splice contrac
     // has run, and a `for` over real paths would read it at collection.
     const artifacts: [string, () => string][] = [
       ["the built shell", () => SHELL],
-      ["blank.fish.html", () => BLANK],
       ["the demo fixture", () => demoPath]
     ];
 

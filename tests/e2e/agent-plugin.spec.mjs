@@ -225,11 +225,11 @@ check("simplified header has no Draft/Polish mode switch", !hasDraftPolish);
 
 await page.locator('[data-floating-window="true"]:has-text("Icon Explorer") button[title="Close"]').click();
 await page.click('[data-layer-row="rect_ai"]');
-const modKey = process.platform === "darwin" ? "Meta" : "Control";
-await page.keyboard.press(`${modKey}+k`);
-await page.waitForSelector('[data-ui-panel="quick-prompt-bar"] input', { timeout: 10000 });
-await page.fill('[data-ui-panel="quick-prompt-bar"] input', "Make fill amber #E8A33D");
-await page.keyboard.press("Enter");
+const agentComposer = page.locator('[data-fish-plugin="fish.agent"] [data-agent-composer-input="true"]').first();
+await agentComposer.click();
+await page.keyboard.press("End");
+await page.keyboard.type("Make fill amber #E8A33D");
+await agentComposer.press("Enter");
 
 await page.waitForFunction(
   () => {
@@ -239,7 +239,7 @@ await page.waitForFunction(
   null,
   { timeout: 20000 }
 );
-check("Cmd+K quickbar updates canvas rect in a single turn", true);
+check("Agent panel updates canvas rect in a single turn", true);
 
 await page.locator('[data-fish-plugin="fish.agent"] [data-agent-context-ring="true"]').click();
 const usagePopover = page.locator('[data-fish-plugin="fish.agent"] [data-agent-usage-popover="true"]');

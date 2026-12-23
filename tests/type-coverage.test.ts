@@ -35,12 +35,6 @@ const SURFACES: { union: string; members: readonly string[]; file: string; why: 
   {
     union: "ELEMENT_TYPES",
     members: ELEMENT_TYPES,
-    file: "src/ui/canvas/SvgNodeRenderer.tsx",
-    why: "a type with no branch renders nothing, and the user sees a blank canvas rather than an error"
-  },
-  {
-    union: "ELEMENT_TYPES",
-    members: ELEMENT_TYPES,
     file: "src/ui/layers/layer-icons.tsx",
     why: "a type with no icon falls through to the generic square and reads as the user's own mistake"
   },
@@ -49,12 +43,6 @@ const SURFACES: { union: string; members: readonly string[]; file: string; why: 
     members: ELEMENT_TYPES,
     file: "src/core/dsl/normalize/element-branches/index.ts",
     why: "a type with no branch in the dispatch table is never normalized and keeps whatever a hand-edited file put in it"
-  },
-  {
-    union: "EFFECT_TYPES",
-    members: EFFECT_TYPES,
-    file: "src/ui/canvas/effect-filter-def.tsx",
-    why: "an effect with no filter def is a drop-shadow that silently does not paint"
   },
   {
     union: "EFFECT_TYPES",

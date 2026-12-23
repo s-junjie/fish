@@ -266,7 +266,7 @@ describe("API key vault", () => {
     const beforeSecret = db.rawRecords("secrets").find((r) => r.profileId === "default");
     expect(beforeSecret).toBeTruthy();
 
-    const shortResult = await enableApiPassphrase("too-short");
+    const shortResult = await enableApiPassphrase("short");
     expect(shortResult).toBe("too_short");
 
     const passphrase = "correct horse battery";
@@ -331,6 +331,55 @@ describe("API key vault", () => {
     expect(await unlockApiVault(newPhrase)).toBe(true);
     const loaded = await loadByokConfig();
     expect(loaded.apiKey).toBe(secret);
+  });
+
+  it("drops a stored key when a profile moves to another provider or endpoint", async () => {
+    const secret = "sk-move-sentinel-012";
+    await saveByokConfig(configWithKey(secret));
+
+    const loaded = await loadByokConfig();
+    const profile = listProfiles(loaded)[0];
+    expect(profile.apiKey).toBe(secret);
+
+    const sameEndpoint = upsertProfileInConfig(
+      loaded,
+      { ...profile, baseUrl: "https://api.openai.com/v1/", apiKey: "" },
+      true
+    );
+    await saveByokConfig(sameEndpoint);
+    expect((await loadByokConfig()).apiKey).toBe(secret);
+
+    const newProvider = upsertProfileInConfig(
+      await loadByokConfig(),
+      {
+        ...listProfiles(await loadByokConfig())[0],
+        provider: "deepseek",
+        baseUrl: "https://api.deepseek.com/v1",
+        apiKey: "",
+        apiKeyStored: false,
+        apiKeyCleared: false
+      },
+      true
+    );
+    await saveByokConfig(newProvider);
+    expect(db.rawRecords("secrets")).toHaveLength(0);
+    expect((await loadByokConfig()).apiKey).toBe("");
+
+    await saveByokConfig(configWithKey(secret));
+    const movedEndpoint = upsertProfileInConfig(
+      await loadByokConfig(),
+      {
+        ...listProfiles(await loadByokConfig())[0],
+        baseUrl: "https://elsewhere.example/v1",
+        apiKey: "",
+        apiKeyStored: false,
+        apiKeyCleared: false
+      },
+      true
+    );
+    await saveByokConfig(movedEndpoint);
+    expect(db.rawRecords("secrets")).toHaveLength(0);
+    expect((await loadByokConfig()).apiKey).toBe("");
   });
 
   it("clears or deletes secrets when a key is cleared or a profile is removed, and reset keeps profile metadata", async () => {

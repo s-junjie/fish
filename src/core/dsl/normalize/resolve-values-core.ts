@@ -2,7 +2,7 @@ import { canonicalKey, isPlainObject } from "./shared";
 
 const ROOT_FONT_SIZE = 16;
 
-const FOREIGN_SOURCE_ROOTS = new Set(["assets", "htmlSources"]);
+const FOREIGN_SOURCE_ROOTS = new Set(["assets", "htmlSources", "shaders"]);
 const FOREIGN_SOURCE_KEYS = new Set(["srcdoc"]);
 
 const LENGTH_KEYS = new Set([

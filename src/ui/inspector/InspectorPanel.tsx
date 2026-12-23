@@ -3,8 +3,7 @@ import { mergeRefs, useRefEffect } from "../hooks/lifecycle";
 import { setPickerOpen } from "../hooks/picker-focus";
 import { useDismiss } from "../hooks/useDismiss";
 import { memo } from "../memo";
-import { AutoLayoutFields, BaseElement, DesignElement, DesignDocument, ElementType, HandleMirroring, InstanceElement, Paint, TextElement, VectorNetwork } from "../../core/dsl/types";
-import { getActivePage, updateActivePageElements } from "../../core/dsl/document-ops";
+import { AutoLayoutFields, BaseElement, DesignElement, DesignDocument, HandleMirroring, InstanceElement, Paint, TextElement, VectorNetwork } from "../../core/dsl/types";
 import { layoutOf } from "../../core/dsl/layout-flat";
 import { findMasterComponent } from "../../core/interactions/component-inventory";
 import {
@@ -26,10 +25,7 @@ import { BooleanOp } from "../../core/geometry/boolean-ops";
 import type { VectorEditTool } from "../../core/tools";
 import type { FramePreset } from "../../core/frame-presets";
 import { AlignmentType } from "../../core/interactions/alignment";
-import { childrenOf, isContainer, isSectionElement, mapElements } from "../../core/geometry/tree-ops";
-import { editableIds } from "../../core/geometry/lock";
-import { flattenElement } from "../../core/geometry/path-ops";
-import { relayoutDocumentTree } from "../../core/compile";
+import { childrenOf, isContainer, isSectionElement } from "../../core/geometry/tree-ops";
 import {
   DEFAULT_THEME,
   getDocumentModes,
@@ -94,6 +90,13 @@ const MENU_GROUP_LABEL_CLASS = "px-2.5 pt-1 pb-1 text-micro uppercase text-ink-m
 
 const NO_ANCHORS = new Set<number>();
 const noop = () => { };
+
+const BOOLEAN_ACTIONS = [
+  ["union", SquaresUnite, t("boolean.union")],
+  ["subtract", SquaresSubtract, t("boolean.subtract")],
+  ["intersect", SquaresIntersect, t("boolean.intersect")],
+  ["exclude", SquaresExclude, t("boolean.exclude")]
+] as const;
 
 export interface InspectorPanelProps {
   hidden?: boolean;
@@ -222,6 +225,7 @@ const [tokensTableOpen, setTokensTableOpen] = useState(false);
   installFieldTabOrder();
   installInspectorActivityWatcher();
   const onMutate = useMutate();
+  const dragHandlers = { onDragStart, onDragEnd };
 
 const hasNestedColors = selectedElements.some(
     (el) => childrenOf(el).length > 0 || el.type === "instance"
@@ -345,6 +349,18 @@ const colorModeSummary = currentThemeModeName || t("tokens.inheritedTheme", { na
     setThemeMenuOpen(false);
   };
 
+  const menuItem = (label: string, active: boolean, onClick: () => void, key?: string) => (
+    <button
+      key={key}
+      type="button"
+      onClick={onClick}
+      className={`flex items-center justify-between w-full ${MENU_ITEM_CLASS} ${active ? MENU_ITEM_ON_CLASS : ""}`}
+    >
+      <span className="truncate">{label}</span>
+      {active && <Check size={12} className="shrink-0 ml-1 text-brand-strong" />}
+    </button>
+  );
+
   const renderAxisItems = (
     axis: "color" | "number",
     modes: typeof docModes,
@@ -354,31 +370,10 @@ const colorModeSummary = currentThemeModeName || t("tokens.inheritedTheme", { na
     const inheritedName = modes.find((m) => m.id === inheritedId)?.name || inheritedId;
     return (
       <>
-        <button
-          type="button"
-          onClick={() => setAxisMode(axis, undefined)}
-          className={`flex items-center justify-between w-full ${MENU_ITEM_CLASS} ${!current ? MENU_ITEM_ON_CLASS : ""
-            }`}
-        >
-          <span className="truncate">{t("tokens.inheritedTheme", { name: inheritedName })}</span>
-          {!current && <Check size={12} className="shrink-0 ml-1 text-brand-strong" />}
-        </button>
-
-        {modes.map((mode) => {
-          const isSelected = current === mode.id;
-          return (
-            <button
-              key={mode.id}
-              type="button"
-              onClick={() => setAxisMode(axis, mode.id)}
-              className={`flex items-center justify-between w-full ${MENU_ITEM_CLASS} ${isSelected ? MENU_ITEM_ON_CLASS : ""
-                }`}
-            >
-              <span className="truncate">{mode.name}</span>
-              {isSelected && <Check size={12} className="shrink-0 ml-1 text-brand-strong" />}
-            </button>
-          );
-        })}
+        {menuItem(t("tokens.inheritedTheme", { name: inheritedName }), !current, () => setAxisMode(axis, undefined))}
+        {modes.map((mode) =>
+          menuItem(mode.name, current === mode.id, () => setAxisMode(axis, mode.id), mode.id)
+        )}
       </>
     );
   };
@@ -444,46 +439,19 @@ const colorModeSummary = currentThemeModeName || t("tokens.inheritedTheme", { na
                       ref={mergeRefs(booleanMenuHost, booleanDismissHost)}
                       className={`absolute right-0 top-8 ${MENU_SURFACE_CLASS}`}
                     >
-                      <button
-                        onClick={() => {
-                          onBooleanAction("union");
-                          setBooleanMenuOpen(false);
-                        }}
-                        className={MENU_ITEM_CLASS}
-                      >
-                        <SquaresUnite size={13} />
-                        <span>{t("boolean.union")}</span>
-                      </button>
-                      <button
-                        onClick={() => {
-                          onBooleanAction("subtract");
-                          setBooleanMenuOpen(false);
-                        }}
-                        className={MENU_ITEM_CLASS}
-                      >
-                        <SquaresSubtract size={13} />
-                        <span>{t("boolean.subtract")}</span>
-                      </button>
-                      <button
-                        onClick={() => {
-                          onBooleanAction("intersect");
-                          setBooleanMenuOpen(false);
-                        }}
-                        className={MENU_ITEM_CLASS}
-                      >
-                        <SquaresIntersect size={13} />
-                        <span>{t("boolean.intersect")}</span>
-                      </button>
-                      <button
-                        onClick={() => {
-                          onBooleanAction("exclude");
-                          setBooleanMenuOpen(false);
-                        }}
-                        className={MENU_ITEM_CLASS}
-                      >
-                        <SquaresExclude size={13} />
-                        <span>{t("boolean.exclude")}</span>
-                      </button>
+                      {BOOLEAN_ACTIONS.map(([op, Icon, label]) => (
+                        <button
+                          key={op}
+                          onClick={() => {
+                            onBooleanAction(op);
+                            setBooleanMenuOpen(false);
+                          }}
+                          className={MENU_ITEM_CLASS}
+                        >
+                          <Icon size={13} />
+                          <span>{label}</span>
+                        </button>
+                      ))}
                     </div>
                   )}
                 </div>
@@ -556,8 +524,7 @@ const colorModeSummary = currentThemeModeName || t("tokens.inheritedTheme", { na
                 onMutate((el) => updateElementStateTransition(el, patch), discrete)
               }
               onReset={() => onMutate((el) => clearElementState(el, activeState), true)}
-              onDragStart={onDragStart}
-              onDragEnd={onDragEnd}
+              {...dragHandlers}
             />
           )}
         </>
@@ -568,8 +535,7 @@ const colorModeSummary = currentThemeModeName || t("tokens.inheritedTheme", { na
           <PrototypeBackgroundSection
             doc={doc}
             setDoc={setDoc}
-            onDragStart={onDragStart}
-            onDragEnd={onDragEnd}
+            {...dragHandlers}
           />
 
           <FlowSection doc={doc} setDoc={setDoc} onCommitSnapshot={onCommitSnapshot} />
@@ -580,8 +546,7 @@ const colorModeSummary = currentThemeModeName || t("tokens.inheritedTheme", { na
                 primarySelected={primarySelected}
                 doc={doc}
                 onMutate={onMutate}
-                onDragStart={onDragStart}
-                onDragEnd={onDragEnd}
+                {...dragHandlers}
                 showMorphLines={showMorphLines}
                 onToggleMorphLines={onToggleMorphLines}
                 onHoverPair={onHoverMorphPair}
@@ -593,8 +558,7 @@ const colorModeSummary = currentThemeModeName || t("tokens.inheritedTheme", { na
                 primarySelected={primarySelected}
                 doc={doc}
                 onMutate={onMutate}
-                onDragStart={onDragStart}
-                onDragEnd={onDragEnd}
+                {...dragHandlers}
               />
             </>
           )}
@@ -613,8 +577,7 @@ const colorModeSummary = currentThemeModeName || t("tokens.inheritedTheme", { na
               onCommitSnapshot={onCommitSnapshot}
               setDoc={setDoc}
               onHint={onHint}
-              onDragStart={onDragStart}
-              onDragEnd={onDragEnd}
+              {...dragHandlers}
             />
           )}
 
@@ -674,8 +637,7 @@ const colorModeSummary = currentThemeModeName || t("tokens.inheritedTheme", { na
                   onSelectOnlyVertex={onSelectOnlyVertex ?? noop}
                   vectorTool={vectorTool}
                   onVectorToolChange={onVectorToolChange}
-                  onDragStart={onDragStart}
-                  onDragEnd={onDragEnd}
+                  {...dragHandlers}
                   onCommitNetwork={onCommitNetwork ?? noop}
                   onJoinSelection={onJoinSelection ?? noop}
                   onSetMirrorMode={onSetMirrorMode ?? noop}
@@ -714,8 +676,7 @@ const colorModeSummary = currentThemeModeName || t("tokens.inheritedTheme", { na
                   onAlign={onAlign}
                   onMutate={stateMutate}
                   onCommitSnapshot={onCommitSnapshot}
-                  onDragStart={onDragStart}
-                  onDragEnd={onDragEnd}
+                  {...dragHandlers}
                   locked={isInstanceChild}
                   layoutLocked={activeState !== "default"}
                   stateModified={hasStateOverride(overriddenKeys, "transform")}
@@ -730,8 +691,7 @@ const colorModeSummary = currentThemeModeName || t("tokens.inheritedTheme", { na
                   showPolygonSides
                   stateModified={hasStateOverride(overriddenKeys, "shape")}
                   onMutate={stateMutate}
-                  onDragStart={onDragStart}
-                  onDragEnd={onDragEnd}
+                  {...dragHandlers}
                 />
               )}
 
@@ -746,8 +706,7 @@ const colorModeSummary = currentThemeModeName || t("tokens.inheritedTheme", { na
                   multiBounds={multiBounds}
                   onMutate={onMutate}
                   onCommitSnapshot={onCommitSnapshot}
-                  onDragStart={onDragStart}
-                  onDragEnd={onDragEnd}
+                  {...dragHandlers}
                   onOpenTransformMore={toggleTransformMore}
                 />
               )}
@@ -763,8 +722,7 @@ const colorModeSummary = currentThemeModeName || t("tokens.inheritedTheme", { na
                   onToggle4Corners={onToggle4Corners}
                   onMutate={stateMutate}
                   onCommitSnapshot={onCommitSnapshot}
-                  onDragStart={onDragStart}
-                  onDragEnd={onDragEnd}
+                  {...dragHandlers}
                   stateModified={hasStateOverride(overriddenKeys, "appearance")}
                 />
               )}
@@ -808,8 +766,7 @@ const colorModeSummary = currentThemeModeName || t("tokens.inheritedTheme", { na
                     docRef={docRef}
                     onMutate={fillMutate}
                     onCommitSnapshot={onCommitSnapshot}
-                    onDragStart={onDragStart}
-                    onDragEnd={onDragEnd}
+                    {...dragHandlers}
                     onHint={onHint}
                     stateModified={hasStateOverride(overriddenKeys, "fills")}
                     editingState={activeState}
@@ -825,8 +782,7 @@ const colorModeSummary = currentThemeModeName || t("tokens.inheritedTheme", { na
                   docRef={docRef}
                   onMutate={stateMutate}
                   onCommitSnapshot={onCommitSnapshot}
-                  onDragStart={onDragStart}
-                  onDragEnd={onDragEnd}
+                  {...dragHandlers}
                   stateModified={hasStateOverride(overriddenKeys, "stroke")}
                   editingState={activeState}
                 />
@@ -839,8 +795,7 @@ const colorModeSummary = currentThemeModeName || t("tokens.inheritedTheme", { na
                   docRef={docRef}
                   onMutate={stateMutate}
                   onCommitSnapshot={onCommitSnapshot}
-                  onDragStart={onDragStart}
-                  onDragEnd={onDragEnd}
+                  {...dragHandlers}
                   stateModified={hasStateOverride(overriddenKeys, "effects")}
                   editingState={activeState}
                 />
@@ -854,8 +809,7 @@ const colorModeSummary = currentThemeModeName || t("tokens.inheritedTheme", { na
                   onWrite={(nextDoc, discrete) =>
                     discrete === false ? setDoc(() => nextDoc) : onCommitSnapshot(nextDoc)
                   }
-                  onDragStart={onDragStart}
-                  onDragEnd={onDragEnd}
+                  {...dragHandlers}
                 />
               )}
 
@@ -867,8 +821,7 @@ const colorModeSummary = currentThemeModeName || t("tokens.inheritedTheme", { na
                   docRef={docRef}
                   onMutate={stateMutate}
                   onCommitSnapshot={onCommitSnapshot}
-                  onDragStart={onDragStart}
-                  onDragEnd={onDragEnd}
+                  {...dragHandlers}
                   stateEditing={activeState !== "default"}
                   stateModified={hasStateOverride(overriddenKeys, "typography")}
                   editingState={activeState}
@@ -882,8 +835,7 @@ const colorModeSummary = currentThemeModeName || t("tokens.inheritedTheme", { na
                   docRef={docRef}
                   onMutate={onMutate}
                   onCommitSnapshot={onCommitSnapshot}
-                  onDragStart={onDragStart}
-                  onDragEnd={onDragEnd}
+                  {...dragHandlers}
                 />
               )}
 
@@ -902,8 +854,7 @@ const colorModeSummary = currentThemeModeName || t("tokens.inheritedTheme", { na
                 doc={doc}
                 setDoc={setDoc}
                 docRef={docRef}
-                onDragStart={onDragStart}
-                onDragEnd={onDragEnd}
+                {...dragHandlers}
               />
               <DesignSystemSection
                 doc={doc}
@@ -925,8 +876,7 @@ const colorModeSummary = currentThemeModeName || t("tokens.inheritedTheme", { na
         docRef={docRef}
         commitSnapshot={onCommitSnapshot}
         setDoc={setDoc}
-        onDragStart={onDragStart}
-        onDragEnd={onDragEnd}
+        {...dragHandlers}
         isOpen={tokensTableOpen}
         onClose={() => setTokensTableOpen(false)}
       />

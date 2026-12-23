@@ -244,19 +244,68 @@ for (const id of aligned) {
 // defect to fix on its own, not a property of the file format.
 // ---------------------------------------------------------------------------
 
-const exportTexts = (svg) =>
-  (svg.match(/<text[^>]*>[\s\S]*?<\/text>/g) || []).map((t) => {
-    const attr = (name) => {
-      const m = t.match(new RegExp(`${name}="([^"]*)"`));
-      return m ? m[1] : null;
-    };
-    return {
-      key: `${attr("fill")}|${attr("font-size")}`,
-      x: parseFloat(attr("x")),
-      y: parseFloat(attr("y")),
-      anchor: attr("text-anchor")
-    };
-  });
+const parseTransform = (raw) => {
+  if (!raw) return [1, 0, 0, 1, 0, 0];
+  let m = [1, 0, 0, 1, 0, 0];
+  const mul = (p, q) => [
+    p[0] * q[0] + p[2] * q[1],
+    p[1] * q[0] + p[3] * q[1],
+    p[0] * q[2] + p[2] * q[3],
+    p[1] * q[2] + p[3] * q[3],
+    p[0] * q[4] + p[2] * q[5] + p[4],
+    p[1] * q[4] + p[3] * q[5] + p[5]
+  ];
+  const re = /(matrix|translate|scale)\(([^)]+)\)/g;
+  let match;
+  while ((match = re.exec(raw))) {
+    const nums = match[2].trim().split(/[\s,]+/).map(Number);
+    if (match[1] === "matrix" && nums.length === 6) m = mul(m, nums);
+    else if (match[1] === "translate") m = mul(m, [1, 0, 0, 1, nums[0] || 0, nums[1] || 0]);
+    else if (match[1] === "scale") m = mul(m, [nums[0] ?? 1, 0, 0, nums[1] ?? nums[0] ?? 1, 0, 0]);
+  }
+  return m;
+};
+
+const exportTexts = (svg) => {
+  const out = [];
+  const stack = [[1, 0, 0, 1, 0, 0]];
+  const mul = (p, q) => [
+    p[0] * q[0] + p[2] * q[1],
+    p[1] * q[0] + p[3] * q[1],
+    p[0] * q[2] + p[2] * q[3],
+    p[1] * q[2] + p[3] * q[3],
+    p[0] * q[4] + p[2] * q[5] + p[4],
+    p[1] * q[4] + p[3] * q[5] + p[5]
+  ];
+  const attr = (tag, name) => {
+    const m = tag.match(new RegExp(`\\b${name}="([^"]*)"`));
+    return m ? m[1] : null;
+  };
+  const tokenRe = /<g\b[^>]*>|<\/g>|<text\b[^>]*>[\s\S]*?<\/text>/g;
+  let tok;
+  while ((tok = tokenRe.exec(svg))) {
+    const s = tok[0];
+    if (s === "</g>") {
+      if (stack.length > 1) stack.pop();
+    } else if (s.startsWith("<g")) {
+      const top = stack[stack.length - 1];
+      const next = mul(top, parseTransform(attr(s, "transform")));
+      if (!s.endsWith("/>")) stack.push(next);
+    } else {
+      const openTag = s.slice(0, s.indexOf(">") + 1);
+      const ctm = mul(stack[stack.length - 1], parseTransform(attr(openTag, "transform")));
+      const lx = parseFloat(attr(openTag, "x"));
+      const ly = parseFloat(attr(openTag, "y"));
+      out.push({
+        key: `${attr(openTag, "fill")}|${attr(openTag, "font-size")}`,
+        x: ctm[0] * lx + ctm[2] * ly + ctm[4],
+        y: ctm[1] * lx + ctm[3] * ly + ctm[5],
+        anchor: attr(openTag, "text-anchor")
+      });
+    }
+  }
+  return out;
+};
 
 const firstExport = exportTexts(svg);
 const svg2 = await page.evaluate(async () => window.__fish.exportCanvasSvg({ scale: 1 }));
@@ -264,16 +313,27 @@ const secondExport = exportTexts(svg2);
 
 check("the re-export carries every text run", secondExport.length === firstExport.length * 2, `${secondExport.length} vs ${firstExport.length}`);
 
+const importOrigin = await page.evaluate((origIds) => {
+  const origSet = new Set(origIds);
+  const page0 = (window.__fish.doc.pages || [])[0];
+  const added = (page0?.children || []).find((e) => !origSet.has(e.id));
+  return added && Array.isArray(added.children) && added.children.length > 0
+    ? { x: added.x || 0, y: added.y || 0 }
+    : { x: 0, y: 0 };
+}, CASES.map((c) => c.id));
+
 const pairByKey = new Map(firstExport.map((t) => [t.key, t]));
 let paired = 0;
 for (const t of secondExport.slice(firstExport.length)) {
   const o = pairByKey.get(t.key);
   if (!o) continue;
   paired += 1;
+  const rx = t.x - importOrigin.x;
+  const ry = t.y - importOrigin.y;
   check(
     `re-export of the imported ${t.key} keeps the text geometry`,
-    Math.abs(t.x - o.x) <= 1 && Math.abs(t.y - o.y) <= 1 && t.anchor === o.anchor,
-    `x ${o.x}->${t.x} y ${o.y}->${t.y} anchor ${o.anchor}->${t.anchor}`
+    Math.abs(rx - o.x) <= 1 && Math.abs(ry - o.y) <= 1 && t.anchor === o.anchor,
+    `x ${o.x}->${rx} y ${o.y}->${ry} anchor ${o.anchor}->${t.anchor}`
   );
 }
 check("every imported text run pairs with its original export", paired === firstExport.length, `${paired} of ${firstExport.length}`);

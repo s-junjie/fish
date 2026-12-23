@@ -8,6 +8,7 @@ import {
   findElementById,
   findParentById,
   flattenElements,
+  isContainer,
   selectableSiblingIds
 } from "../../core/geometry/tree-ops";
 import { elementAABB } from "../../core/geometry/element-bounds";
@@ -35,15 +36,18 @@ import { holdMaster, releaseMaster } from "../../core/interactions/detached-mast
 import {
   collectCopySources,
   collectTopMostSelected,
+  containerLocalInnerBox,
   idsAvailable,
   insertClones,
   insertClonesAtRoot,
   insertClonesIntoContainer,
   insertVerbatim,
   offsetCenteringSourcesIn,
+  offsetMatchingContainerAxes,
   removeElementsWithRelayout,
   resolvePastePlacement,
-  translateTreeInPlace
+  translateTreeInPlace,
+  visibleLocalBox
 } from "../../core/interactions/clipboard";
 import {
   buildClipboardPayloadAsync,
@@ -61,7 +65,6 @@ import {
   refuseElementTree
 } from "../../core/import/import-limits";
 import { exportCanvasAsBlob, withPngDensity } from "../../core/export";
-import { withExportSource } from "../canvas/export-source";
 import { exportBounds } from "../inspector/export-bounds";
 import { refuseDerivedEdit as refuseDerivedSelection } from "./selection-guards";
 import { t } from "../../i18n";
@@ -84,6 +87,7 @@ interface UseEditorCommandsOptions {
   setHintMessage?: (msg: string) => void;
   onPngCopyProgress?: (busy: boolean) => void;
   visibleWorldRect?: () => Rect;
+  revealBounds?: (bounds: Rect | null) => void;
   canvasContainerRef: { current: HTMLDivElement | null };
   onImportFigmaExport?: (text: string) => Promise<void> | void;
   onImportHtmlClip?: (
@@ -104,6 +108,7 @@ export function useEditorCommands({
   setHintMessage = () => { },
   onPngCopyProgress,
   visibleWorldRect,
+  revealBounds,
   canvasContainerRef,
   onImportFigmaExport,
   onImportHtmlClip
@@ -122,6 +127,7 @@ export function useEditorCommands({
     setHintMessage,
     onPngCopyProgress,
     visibleWorldRect,
+    revealBounds,
     onImportFigmaExport,
     onImportHtmlClip
   });
@@ -130,6 +136,7 @@ export function useEditorCommands({
     setHintMessage,
     onPngCopyProgress,
     visibleWorldRect,
+    revealBounds,
     onImportFigmaExport,
     onImportHtmlClip
   };
@@ -235,11 +242,12 @@ if (embed) {
   if (htmlClip) {
   e.preventDefault();
   e.stopPropagation();
-    const targetContainer = resolveDropTarget(activeEls(), liveSelection.current.ids);
-    await liveOpts.current.onImportHtmlClip?.(htmlClip, {
-      viewport: viewportRect(),
-      containerId: targetContainer ? targetContainer.id : null
-    });
+  const viewport = viewportRect();
+  const targetContainer = resolveDropTarget(activeEls(), liveSelection.current.ids, viewport);
+  await liveOpts.current.onImportHtmlClip?.(htmlClip, {
+    viewport,
+    containerId: targetContainer ? targetContainer.id : null
+  });
     return;
   }
 
@@ -311,8 +319,6 @@ if (embed) {
   if (pngCopyInFlightRef.current) return;
   const ids = liveSelection.current.ids;
   if (ids.size === 0) return;
-  const container = canvasContainerRef.current;
-  if (!container) return;
 
   const sources = collectCopySources(docRef.current, activeEls(), ids);
   if (sources.length === 0) return;
@@ -326,13 +332,11 @@ if (embed) {
   pngCopyInFlightRef.current = true;
   liveOpts.current.onPngCopyProgress?.(true);
   try {
-    const rawBlob = await withExportSource(docRef.current, docRef, container, [bounds], (source) =>
-      exportCanvasAsBlob(docRef.current, source, {
-        scale,
-        bounds,
-        allowedElementIds: allowedIds
-      })
-    );
+    const rawBlob = await exportCanvasAsBlob(docRef.current, null, {
+      scale,
+      bounds,
+      allowedElementIds: allowedIds
+    });
     const blob = await withPngDensity(rawBlob, scale);
     lastPngCopyRef.current = {
       width: Math.max(1, Math.round(bounds.width * scale)),
@@ -499,29 +503,70 @@ if (embed) {
         lastPngCopyRef
       });
 
+    const revealPastedIds = (elements: DesignElement[], ids: readonly string[]) => {
+      if (!liveOpts.current.revealBounds || ids.length === 0) return;
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+      for (const id of ids) {
+        const el = findElementById(elements, id);
+        if (!el) continue;
+        const origin = computeParentOrigin(elements, el.id);
+        const box = elementAABB(el);
+        minX = Math.min(minX, origin.x + box.x);
+        minY = Math.min(minY, origin.y + box.y);
+        maxX = Math.max(maxX, origin.x + box.x + box.width);
+        maxY = Math.max(maxY, origin.y + box.y + box.height);
+      }
+      if (Number.isFinite(minX)) {
+        liveOpts.current.revealBounds({ x: minX, y: minY, width: maxX - minX, height: maxY - minY });
+      }
+    };
+
     const pasteClipboard = () => {
       const { elements: sources, cut, origins } = clipboardRef.current;
       if (sources.length === 0) return;
 
       const active = activeEls();
+      const viewport = viewportRect();
       const selIds = liveSelection.current.ids;
-      const placement = resolvePastePlacement(active, sources, selIds);
+      const placement = resolvePastePlacement(active, sources, selIds, { viewport });
 
       if (cut && idsAvailable(active, sources)) {
+        const targetId = placement.kind === "into" ? placement.containerIds[0] ?? null : null;
+        const targetNode = targetId ? findElementById(active, targetId) : null;
+        const targetContainer = targetNode && isContainer(targetNode) ? targetNode : null;
+        const targetWorldOrigin = targetContainer
+          ? (() => {
+              const parentOrigin = computeParentOrigin(active, targetContainer.id);
+              return { x: parentOrigin.x + targetContainer.x, y: parentOrigin.y + targetContainer.y };
+            })()
+          : ZERO_ORIGIN;
+
         const placed = sources.map((s) => {
           const origin = origins.get(s.id);
           if (!origin) return s;
           const copy = { ...s };
-          translateTreeInPlace(copy, origin.x - s.x, origin.y - s.y);
+          translateTreeInPlace(copy, origin.x - targetWorldOrigin.x - s.x, origin.y - targetWorldOrigin.y - s.y);
           return copy;
         });
-        const target = placement.kind === "into" ? placement.containerIds[0] ?? null : null;
-        const moved = insertVerbatim(active, placed, target);
+
+        if (targetContainer && !layoutOf(targetContainer) && placed.length > 0) {
+          const delta = offsetMatchingContainerAxes(
+            placed,
+            containerLocalInnerBox(targetContainer),
+            visibleLocalBox(active, targetContainer, viewport)
+          );
+          for (const node of placed) translateTreeInPlace(node, delta.x, delta.y);
+        }
+
+        const moved = insertVerbatim(active, placed, targetId);
         for (const id of moved.ids) releaseMaster(id);
-        liveOpts.current.commitSnapshot(
-          updateActivePageElements(docRef.current, relayoutParents(moved.elements, moved.ids))
-        );
+        const laidOut = relayoutParents(moved.elements, moved.ids);
+        liveOpts.current.commitSnapshot(updateActivePageElements(docRef.current, laidOut));
         setSelectedIds(new Set(moved.ids));
+        if (placement.kind === "into") revealPastedIds(laidOut, moved.ids);
         duplicateRef.current = null;
         return;
       }
@@ -535,7 +580,7 @@ if (embed) {
         const allNewIds: string[] = [];
         const allRootIds: string[] = [];
         for (const containerId of placement.containerIds) {
-          const result = insertClonesIntoContainer(currentTree, sources, containerId, { viewport: viewportRect() });
+          const result = insertClonesIntoContainer(currentTree, sources, containerId, { viewport });
           currentTree = result.elements;
           allNewIds.push(...result.newIds);
           allRootIds.push(...result.rootIdBySource.values());
@@ -544,7 +589,7 @@ if (embed) {
         newIds = allNewIds;
         selected = allRootIds;
       } else if (placement.kind === "onto-canvas") {
-        const result = insertClonesAtRoot(active, sources, offsetCenteringSourcesIn(sources, viewportRect()));
+        const result = insertClonesAtRoot(active, sources, offsetCenteringSourcesIn(sources, viewport));
         nextElements = result.elements;
         newIds = result.newIds;
         selected = [...result.rootIdBySource.values()];
@@ -556,10 +601,10 @@ if (embed) {
         selected = [...result.rootIdBySource.values()];
       }
 
-      liveOpts.current.commitSnapshot(
-        updateActivePageElements(docRef.current, relayoutParents(nextElements, newIds))
-      );
+      const laidOut = relayoutParents(nextElements, newIds);
+      liveOpts.current.commitSnapshot(updateActivePageElements(docRef.current, laidOut));
       setSelectedIds(new Set(selected));
+      if (placement.kind === "into") revealPastedIds(laidOut, selected);
       duplicateRef.current = null;
     };
 
@@ -574,6 +619,7 @@ if (embed) {
       );
       liveOpts.current.commitSnapshot(nextDoc);
       setSelectedIds(new Set(newIds));
+      revealPastedIds(getActivePage(nextDoc).children, newIds);
       duplicateRef.current = null;
       if (carriedMasters > 0) {
         liveOpts.current.setHintMessage(t("clipboard.importedMasters", { n: carriedMasters }));

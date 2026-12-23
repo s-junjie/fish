@@ -39,13 +39,15 @@ function fakeHandle(name: string): any {
 }
 
 let globalPicker: unknown;
+let restoreDocument: (() => void) | undefined;
 
 beforeEach(() => {
-  stubDocument();
+  restoreDocument = stubDocument();
   globalPicker = (globalThis as { showOpenFilePicker?: unknown }).showOpenFilePicker;
 });
 
 afterEach(() => {
+  restoreDocument?.();
   setFileHandle(null);
   (globalThis as { showOpenFilePicker?: unknown }).showOpenFilePicker = globalPicker;
   delete (globalThis as { showSaveFilePicker?: unknown }).showSaveFilePicker;

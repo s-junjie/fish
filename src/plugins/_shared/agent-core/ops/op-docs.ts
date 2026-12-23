@@ -19,6 +19,15 @@ export const OP_DOCS: Record<DocumentedOpName, OpDoc> = {
     example: `{"op":"create-token","name":"ink","value":"#F5F5F7"}`,
     notes: [`reference later as "$bg"`]
   },
+  "upsert-shader": {
+    shape: `{"op":"upsert-shader","id":"custom-sunlight","name":"Sunlight","source":"vec4 shade(vec2 uv) { ... }","inputs":[{"name":"colorA","label":"Core","kind":"color","default":"#FFF7D6"}]}`,
+    example: `{"op":"upsert-shader","id":"custom-sunlight","name":"Sunlight","source":"vec4 shade(vec2 uv) { float d = length(uv - vec2(0.5)); return vec4(mix(u_core.rgb, u_edge.rgb, smoothstep(0.0, 0.8, d)), 1.0); }","inputs":[{"name":"core","label":"Core","kind":"color","default":"#FFF7D6"},{"name":"edge","label":"Edge","kind":"color","default":"#F97316"}]}`,
+    notes: [
+      `creates or updates a custom GLSL ES 3.00 fill shader in doc.shaders[] (id cannot start with "fish:")`,
+      `source must define vec4 shade(vec2 uv) (<=16KB); built-ins: u_resolution, u_time, u_seed, fish_hash, fish_hash2, fish_noise, fish_fbm, fish_voronoi, fish_oklab_mix`,
+      `inputs[] kinds: color (vec4 u_<name>), number (float u_<name>), point (vec2 u_<name>), choice (int u_<name>)`
+    ]
+  },
   insert: {
     shape: `{"op":"insert","parentId":"<id?>","index":0,"position":"side-by-side"|{"x":0,"y":0},"element":{...}}`,
     example: `{"op":"insert","parentId":"screen","element":{"id":"card","type":"frame","name":"Card","width":350,"height":120,"display":"flex","flex-direction":"column","gap":12,"padding":16,"children":[]}}`,

@@ -119,6 +119,66 @@ export class SpatialIndex {
   }
 }
 
+export interface SpatialQuery {
+  readonly count: number;
+  queryRect(minX: number, minY: number, maxX: number, maxY: number, out?: number[]): number[];
+  queryPoint(x: number, y: number, out?: number[]): number[];
+}
+
+export interface SpatialChunk {
+  baseIndex: number;
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+  index: SpatialIndex;
+}
+
+export class CompositeSpatialIndex implements SpatialQuery {
+  readonly count: number;
+  private readonly chunks: readonly SpatialChunk[];
+  private readonly rootIndex: SpatialIndex;
+
+  constructor(chunks: readonly SpatialChunk[], totalCount: number) {
+    this.chunks = chunks;
+    this.count = totalCount;
+    const n = chunks.length;
+    const minXs = new Float64Array(n);
+    const minYs = new Float64Array(n);
+    const maxXs = new Float64Array(n);
+    const maxYs = new Float64Array(n);
+    for (let i = 0; i < n; i++) {
+      const c = chunks[i];
+      minXs[i] = c.minX;
+      minYs[i] = c.minY;
+      maxXs[i] = c.maxX;
+      maxYs[i] = c.maxY;
+    }
+    this.rootIndex = new SpatialIndex(n, minXs, minYs, maxXs, maxYs);
+  }
+
+  queryRect(minX: number, minY: number, maxX: number, maxY: number, out: number[] = []): number[] {
+    if (this.count === 0) return out;
+    const hitChunks = this.rootIndex.queryRect(minX, minY, maxX, maxY);
+    for (let i = 0; i < hitChunks.length; i++) {
+      const chunk = this.chunks[hitChunks[i]];
+      const startLen = out.length;
+      chunk.index.queryRect(minX, minY, maxX, maxY, out);
+      const base = chunk.baseIndex;
+      if (base !== 0) {
+        for (let k = startLen; k < out.length; k++) {
+          out[k] += base;
+        }
+      }
+    }
+    return out;
+  }
+
+  queryPoint(x: number, y: number, out: number[] = []): number[] {
+    return this.queryRect(x, y, x, y, out);
+  }
+}
+
 function sortRange(arr: Int32Array, left: number, right: number, keyOf: (idx: number) => number): void {
   if (left >= right) return;
   const stack: number[] = [left, right];

@@ -476,6 +476,26 @@ export function collectRuntimeStateMap(
   return map;
 }
 
+export function applyRuntimeNodeState(
+  el: DesignElement,
+  activeAnimatedFrames: Readonly<Record<string, DesignElement>>,
+  settledModes: Readonly<Record<string, ElementEditState>>,
+  hoveredIds: ReadonlySet<string>,
+  doc?: DesignDocument
+): DesignElement {
+  const animated = activeAnimatedFrames[el.id];
+  if (animated) return animated;
+  const mode = settledModes[el.id];
+  if (mode && mode !== "default") {
+    const master =
+      doc && el.type === "instance"
+        ? findMasterComponent(doc, (el as InstanceElement).componentId)
+        : null;
+    return resolveRuntimeElementState(el, mode, master, hoveredIds.has(el.id));
+  }
+  return el;
+}
+
 export function applyRuntimeElementStates(
   elements: DesignElement[],
   activeAnimatedFrames: Readonly<Record<string, DesignElement>>,
@@ -487,16 +507,8 @@ export function applyRuntimeElementStates(
   const hasSettled = Object.keys(settledModes).length > 0;
   if (!hasAnim && !hasSettled) return elements;
   return mapElements(elements, (el) => {
-    const animated = activeAnimatedFrames[el.id];
-    if (animated) return animated;
-    const mode = settledModes[el.id];
-    if (mode && mode !== "default") {
-      const master =
-        doc && el.type === "instance"
-          ? findMasterComponent(doc, (el as InstanceElement).componentId)
-          : null;
-      return resolveRuntimeElementState(el, mode, master, hoveredIds.has(el.id));
-    }
+    const resolved = applyRuntimeNodeState(el, activeAnimatedFrames, settledModes, hoveredIds, doc);
+    if (resolved !== el) return resolved;
     if (el.type === "instance" && hasChildStateForPrefix(el.id, activeAnimatedFrames, settledModes)) {
       return { ...el };
     }

@@ -149,6 +149,7 @@ export function useCanvasGestures({
   const lastDragPointerRef = useRef<{ x: number; y: number; shiftKey: boolean } | null>(null);
   const dropSlotRef = useRef<DropSlot | null>(null);
   const dropSlotParentRef = useRef<string | null>(null);
+  const pendingDragDeltaRef = useRef<{ dx: number; dy: number } | null>(null);
 
   const isDrawingShape = useRef(false);
   const shapeDrawStart = useRef<{ x: number; y: number } | null>(null);
@@ -165,6 +166,7 @@ export function useCanvasGestures({
   }
 
   const revertDuplicatesRef = useRef<() => boolean>(() => false);
+  const flushPendingDragRef = useRef<() => void>(() => {});
 
   const containerRectRef = useRef<DOMRect | null>(null);
   const measureContainer = () => {
@@ -237,6 +239,7 @@ export function useCanvasGestures({
         if (!e.altKey && revertDuplicatesRef.current()) {
           dragApplyRef.current(e.clientX, e.clientY, e.shiftKey, false);
         }
+        flushPendingDragRef.current();
         const draggedIds = dragSelectionRef.current;
         let currentElements = getActivePage(docRef.current).children;
         let structuralChange = false;
@@ -732,7 +735,7 @@ export function useCanvasGestures({
     setActiveGuides: (guides) => setActiveGuides(guides)
   });
 
-  const { applyDragFrame, revertDragDuplicates } = createDragApply({
+  const { applyDragFrame, revertDragDuplicates, flushPendingDrag } = createDragApply({
     docRef,
     setDoc,
     zoom,
@@ -751,10 +754,12 @@ export function useCanvasGestures({
     dragStartMouse,
     hasMovedBeyondThreshold,
     dropSlotRef,
-    dropSlotParentRef
+    dropSlotParentRef,
+    pendingDragDeltaRef
   });
   dragApplyRef.current = applyDragFrame;
   revertDuplicatesRef.current = revertDragDuplicates;
+  flushPendingDragRef.current = flushPendingDrag;
 
   return {
     dragOverFrameId,

@@ -25,6 +25,7 @@ export const COLOR_TOKENS = {
   coral: "#FF5353",
   "snap-pink": "#FF5353",
   "measure-coral": "#FF5353",
+  success: "#22C55E",
   selection: { from: "brand", alpha: 0.13 },
   "selection-hover": { from: "brand", alpha: 0.18 },
   "selection-subtree": { from: "brand", alpha: 0.05 },

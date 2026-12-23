@@ -3,10 +3,13 @@ import { describe, it, expect } from "vitest";
 import {
   cloneWithNewIds,
   collectTopMostSelected,
+  containerLocalInnerBox,
   insertClones,
   insertClonesAtRoot,
   insertClonesIntoContainer,
+  isRectNearViewport,
   offsetCenteringSourcesIn,
+  offsetMatchingContainerAxes,
   removeElements,
   removeElementsWithRelayout,
   resolvePastePlacement
@@ -270,6 +273,31 @@ describe("Copy / paste / duplicate plumbing", () => {
     expect([pasted.x, pasted.y]).toEqual([150, 125]);
   });
 
+  it("matches the axis that fits and centers the axis that misses (Figma per-axis rule)", () => {
+    const targetFrame: FrameElement = { id: "f1", type: "frame", x: 500, y: 300, width: 400, height: 300, children: [] };
+    const missY = rect("r1", 30, 600);
+    const missX = rect("r2", 800, 70);
+
+    const resY = insertClonesIntoContainer([targetFrame, missY], [missY], "f1");
+    const pastedY = (findElementById(resY.elements, "f1") as FrameElement).children[0] as RectElement;
+    expect([pastedY.x, pastedY.y]).toEqual([30, 125]);
+
+    const resX = insertClonesIntoContainer([targetFrame, missX], [missX], "f1");
+    const pastedX = (findElementById(resX.elements, "f1") as FrameElement).children[0] as RectElement;
+    expect([pastedX.x, pastedX.y]).toEqual([150, 70]);
+  });
+
+  it("computes container local inner box at origin regardless of frame offset", () => {
+    const f: FrameElement = { id: "f1", type: "frame", x: 1000, y: 500, width: 400, height: 300, children: [] };
+    expect(containerLocalInnerBox(f)).toEqual({ x: 0, y: 0, width: 400, height: 300 });
+  });
+
+  it("computes per-axis offset against local inner box and center target", () => {
+    const inner = { x: 0, y: 0, width: 400, height: 300 };
+    const centerTarget = { x: 200, y: 0, width: 200, height: 300 };
+    expect(offsetMatchingContainerAxes([rect("r1", 30, 600)], inner, centerTarget)).toEqual({ x: 0, y: -475 });
+  });
+
   it("keeps relative coordinates if pasted element only partially exceeds frame bounds", () => {
     // Target 400x300, source 100x50 at (-50, 100) — partially exceeds left boundary, but overlaps [0, 50] horizontally
     const targetFrame: FrameElement = { id: "f1", type: "frame", x: 0, y: 0, width: 400, height: 300, children: [] };
@@ -420,6 +448,37 @@ describe("Where a paste lands", () => {
   it("a container that is itself in the clipboard never receives its own clone", () => {
     const tree = [frame("f1", [rect("r2")])];
     expect(resolvePastePlacement(tree, tree, ["f1"])).toEqual({ kind: "beside-original" });
+  });
+
+  it("keeps a nested copy inside its parent when the source layer is still selected", () => {
+    const tree = nested();
+    const sources = [(tree[0] as FrameElement).children[0]];
+    expect(resolvePastePlacement(tree, sources, ["r2"])).toEqual({ kind: "beside-original" });
+  });
+
+  it("routes a nested copy into another unlocked container when a child inside it is selected", () => {
+    const tree = [frame("f1", [rect("r1")]), frame("f2", [rect("r2")])];
+    const sources = [(tree[0] as FrameElement).children[0]];
+    expect(resolvePastePlacement(tree, sources, ["r2"])).toEqual({ kind: "into", containerIds: ["f2"] });
+  });
+
+  it("falls back to viewport center when the selected container is far away", () => {
+    const farFrame: FrameElement = { ...frame("f_far", []), x: 5000, y: 5000 };
+    const tree = [farFrame, rect("r1")];
+    const viewport = { x: 0, y: 0, width: 800, height: 600 };
+    expect(isRectNearViewport(farFrame, viewport)).toBe(false);
+    expect(resolvePastePlacement(tree, [tree[1]], ["f_far"], { viewport })).toEqual({ kind: "onto-canvas" });
+  });
+
+  it("still targets a selected container that sits just outside the viewport edge", () => {
+    const nearFrame: FrameElement = { ...frame("f_near", []), x: 950, y: 0 };
+    const tree = [nearFrame, rect("r1")];
+    const viewport = { x: 0, y: 0, width: 800, height: 600 };
+    expect(isRectNearViewport(nearFrame, viewport)).toBe(true);
+    expect(resolvePastePlacement(tree, [tree[1]], ["f_near"], { viewport })).toEqual({
+      kind: "into",
+      containerIds: ["f_near"]
+    });
   });
 
   it("centres the cloned group in the target rect", () => {

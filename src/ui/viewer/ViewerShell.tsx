@@ -5,6 +5,7 @@ import { isLaidOut, relayoutDocumentTree } from "../../core/compile";
 import { flattenElements } from "../../core/geometry/tree-ops";
 import { mapElements } from "../../core/geometry/tree-edit";
 import { findElementAtPoint } from "../../core/geometry/tree-hit";
+import { hitTestScene } from "../../core/engine/hit-test";
 import { canContainerScroll, clampScrollOffset, findScrollableContainersAtPoint, hasScrollableOverflow } from "../../core/geometry/scroll-bounds";
 import { contentBounds } from "../../core/geometry/element-bounds";
 import { formatZoomPercent, zoomStep } from "../../core/geometry/viewport";
@@ -154,20 +155,38 @@ export function ViewerShell({ doc, docRef, readOnly = false, presentation = fals
 
   const fit = useCallback(() => setCameraAt({ key: fittedKey, camera: fitCamera(board, size) }), [board, size, fittedKey]);
 
+  const viewerSceneRef = useRef<import("../../core/engine/scene-graph").RenderScene | null>(null);
+
   const handleTap = useCallback(
     (clientX: number, clientY: number) => {
       const target = document.elementFromPoint(clientX, clientY);
-      const list = interactionListAt(target);
+      let list = interactionListAt(target);
+      let elementId = (target as Element | null)?.closest("[data-element-id]")?.getAttribute("data-element-id") ?? null;
+      if (!list && viewerSceneRef.current && hostRef.current) {
+        const rect = hostRef.current.getBoundingClientRect();
+        const wx = (clientX - rect.left - camera.pan.x) / Math.max(1e-4, camera.zoom);
+        const wy = (clientY - rect.top - camera.pan.y) / Math.max(1e-4, camera.zoom);
+        const scene = viewerSceneRef.current;
+        let hit = hitTestScene(scene, wx, wy, { zoom: camera.zoom });
+        while (hit) {
+          const ints = (hit.el as { interactions?: import("../../core/dsl/types").Interaction[] }).interactions;
+          if (ints && ints.length > 0) {
+            list = ints;
+            elementId = hit.id;
+            break;
+          }
+          hit = hit.parentIndex >= 0 ? scene.nodes[hit.parentIndex] : null;
+        }
+      }
       if (!list) return false;
       const directUrl = staticExportUrlOf(list);
       if (directUrl) return openLinkInNewTab(directUrl);
-      const elementId = (target as Element | null)?.closest("[data-element-id]")?.getAttribute("data-element-id") ?? null;
       const slides = page ? presentationFrames(doc, page) : [];
       const hostFrameId = presentationFrameIdOf(slides, doc, elementId) ?? slides[0]?.id ?? null;
       if (!hostFrameId) return false;
       return presentRef.current.startAt(hostFrameId, list);
     },
-    [doc, page]
+    [doc, page, camera]
   );
 
   const handleDoubleTap = useCallback(
@@ -281,6 +300,9 @@ export function ViewerShell({ doc, docRef, readOnly = false, presentation = fals
         viewportBox={viewportBox}
         panning={panning}
         suspended={present.active}
+        onSceneReady={(scene) => {
+          viewerSceneRef.current = scene;
+        }}
       />
       <ViewerChrome
         docName={doc.name || t("titlebar.untitled")}

@@ -3,6 +3,7 @@ import { h, render, options } from "preact";
 import { CommentPopover } from "../src/ui/canvas/CommentPopover";
 import { CommentsOverlay } from "../src/ui/canvas/CommentsOverlay";
 import { BottomToolbar } from "../src/ui/toolbar/BottomToolbar";
+import { BottomAgentPill } from "../src/ui/toolbar/BottomAgentPill";
 import type { CommentThread } from "../src/core/comments/types";
 
 function makeNode(nodeType: number, nodeName: string) {
@@ -299,7 +300,7 @@ describe("comments resolve behaviour", () => {
     render(null, root);
   });
 
-  it("keeps comment out of BottomToolbar while plugins and agent stay in it", () => {
+  it("keeps comment and agent out of BottomToolbar while plugins stay in it", () => {
     const root: any = makeNode(1, "DIV");
     render(
       h(BottomToolbar, {
@@ -311,16 +312,28 @@ describe("comments resolve behaviour", () => {
         setCurrentShapeTool: () => {},
         isCanvasPanning: false,
         setHintMessage: () => {},
-        onOpenPlugin: () => {},
-        onToggleAgent: () => {}
+        onOpenPlugin: () => {}
       }),
       root
     );
 
     expect(findByAttr(root, "data-tool", "comment").length).toBe(0);
     expect(findByAttr(root, "data-tool", "resources").length).toBe(1);
-    expect(findByAttr(root, "data-tool", "agent").length).toBe(1);
-    expect(findByAttr(root, "data-agent-trigger").length).toBe(1);
+    expect(findByAttr(root, "data-tool", "agent").length).toBe(0);
+    expect(findByAttr(root, "data-agent-trigger").length).toBe(0);
     render(null, root);
+
+    const agentRoot: any = makeNode(1, "DIV");
+    render(
+      h(BottomAgentPill, {
+        onToggleAgent: () => {}
+      }),
+      agentRoot
+    );
+    expect(findByAttr(agentRoot, "data-agent-bar").length).toBe(1);
+    expect(findByAttr(agentRoot, "data-mcp-toggle").length).toBe(1);
+    expect(findByAttr(agentRoot, "data-tool", "agent").length).toBe(1);
+    expect(findByAttr(agentRoot, "data-agent-trigger").length).toBe(1);
+    render(null, agentRoot);
   });
 });

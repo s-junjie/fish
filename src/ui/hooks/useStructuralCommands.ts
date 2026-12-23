@@ -25,6 +25,12 @@ import { hasStoredSelection, isStoredNode } from "../../core/interactions/instan
 import { relayoutDocumentTree } from "../../core/compile";
 import { useEditorCommandSpecs } from "../commands/editor-commands";
 import { outlineText as buildTextOutline } from "../canvas/outline-text";
+import {
+  isShaderPreviewPlaying,
+  setShaderPreviewPlaying,
+  toggleShaderPreviewPlaying
+} from "../../core/engine/canvas2d-shader";
+import { resolveElementShaderState } from "../canvas/ShaderPlayBadge";
 import { hasLocalFonts, supportsLocalFonts } from "../../core/fonts/local-font-access";
 import type { OutlineFontFailure } from "../canvas/outline-font-source";
 import { t } from "../../i18n";
@@ -372,7 +378,56 @@ export function useStructuralCommands({
         run: toggleLock,
         enabled: () => live.current.selectedIds.size > 0
       }],
-      ["editPath", { run: editPath, enabled: () => live.current.realSelected.length > 0 }]
+      ["editPath", { run: editPath, enabled: () => live.current.realSelected.length > 0 }],
+      ["toggleShaderPreview", {
+        run: (elId?: string) => {
+          const doc = docRef.current;
+          const target =
+            (elId ? findElementById(getActivePage(doc).children, elId) : undefined) ??
+            live.current.selectedElements[0];
+          if (!target) {
+            toggleShaderPreviewPlaying();
+            return;
+          }
+          const state = resolveElementShaderState(doc, target);
+          if (isShaderPreviewPlaying() && state.hasSpeed) {
+            setShaderPreviewPlaying(false);
+            return;
+          }
+          if (!state.hasSpeed && !target.locked) {
+            const hasShaderFill = target.fills?.some((f) => f && f.enabled !== false && f.type === "shader");
+            const hasShaderStroke = target.strokes?.some((s) => s && s.enabled !== false && s.paint?.type === "shader");
+            if (hasShaderFill || hasShaderStroke) {
+              const nextElements = mapElements(getActivePage(doc).children, (item) => {
+                if (item.id !== target.id) return item;
+                return {
+                  ...item,
+                  ...(hasShaderFill
+                    ? {
+                        fills: (item.fills ?? []).map((f) =>
+                          f && f.enabled !== false && f.type === "shader" && (f.speed ?? 0) <= 0
+                            ? { ...f, speed: 1 }
+                            : f
+                        )
+                      }
+                    : {}),
+                  ...(hasShaderStroke
+                    ? {
+                        strokes: (item.strokes ?? []).map((s) =>
+                          s && s.enabled !== false && s.paint?.type === "shader" && (s.paint.speed ?? 0) <= 0
+                            ? { ...s, paint: { ...s.paint, speed: 1 } }
+                            : s
+                        )
+                      }
+                    : {})
+                };
+              });
+              commitSnapshot(updateActivePageElements(doc, nextElements));
+            }
+          }
+          setShaderPreviewPlaying(true);
+        }
+      }]
     ];
   });
 

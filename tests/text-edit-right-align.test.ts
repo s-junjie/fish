@@ -3,8 +3,6 @@ import type { FrameElement, TextElement } from "../src/core/dsl/types";
 import { flattenLayout } from "../src/core/dsl/layout-flat";
 import { setTextMeasurer } from "../src/core/geometry/text-measure";
 import { anchorTextBoxRightEdge, isTextInAutoLayout, resolveTextEditBox } from "../src/core/layout/text-edit-box";
-import { SvgTextNode } from "../src/ui/canvas/SvgTextNode";
-import type { NodeRenderContext } from "../src/ui/canvas/NodeRenderContext";
 
 const round2 = (n: number): number => Math.round(n * 100) / 100;
 
@@ -41,16 +39,6 @@ const makeText = (over: Partial<TextElement> = {}): TextElement =>
     ...over
   }) as TextElement;
 
-const ctx = () =>
-  ({
-    canvasTextInputRef: { current: null },
-    canvasTextDraft: "",
-    setCanvasTextDraft: () => {},
-    onCommitCanvasText: () => {},
-    onCancelCanvasText: () => {},
-    onElementMouseDown: () => {},
-    onPathGuides: new Map()
-  }) as unknown as NodeRenderContext;
 
 describe("right-aligned text edit box anchoring", () => {
   beforeEach(() => {
@@ -170,21 +158,4 @@ describe("right-aligned text edit box anchoring", () => {
     expect(resolveTextEditBox(inFlow, { ...inFlow, content: "Hello World" }, true).x).toBe(200);
   });
 
-  it("pins flex alignment to the right edge and foreignObject right edge when width < 1 while editing", () => {
-    const node = SvgTextNode({
-      el: makeText({ x: 250, width: 0, content: "" }),
-      isEditingText: true,
-      activeFills: [{ type: "solid", color: "#000000" }],
-      activeStrokes: [],
-      fillLayerIndex: () => 0,
-      strokeLayerIndex: () => 0,
-      ctx: ctx()
-    }) as any;
-
-    expect(node.props.x).toBe(249);
-    expect(node.props.width).toBe(1);
-    const wrapper = node.props.children;
-    expect(wrapper.props.style.alignItems).toBe("flex-end");
-    expect(wrapper.props.children.props.noSoftWrap).toBe(true);
-  });
 });

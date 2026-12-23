@@ -17,7 +17,6 @@ import {
   CHROME_BAR_CLASS,
   CHROME_CARET_CLASS,
   CHROME_ICON,
-  CHROME_LABEL_CLASS,
   CHROME_SEPARATOR_CLASS,
   CHROME_SLOT_CLASS,
   CHROME_STATE_ARMED,
@@ -80,8 +79,6 @@ interface BottomToolbarProps {
   onHtmlCodeSelect?: (code: string) => Promise<void> | void;
   onSetScaleTool?: () => void;
   onOpenPlugin?: (pluginId: string) => void;
-  agentOpen?: boolean;
-  onToggleAgent?: () => void;
   onExitPathEdit?: () => void;
 }
 
@@ -104,8 +101,6 @@ export const BottomToolbar = memo(function BottomToolbar({
   onHtmlCodeSelect,
   onSetScaleTool,
   onOpenPlugin,
-  agentOpen = false,
-  onToggleAgent,
   onExitPathEdit
 }: BottomToolbarProps) {
   const [openMenu, setOpenMenu] = useState<DockMenu | null>(null);
@@ -442,28 +437,6 @@ export const BottomToolbar = memo(function BottomToolbar({
           />
         )}
       </div>
-
-      {onToggleAgent && (
-        <>
-          <div className={CHROME_SEPARATOR_CLASS} />
-          <button
-            type="button"
-            data-tool="agent"
-            data-agent-trigger="true"
-            aria-pressed={Boolean(agentOpen)}
-            onClick={() => {
-              onExitPathEdit?.();
-              closeMenus();
-              onToggleAgent();
-            }}
-            title={`${t("plugins.agentTitle")} (⌘K)`}
-            aria-label={`${t("plugins.agentTitle")} (⌘K)`}
-            className={`${CHROME_LABEL_CLASS} ${agentOpen ? CHROME_STATE_OPEN : CHROME_STATE_IDLE}`}
-          >
-            <span>{t("plugins.agentTitle")}</span>
-          </button>
-        </>
-      )}
 
       <div>
         {MEDIA_INPUTS.map(({ key, accept }) => (

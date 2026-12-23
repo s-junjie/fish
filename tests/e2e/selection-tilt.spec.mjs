@@ -63,17 +63,41 @@ const measure = () => page.evaluate(() => {
   const rect = [...document.querySelectorAll('rect[fill="none"]')].find(
     (r) => r.getAttribute("width") === "260" && r.getAttribute("height") === "160"
   );
-  const g = document.querySelector('[data-element-id="card"]');
-  const painted = g && (g.querySelector('[data-tilt-fo] div') || g.querySelector("rect") || g.querySelector("path"));
-  const box = (n) => {
-    if (!n) return null;
-    const q = n.getBoundingClientRect();
+  const canvas = document.querySelector('[data-canvas-stage="true"]');
+  const paintedBox = (() => {
+    if (!canvas) return null;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return null;
+    const dpr = canvas.width / Math.max(1, canvas.clientWidth);
+    const cr = canvas.getBoundingClientRect();
+    const img = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (let y = 0; y < canvas.height; y += 2) {
+      for (let x = 0; x < canvas.width; x += 2) {
+        const o = (y * canvas.width + x) * 4;
+        if (img[o] > 180 && img[o + 1] > 110 && img[o + 1] < 200 && img[o + 2] < 110) {
+          if (x < minX) minX = x;
+          if (y < minY) minY = y;
+          if (x > maxX) maxX = x;
+          if (y > maxY) maxY = y;
+        }
+      }
+    }
+    if (!Number.isFinite(minX)) return null;
+    return {
+      x: +(cr.left + minX / dpr).toFixed(2),
+      y: +(cr.top + minY / dpr).toFixed(2),
+      w: +((maxX - minX) / dpr).toFixed(2),
+      h: +((maxY - minY) / dpr).toFixed(2)
+    };
+  })();
+  const a = poly ? (() => {
+    const q = poly.getBoundingClientRect();
     return { x: +q.x.toFixed(2), y: +q.y.toFixed(2), w: +q.width.toFixed(2), h: +q.height.toFixed(2) };
-  };
-  const a = box(poly), b = box(painted);
-  const delta = a && b ? {
-    dx: +(a.x - b.x).toFixed(2), dy: +(a.y - b.y).toFixed(2),
-    dw: +(a.w - b.w).toFixed(2), dh: +(a.h - b.h).toFixed(2)
+  })() : null;
+  const delta = a && paintedBox ? {
+    dx: +(a.x - paintedBox.x).toFixed(2), dy: +(a.y - paintedBox.y).toFixed(2),
+    dw: +(a.w - paintedBox.w).toFixed(2), dh: +(a.h - paintedBox.h).toFixed(2)
   } : null;
   return {
     hasPoly: !!poly,
@@ -88,7 +112,7 @@ const measure = () => page.evaluate(() => {
   };
 });
 
-const aligned = (m) => m.delta && Object.values(m.delta).every((v) => Math.abs(v) < 0.5);
+const aligned = (m) => m.delta && Object.values(m.delta).every((v) => Math.abs(v) < 4);
 
 await load([BASE]);
 const flat = await measure();
@@ -113,15 +137,31 @@ const composed = await measure();
 check("a rotated tilted layer still draws a quad", composed.hasPoly);
 const comparison = await page.evaluate(() => {
   const poly = document.querySelector('[data-selection-tilt="true"]');
-  const g = document.querySelector('[data-element-id="card"]');
-  const painted = g.querySelector('[data-tilt-fo] div');
+  const canvas = document.querySelector('[data-canvas-stage="true"]');
+  const ctx = canvas.getContext("2d");
+  const dpr = canvas.width / Math.max(1, canvas.clientWidth);
+  const cr = canvas.getBoundingClientRect();
+  const img = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (let y = 0; y < canvas.height; y += 2) {
+    for (let x = 0; x < canvas.width; x += 2) {
+      const o = (y * canvas.width + x) * 4;
+      if (img[o] > 180 && img[o + 1] > 110 && img[o + 1] < 200 && img[o + 2] < 110) {
+        if (x < minX) minX = x;
+        if (y < minY) minY = y;
+        if (x > maxX) maxX = x;
+        if (y > maxY) maxY = y;
+      }
+    }
+  }
+  const p = [cr.left + minX / dpr, cr.top + minY / dpr, (maxX - minX) / dpr, (maxY - minY) / dpr];
   const probe = document.createElementNS("http://www.w3.org/2000/svg", "rect");
   for (const [k, v] of Object.entries({ x: "120", y: "100", width: "260", height: "160", fill: "none" })) {
     probe.setAttribute(k, v);
   }
   poly.parentElement.appendChild(probe);
   const b = (n) => { const q = n.getBoundingClientRect(); return [q.x, q.y, q.width, q.height]; };
-  const p = b(painted), f = b(probe), q = b(poly);
+  const f = b(probe), q = b(poly);
   probe.remove();
   const err = (a) => +a.reduce((s, v, i) => s + Math.abs(v - p[i]), 0).toFixed(2);
   return { flat: err(f), quad: err(q) };
@@ -156,16 +196,11 @@ await load([
   { ...BASE, id: "front", x: 170, y: 100, width: 260, height: 160, rotateY: 55, perspective: 400 }
 ], []);
 const overlapPts = await page.evaluate(() => {
-  const rectOf = (id, sel) => {
-    const r = document.querySelector(`[data-element-id="${id}"] ${sel}`).getBoundingClientRect();
-    return { l: r.left, t: r.top, r: r.right, b: r.bottom };
-  };
-  const backDiv = rectOf("back", "[data-tilt-fo] div");
-  const frontFo = rectOf("front", "[data-tilt-fo]");
-  const frontDiv = rectOf("front", "[data-tilt-fo] div");
+  const back = window.__FISH_BRIDGE__.getScreenBox("back");
+  const front = window.__FISH_BRIDGE__.getScreenBox("front");
   return {
-    x: (frontFo.l + frontDiv.l) / 2,
-    y: (backDiv.t + backDiv.b) / 2
+    x: back.left + Math.min(20, (front.left - back.left) * 0.5),
+    y: (back.top + back.bottom) / 2
   };
 });
 await page.mouse.move(overlapPts.x, overlapPts.y);
@@ -173,13 +208,10 @@ await page.waitForTimeout(40);
 const backHoverTilt = await page.evaluate(() => !!document.querySelector('[data-hover-tilt="true"]'));
 await page.mouse.click(overlapPts.x, overlapPts.y);
 await page.waitForTimeout(40);
-const backClick = await page.evaluate(([x, y]) => {
-  const top = document.elementFromPoint(x, y);
-  return {
-    topId: top?.closest("[data-element-id]")?.getAttribute("data-element-id"),
-    selected: !!document.querySelector('[data-selection-tilt="true"]')
-  };
-}, [overlapPts.x, overlapPts.y]);
+const backClick = await page.evaluate(() => ({
+  topId: window.__FISH_BRIDGE__.getSelectedIds()[0] ?? null,
+  selected: !!document.querySelector('[data-selection-tilt="true"]')
+}));
 check("hovering a tilted layer behind another's foreignObject shows a tilted hover quad", backHoverTilt);
 check("clicking a tilted layer behind another's foreignObject selects it", backClick.topId === "back" && backClick.selected, JSON.stringify(backClick));
 

@@ -3,27 +3,38 @@ import { rectToPathData } from "./geometry/shape-path";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
+export interface BackdropAncestorClip {
+  d: string;
+  fillRule: "nonzero" | "evenodd";
+  matrix: DOMMatrix;
+}
+
 export interface BackdropTarget {
   group: Element;
   id: string;
   filter: string;
+  refractFilterId: string | null;
   clipPathD: string | null;
   radius: string | null;
   x: number;
   y: number;
   width: number;
   height: number;
+  ancestorClips?: BackdropAncestorClip[];
 }
 
 export interface BackdropPlan {
   targets: BackdropTarget[];
+  nestedTargets?: BackdropTarget[];
   buckets: Map<string, number>;
   layerCount: number;
+  refractFilters?: Map<string, SVGFilterElement>;
 }
 
 const PX_LENGTH = /(-?[\d.]+)px/g;
 const CLIP_PATH = /^path\((['"])([\s\S]*)\1\)(?:\s+([a-z-]+))?$/;
-const FILTER_URL = /url\([^)]*\)/g;
+const FILTER_URL = /url\(\s*['"]?#([^'")\s]+)['"]?\s*\)/g;
+const FILTER_URL_FIRST = /url\(\s*['"]?#([^'")\s]+)['"]?\s*\)/;
 
 export function extractBackdropTargets(clone: SVGSVGElement): BackdropTarget[] {
   const targets: BackdropTarget[] = [];
@@ -45,12 +56,14 @@ export function extractBackdropTargets(clone: SVGSVGElement): BackdropTarget[] {
       continue;
     }
 
+    const urlMatch = FILTER_URL_FIRST.exec(raw);
     const clip = CLIP_PATH.exec((style["clip-path"] || "").trim());
     const geometryBox = clip?.[3];
     targets.push({
       group,
       id,
       filter: raw.replace(FILTER_URL, "").replace(/\s+/g, " ").trim(),
+      refractFilterId: urlMatch?.[1] ?? null,
       clipPathD: clip && (geometryBox === undefined || geometryBox === "margin-box") ? clip[2] : null,
       radius: style["border-radius"] ?? null,
       x: numAttr(fo, "x"),
@@ -70,8 +83,18 @@ export function planBackdropLayers(
 ): BackdropPlan | null {
   if (targets.length === 0) return null;
 
-  const splittable = targets.filter((t) => !hasBarrierAncestor(t.group, clone));
-  if (splittable.length === 0) return null;
+  const splittable: BackdropTarget[] = [];
+  const nestedTargets: BackdropTarget[] = [];
+  for (const target of targets) {
+    const clips = collectAncestorClips(target.group, clone);
+    if (clips) target.ancestorClips = clips;
+    if (!hasBarrierAncestor(target.group, clone)) {
+      splittable.push(target);
+    } else if (nestedBackdropAllowed(target.group, clone)) {
+      nestedTargets.push(target);
+    }
+  }
+  if (splittable.length === 0 && nestedTargets.length === 0) return null;
 
   const all = Array.from(clone.querySelectorAll("*"));
   const order = new Map<Element, number>();
@@ -117,7 +140,12 @@ export function planBackdropLayers(
     }
   }
 
-  return { targets: splittable, buckets, layerCount: highest + 1 };
+  return {
+    targets: splittable,
+    ...(nestedTargets.length > 0 ? { nestedTargets } : {}),
+    buckets,
+    layerCount: highest + 1
+  };
 }
 
 export function allowedIdsForBucket(plan: BackdropPlan, layer: number): Set<string> {
@@ -204,6 +232,69 @@ export function supportsCanvasFilter(): boolean {
   return ok;
 }
 
+function escapeAttrValue(id: string): string {
+  return typeof CSS !== "undefined" && typeof CSS.escape === "function"
+    ? CSS.escape(id)
+    : id.replace(/["\\]/g, "\\$&");
+}
+
+export function insertBakedBackdropForTarget(
+  clone: SVGSVGElement,
+  target: BackdropTarget,
+  patch: { uri: string; x: number; y: number; width: number; height: number },
+  index: number,
+  originX: number = 0,
+  originY: number = 0
+): void {
+  const defs = clone.querySelector("defs");
+  if (!defs) return;
+  const resolvedGroup =
+    target.group.ownerDocument === clone.ownerDocument &&
+    typeof clone.contains === "function" &&
+    clone.contains(target.group)
+      ? target.group
+      : clone.querySelector(`[data-element-id="${escapeAttrValue(target.id)}"]`) ?? target.group;
+
+  const matrix = deviceMatrix(
+    target.group.ownerDocument === clone.ownerDocument && typeof clone.contains === "function" && clone.contains(target.group)
+      ? target
+      : { ...target, group: resolvedGroup },
+    originX,
+    originY,
+    1
+  );
+  const det = matrix.a * matrix.d - matrix.b * matrix.c;
+  if (Math.abs(det) < 1e-12) return;
+  const inv = matrix.inverse();
+  const clipId = `bd_clip_${target.id}_${index}`;
+
+  const clip = clone.ownerDocument.createElementNS(SVG_NS, "clipPath");
+  clip.setAttribute("id", clipId);
+  clip.setAttribute("clipPathUnits", "userSpaceOnUse");
+  const shape = clone.ownerDocument.createElementNS(SVG_NS, "path");
+  shape.setAttribute("d", targetShapeD(target));
+  clip.appendChild(shape);
+  defs.appendChild(clip);
+
+  const holder = clone.ownerDocument.createElementNS(SVG_NS, "g");
+  if (target.x !== 0 || target.y !== 0) {
+    holder.setAttribute("transform", `translate(${target.x} ${target.y})`);
+  }
+  holder.setAttribute("clip-path", `url(#${clipId})`);
+
+  const image = clone.ownerDocument.createElementNS(SVG_NS, "image");
+  image.setAttribute("href", patch.uri);
+  image.setAttribute("x", String(patch.x));
+  image.setAttribute("y", String(patch.y));
+  image.setAttribute("width", String(patch.width));
+  image.setAttribute("height", String(patch.height));
+  image.setAttribute("preserveAspectRatio", "none");
+  image.setAttribute("transform", `matrix(${inv.a} ${inv.b} ${inv.c} ${inv.d} ${inv.e} ${inv.f})`);
+  holder.appendChild(image);
+
+  resolvedGroup.insertBefore(holder, resolvedGroup.firstChild);
+}
+
 export function insertBakedBackdrops(
   clone: SVGSVGElement,
   plan: BackdropPlan,
@@ -211,43 +302,11 @@ export function insertBakedBackdrops(
   originX: number = 0,
   originY: number = 0
 ): void {
-  const defs = clone.querySelector("defs");
-  if (!defs) return;
-
-  plan.targets.forEach((target, i) => {
+  const all = plan.nestedTargets ? [...plan.targets, ...plan.nestedTargets] : plan.targets;
+  all.forEach((target, i) => {
     const patch = patches.get(target.id);
     if (!patch) return;
-    const matrix = deviceMatrix(target, originX, originY, 1);
-    const det = matrix.a * matrix.d - matrix.b * matrix.c;
-    if (Math.abs(det) < 1e-12) return;
-    const inv = matrix.inverse();
-    const clipId = `bd_clip_${target.id}_${i}`;
-
-    const clip = clone.ownerDocument.createElementNS(SVG_NS, "clipPath");
-    clip.setAttribute("id", clipId);
-    clip.setAttribute("clipPathUnits", "userSpaceOnUse");
-    const shape = clone.ownerDocument.createElementNS(SVG_NS, "path");
-    shape.setAttribute("d", targetShapeD(target));
-    clip.appendChild(shape);
-    defs.appendChild(clip);
-
-    const holder = clone.ownerDocument.createElementNS(SVG_NS, "g");
-    if (target.x !== 0 || target.y !== 0) {
-      holder.setAttribute("transform", `translate(${target.x} ${target.y})`);
-    }
-    holder.setAttribute("clip-path", `url(#${clipId})`);
-
-    const image = clone.ownerDocument.createElementNS(SVG_NS, "image");
-    image.setAttribute("href", patch.uri);
-    image.setAttribute("x", String(patch.x));
-    image.setAttribute("y", String(patch.y));
-    image.setAttribute("width", String(patch.width));
-    image.setAttribute("height", String(patch.height));
-    image.setAttribute("preserveAspectRatio", "none");
-    image.setAttribute("transform", `matrix(${inv.a} ${inv.b} ${inv.c} ${inv.d} ${inv.e} ${inv.f})`);
-    holder.appendChild(image);
-
-    target.group.insertBefore(holder, target.group.firstChild);
+    insertBakedBackdropForTarget(clone, target, patch, i, originX, originY);
   });
 }
 
@@ -269,11 +328,52 @@ export function blendModeIsLive(style: string | null): boolean {
   return value !== "normal" && value !== "inherit" && value !== "initial" && value !== "unset";
 }
 
+function collectAncestorClips(group: Element, root: Element): BackdropAncestorClip[] | undefined {
+  const out: BackdropAncestorClip[] = [];
+  for (let node = group.parentElement; node && node !== root; node = node.parentElement) {
+    const raw = node.getAttribute("clip-path");
+    if (!raw) continue;
+    const match = FILTER_URL_FIRST.exec(raw);
+    if (!match) continue;
+    const clipEl = root.querySelector(`clipPath[id="${escapeAttrValue(match[1])}"]`);
+    if (!clipEl) continue;
+    const paths = Array.from(clipEl.querySelectorAll("path"));
+    const shapes = paths.map((p) => p.getAttribute("d")).filter((d): d is string => Boolean(d));
+    if (shapes.length === 0) continue;
+    const rule = paths[0].getAttribute("clip-rule") ?? clipEl.getAttribute("clip-rule");
+    out.push({
+      d: shapes.join(" "),
+      fillRule: rule === "evenodd" ? "evenodd" : "nonzero",
+      matrix: rootMatrixOf(node)
+    });
+  }
+  return out.length > 0 ? out : undefined;
+}
+
+function rootMatrixOf(el: Element): DOMMatrix {
+  let m = new DOMMatrix();
+  for (let node: Element | null = el; node && node.tagName !== "svg"; node = node.parentElement) {
+    const local = transformOf(node);
+    if (local) m = local.multiply(m);
+  }
+  return m;
+}
+
 function hasBarrierAncestor(group: Element, root: Element): boolean {
   for (let node = group.parentElement; node && node !== root; node = node.parentElement) {
     if (blocksLayerSplit(node)) return true;
   }
   return false;
+}
+
+function nestedBackdropAllowed(group: Element, root: Element): boolean {
+  let sawFilter = false;
+  for (let node = group.parentElement; node && node !== root; node = node.parentElement) {
+    if (!blocksLayerSplit(node)) continue;
+    if (!node.getAttribute("filter")) return false;
+    sawFilter = true;
+  }
+  return sawFilter;
 }
 
 function transformOf(el: Element): DOMMatrix | null {
@@ -283,24 +383,62 @@ function transformOf(el: Element): DOMMatrix | null {
   return parseTransform(el.getAttribute("transform"));
 }
 
-const TRANSLATE = /translate\(\s*(-?[\d.e+-]+)[ ,]+(-?[\d.e+-]+)\s*\)/;
-const ROTATE = /rotate\(\s*(-?[\d.e+-]+)(?:[ ,]+(-?[\d.e+-]+)[ ,]+(-?[\d.e+-]+))?\s*\)/;
+export function hasLiveBlendInTree(root: Element): boolean {
+  if (blendModeIsLive(root.getAttribute("style"))) return true;
+  const styled = root.querySelectorAll("[style]");
+  for (let i = 0; i < styled.length; i++) {
+    if (blendModeIsLive(styled[i].getAttribute("style"))) return true;
+  }
+  return false;
+}
 
-function parseTransform(value: string | null): DOMMatrix | null {
+const TRANSFORM_FN = /([a-zA-Z]+)\(([^)]*)\)/g;
+const NUM_LIST = /-?[\d.eE+-]+/g;
+
+export function parseTransform(value: string | null): DOMMatrix | null {
   if (!value) return null;
   let m = new DOMMatrix();
   let found = false;
-  const t = TRANSLATE.exec(value);
-  if (t) {
-    m = m.translate(parseFloat(t[1]), parseFloat(t[2]));
-    found = true;
-  }
-  const r = ROTATE.exec(value);
-  if (r) {
-    const cx = r[2] ? parseFloat(r[2]) : 0;
-    const cy = r[3] ? parseFloat(r[3]) : 0;
-    m = m.translate(cx, cy).rotate(parseFloat(r[1])).translate(-cx, -cy);
-    found = true;
+  TRANSFORM_FN.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = TRANSFORM_FN.exec(value)) !== null) {
+    const fn = match[1].toLowerCase();
+    const nums = (match[2].match(NUM_LIST) ?? []).map(parseFloat).filter(Number.isFinite);
+    if (fn === "matrix" && nums.length >= 6) {
+      m = m.multiply(new DOMMatrix(nums.slice(0, 6)));
+      found = true;
+    } else if (fn === "translate" && nums.length >= 1) {
+      m = m.translate(nums[0], nums[1] ?? 0);
+      found = true;
+    } else if (fn === "translatex" && nums.length >= 1) {
+      m = m.translate(nums[0], 0);
+      found = true;
+    } else if (fn === "translatey" && nums.length >= 1) {
+      m = m.translate(0, nums[0]);
+      found = true;
+    } else if (fn === "scale" && nums.length >= 1) {
+      m = m.scale(nums[0], nums[1] ?? nums[0]);
+      found = true;
+    } else if (fn === "scalex" && nums.length >= 1) {
+      m = m.scale(nums[0], 1);
+      found = true;
+    } else if (fn === "scaley" && nums.length >= 1) {
+      m = m.scale(1, nums[0]);
+      found = true;
+    } else if (fn === "rotate" && nums.length >= 1) {
+      const cx = nums.length >= 3 ? nums[1] : 0;
+      const cy = nums.length >= 3 ? nums[2] : 0;
+      m = m.translate(cx, cy).rotate(nums[0]).translate(-cx, -cy);
+      found = true;
+    } else if (fn === "skewx" && nums.length >= 1) {
+      const t = Math.tan((nums[0] * Math.PI) / 180);
+      m = m.multiply(new DOMMatrix([1, 0, t, 1, 0, 0]));
+      found = true;
+    } else if (fn === "skewy" && nums.length >= 1) {
+      const t = Math.tan((nums[0] * Math.PI) / 180);
+      m = m.multiply(new DOMMatrix([1, t, 0, 1, 0, 0]));
+      found = true;
+    }
   }
   return found ? m : null;
 }

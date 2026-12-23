@@ -88,7 +88,8 @@ const diagnosticFinding = (source: CheckSource) => (diagnostic: CompileDiagnosti
   level: diagnostic.level,
   message: diagnostic.message,
   ...(diagnostic.elementId ? { elementId: diagnostic.elementId } : {}),
-  ...(diagnostic.hint ? { hint: diagnostic.hint } : {})
+  ...(diagnostic.hint ? { hint: diagnostic.hint } : {}),
+  ...(diagnostic.code ? { code: diagnostic.code } : {})
 });
 
 const geometryFinding = (finding: GeometryFinding): CheckFinding => ({

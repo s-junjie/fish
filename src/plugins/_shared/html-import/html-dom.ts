@@ -1,5 +1,6 @@
 
 import { collectAssets, type AssetStore } from "./html-assets";
+import { authoredFromAttribute } from "./html-authored";
 import { materializePseudoElements, suppressPseudos, type Materialized } from "./html-pseudo";
 import { customPropertiesOf, type CustomPropertyTable } from "./html-tokens";
 
@@ -159,6 +160,9 @@ function rewriteRootSelectors(doc: Document): void {
 }
 
 function authoredDeclaration(shadow: ShadowRoot, el: Element, property: string): string | undefined {
+  const authoredAttr = authoredFromAttribute(el, property);
+  if (authoredAttr !== undefined) return authoredAttr;
+
   const inline = (el as HTMLElement).style?.getPropertyValue(property);
   if (inline) return inline;
 

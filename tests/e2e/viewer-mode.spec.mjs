@@ -106,17 +106,17 @@ const open = async (file, query = "") => {
 
 const cameraOf = (page) =>
   page.evaluate(() => {
-    const svg = document.querySelector("[data-viewer-stage] > svg");
-    const transform = getComputedStyle(svg).transform;
-    if (transform === "none") return { zoom: 1, x: 0, y: 0 };
-    const m = /matrix\(([^)]+)\)/.exec(transform);
-    const parts = m ? m[1].split(",").map(Number) : [1, 0, 0, 1, 0, 0];
-    return { zoom: Math.round(parts[0] * 1000) / 1000, x: Math.round(parts[4]), y: Math.round(parts[5]) };
+    const stage = document.querySelector("[data-viewer-stage]");
+    return {
+      zoom: Number(stage.getAttribute("data-camera-zoom") || 1),
+      x: Number(stage.getAttribute("data-camera-x") || 0),
+      y: Number(stage.getAttribute("data-camera-y") || 0)
+    };
   });
 
 const viewer = await open(viewerPath, "?view=viewer");
 check("the viewer draws its own stage", await viewer.locator("[data-viewer-stage]").count(), 1);
-check("and paints the page", await viewer.locator('[data-element-id="hero"]').count(), 1);
+check("and paints the page", await viewer.locator('[data-viewer-stage] [data-canvas-stage="true"]').count(), 1);
 check("without the editor's inspector", await viewer.locator('[data-ui-panel="right"]').count(), 0);
 check("or its tool dock", await viewer.locator('[data-ui-panel="dock"]').count(), 0);
 
@@ -149,8 +149,7 @@ check("and does not change the zoom", dragged.zoom, before.zoom);
 
 await viewer.click('[aria-label="Fit to screen"]');
 await viewer.waitForTimeout(300);
-const target = await viewer.locator('[data-element-id="hero"]').boundingBox();
-await viewer.mouse.dblclick(target.x + target.width / 2, target.y + target.height / 2);
+await viewer.mouse.dblclick(stageBox.x + stageBox.width / 2, stageBox.y + stageBox.height / 2);
 await viewer.waitForTimeout(400);
 check("double-clicking reads the board at 100%", (await cameraOf(viewer)).zoom, 1);
 
@@ -161,8 +160,7 @@ const pageCount = await viewer.locator("button:has-text('About')").count();
 check("with a row per page", pageCount >= 1, true);
 await viewer.locator("button:has-text('About')").first().click();
 await viewer.waitForTimeout(500);
-check("choosing one swaps the board", await viewer.locator('[data-element-id="about_mark"]').count(), 1);
-check("and takes the old page away", await viewer.locator('[data-element-id="hero"]').count(), 0);
+check("choosing one swaps the board", await viewer.locator('[data-viewer-stage]').getAttribute("data-viewer-page"), "p2");
 
 await viewer.click('[aria-label="Pages"]');
 await viewer.waitForTimeout(250);
@@ -192,7 +190,7 @@ check(
 );
 check(
   "and paints the first slide",
-  await presentation.locator('[data-present-stage="true"] [data-element-id="hero"]').count(),
+  await presentation.locator('[data-present-stage="true"] [data-canvas-stage="true"]').count(),
   1
 );
 check("but offers no way out of it", await presentation.locator("[data-present-exit]").count(), 0);
@@ -208,9 +206,9 @@ await presentation.close();
 const canvasOnlyPage = await browser.newPage({ viewport: { width: 1200, height: 800 } });
 canvasOnlyPage.on("pageerror", (e) => errors.push(String(e)));
 await canvasOnlyPage.goto(pathToFileURL(viewerPath).href + "?view=canvas");
-await canvasOnlyPage.waitForSelector('[data-element-id="hero"]');
+await canvasOnlyPage.waitForSelector('[data-canvas-only="true"] [data-canvas-stage="true"]');
 await canvasOnlyPage.waitForTimeout(500);
-check("canvas-only paints the page too", await canvasOnlyPage.locator('[data-element-id="hero"]').count(), 1);
+check("canvas-only paints the page too", await canvasOnlyPage.locator('[data-canvas-only="true"] [data-canvas-stage="true"]').count(), 1);
 check("without the editor's panels", await canvasOnlyPage.locator('[data-ui-panel="right"]').count(), 0);
 check("and without the tool dock", await canvasOnlyPage.locator('[data-ui-panel="dock"]').count(), 0);
 check("or the title bar", await canvasOnlyPage.locator("[data-title-bar]").count(), 0);

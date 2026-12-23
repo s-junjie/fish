@@ -1,121 +1,47 @@
 import { describe, it, expect } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
-import { renderSkill, skillVariables, stampSkillVersions, SKILL_REFERENCES } from "../scripts/lib/skill-render.mjs";
+import { assertSkillClean, stampSkillVersion } from "../scripts/lib/skill-render.mjs";
 
-/**
- * `SKILL.md` is both an archive member and a published page, and only the page
- * can carry the archive's own digest. These grade the renderings against each
- * other so the two copies cannot drift into two different skill descriptions.
- */
 const root = path.resolve(__dirname, "..");
-const source = fs.readFileSync(path.join(root, "agent-kit/SKILL.md"), "utf-8");
+const source = fs.readFileSync(path.join(root, "packages/fish-mcp-bridge/SKILL.md"), "utf-8");
 const origin = "https://dl.fish.themindstudio.cc";
-// Both axes are read from their single source: a test that hard-codes them goes
-// stale on the next bump and stops grading the thing it was written for.
-const version = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf-8")).version;
-const docVersion = JSON.parse(fs.readFileSync(path.join(root, "src/core/dsl/versions.json"), "utf-8")).current;
-const kitFile = `kit/fish-agent-kit-${version}.zip`;
-const digest = "0".repeat(64);
+const appVersion = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf-8")).version;
 
-const hosted = renderSkill(
-  source,
-  skillVariables({ origin, version, docVersion, kitFile, kitSha256: digest, hosted: true })
-);
-const archive = renderSkill(
-  source,
-  skillVariables({ origin, version, docVersion, kitFile, kitUrl: `${origin}/${kitFile}` })
-);
-
-describe("the skill page is the entry point an agent can @", () => {
+describe("the single-file published SKILL.md", () => {
   it("keeps the frontmatter the skills CLI discovers", () => {
     const frontmatter = /^---\n([\s\S]*?)\n---/.exec(source)?.[1] ?? "";
     expect(frontmatter).toContain("name: fish-design");
     expect(frontmatter).toMatch(/description: \S/);
+    expect(frontmatter).toContain(`version: "${appVersion}"`);
   });
 
-  it("resolves every placeholder in both renderings", () => {
-    for (const text of [hosted, archive]) expect(text).not.toMatch(/\{\{[A-Z0-9_]+\}\}/);
+  it("carries no unrendered template placeholders", () => {
+    expect(() => assertSkillClean(source)).not.toThrow();
+    expect(source).not.toMatch(/\{\{[A-Z0-9_]+\}\}/);
   });
 
-  /**
-   * A skill installed into a global directory outlives the release that made it.
-   * The copy has to say which engine it was written for, or an agent cannot tell
-   * a stale instruction from a current one — and the number must come from the
-   * build, not from the author's memory.
-   */
-  it("says which FISH it describes, from the single version source", () => {
-    for (const text of [hosted, archive]) {
-      expect(text).toContain(`for FISH ${version}`);
-      expect(text).toContain(`document dialect ${docVersion}`);
-    }
-    const frontmatter = /^---\n([\s\S]*?)\n---/.exec(hosted)?.[1] ?? "";
-    expect(frontmatter).toContain(`version: "${version}"`);
-    expect(frontmatter).toContain(`documentDialect: "${docVersion}"`);
-    expect(hosted).toContain("tools/fish --version");
+  it("stamps frontmatter version automatically for releases", () => {
+    const stamped = stampSkillVersion(source, "9.9.9");
+    expect(stamped).toContain('version: "9.9.9"');
+    expect(stamped).not.toMatch(/\{\{[A-Z0-9_]+\}\}/);
   });
 
-  it("refuses to render a version-less skill", () => {
-    expect(() => skillVariables({ origin, version: "", docVersion, kitFile })).toThrow(/app version/);
-    expect(() => skillVariables({ origin, version, docVersion: "", kitFile })).toThrow(/document dialect/);
+  it("stays focused on the MCP Server for external AI agents", () => {
+    expect(source).toContain(`${origin}/skill.md`);
+    expect(source).toContain("fish-mcp-bridge");
+    expect(source).toContain("list_open_documents");
+    expect(source).toContain("schema_lookup");
+    expect(source).not.toContain("Choose Your Channel");
+    expect(source).not.toContain("Cmd/Ctrl + J");
+    expect(source).not.toContain("fish-agent-kit.zip");
+    expect(source).not.toContain("tools/fish");
+    expect(source).not.toContain("references/dsl.md");
   });
 
-  it("pins the archive digest on the page, which is written after packing", () => {
-    expect(hosted).toContain(digest);
-    // The archive cannot contain its own hash; it must point at the index instead.
-    expect(archive).not.toContain(digest);
-    expect(archive).toContain("sha256sums.txt");
-  });
-
-  it("links every reference it publishes, by absolute URL", () => {
-    for (const name of SKILL_REFERENCES) {
-      expect(fs.existsSync(path.join(root, "agent-kit/references", name)), `agent-kit/references/${name} is missing`).toBe(
-        true
-      );
-      expect(hosted).toContain(`${origin}/skill/${version}/references/${name}`);
-      expect(archive).not.toContain(`${origin}/skill/${version}/references/${name}`);
-    }
-  });
-
-  it("publishes every reference the kit ships", () => {
-    const shipped = fs.readdirSync(path.join(root, "agent-kit/references")).sort();
-    expect(shipped).toEqual([...SKILL_REFERENCES].sort());
-  });
-
-  it("does not rely on an executable bit the installer drops", () => {
-    for (const text of [hosted, archive]) {
-      expect(text).toContain("chmod +x tools/fish");
-      expect(text).toContain("node tools/fish.cjs");
-    }
-  });
-
-  it("names the stable pointers an update can follow", () => {
-    for (const text of [hosted, archive]) {
-      expect(text).toContain(`${origin}/stable/fish-agent-kit.zip`);
-      expect(text).toContain(`${origin}/skill.md`);
-    }
-  });
-});
-
-describe("a local build stamps the versions without a release URL", () => {
-  const local = stampSkillVersions(source, { version, docVersion });
-
-  it("carries both version axes in the frontmatter and prose", () => {
-    const frontmatter = /^---\n([\s\S]*?)\n---/.exec(local)?.[1] ?? "";
-    expect(frontmatter).toContain(`version: "${version}"`);
-    expect(frontmatter).toContain(`documentDialect: "${docVersion}"`);
-    expect(local).toContain(`for FISH ${version}`);
-    expect(local).not.toContain("{{SKILL_VERSION}}");
-    expect(local).not.toContain("{{DOC_VERSION}}");
-  });
-
-  it("leaves release-only placeholders for the pack step to refuse", () => {
-    expect(local).toContain("{{KIT_URL}}");
-    expect(local).toContain("{{KIT_STABLE_URL}}");
-  });
-
-  it("refuses a version-less stamp", () => {
-    expect(() => stampSkillVersions(source, { version: "", docVersion })).toThrow(/app version/);
-    expect(() => stampSkillVersions(source, { version, docVersion: "" })).toThrow(/document dialect/);
+  it("states the hard rule against hand-editing .fish.html internals", () => {
+    expect(source).toContain("#design-doc");
+    expect(source).toContain("#fish-assets");
+    expect(source).toContain("#fish-comments");
   });
 });

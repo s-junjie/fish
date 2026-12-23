@@ -1,3 +1,4 @@
+import { useState } from "preact/hooks";
 import { t } from "../../i18n";
 import type { PluginHostContext } from "../../core/plugins/plugin-contract";
 import { pluginList } from "../../core/plugins/store";
@@ -5,6 +6,7 @@ import { useSignalValue } from "../hooks/useSignalValue";
 import { rightPanelOpen, rightPanelPlacement, DEFAULT_RIGHT_WIDTH } from "../workspace-state";
 import { AgentPanelHost } from "./AgentPanelHost";
 import { FloatingPluginPanel } from "./FloatingPluginPanel";
+import { McpPanelHost } from "./McpPanelHost";
 import { PluginBoundary } from "./PluginBoundary";
 import {
   AGENT_PLUGIN_ID,
@@ -12,7 +14,9 @@ import {
   agentPanelOpen,
   agentRuntime,
   closeAgentPanel,
+  closeMcpPanel,
   closePluginPanel,
+  mcpPanelOpen,
   pluginRuntime,
   toggleAgentPlacement
 } from "./plugin-runtime";
@@ -42,11 +46,14 @@ export function PluginPanelsLayer({
 }: PluginPanelsLayerProps) {
   const activePlugin = useSignalValue(activePluginSignal);
   const agentOpen = useSignalValue(agentPanelOpen);
+  const mcpOpen = useSignalValue(mcpPanelOpen);
   const agentRuntimeState = useSignalValue(agentRuntime);
   const runtime = useSignalValue(pluginRuntime);
   const installedPlugins = useSignalValue(pluginList);
   const rightOpen = useSignalValue(rightPanelOpen);
   const rightPlacement = useSignalValue(rightPanelPlacement);
+  const [mcpActivated, setMcpActivated] = useState(mcpOpen);
+  if (mcpOpen && !mcpActivated) setMcpActivated(true);
 
   const openPluginId =
     activePlugin && installedPlugins.items.some((m) => m.id === activePlugin) ? activePlugin : null;
@@ -71,6 +78,18 @@ export function PluginPanelsLayer({
           onToggleInspector={onToggleInspector}
           onTogglePlacement={toggleAgentPlacement}
           onClose={closeAgentPanel}
+          context={agentContext}
+        />
+      )}
+
+      {(mcpOpen || mcpActivated) && (
+        <McpPanelHost
+          visible={mcpOpen}
+          uiVisible={floatingVisible}
+          installed={agentInstalled}
+          runtime={agentRuntimeState}
+          rightOffset={rightRailOffset}
+          onClose={closeMcpPanel}
           context={agentContext}
         />
       )}

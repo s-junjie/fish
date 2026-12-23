@@ -1,28 +1,15 @@
-/**
- * `fish export` is the one command that leaves Node, so it is also the one whose
- * failures arrive without a stack trace: a browser that refuses to start reports
- * itself in stderr and an exit status, and for a long time neither survived to the
- * caller. These tests are here because the symptom — "export produced nothing,
- * and nothing said why" — looks identical whether the document, the engine, or the
- * browser is at fault, and only the last of those three is usually true.
- *
- * The browser is replaced wholesale. Nothing here depends on one being installed.
- */
-
-import { describe, it, expect, beforeAll, afterEach } from "vitest";
-import { execFileSync } from "node:child_process";
+import { describe, it, expect, beforeAll, afterEach, vi } from "vitest";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { writeDemoFixture } from "./helpers/demo-fixture";
+import { exportDocument, type ExportOptions } from "../src/core/cli/fish-export";
 
 const root = path.resolve(__dirname, "..");
-const cli = path.join(root, "dist/fish-agent-kit/tools/fish.cjs");
 const shell = path.join(root, "dist/index.html");
-const kitBuilt = fs.existsSync(cli) && fs.existsSync(shell);
-const doc = kitBuilt ? writeDemoFixture(fs.readFileSync(shell, "utf-8")) : "";
+const shellBuilt = fs.existsSync(shell);
+const doc = shellBuilt ? writeDemoFixture(fs.readFileSync(shell, "utf-8")) : "";
 
-/** A stand-in browser. `$0 continue` means "exit 0 after the first call". */
 function writeFakeBrowser(dir: string, name: string, body: string): string {
   const file = path.join(dir, name);
   fs.writeFileSync(file, `#!/bin/sh\n${body}\n`);
@@ -30,19 +17,24 @@ function writeFakeBrowser(dir: string, name: string, body: string): string {
   return file;
 }
 
-function runCli(args: string[], env: Record<string, string>) {
+function runExport(file: string, opts: ExportOptions, browser?: string) {
+  const prevBrowser = process.env.FISH_BROWSER;
+  if (browser !== undefined) process.env.FISH_BROWSER = browser;
+  const chunks: string[] = [];
+  const logSpy = vi.spyOn(console, "log").mockImplementation((...args) => {
+    chunks.push(args.map(String).join(" "));
+  });
+  const errSpy = vi.spyOn(console, "error").mockImplementation((...args) => {
+    chunks.push(args.map(String).join(" "));
+  });
   try {
-    const stdout = execFileSync(process.execPath, [cli, ...args], {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "pipe"],
-      env: { ...process.env, ...env }
-    });
-    return { code: 0, out: stdout + "" };
-  } catch (err: any) {
-    return {
-      code: typeof err?.status === "number" ? err.status : -1,
-      out: `${err?.stdout ?? ""}${err?.stderr ?? ""}`
-    };
+    const code = exportDocument(file, opts);
+    return { code, out: chunks.join("\n") };
+  } finally {
+    logSpy.mockRestore();
+    errSpy.mockRestore();
+    if (prevBrowser === undefined) delete process.env.FISH_BROWSER;
+    else process.env.FISH_BROWSER = prevBrowser;
   }
 }
 
@@ -59,71 +51,50 @@ describe("fish export", () => {
     fs.rmSync(argLog, { force: true });
   });
 
-  // These two need no browser at all: rejecting the request before launching one
-  // is the point, so a caller learns it wrote the wrong extension rather than
-  // waiting through a launch that can only fail.
-  (kitBuilt ? it : it.skip)("refuses a format it does not write, without starting a browser", () => {
-    const res = runCli(["export", doc, "--format", "svg", "--out", path.join(tmp, "x.png")], {
-      FISH_BROWSER: "/nonexistent/browser"
-    });
+  (shellBuilt ? it : it.skip)("refuses a format it does not write, without starting a browser", () => {
+    const res = runExport(doc, { format: "svg", out: path.join(tmp, "x.png") }, "/nonexistent/browser");
     expect(res.code).toBe(2);
     expect(res.out).toMatch(/PNG only|writes PNG only/);
   });
 
-  (kitBuilt ? it : it.skip)("refuses a non-.png output path", () => {
-    const res = runCli(["export", doc, "--out", path.join(tmp, "x.svg")], {
-      FISH_BROWSER: "/nonexistent/browser"
-    });
+  (shellBuilt ? it : it.skip)("refuses a non-.png output path", () => {
+    const res = runExport(doc, { out: path.join(tmp, "x.svg") }, "/nonexistent/browser");
     expect(res.code).toBe(2);
     expect(res.out).toMatch(/not a \.png path/);
   });
 
-  // The regression: Chrome killed by a signal has no exit code, and everything it
-  // tried to say is in stderr. Dropping it turns "add --no-sandbox" into a mystery.
-  (kitBuilt ? it : it.skip)("reports the browser's own exit status and stderr", () => {
+  (shellBuilt ? it : it.skip)("reports the browser's own exit status and stderr", () => {
     const fake = writeFakeBrowser(
       tmp,
       "failing-browser.sh",
       'echo "Could not create a sandbox: Operation not permitted" >&2\nexit 133\n'
     );
-    const res = runCli(["export", doc, "--out", path.join(tmp, "never.png")], { FISH_BROWSER: fake });
+    const res = runExport(doc, { out: path.join(tmp, "never.png") }, fake);
     expect(res.code).toBe(1);
     expect(res.out).toMatch(/exit=133/);
     expect(res.out).toMatch(/Could not create a sandbox/);
   });
 
-  // The page answers `ok: false` when the id is not there, precisely so a caller
-  // does not crop to a rectangle that does not exist. Treating that as a hint and
-  // carrying on photographs the whole page at the default window and calls it an
-  // export — a plausible picture of the wrong region.
-  (kitBuilt ? it : it.skip)("fails on an element the page says it cannot find", () => {
+  (shellBuilt ? it : it.skip)("fails on an element the page says it cannot find", () => {
     const fake = writeFakeBrowser(
       tmp,
       "report-false.sh",
       'echo \'<html><body><script id="fish-report" type="application/json">{"ok":false,"error":"no element with id \\"nope\\" in this document"}</script></body></html>\''
     );
-    const res = runCli(["export", doc, "--element", "nope", "--out", path.join(tmp, "never.png")], {
-      FISH_BROWSER: fake
-    });
+    const res = runExport(doc, { element: "nope", out: path.join(tmp, "never.png") }, fake);
     expect(res.code).toBe(1);
     expect(res.out).toMatch(/cannot crop to "nope"/);
     expect(res.out).toMatch(/no element with id/);
   });
 
-  (kitBuilt ? it : it.skip)("refuses to crop when the shell publishes no report channel", () => {
+  (shellBuilt ? it : it.skip)("refuses to crop when the shell publishes no report channel", () => {
     const fake = writeFakeBrowser(tmp, "no-report.sh", 'echo "<html><body>nothing to report</body></html>"');
-    const res = runCli(["export", doc, "--element", "anything", "--out", path.join(tmp, "never.png")], {
-      FISH_BROWSER: fake
-    });
+    const res = runExport(doc, { element: "anything", out: path.join(tmp, "never.png") }, fake);
     expect(res.code).toBe(1);
     expect(res.out).toMatch(/no \?report channel/);
   });
 
-  // The repair: a launch denied its own sandbox is retried with `--no-sandbox`, so
-  // an agent running inside a sandbox needs to know nothing about Chromium flags.
-  // The private profile joins nothing here — on macOS it turns this very retry
-  // into a hang, which would be worse than the crash it exists to rescue.
-  (kitBuilt && process.platform === "darwin" ? it : it.skip)("retries a sandbox-denied launch with --no-sandbox", () => {
+  (shellBuilt && process.platform === "darwin" ? it : it.skip)("retries a sandbox-denied launch with --no-sandbox", () => {
     const fake = writeFakeBrowser(
       tmp,
       "sandbox-then-ok.sh",
@@ -137,7 +108,7 @@ describe("fish export", () => {
         "exit 0"
       ].join("\n")
     );
-    runCli(["export", doc, "--out", path.join(tmp, "never.png")], { FISH_BROWSER: fake });
+    runExport(doc, { out: path.join(tmp, "never.png") }, fake);
 
     const calls = fs.readFileSync(argLog, "utf8").split("\n").filter(Boolean);
     expect(calls.length).toBeGreaterThanOrEqual(2);
@@ -145,7 +116,7 @@ describe("fish export", () => {
     fs.rmSync(`${argLog}.sent`, { force: true });
   });
 
-  (kitBuilt ? it : it.skip)("passes --page to both browser passes and fails when the page is missing", () => {
+  (shellBuilt ? it : it.skip)("passes --page to both browser passes and fails when the page is missing", () => {
     const outPng = path.join(tmp, "page-2.png");
     const fake = writeFakeBrowser(
       tmp,
@@ -164,14 +135,14 @@ describe("fish export", () => {
       ].join("\n")
     );
 
-    const ok = runCli(["export", doc, "--page", "p2", "--out", outPng], { FISH_BROWSER: fake });
+    const ok = runExport(doc, { page: "p2", out: outPng }, fake);
     expect(ok.code).toBe(0);
     const calls = fs.readFileSync(argLog, "utf8").split("\n").filter(Boolean);
     expect(calls).toHaveLength(2);
     expect(calls[0]).toContain("view=canvas&report=1&scale=1&page=p2");
     expect(calls[1]).toContain("view=canvas&page=p2");
 
-    const bad = runCli(["export", doc, "--page", "missing", "--out", outPng], { FISH_BROWSER: fake });
+    const bad = runExport(doc, { page: "missing", out: outPng }, fake);
     expect(bad.code).toBe(1);
     expect(bad.out).toContain('no page matching "missing"');
     fs.rmSync(outPng, { force: true });
@@ -187,9 +158,7 @@ describe("fish export --pages", () => {
   beforeAll(() => {
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), "fish-cli-export-batch-"));
     argLog = path.join(tmp, "argv.log");
-    // The fixture splices a two-page document into the built shell, so there is
-    // nothing to build one from until the kit exists.
-    if (!kitBuilt) return;
+    if (!shellBuilt) return;
 
     const canvas = { width: 400, height: 300, unit: "px", background: { type: "solid", color: "#FFFFFF" } };
     const custom = {
@@ -232,9 +201,9 @@ describe("fish export --pages", () => {
     fs.rmSync(argLog, { force: true });
   });
 
-  (kitBuilt ? it : it.skip)("writes one id-named file per named page", () => {
+  (shellBuilt ? it : it.skip)("writes one id-named file per named page", () => {
     const outDir = path.join(tmp, "shots-named");
-    const res = runCli(["export", deck, "--pages", "Cover,page_feature", "--out-dir", outDir], { FISH_BROWSER: fake });
+    const res = runExport(deck, { pages: "Cover,page_feature", outDir }, fake);
     expect(res.code).toBe(0);
     expect(fs.existsSync(path.join(outDir, "deck--page_cover.png"))).toBe(true);
     expect(fs.existsSync(path.join(outDir, "deck--page_feature.png"))).toBe(true);
@@ -246,27 +215,21 @@ describe("fish export --pages", () => {
     expect(calls[2]).toContain("page=page_feature");
   });
 
-  (kitBuilt ? it : it.skip)("exports every page but the excluded one", () => {
+  (shellBuilt ? it : it.skip)("exports every page but the excluded one", () => {
     const outDir = path.join(tmp, "shots-all");
-    const res = runCli(["export", deck, "--all-pages", "--exclude", "Components", "--out-dir", outDir], {
-      FISH_BROWSER: fake
-    });
+    const res = runExport(deck, { allPages: true, exclude: "Components", outDir }, fake);
     expect(res.code).toBe(0);
     expect(fs.readdirSync(outDir).sort()).toEqual(["deck--page_cover.png", "deck--page_feature.png"]);
   });
 
-  (kitBuilt ? it : it.skip)("refuses a page name it cannot resolve, before launching a browser", () => {
-    const res = runCli(["export", deck, "--pages", "page_cover,missing", "--out-dir", path.join(tmp, "shots-bad")], {
-      FISH_BROWSER: "/nonexistent/browser"
-    });
+  (shellBuilt ? it : it.skip)("refuses a page name it cannot resolve, before launching a browser", () => {
+    const res = runExport(deck, { pages: "page_cover,missing", outDir: path.join(tmp, "shots-bad") }, "/nonexistent/browser");
     expect(res.code).toBe(2);
     expect(res.out).toContain('no page matching "missing"');
   });
 
-  (kitBuilt ? it : it.skip)("refuses --out for a batch instead of overwriting one file", () => {
-    const res = runCli(["export", deck, "--pages", "page_cover", "--out", path.join(tmp, "one.png")], {
-      FISH_BROWSER: "/nonexistent/browser"
-    });
+  (shellBuilt ? it : it.skip)("refuses --out for a batch instead of overwriting one file", () => {
+    const res = runExport(deck, { pages: "page_cover", out: path.join(tmp, "one.png") }, "/nonexistent/browser");
     expect(res.code).toBe(2);
     expect(res.out).toContain("use --out-dir");
   });

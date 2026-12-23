@@ -1,13 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { resolveFrameTitles } from "../src/ui/canvas/frame-titles";
-import { FrameTitleOverlay } from "../src/ui/canvas/FrameTitleOverlay";
-import { renderNodeList } from "../src/ui/canvas/SvgElementRenderer";
-import { NodeRenderContext } from "../src/ui/canvas/NodeRenderContext";
 import { DesignElement } from "../src/core/dsl/types";
 
-// `measureText` has no DOM here, so it falls back to the analytic estimate:
-// 0.6em per glyph, i.e. 6.6px at the label's 11px. Every budget below is
-// floor(screenWidth / 6.6).
 const el = (
   id: string,
   type: string,
@@ -30,7 +24,6 @@ describe("a frame name never grows past the frame", () => {
   });
 
   it("truncates with an ellipsis to the frame's width on screen", () => {
-    // 240px of frame at 0.5 is 120px of screen, so 18 glyphs fit.
     const titles = resolveFrameTitles([frame("a", "1 Title: App Splash Screen")], 0.5, nameOf);
     expect(titles.get("a")).toBe("1 Title: App Spla…");
     expect(titles.get("a")!.length).toBe(18);
@@ -42,7 +35,6 @@ describe("a frame name never grows past the frame", () => {
   });
 
   it("drops a frame too narrow to say anything", () => {
-    // One glyph of room is not a name.
     expect(resolveFrameTitles([frame("a", "Home", 10)], 0.5, nameOf).size).toBe(0);
   });
 
@@ -60,9 +52,6 @@ describe("a frame name never grows past the frame", () => {
   });
 
   it("charges a section's label the pill's padding, on both sides", () => {
-    // The name now sits OUTSIDE the box in an opaque pill, and the pill's own
-    // 6px padding per side is what the text may not spend: 240 - 12 = 228px of
-    // room, two glyphs fewer than the frame's 240.
     const long = "0123456789012345678901234567890123456789";
     const asFrame = resolveFrameTitles([frame("s", long)], 1, nameOf).get("s")!;
     const section = { ...frame("s", long), section: true } as DesignElement;
@@ -93,45 +82,5 @@ describe("what never gets a name", () => {
     const hidden = { ...frame("h", "Hidden"), visible: false } as DesignElement;
     const mask = { ...frame("m", "Mask"), isMask: true } as DesignElement;
     expect(resolveFrameTitles([rect, hidden, mask], 1, nameOf).size).toBe(0);
-  });
-});
-
-describe("a name is chrome, not part of the artwork", () => {
-  const ctx = (): NodeRenderContext => ({
-    selectedIds: new Set<string>(),
-    setSelectedIds: () => {},
-    docRef: {
-      current: {
-        version: "0.1",
-        name: "test",
-        canvas: { width: 1000, height: 1000 },
-        pages: [],
-        activePageId: ""
-      } as any
-    },
-    zoom: 1,
-    rasterScale: 1,
-    activeTool: "select",
-    worldBounds: new Map(),
-    dragOverFrameId: null,
-    editingCanvasTextId: null,
-    canvasTextDraft: "",
-    setCanvasTextDraft: () => {},
-    canvasTextInputRef: { current: null },
-    onElementMouseDown: () => {},
-    onStartCanvasTextEdit: () => {},
-    onCommitCanvasText: () => {},
-    onCancelCanvasText: () => {}
-  });
-
-  it("paints the label as a layer outside the frame's filter", () => {
-    const shadowed = {
-      ...frame("a", "Home"),
-      effects: [{ type: "drop-shadow", color: "#000", offset: { x: 0, y: 4 }, blur: 8, enabled: true }]
-    } as DesignElement;
-    const nodes = renderNodeList([shadowed], ctx(), true);
-    const overlay = nodes.find((n) => (n as any).type === FrameTitleOverlay) as any;
-    expect(overlay).toBeTruthy();
-    expect(overlay.props.titles.get("a")).toBe("Home");
   });
 });

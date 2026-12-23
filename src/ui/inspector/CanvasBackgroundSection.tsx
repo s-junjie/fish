@@ -1,13 +1,13 @@
 import { DesignDocument, CanvasSpec } from "../../core/dsl/types";
 import { getActivePage, updateActivePage } from "../../core/dsl/document-ops";
 import { DEFAULT_CANVAS_BACKGROUND } from "../../core/dsl/defaults";
-import { addTokenToDoc } from "../../core/interactions/style-ops";
 import { colorTokenColor } from "../../core/interactions/token-ops";
 import { ColorField } from "../ColorField";
 import { useSignalValue } from "../hooks/useSignalValue";
 import { uiTheme } from "../workspace-state";
 import { t } from "../../i18n";
 import { Section } from "./SectionHeader";
+import { ensureDocToken } from "./doc-token";
 
 interface CanvasBackgroundSectionProps {
   doc: DesignDocument;
@@ -49,9 +49,7 @@ export function CanvasBackgroundSection({
         doc={doc}
         onBindToken={(token) => {
           onDragStart?.();
-          if (!docRef.current.tokens?.some((entry) => entry.id === token.id)) {
-            docRef.current = addTokenToDoc(docRef.current, token);
-          }
+          ensureDocToken(docRef, token);
           const color = colorTokenColor(token, docRef.current.activeTheme, docRef.current.tokens);
           const newBg: CanvasSpec["background"] = { type: "solid", color, tokenId: token.id };
           const next = updateActivePage(docRef.current, (p) => ({

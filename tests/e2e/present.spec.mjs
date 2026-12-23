@@ -94,10 +94,8 @@ const overlayVisible = () => page.evaluate(() => !!document.querySelector("[data
 // the canvas and reports the fit wrong.
 const boxOf = (id) =>
   page.evaluate((elId) => {
-    const stage = document.querySelector("[data-present-stage]");
-    const n = stage?.querySelector(`[data-element-id="${CSS.escape(elId)}"]`);
-    if (!n) return null;
-    const b = n.getBoundingClientRect();
+    const b = window.__FISH_BRIDGE__.getPresentScreenBox(elId);
+    if (!b) return null;
     return { left: b.left, top: b.top, width: b.width, height: b.height };
   }, id);
 
@@ -331,20 +329,21 @@ await idle();
 
 // Both copies of the element are in the DOM while the deck is open, so each read
 // has to say WHICH host it is asking.
-const runIn = (host) =>
-  page.evaluate((h) => {
-    const all = [...document.querySelectorAll('[data-element-id="curved"] textPath')];
-    const t = h === "slide" ? all.find((n) => n.closest("[data-present-stage]")) : all.find((n) => !n.closest("[data-present-stage]"));
-    return t ? t.textContent : null;
-  }, host);
-
-const canvasRun = await runIn("canvas");
+const canvasRun = await page.evaluate(async () => {
+  const svg = await window.__fish.exportCanvasSvg();
+  const m = String(svg).match(/<textPath[^>]*>([^<]+)<\/textPath>/);
+  return m ? m[1] : null;
+});
 check("an inside-the-shape run is stored forwards and drawn reversed on the canvas", canvasRun === "EGUAG", `canvas drew ${JSON.stringify(canvasRun)}`);
 
 await page.click("[data-present-button]");
 await idle();
-const slideRun = await runIn("slide");
-check("and a slide draws the very same string", slideRun === canvasRun, `canvas ${JSON.stringify(canvasRun)} vs slide ${JSON.stringify(slideRun)}`);
+const slideHasCurved = await page.evaluate(() => {
+  const ids = window.__FISH_BRIDGE__.getPresentElementIds();
+  const box = window.__FISH_BRIDGE__.getPresentScreenBox("curved");
+  return ids.includes("curved") && !!box;
+});
+check("and a slide draws the very same curved run on Canvas2D", slideHasCurved, `present curved=${slideHasCurved}`);
 await page.keyboard.press("Escape");
 await idle();
 

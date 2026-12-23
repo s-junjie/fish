@@ -73,6 +73,11 @@ export interface Inspection {
     slotsTotal: number;
     overrides: { total: number; applies: number; problems: string[] };
   };
+  master?: {
+    overridableByType?: Record<string, string[]>;
+    slots: InspectedSlot[];
+    slotsTotal: number;
+  };
   derived?: { masterId: string; instanceId: string };
 }
 
@@ -101,6 +106,13 @@ function describePaint(doc: DesignDocument, paint: Paint): string {
   if (paint.type === "image") {
     const fit = any.fit ? `, ${String(any.fit)}` : "";
     return `image (asset ${String(any.assetId ?? "?")}${fit})`;
+  }
+  if (paint.type === "pattern") {
+    return `pattern (${String(any.motif ?? "dots")})`;
+  }
+  if (paint.type === "shader") {
+    const speed = typeof any.speed === "number" && any.speed > 0 ? `, speed ${any.speed}` : "";
+    return `shader (${String(any.shader ?? "?")}${speed})`;
   }
   const stops = Array.isArray(any.stops) ? (any.stops as unknown[]).length : 0;
   return `${paint.type} (${stops} stop${stops === 1 ? "" : "s"})${tokenName(doc, any.tokenId)}`;
@@ -169,6 +181,29 @@ function chainOf(
     if (found) return { ...found, pageName: page.name ?? "", pageId: page.id };
   }
   return null;
+}
+
+function collectMasterSlots(
+  master: ComponentElement,
+  allSlots?: boolean
+): { overridableByType: Record<string, string[]>; slots: InspectedSlot[]; slotsTotal: number } {
+  const allChildren = flattenElements(master.children ?? []);
+  const overridableByType: Record<string, string[]> = {};
+  const slots: InspectedSlot[] = allChildren.map((child) => {
+    if (!overridableByType[child.type]) {
+      overridableByType[child.type] = overridableFor(child);
+    }
+    return {
+      id: child.id,
+      type: child.type,
+      value: slotValue(child)
+    };
+  });
+  return {
+    overridableByType,
+    slots: allSlots ? slots : slots.slice(0, 4),
+    slotsTotal: slots.length
+  };
 }
 
 export function inspectElement(
@@ -267,6 +302,16 @@ export function inspectElement(
     ];
   }
 
+  if (element.type === "component") {
+    const master = element as ComponentElement;
+    const collected = collectMasterSlots(master, opts.allSlots);
+    inspection.master = {
+      ...(Object.keys(collected.overridableByType).length > 0 ? { overridableByType: collected.overridableByType } : {}),
+      slots: collected.slots,
+      slotsTotal: collected.slotsTotal
+    };
+  }
+
   if (element.type === "instance") {
     const instance = element as DesignElement & { componentId: string; overrides?: { targetId: string; property: string }[] };
     const master = findMasterComponent(doc, instance.componentId) as ComponentElement | null;
@@ -293,25 +338,14 @@ export function inspectElement(
           inheritedFromMaster.push(label);
         }
       }
-      const allChildren = flattenElements(master.children ?? []);
-      const overridableByType: Record<string, string[]> = {};
-      const slots: InspectedSlot[] = allChildren.map((child) => {
-        if (!overridableByType[child.type]) {
-          overridableByType[child.type] = overridableFor(child);
-        }
-        return {
-          id: child.id,
-          type: child.type,
-          value: slotValue(child)
-        };
-      });
+      const collected = collectMasterSlots(master, opts.allSlots);
       inspection.instance = {
         masterId: master.id,
         masterName: String(master.name ?? master.id),
         ...(inheritedFromMaster.length > 0 ? { inheritedFromMaster } : {}),
-        ...(Object.keys(overridableByType).length > 0 ? { overridableByType } : {}),
-        slots: opts.allSlots ? slots : slots.slice(0, 4),
-        slotsTotal: slots.length,
+        ...(Object.keys(collected.overridableByType).length > 0 ? { overridableByType: collected.overridableByType } : {}),
+        slots: collected.slots,
+        slotsTotal: collected.slotsTotal,
         overrides: {
           total: (instance.overrides ?? []).length,
           applies: (instance.overrides ?? []).filter((o) => overrideProblem(master, o, doc) === null).length,
@@ -385,6 +419,17 @@ export function formatInspection(found: Inspection): string {
 
   if (found.derived) {
     lines.push(`${pad("derived")}clone of "${found.derived.masterId}" via instance "${found.derived.instanceId}" — write it as an override on that instance`);
+  }
+
+  if (found.master) {
+    const shown = found.master.slots;
+    lines.push(
+      `${pad("slots")}${found.master.slotsTotal} in master${shown.length < found.master.slotsTotal ? ` — first ${shown.length}, --all to list every one` : ""}`
+    );
+    for (const slot of shown) {
+      const props = slot.properties ?? found.master.overridableByType?.[slot.type] ?? [];
+      lines.push(`    ${slot.id.padEnd(18)} ${slot.type.padEnd(9)} ${slot.value.padEnd(14)} ${propertySummary(props)}`);
+    }
   }
 
   if (found.instance) {

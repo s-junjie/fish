@@ -1,4 +1,4 @@
-import type { LetterSpacing, LineHeight, TextDecorationLine, TextStyleDeclaration } from "../../core/dsl/types";
+import type { LetterSpacing, LineHeight, TextStyleDeclaration } from "../../core/dsl/types";
 import { DEFAULT_FONT_FAMILY } from "../../core/font-stack";
 import { t } from "../../i18n";
 import { ScrubInput } from "../ScrubInput";

@@ -1,4 +1,5 @@
-import type { GradientStop, ImageCrop, ImagePaint, Paint, PaintStack, PatternAlignment, PatternMotif, PatternPaint, PatternTileType } from "../types";
+import type { GradientStop, ImageCrop, ImagePaint, Paint, PaintStack, PatternAlignment, PatternMotif, PatternPaint, PatternTileType, ShaderPaint, ShaderParamValue } from "../types";
+import { DEFAULT_SHADER_ID } from "../../shader/presets";
 import { canonicalGradientStops, firstStopTokenId, gradientIsFlat } from "../gradient-stops";
 import { isColorValue } from "../color-value";
 import { clampCrop } from "../../geometry/image-crop";
@@ -107,13 +108,19 @@ export function normalizeImageCrop(
   return clampCrop({ x, y, scale, ...(rotation !== undefined ? { rotation } : {}) });
 }
 
+export interface PaintBox {
+  width: number;
+  height: number;
+}
+
 export function normalizePaint(
   raw: unknown,
   path?: string,
   repairs?: NormalizationRepair[],
-  authoredHooks?: AuthoredNormalizeHooks
+  authoredHooks?: AuthoredNormalizeHooks,
+  box?: PaintBox
 ): Paint | undefined {
-  const paint = normalizePaintInner(raw, path, repairs, authoredHooks);
+  const paint = normalizePaintInner(raw, path, repairs, authoredHooks, box);
   if (!paint || !isPlainObject(raw)) return paint;
 
   const opacity = normalizePaintOpacity(raw.opacity ?? raw.alpha);
@@ -138,7 +145,8 @@ export function normalizePaintInner(
   raw: unknown,
   path?: string,
   repairs?: NormalizationRepair[],
-  authoredHooks?: AuthoredNormalizeHooks
+  authoredHooks?: AuthoredNormalizeHooks,
+  box?: PaintBox
 ): Paint | undefined {
 
   const readColor = (value: unknown, key: string): string | undefined => {
@@ -158,7 +166,9 @@ export function normalizePaintInner(
   if (typeof raw === "string" && raw.trim()) {
     const trimmed = raw.trim();
     if (authoredHooks && /^(?:repeating-)?(?:linear|radial|conic)-gradient\(/i.test(trimmed)) {
-      const parsed = authoredHooks.paintFromBackgroundImage(trimmed, 100, 100);
+      const w = box && box.width > 0 ? box.width : 100;
+      const h = box && box.height > 0 ? box.height : 100;
+      const parsed = authoredHooks.paintFromBackgroundImage(trimmed, w, h);
       if (parsed) return parsed;
     }
     const urlMatch = trimmed.match(/^url\(\s*(?:"([^"]+)"|'([^']+)'|([^)\s]+))\s*\)(.*)$/i);
@@ -288,8 +298,7 @@ export function normalizePaintInner(
       repairs?.push({
         kind: "paint",
         path: `${path}/motif`,
-        severity: "info",
-        message: `motif "${String(raw.motif ?? "")}" is not one of ${PATTERN_MOTIFS.join(" | ")}; defaulted to "dots"`
+        message: `motif "${String(raw.motif ?? "")}" is not one of ${PATTERN_MOTIFS.join(" | ")}`
       });
     }
 
@@ -334,6 +343,43 @@ export function normalizePaintInner(
       ...(angle !== undefined ? { angle: ((angle % 360) + 360) % 360 } : {}),
       ...(weight !== undefined ? { weight: Math.max(0, weight) } : {})
     } satisfies PatternPaint);
+  }
+
+  if (type === "shader" || type === "shader-fill" || type === "shaderfill") {
+    const shader = typeof raw.shader === "string" && raw.shader.trim() ? raw.shader.trim() : DEFAULT_SHADER_ID;
+    let params: Record<string, ShaderParamValue> | undefined;
+    if (isPlainObject(raw.params)) {
+      const cleaned: Record<string, ShaderParamValue> = {};
+      for (const [k, v] of Object.entries(raw.params)) {
+        if (!k) continue;
+        if (typeof v === "number" && Number.isFinite(v)) {
+          cleaned[k] = v;
+        } else if (typeof v === "string" && v.trim()) {
+          cleaned[k] = v.trim();
+        } else if (
+          Array.isArray(v) &&
+          v.length === 2 &&
+          typeof v[0] === "number" &&
+          typeof v[1] === "number" &&
+          Number.isFinite(v[0]) &&
+          Number.isFinite(v[1])
+        ) {
+          cleaned[k] = [v[0], v[1]];
+        }
+      }
+      if (Object.keys(cleaned).length > 0) params = cleaned;
+    }
+    const seed = asNumber(raw.seed);
+    const time = asNumber(raw.time);
+    const speed = asNumber(raw.speed);
+    return withBlend({
+      type: "shader",
+      shader,
+      ...(params ? { params } : {}),
+      ...(seed !== undefined ? { seed: Math.max(0, Math.round(seed)) } : {}),
+      ...(time !== undefined ? { time } : {}),
+      ...(speed !== undefined ? { speed: Math.max(0, speed) } : {})
+    } satisfies ShaderPaint);
   }
 
   if (type === "image") {
@@ -386,12 +432,13 @@ export function normalizePaintStackEntries(
   raw: unknown,
   path: string,
   repairs: NormalizationRepair[],
-  authoredHooks?: AuthoredNormalizeHooks
+  authoredHooks?: AuthoredNormalizeHooks,
+  box?: PaintBox
 ): PaintStack | undefined {
   if (!Array.isArray(raw)) return undefined;
   const out: PaintStack = [];
   raw.forEach((entry, index) => {
-    const paint = normalizePaint(entry, `${path}/${index}`, repairs, authoredHooks);
+    const paint = normalizePaint(entry, `${path}/${index}`, repairs, authoredHooks, box);
     if (paint) {
       out.push(paint);
     } else if (entry !== null && entry !== undefined && entry !== "") {
@@ -409,7 +456,8 @@ export function normalizeFillStack(
   el: Record<string, unknown>,
   path: string,
   repairs: NormalizationRepair[],
-  authoredHooks?: AuthoredNormalizeHooks
+  authoredHooks?: AuthoredNormalizeHooks,
+  box?: PaintBox
 ): PaintStack | undefined {
   const out: PaintStack = [];
 
@@ -417,7 +465,7 @@ export function normalizeFillStack(
     return [];
   }
 
-  const fromFills = normalizePaintStackEntries(el.fills, `${path}/fills`, repairs, authoredHooks);
+  const fromFills = normalizePaintStackEntries(el.fills, `${path}/fills`, repairs, authoredHooks, box);
   if (fromFills && fromFills.length > 0) {
     return fromFills;
   }
@@ -430,7 +478,7 @@ export function normalizeFillStack(
     if (layers.length === 0) continue;
     const paints: Paint[] = [];
     for (let i = layers.length - 1; i >= 0; i--) {
-      const paint = normalizePaint(layers[i], `${path}/${alias}`, repairs, authoredHooks);
+      const paint = normalizePaint(layers[i], `${path}/${alias}`, repairs, authoredHooks, box);
       if (paint) paints.push(paint);
     }
     if (paints.length > 0) {

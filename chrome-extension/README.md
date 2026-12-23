@@ -8,8 +8,9 @@ A Chrome extension to capture any web element or entire page and paste directly 
 
 - **Pick Element (Hover Inspect)**: Hover over any button, navigation bar, hero section, or card on any website. Real-time amber bounding box and dimension pill display. Click to capture.
 - **Capture Full Page**: One-click snapshot of the entire rendered page layout and styles.
-- **High Fidelity**: Automatically collects document stylesheets, inlines computed dimensions, and resolves relative image/asset URLs.
-- **Instant Paste**: Copies into the clipboard with the `fish-html-clip` protocol. Switch to FISH, press **`⌘V`** (or `Ctrl+V`), and it immediately lands on your active canvas as an editable, Auto-Layout-ready vector Frame.
+- **High Fidelity**: Collects document stylesheets (including cross-origin sheets fetched in the background and adopted stylesheets), resolves relative CSS URLs, preserves CSS variables for token creation, and inlines computed styles for picked elements while keeping authored declarations for tokens, grid tracks and unitless line-heights.
+- **Complex Pages**: Materializes open Shadow DOM content and resolves referenced SVG sprites/defs (`<use>`, gradients, symbols) so icons and web components survive the paste.
+- **Instant Paste**: Copies into the clipboard with the `fish-html-clip` protocol. Switch to FISH, press **`⌘V`** (or `Ctrl+V`), and it immediately lands on your active canvas as an editable, Auto-Layout-ready vector Frame. Captures exceeding FISH's 64M-character import limit are rejected up front.
 
 ---
 

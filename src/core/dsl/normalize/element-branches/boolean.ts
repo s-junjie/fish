@@ -8,7 +8,7 @@ import type { ElementBranch } from "./shared";
 
 const BOOLEAN_OP_SET: ReadonlySet<string> = new Set(BOOLEAN_OPS);
 
-export const normalizeBoolean: ElementBranch = ({ el, base, path, repairs, normalizeChild, authoredHooks }) => {
+export const normalizeBoolean: ElementBranch = ({ el, base, path, repairs, normalizeChild, box, authoredHooks }) => {
   const rawOp = el.booleanOp;
   const candidate = typeof rawOp === "string" ? canonicalKey(rawOp) : undefined;
   if (candidate && BOOLEAN_OP_SET.has(candidate)) {
@@ -25,7 +25,7 @@ export const normalizeBoolean: ElementBranch = ({ el, base, path, repairs, norma
     });
   }
 
-  const fills = normalizeFillStack(el, path, repairs, authoredHooks);
+  const fills = normalizeFillStack(el, path, repairs, authoredHooks, box);
   if (fills !== undefined) base.fills = fills;
 
   const strokes = normalizeStrokes(el, path, repairs);

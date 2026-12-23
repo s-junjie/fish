@@ -1,17 +1,13 @@
-import { useMemo } from "preact/hooks";
 import { memo } from "../memo";
 import { ChevronDown, ChevronRight, Image as ImageIcon, ExternalLink, Video } from "lucide-react";
 import { t } from "../../i18n";
 import { ComponentMark, VariantMark } from "../ComponentMark";
-import { renderNodeList, NodeRenderContext } from "../canvas/SvgElementRenderer";
-import { getActiveNumberMode, getActiveTheme } from "../../core/interactions/mode-ops";
-import { CanvasDefs } from "../canvas/CanvasDefs";
-import { flattenElements } from "../../core/geometry/tree-ops";
-import { findMasterComponent } from "../../core/interactions/component-inventory";
+import { renderElementThumbnailToCanvas2D } from "../../core/engine/canvas2d-export";
+import { useRefEffect } from "../hooks/lifecycle";
 import { formatDuration } from "../duration-format";
 import type { ComponentEntry } from "../../core/interactions/component-inventory";
 import type { AssetInsertPayload } from "../../core/plugins/types";
-import type { AssetRef, DesignDocument, DesignElement, ComponentElement, InstanceElement } from "../../core/dsl/types";
+import type { AssetRef, DesignDocument, DesignElement } from "../../core/dsl/types";
 import { dragPayload } from "../../core/plugins";
 import { imageRenderUri } from "../../core/assets/render-uri";
 
@@ -173,37 +169,9 @@ function AssetCardView({
   );
 }
 
-const SELECTION_NONE: Set<string> = new Set();
-const NOOP = () => {};
-
-export function thumbnailContext(docRef: { current: DesignDocument }): NodeRenderContext {
-  return {
-    selectedIds: SELECTION_NONE,
-    setSelectedIds: NOOP,
-    docRef,
-    theme: getActiveTheme(docRef.current),
-    numberMode: getActiveNumberMode(docRef.current),
-    zoom: 1,
-    rasterScale: 1,
-    activeTool: "select",
-    viewportBox: null,
-    worldBounds: new Map(),
-    dragOverFrameId: null,
-    editingCanvasTextId: null,
-    canvasTextDraft: "",
-    setCanvasTextDraft: NOOP,
-    canvasTextInputRef: { current: null },
-    onElementMouseDown: NOOP,
-    onStartCanvasTextEdit: NOOP,
-    onCommitCanvasText: NOOP,
-    onCancelCanvasText: NOOP,
-    editingPathId: null
-  };
-}
-
 export const ComponentCard = memo(ComponentCardView, (prev, next) =>
   prev.entry === next.entry &&
-  prev.ctx === next.ctx &&
+  prev.docRef === next.docRef &&
   prev.onInsert === next.onInsert &&
   prev.onLocate === next.onLocate &&
   prev.count === next.count &&
@@ -216,9 +184,48 @@ export const ComponentCard = memo(ComponentCardView, (prev, next) =>
   prev.reserveExpanderSlot === next.reserveExpanderSlot
 );
 
+function ComponentThumbCanvas({
+  docRef,
+  el,
+  entryId
+}: {
+  docRef: { current: DesignDocument };
+  el: DesignElement;
+  entryId: string;
+}) {
+  const thumbHost = useRefEffect<HTMLCanvasElement>(
+    (canvas) => {
+      const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
+      let dispose = renderElementThumbnailToCanvas2D(docRef.current, el, canvas, dpr);
+      const ro =
+        typeof ResizeObserver !== "undefined"
+          ? new ResizeObserver(() => {
+              dispose();
+              const nextDpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
+              dispose = renderElementThumbnailToCanvas2D(docRef.current, el, canvas, nextDpr);
+            })
+          : null;
+      ro?.observe(canvas);
+      return () => {
+        ro?.disconnect();
+        dispose();
+      };
+    },
+    [docRef, el]
+  );
+
+  return (
+    <canvas
+      ref={thumbHost}
+      className="block w-full h-full pointer-events-none"
+      data-asset-thumb={entryId}
+    />
+  );
+}
+
 function ComponentCardView({
   entry,
-  ctx,
+  docRef,
   onInsert,
   onLocate,
   count,
@@ -231,7 +238,7 @@ function ComponentCardView({
   reserveExpanderSlot = false
 }: {
   entry: ComponentEntry;
-  ctx: NodeRenderContext;
+  docRef: { current: DesignDocument };
   onInsert: CardInsertHandler;
   onLocate?: (componentId: string) => void;
   count?: number;
@@ -248,45 +255,8 @@ function ComponentCardView({
   const displayName = name ?? entry.name;
   const bw = Math.max(1, el.width || 1);
   const bh = Math.max(1, el.height || 1);
-  const defElements = useMemo(() => {
-    const doc = ctx.docRef.current;
-    const own = flattenElements([el]);
-    const ids = new Set(own.map((e) => e.id));
-    const masters: ComponentElement[] = [];
-    let frontier: DesignElement[] = own;
-    for (let depth = 0; depth < 4 && frontier.length > 0; depth++) {
-      const next: DesignElement[] = [];
-      for (const e of frontier) {
-        if (e.type !== "instance") continue;
-        const cid = (e as InstanceElement).componentId;
-        if (!cid || ids.has(cid)) continue;
-        const master = findMasterComponent(doc, cid);
-        if (!master) continue;
-        ids.add(cid);
-        masters.push(master);
-        next.push(master);
-      }
-      frontier = next;
-    }
-    return masters.length > 0 ? [...own, ...flattenElements(masters)] : own;
-  }, [el, ctx.docRef]);
 
-  const thumbSvg = (
-    <svg
-      viewBox={`${el.x} ${el.y} ${bw} ${bh}`}
-      preserveAspectRatio="xMidYMid meet"
-      className="block w-full h-full pointer-events-none"
-      data-asset-thumb={entry.id}
-    >
-      <CanvasDefs
-        allElements={defElements}
-        viewportBox={null}
-        selectedIds={SELECTION_NONE}
-        assets={ctx.docRef.current.assets}
-      />
-      {renderNodeList([el], ctx, true)}
-    </svg>
-  );
+  const thumbSvg = <ComponentThumbCanvas docRef={docRef} el={el} entryId={entry.id} />;
 
   if (viewMode === "list") {
     return (

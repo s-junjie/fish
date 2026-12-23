@@ -31,7 +31,6 @@ import {
   Layers,
   Minus,
   Plus,
-  Sparkles,
   X
 } from "lucide-react";
 import { Button } from "../Button";
@@ -46,75 +45,36 @@ import { Section } from "./SectionHeader";
 
 const ROW_MARK_COLOR = "rgb(var(--fish-ink-dim) / 0.55)";
 
-function interactionActionIcon(action: Interaction["action"]) {
-  switch (action) {
-    case "navigate":
-      return ArrowRight;
-    case "open-overlay":
-      return Layers;
-    case "swap-overlay":
-      return ArrowLeftRight;
-    case "close-overlay":
-      return X;
-    case "back":
-      return CornerUpLeft;
-    case "url":
-      return ExternalLink;
-    case "change-to":
-      return Component;
-    case "scroll-to":
-      return ArrowDownToLine;
-    default:
-      return Sparkles;
-  }
-}
+const ACTION_META = {
+  navigate: { icon: ArrowRight, label: t("interactions.actionNavigate") },
+  "open-overlay": { icon: Layers, label: t("interactions.actionOpenOverlay") },
+  "swap-overlay": { icon: ArrowLeftRight, label: t("interactions.actionSwapOverlay") },
+  "close-overlay": { icon: X, label: t("interactions.actionCloseOverlay") },
+  back: { icon: CornerUpLeft, label: t("interactions.actionBack") },
+  url: { icon: ExternalLink, label: t("interactions.actionUrl") },
+  "change-to": { icon: Component, label: t("interactions.actionChangeTo") },
+  "scroll-to": { icon: ArrowDownToLine, label: t("interactions.actionScrollTo") }
+} satisfies Record<NonNullable<Interaction["action"]>, { icon: typeof ArrowRight; label: string }>;
 
-function interactionActionLabel(item: Interaction): string {
-  switch (item.action) {
-    case "navigate":
-      return t("interactions.actionNavigate");
-    case "open-overlay":
-      return t("interactions.actionOpenOverlay");
-    case "swap-overlay":
-      return t("interactions.actionSwapOverlay");
-    case "close-overlay":
-      return t("interactions.actionCloseOverlay");
-    case "back":
-      return t("interactions.actionBack");
-    case "url":
-      return t("interactions.actionUrl");
-    case "change-to":
-      return t("interactions.actionChangeTo");
-    case "scroll-to":
-      return t("interactions.actionScrollTo");
-  }
-}
+const TRIGGER_PREFIX: Partial<Record<NonNullable<Interaction["trigger"]>, string>> = {
+  drag: t("interactions.triggerDrag"),
+  hover: t("interactions.triggerHover"),
+  press: t("interactions.triggerPress"),
+  "mouse-enter": t("interactions.triggerMouseEnter"),
+  "mouse-leave": t("interactions.triggerMouseLeave"),
+  "mouse-down": t("interactions.triggerMouseDown"),
+  "mouse-up": t("interactions.triggerMouseUp")
+};
 
 function interactionTriggerPrefix(item: Interaction): string | null {
-  switch (item.trigger) {
-    case "drag":
-      return t("interactions.triggerDrag");
-    case "hover":
-      return t("interactions.triggerHover");
-    case "press":
-      return t("interactions.triggerPress");
-    case "mouse-enter":
-      return t("interactions.triggerMouseEnter");
-    case "mouse-leave":
-      return t("interactions.triggerMouseLeave");
-    case "mouse-down":
-      return t("interactions.triggerMouseDown");
-    case "mouse-up":
-      return t("interactions.triggerMouseUp");
-    case "delay":
-      return typeof item.delayMs === "number" ? `${Math.round(item.delayMs)}ms` : t("interactions.triggerDelay");
-    default:
-      return null;
+  if (item.trigger === "delay") {
+    return typeof item.delayMs === "number" ? `${Math.round(item.delayMs)}ms` : t("interactions.triggerDelay");
   }
+  return (item.trigger ? TRIGGER_PREFIX[item.trigger] : undefined) ?? null;
 }
 
 function interactionRowLabel(item: Interaction): string {
-  const action = interactionActionLabel(item);
+  const action = item.action ? ACTION_META[item.action].label : "";
   const prefix = interactionTriggerPrefix(item);
   return prefix ? `${prefix} · ${action}` : action;
 }
@@ -393,7 +353,7 @@ export function InteractionsSection({
           {interactions.map((item, idx) => {
             const isOpen = openIdx === idx;
             const summary = describeInteraction(item, (id) => frameNameMap.get(id));
-            const ActionIcon = interactionActionIcon(item.action);
+            const ActionIcon = item.action ? ACTION_META[item.action].icon : ArrowRight;
             const rowLabel = interactionRowLabel(item);
             const targetSummary = interactionTargetSummary(
               item,

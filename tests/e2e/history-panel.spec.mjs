@@ -461,6 +461,32 @@ await probe("gate_after_tab");
 check("and the document is writable again after Tab",
   (await docState()).ids.includes("gate_after_tab"));
 
+// ── previewing any version puts Restore in the top slot ────────────────────
+await openHistory();
+await page.waitForTimeout(350);
+await clickRow("Checkpoint");
+await waitForPreviewing(true);
+await page.waitForTimeout(250);
+const previewNotice = await page.evaluate(() => {
+  const el = document.querySelector("[data-history-preview]");
+  const btn = el?.querySelector("button");
+  if (!el || !btn) return null;
+  const r = el.getBoundingClientRect();
+  return { text: (el.textContent || "").trim(), button: (btn.textContent || "").trim(), top: Math.round(r.top) };
+});
+check("previewing a version shows the top restore notice",
+  previewNotice && previewNotice.button === "Restore" && previewNotice.top === 12,
+  JSON.stringify(previewNotice));
+const previewedIds = (await docState()).ids;
+await page.click("[data-history-preview] button");
+await page.waitForTimeout(1400);
+const restoredState = await docState();
+check("the top Restore brings that version back as the current document",
+  JSON.stringify(restoredState.ids) === JSON.stringify(previewedIds),
+  `${JSON.stringify(previewedIds)} -> ${JSON.stringify(restoredState.ids)}`);
+check("and leaves history mode with no notice left",
+  !(await page.$("[data-history-panel]")) && !(await page.$("[data-history-preview]")));
+
 await browser.close();
 const clean = errors.length === 0;
 if (!clean) console.log(`FAIL  no console/page errors\n      ${errors.join("\n      ")}`);

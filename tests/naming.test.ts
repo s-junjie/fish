@@ -10,24 +10,14 @@ import path from "node:path";
 const GUARDED = [
   "src/core/data-bridge.ts",
   "index.html",
-  "AGENTS.md"
+  "AGENTS.md",
+  "src/plugins/_shared/agent-core/dsl.md",
+  "packages/fish-mcp-bridge/SKILL.md"
 ];
-
-/**
- * The kit *is* the skill documentation. Read the directory instead of naming its
- * entry point, so a reference added or renamed under `agent-kit/` is guarded
- * without editing this list.
- */
-const kitDocs = () =>
-  fs
-    .readdirSync(path.resolve(__dirname, "..", "agent-kit"), { recursive: true, encoding: "utf-8" })
-    .filter((rel) => rel.endsWith(".md"))
-    .map((rel) => `agent-kit/${rel}`)
-    .sort();
 
 describe("naming", () => {
   it("calls a grid a grid", () => {
-    const offenders = [...GUARDED, ...kitDocs()].filter((rel) => {
+    const offenders = GUARDED.filter((rel) => {
       const file = path.resolve(__dirname, "..", rel);
       return fs.existsSync(file) && /bento/i.test(fs.readFileSync(file, "utf-8"));
     });

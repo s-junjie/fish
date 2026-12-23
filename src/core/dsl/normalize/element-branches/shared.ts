@@ -40,9 +40,10 @@ export function paintClosedShape(
   path: string,
   repairs: NormalizationRepair[],
   type: string,
-  authoredHooks?: AuthoredNormalizeHooks
+  authoredHooks?: AuthoredNormalizeHooks,
+  box?: { width: number; height: number }
 ): void {
-  const fills = normalizeFillStack(el, path, repairs, authoredHooks);
+  const fills = normalizeFillStack(el, path, repairs, authoredHooks, box);
   if (fills !== undefined) {
     base.fills = fills;
   } else {

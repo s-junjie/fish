@@ -72,7 +72,7 @@ fish/
 
 ---
 
-## 3. Rendering Pipeline: DSL to SVG
+## 3. Rendering Pipeline: Hybrid Canvas2D Editor & SVG Output
 
 ```
 [DesignDocument JSON]
@@ -80,8 +80,14 @@ fish/
         ▼ (src/core/compile.ts: relayoutDocumentTree)
 [Laid-out Elements]  <-- Auto-layout resolved, hugs/fills sized, local coordinates assigned
         │
-        ▼ (src/ui/canvas/SvgElementRenderer.tsx)
-[SVG Canvas Tree]    <-- Nested <g transform="translate(x, y)"> and derived instances
+        ├── Editor Canvas (src/core/engine/* + src/ui/canvas/CanvasStage.tsx)
+        │     ├── compileRenderScene -> RenderScene + SpatialIndex (Flat R-Tree)
+        │     ├── TileCache (512px LOD pyramid; empty tiles zero-allocation) + paintNodeList (group layers, masks, tear)
+        │     ├── High-zoom (> lodScale(MAX_LOD)) direct vector-crisp pass + live excluded drag layer
+        │     └── SVG Overlays: EmbeddedMediaOverlay (video/html), CanvasChromeAndSpecialOverlay (liquid-glass, 3D tilt, onPath, promoted z-order fronts), InlineTextEditOverlay, CanvasOverlays
+        │
+        └── Export / Present / Viewer / Thumbnails (src/ui/canvas/DocumentStage.tsx)
+              └── Nested SVG <g transform="translate(x, y)"> and derived instances
 ```
 
 ### 3.1 DSL & Scene Graph Model
@@ -136,6 +142,34 @@ To maintain a 60fps (16.7ms) interaction budget:
 4. **RAF Coalescing**: Pointer gestures coalesce mutations through `createRafCoalescer`, flushing at most one commit per frame.
 5. **DOM-Independent Hit-Testing**: Caching parent origins and component indexes prevents repetitive tree walks during drag and snap operations.
 
+### 4.1 Canvas Engine Memory Budget & Tiered Bitmap Caching
+
+`EngineMemoryBudget` (`src/core/engine/memory-budget.ts`) governs the decoded RGBA pixel cache pool shared across `TileCache`, `BitmapCache`, and auxiliary off-screen surfaces (`LargeBlurCache`, `DragSnapshotCache`, and idle group/effect scratch surfaces). Because FISH is a single-HTML document that carries embedded assets and full document state in the same browser tab, the pixel cache cap is reverse-calculated from the cross-browser per-tab stability ceiling rather than Chrome's ~2 GB hard OOM limit:
+
+- **Tab Stability Ceiling**: Desktop tabs stay responsive without Safari memory warnings or 8–16 GB laptop swap pressure below **~1.0–1.2 GB** total tab memory (iOS Safari terminates tabs around **500 MB–1 GB** total / **256–384 MiB** canvas backing stores).
+- **Non-Cache Overhead (100 × 2K-image document)**:
+  - Browser/compositor baseline + Retina main canvas backing stores + WebGL contexts: **~200–250 MB**
+  - Embedded compressed images (`#fish-assets` Base64 + parsed `doc.assets`, ~0.5–1 MB × 100): **~100–220 MB**
+  - Document JSON + `RenderScene` + `SpatialIndex` + Undo history + Preact UI: **~100–200 MB**
+  - Subtotal before pixel caches: **~400–670 MB**, leaving **~350–500 MB** total headroom for all active renderers.
+
+| Budget Constant | Value | Rationale |
+| :--- | :---: | :--- |
+| `DESKTOP_MEMORY_BUDGET_BYTES` | **288 MiB** | Primary editor renderer on desktop (`deviceMemory > 4` / fine pointer). Leaves comfortable headroom under the ~1.1 GB tab ceiling even when a Present renderer is mounted concurrently. |
+| `LOW_MEMORY_BUDGET_BYTES` | **128 MiB** | Low-memory desktop (`navigator.deviceMemory <= 4`) or mobile/tablet (`pointer: coarse` and `innerWidth <= 1024`), staying safely under Safari/iOS canvas pixel limits. |
+| `DIRECT_MODE_MEMORY_BUDGET_BYTES` | **96 MiB** | Present / `directMode` renderer. Because `TileCache` is cleared (`0 MiB`), the full remaining budget serves `BitmapCache` + `LargeBlurCache` (and `directMode` sets `disableLowLodDegrade: true` so low-zoom slides retain shadows and glass). Combined with the editor renderer (`288 + 96 = 384 MiB`), total tab usage stays around **~0.95–1.05 GB**. |
+| `MIN_TILE_BUDGET_BYTES` / `MIN_BITMAP_BUDGET_BYTES` | **48 MiB / 64 MiB** | Floors for `TileCache` and `BitmapCache` when `totalBytes - auxBytes >= 112 MiB`. When available memory is smaller (e.g. `directMode` 96 MiB or `lowMemory` 128 MiB under aux load), floors scale proportionally (and `tileFloor = 0` when `tileBytes === 0`) so `tile + bitmap + aux <= totalBytes` holds strictly. |
+| `MAX_AUX_BUDGET_BYTES` | **40 MiB** | Cap for `auxBytes` (`blurBytes + snapshotBytes + sharedScratchShare`, also capped at 25% of `totalBytes`). `LargeBlurCache` trims first against `min(avail - scratchBytes, 75% * avail)` (reserving 25% headroom so blur never starves `layerPool` to zero), shared transient scratch (`layerPool` + effect scratch) is divided across attached renderers without double-counting, and long-lived `tiltSurfaceCache` is independently LRU-capped at **24 MiB** (`MAX_TILT_CACHE_BYTES`) so transient pressure never thrashes cached 3D tilt surfaces. |
+| `MAX_CACHED_ROOTS` / `MAX_CACHED_NODES` | **256 / 60,000** | Hard bounds on `rootSubtreeCache` (`src/core/engine/scene-cache.ts`): single roots exceeding 60,000 nodes are not cached, and shared global caches only clear when the last attached `CanvasRenderer` detaches. |
+
+**Tiered Anti-Flash Bitmap Eviction (`src/core/engine/bitmap-cache.ts`)**:
+To keep **100+ 2K images** free of gray-box flashes within **288 MiB**, `BitmapCache` tracks per-tier LRU timestamps (`lastUsed`), decodes with `MAX_DECODE_JOBS = 4` in LIFO viewport-first order, passes `imageOrientation: "from-image"` to match `image-header.ts` EXIF rotation, guards in-flight jobs with a `generation` counter incremented on `clear()` (preventing post-detach leaks), and evicts in three stages:
+1. **Stage 1 (`2048px` / original tiers)**: Evicted first by oldest tier `lastUsed`. If an asset has no smaller tier cached, `BitmapCache` synchronously downscales the bitmap to a `256px` base mip (`BASE_MIP_TIER`) before closing it (~196 KiB per image, ~98% memory reduction, zero blank-box fallback; trades a small synchronous 256px `drawImage` on eviction for immediate visual continuity).
+2. **Stage 2 (`512px` tiers)**: Evicted second if still over budget, likewise preserving a `256px` base mip.
+3. **Stage 3 (`256px` base mips)**: Evicted only if total bitmap bytes still exceed the hard budget ceiling.
+
+Typical steady-state footprint for 100 × 2K images under 288 MiB: 100 × `256px` base mips (**~20 MiB**) + 35–45 × `512px` active-zone mips (**~35 MiB**) + 6–8 × `2048px` close-up mips (**~100 MiB**) + `TileCache` (**~60 MiB**) + auxiliary surfaces (**≤ 40 MiB**) ≈ **~255 MiB**.
+
 ---
 
 ## 5. UI Design Tokens & Theme
@@ -179,9 +213,10 @@ External AI agents interact with FISH either by reading/writing the `#design-doc
 | :-- | :-- |
 | `window.__fish` | Headless browser bridge: `doc`, `normalize(candidate)`, `validate()`, `check(options?)`, `measure(id)`, `measureAll()`, `layoutDebug()`, `exportCanvasPng()`, `exportCanvasSvg()`. |
 | `core/measure.ts` | Provides canvas-space bounding boxes for elements and resolved instance subtrees without relying on DOM queries. |
-| `core/cli/fish.ts` | CLI for running `check`, `apply`, and headless rendering/exporting outside the workbench UI. |
-| `build-fish-agent-kit.mjs` | Assembles `dist/fish-agent-kit/` from its hand-written source `agent-kit/` (`SKILL.md` + `references/`), plus the compiled schema, CLI, and blank container. |
-| `lib/skill-render.mjs` | Renders the one `SKILL.md` source twice: the archive copy (relative siblings) and the published page at `/skill.md` (absolute links plus the archive digest), and injects the app version and document dialect from their single sources. |
+| `core/cli/` | Internal CLI modules kept for unit tests and local debugging scripts (not bundled into `dist/` or published releases). |
+| `packages/fish-mcp-bridge/` | Local MCP Server (`fish-mcp-bridge`) connecting external AI agents to an open FISH canvas; also hosts the single-file `SKILL.md`. |
+| `src/plugins/_shared/agent-core/dsl.md` | Single Flat DSL specification inlined into the `fish.agent` plugin bundle and served live via `schema_lookup` and MCP `instructions`. |
+| `lib/skill-render.mjs` | Validates that the published `SKILL.md` carries no unrendered template placeholders. |
 
 ---
 

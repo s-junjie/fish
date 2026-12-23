@@ -3,7 +3,13 @@ import { useRefEffect } from "../hooks/lifecycle";
 import { INTERACTION_ATTRIBUTE, interactionTriggerOf, parseInteractionsAttr } from "../../core/dsl/interactions";
 import { PrototypeHost, runInteractions } from "../../core/prototype/engine";
 import { ActiveOverlay } from "../../core/prototype/session";
-import type { Interaction, InteractionTrigger } from "../../core/dsl/types";
+import type { DesignDocument, Interaction, InteractionTrigger } from "../../core/dsl/types";
+import {
+  effectiveNodeInteractions,
+  hitChainAtPoint,
+  nodeClientRect,
+  type PresentStageHitTarget
+} from "./present-hit";
 
 interface UsePrototypeTriggersArgs {
   host: PrototypeHost;
@@ -12,11 +18,14 @@ interface UsePrototypeTriggersArgs {
   overlays: readonly ActiveOverlay[];
   settled: boolean;
   touch: boolean;
+  docRef?: { current: DesignDocument };
+  getStages?: () => PresentStageHitTarget[];
 }
 
 interface HoverRevertState {
   frameId: string | null;
-  triggerEl: Element;
+  triggerId: string;
+  triggerEl: Element | null;
   fallbackRect: DOMRect;
   reverts: Array<() => void>;
 }
@@ -31,8 +40,11 @@ interface TriggerHostWithRevert extends PrototypeHost {
 
 const DRAG_TRIGGER_THRESHOLD_PX = 12;
 
-function sourceIdOf(el: Element): string | undefined {
-  return el.getAttribute("data-element-id") ?? undefined;
+interface ChainItem {
+  id: string;
+  list: Interaction[];
+  domEl: Element | null;
+  rect: () => DOMRect | null;
 }
 
 function asElement(target: EventTarget | null): Element | null {
@@ -67,11 +79,16 @@ export function firstListForTrigger(
   return null;
 }
 
-function collectStageInteractiveNodes(root: Element): Element[] {
-  const nodes: Element[] = [];
-  if (root.hasAttribute(INTERACTION_ATTRIBUTE)) nodes.push(root);
-  nodes.push(...Array.from(root.querySelectorAll(`[${INTERACTION_ATTRIBUTE}]`)));
-  return nodes;
+function firstChainItemForTrigger(
+  chain: readonly ChainItem[],
+  trigger: InteractionTrigger
+): ChainItem | null {
+  for (const item of chain) {
+    if (item.list.some((it) => interactionTriggerOf(it) === trigger)) {
+      return item;
+    }
+  }
+  return null;
 }
 
 function groupDelaysByMs(list: readonly Interaction[]): Array<{ delayMs: number; items: Interaction[] }> {
@@ -98,7 +115,9 @@ export function usePrototypeTriggers({
   pageId,
   overlays,
   settled,
-  touch
+  touch,
+  docRef,
+  getStages
 }: UsePrototypeTriggersArgs) {
   const hostRef = useRef(host);
   hostRef.current = host;
@@ -106,9 +125,12 @@ export function usePrototypeTriggers({
   const overlaysRef = useRef(overlays);
   overlaysRef.current = overlays;
 
+  const getStagesRef = useRef(getStages);
+  getStagesRef.current = getStages;
+
   const clickConsumedRef = useRef(false);
-  const hoveredElementsRef = useRef<Set<Element>>(new Set());
-  const hoveredHoverHostRef = useRef<Element | null>(null);
+  const hoveredItemsRef = useRef<Map<string, ChainItem>>(new Map());
+  const hoveredHoverIdRef = useRef<string | null>(null);
   const hoverStateRef = useRef<HoverRevertState | null>(null);
   const cleanupActiveGestureRef = useRef<(() => void) | null>(null);
 
@@ -120,35 +142,87 @@ export function usePrototypeTriggers({
   const stageKeyRef = useRef(stageKey);
   if (stageKeyRef.current !== stageKey) {
     stageKeyRef.current = stageKey;
-    hoveredElementsRef.current = new Set();
-    hoveredHoverHostRef.current = null;
+    hoveredItemsRef.current = new Map();
+    hoveredHoverIdRef.current = null;
     hoverStateRef.current = null;
     cleanupActiveGestureRef.current?.();
   }
 
+  const resolveChain = useCallback(
+    (e: { target: EventTarget | null; clientX?: number; clientY?: number }): ChainItem[] => {
+      const stages = getStagesRef.current?.() ?? [];
+      if (
+        stages.length > 0 &&
+        docRef?.current &&
+        typeof e.clientX === "number" &&
+        typeof e.clientY === "number"
+      ) {
+        const hit = hitChainAtPoint(stages, e.clientX, e.clientY, docRef.current);
+        if (hit && hit.chain.length > 0) {
+          return hit.chain
+            .filter((item) => item.interactions.length > 0)
+            .map((item) => ({
+              id: item.id,
+              list: item.interactions,
+              domEl: null,
+              rect: () => nodeClientRect(item.stage, item.node)
+            }));
+        }
+      }
+      return interactiveChainAt(e.target).map((el) => ({
+        id: el.getAttribute("data-element-id") ?? "",
+        list: parseInteractionsAttr(el.getAttribute(INTERACTION_ATTRIBUTE)),
+        domEl: el,
+        rect: () => (el.isConnected ? el.getBoundingClientRect() : null)
+      }));
+    },
+    [docRef]
+  );
+
   const stageHost = useRefEffect<HTMLDivElement>(
     (container) => {
       const timers: number[] = [];
-      const activeRoot = settled
-        ? topOverlayFrameId
-          ? container.querySelector(`[data-present-overlay-stage="${CSS.escape(topOverlayFrameId)}"]`)
-          : container.querySelector('[data-present-stage="true"]')
-        : null;
-
-      if (activeRoot) {
-        for (const node of collectStageInteractiveNodes(activeRoot)) {
-          const list = parseInteractionsAttr(node.getAttribute(INTERACTION_ATTRIBUTE));
-          if (list.length === 0) continue;
-          for (const { delayMs, items } of groupDelaysByMs(list)) {
-            timers.push(
-              window.setTimeout(() => {
-                runInteractions(items, "delay", hostRef.current, { sourceElementId: sourceIdOf(node) });
-              }, delayMs)
-            );
+      if (settled) {
+        const stages = getStagesRef.current?.() ?? [];
+        const activeStage = topOverlayFrameId
+          ? stages.find((s) => s.kind === "overlay" && s.frameId === topOverlayFrameId)
+          : stages.find((s) => s.kind === "main");
+        if (activeStage?.scene && docRef?.current) {
+          for (const node of activeStage.scene.nodes) {
+            const list = effectiveNodeInteractions(node.el, docRef.current);
+            if (list.length === 0) continue;
+            for (const { delayMs, items } of groupDelaysByMs(list)) {
+              timers.push(
+                window.setTimeout(() => {
+                  runInteractions(items, "delay", hostRef.current, { sourceElementId: node.id });
+                }, delayMs)
+              );
+            }
+          }
+        } else {
+          const activeRoot = topOverlayFrameId
+            ? container.querySelector(`[data-present-overlay-stage="${CSS.escape(topOverlayFrameId)}"]`)
+            : container.querySelector('[data-present-stage="true"]');
+          if (activeRoot) {
+            const nodes = [
+              ...(activeRoot.hasAttribute(INTERACTION_ATTRIBUTE) ? [activeRoot] : []),
+              ...Array.from(activeRoot.querySelectorAll(`[${INTERACTION_ATTRIBUTE}]`))
+            ];
+            for (const node of nodes) {
+              const list = parseInteractionsAttr(node.getAttribute(INTERACTION_ATTRIBUTE));
+              if (list.length === 0) continue;
+              const srcId = node.getAttribute("data-element-id") ?? undefined;
+              for (const { delayMs, items } of groupDelaysByMs(list)) {
+                timers.push(
+                  window.setTimeout(() => {
+                    runInteractions(items, "delay", hostRef.current, { sourceElementId: srcId });
+                  }, delayMs)
+                );
+              }
+            }
           }
         }
       }
-
       return () => {
         for (const timerId of timers) window.clearTimeout(timerId);
       };
@@ -158,121 +232,124 @@ export function usePrototypeTriggers({
 
   const gestureHost = useRefEffect<HTMLDivElement>(() => () => cleanupActiveGestureRef.current?.());
 
-  const handlePointerDown = useCallback((e: PointerEvent) => {
-    cleanupActiveGestureRef.current?.();
-    if (typeof e.button === "number" && e.button !== 0) {
-      clickConsumedRef.current = false;
-      return;
-    }
-
-    const startX = typeof e.clientX === "number" ? e.clientX : 0;
-    const startY = typeof e.clientY === "number" ? e.clientY : 0;
-    const chain = interactiveChainAt(e.target);
-
-    let pressOverlayFrameId: string | null = null;
-    const pressReverts: Array<() => void> = [];
-    const baseHost = hostRef.current as TriggerHostWithRevert;
-    const pressMatch = firstListForTrigger(chain, "press");
-    const pressHost: TriggerHostWithRevert = {
-      ...baseHost,
-      openOverlay(ovFrameId, interaction) {
-        const opened = Boolean(baseHost.openOverlay?.(ovFrameId, interaction));
-        if (opened) pressOverlayFrameId = ovFrameId;
-        return opened;
-      },
-      changeTo(interaction, sourceElId) {
-        return Boolean(baseHost.changeTo?.(interaction, sourceElId, (fn) => pressReverts.push(fn)));
-      }
-    };
-    const pressHandled = Boolean(
-      pressMatch &&
-        runInteractions(pressMatch.list, "press", pressHost, {
-          sourceElementId: sourceIdOf(pressMatch.element)
-        })
-    );
-    const downMatch = firstListForTrigger(chain, "mouse-down");
-    const downHandled = Boolean(
-      downMatch &&
-        runInteractions(downMatch.list, "mouse-down", hostRef.current, {
-          sourceElementId: sourceIdOf(downMatch.element)
-        })
-    );
-    const dragMatch = firstListForTrigger(chain, "drag");
-
-    clickConsumedRef.current = pressHandled || downHandled;
-
-    if (!pressOverlayFrameId && pressReverts.length === 0 && !dragMatch && typeof window === "undefined") {
-      return;
-    }
-
-    let dragTriggered = false;
-    const revertPress = () => {
-      if (pressOverlayFrameId) {
-        const frameToClose = pressOverlayFrameId;
-        pressOverlayFrameId = null;
-        hostRef.current.closeOverlay?.(frameToClose);
-      }
-      while (pressReverts.length > 0) {
-        pressReverts.pop()?.();
-      }
-    };
-
-    const detach = () => {
-      window.removeEventListener("pointermove", onWindowMove);
-      window.removeEventListener("pointerup", onWindowUp);
-      window.removeEventListener("pointercancel", onWindowCancel);
-      if (cleanupActiveGestureRef.current === abortGesture) {
-        cleanupActiveGestureRef.current = null;
-      }
-    };
-
-    const abortGesture = () => {
-      detach();
-      revertPress();
-    };
-
-    const onWindowMove = (moveEv: PointerEvent) => {
-      if (!dragMatch || dragTriggered) return;
-      if (Math.hypot(moveEv.clientX - startX, moveEv.clientY - startY) < DRAG_TRIGGER_THRESHOLD_PX) {
+  const handlePointerDown = useCallback(
+    (e: PointerEvent) => {
+      cleanupActiveGestureRef.current?.();
+      if (typeof e.button === "number" && e.button !== 0) {
+        clickConsumedRef.current = false;
         return;
       }
-      dragTriggered = true;
-      revertPress();
-      if (
-        runInteractions(dragMatch.list, "drag", hostRef.current, {
-          sourceElementId: sourceIdOf(dragMatch.element)
-        })
-      ) {
-        clickConsumedRef.current = true;
-      }
-    };
 
-    const onWindowUp = (upEv: PointerEvent) => {
-      detach();
-      revertPress();
-      if (!dragTriggered) {
-        const upMatch = firstListForTrigger(interactiveChainAt(upEv.target), "mouse-up");
+      const startX = typeof e.clientX === "number" ? e.clientX : 0;
+      const startY = typeof e.clientY === "number" ? e.clientY : 0;
+      const chain = resolveChain(e);
+
+      let pressOverlayFrameId: string | null = null;
+      const pressReverts: Array<() => void> = [];
+      const baseHost = hostRef.current as TriggerHostWithRevert;
+      const pressMatch = firstChainItemForTrigger(chain, "press");
+      const pressHost: TriggerHostWithRevert = {
+        ...baseHost,
+        openOverlay(ovFrameId, interaction) {
+          const opened = Boolean(baseHost.openOverlay?.(ovFrameId, interaction));
+          if (opened) pressOverlayFrameId = ovFrameId;
+          return opened;
+        },
+        changeTo(interaction, sourceElId) {
+          return Boolean(baseHost.changeTo?.(interaction, sourceElId, (fn) => pressReverts.push(fn)));
+        }
+      };
+      const pressHandled = Boolean(
+        pressMatch &&
+          runInteractions(pressMatch.list, "press", pressHost, {
+            sourceElementId: pressMatch.id || undefined
+          })
+      );
+      const downMatch = firstChainItemForTrigger(chain, "mouse-down");
+      const downHandled = Boolean(
+        downMatch &&
+          runInteractions(downMatch.list, "mouse-down", hostRef.current, {
+            sourceElementId: downMatch.id || undefined
+          })
+      );
+      const dragMatch = firstChainItemForTrigger(chain, "drag");
+
+      clickConsumedRef.current = pressHandled || downHandled;
+
+      if (!pressOverlayFrameId && pressReverts.length === 0 && !dragMatch && typeof window === "undefined") {
+        return;
+      }
+
+      let dragTriggered = false;
+      const revertPress = () => {
+        if (pressOverlayFrameId) {
+          const frameToClose = pressOverlayFrameId;
+          pressOverlayFrameId = null;
+          hostRef.current.closeOverlay?.(frameToClose);
+        }
+        while (pressReverts.length > 0) {
+          pressReverts.pop()?.();
+        }
+      };
+
+      const detach = () => {
+        window.removeEventListener("pointermove", onWindowMove);
+        window.removeEventListener("pointerup", onWindowUp);
+        window.removeEventListener("pointercancel", onWindowCancel);
+        if (cleanupActiveGestureRef.current === abortGesture) {
+          cleanupActiveGestureRef.current = null;
+        }
+      };
+
+      const abortGesture = () => {
+        detach();
+        revertPress();
+      };
+
+      const onWindowMove = (moveEv: PointerEvent) => {
+        if (!dragMatch || dragTriggered) return;
+        if (Math.hypot(moveEv.clientX - startX, moveEv.clientY - startY) < DRAG_TRIGGER_THRESHOLD_PX) {
+          return;
+        }
+        dragTriggered = true;
+        revertPress();
         if (
-          upMatch &&
-          runInteractions(upMatch.list, "mouse-up", hostRef.current, {
-            sourceElementId: sourceIdOf(upMatch.element)
+          runInteractions(dragMatch.list, "drag", hostRef.current, {
+            sourceElementId: dragMatch.id || undefined
           })
         ) {
           clickConsumedRef.current = true;
         }
-      }
-    };
+      };
 
-    const onWindowCancel = () => {
-      abortGesture();
-      clickConsumedRef.current = false;
-    };
+      const onWindowUp = (upEv: PointerEvent) => {
+        detach();
+        revertPress();
+        if (!dragTriggered) {
+          const upMatch = firstChainItemForTrigger(resolveChain(upEv), "mouse-up");
+          if (
+            upMatch &&
+            runInteractions(upMatch.list, "mouse-up", hostRef.current, {
+              sourceElementId: upMatch.id || undefined
+            })
+          ) {
+            clickConsumedRef.current = true;
+          }
+        }
+      };
 
-    cleanupActiveGestureRef.current = abortGesture;
-    if (dragMatch) window.addEventListener("pointermove", onWindowMove);
-    window.addEventListener("pointerup", onWindowUp);
-    window.addEventListener("pointercancel", onWindowCancel);
-  }, []);
+      const onWindowCancel = () => {
+        abortGesture();
+        clickConsumedRef.current = false;
+      };
+
+      cleanupActiveGestureRef.current = abortGesture;
+      if (dragMatch) window.addEventListener("pointermove", onWindowMove);
+      window.addEventListener("pointerup", onWindowUp);
+      window.addEventListener("pointercancel", onWindowCancel);
+    },
+    [resolveChain]
+  );
 
   const handlePointerMove = useCallback(
     (e: PointerEvent) => {
@@ -284,9 +361,10 @@ export function usePrototypeTriggers({
         const overlayAlive = activeHover.frameId
           ? overlaysRef.current.some((ov) => ov.frameId === activeHover.frameId)
           : false;
-        const triggerRect = activeHover.triggerEl.isConnected
-          ? activeHover.triggerEl.getBoundingClientRect()
-          : activeHover.fallbackRect;
+        const triggerRect =
+          activeHover.triggerEl && activeHover.triggerEl.isConnected
+            ? activeHover.triggerEl.getBoundingClientRect()
+            : activeHover.fallbackRect;
         const overTrigger =
           typeof e.clientX === "number" &&
           typeof e.clientY === "number" &&
@@ -298,7 +376,7 @@ export function usePrototypeTriggers({
         );
         if (!overTrigger && !overOverlayStage) {
           hoverStateRef.current = null;
-          hoveredHoverHostRef.current = null;
+          hoveredHoverIdRef.current = null;
           if (overlayAlive && activeHover.frameId) {
             hostRef.current.closeOverlay?.(activeHover.frameId);
           }
@@ -306,33 +384,36 @@ export function usePrototypeTriggers({
         }
       }
 
-      const nextChain = interactiveChainAt(target);
-      const nextSet = new Set(nextChain);
-      const prevSet = hoveredElementsRef.current;
+      const nextChain = resolveChain(e);
+      const nextMap = new Map<string, ChainItem>();
+      for (const item of nextChain) nextMap.set(item.id, item);
+      const prevMap = hoveredItemsRef.current;
 
       if (settled) {
-        for (const prevEl of prevSet) {
-          if (nextSet.has(prevEl) || !prevEl.isConnected) continue;
-          const list = parseInteractionsAttr(prevEl.getAttribute(INTERACTION_ATTRIBUTE));
-          if (list.length > 0) {
-            runInteractions(list, "mouse-leave", hostRef.current, { sourceElementId: sourceIdOf(prevEl) });
+        for (const [prevId, prevItem] of prevMap) {
+          if (nextMap.has(prevId)) continue;
+          if (prevItem.list.length > 0) {
+            runInteractions(prevItem.list, "mouse-leave", hostRef.current, {
+              sourceElementId: prevId || undefined
+            });
           }
         }
         for (let i = nextChain.length - 1; i >= 0; i--) {
-          const el = nextChain[i];
-          if (prevSet.has(el)) continue;
-          const list = parseInteractionsAttr(el.getAttribute(INTERACTION_ATTRIBUTE));
-          if (list.length > 0) {
-            runInteractions(list, "mouse-enter", hostRef.current, { sourceElementId: sourceIdOf(el) });
+          const item = nextChain[i];
+          if (prevMap.has(item.id)) continue;
+          if (item.list.length > 0) {
+            runInteractions(item.list, "mouse-enter", hostRef.current, {
+              sourceElementId: item.id || undefined
+            });
           }
         }
       }
-      hoveredElementsRef.current = nextSet;
+      hoveredItemsRef.current = nextMap;
 
-      const hoverMatch = firstListForTrigger(nextChain, "hover");
-      const nextHoverHost = hoverMatch?.element ?? null;
-      if (nextHoverHost !== hoveredHoverHostRef.current) {
-        hoveredHoverHostRef.current = nextHoverHost;
+      const hoverMatch = firstChainItemForTrigger(nextChain, "hover");
+      const nextHoverId = hoverMatch?.id ?? null;
+      if (nextHoverId !== hoveredHoverIdRef.current) {
+        hoveredHoverIdRef.current = nextHoverId;
         if (hoverMatch && settled) {
           let openedFrameId: string | null = null;
           const hoverReverts: Array<() => void> = [];
@@ -349,37 +430,49 @@ export function usePrototypeTriggers({
             }
           };
           runInteractions(hoverMatch.list, "hover", hoverHost, {
-            sourceElementId: sourceIdOf(hoverMatch.element)
+            sourceElementId: hoverMatch.id || undefined
           });
           if (openedFrameId || hoverReverts.length > 0) {
+            const rect = hoverMatch.rect() ?? {
+              x: 0,
+              y: 0,
+              left: 0,
+              top: 0,
+              right: 0,
+              bottom: 0,
+              width: 0,
+              height: 0,
+              toJSON: () => ({})
+            };
             hoverStateRef.current = {
               frameId: openedFrameId,
-              triggerEl: hoverMatch.element,
-              fallbackRect: hoverMatch.element.getBoundingClientRect(),
+              triggerId: hoverMatch.id,
+              triggerEl: hoverMatch.domEl,
+              fallbackRect: rect,
               reverts: hoverReverts
             };
           }
         }
       }
     },
-    [settled, touch]
+    [settled, touch, resolveChain]
   );
 
   const handlePointerLeave = useCallback(() => {
     const activeHover = hoverStateRef.current;
     hoverStateRef.current = null;
-    hoveredHoverHostRef.current = null;
+    hoveredHoverIdRef.current = null;
     if (activeHover) {
       if (activeHover.frameId) hostRef.current.closeOverlay?.(activeHover.frameId);
       for (const revert of activeHover.reverts) revert();
     }
-    const prevSet = hoveredElementsRef.current;
-    hoveredElementsRef.current = new Set();
-    for (const prevEl of prevSet) {
-      if (!prevEl.isConnected) continue;
-      const list = parseInteractionsAttr(prevEl.getAttribute(INTERACTION_ATTRIBUTE));
-      if (list.length > 0) {
-        runInteractions(list, "mouse-leave", hostRef.current, { sourceElementId: sourceIdOf(prevEl) });
+    const prevMap = hoveredItemsRef.current;
+    hoveredItemsRef.current = new Map();
+    for (const [prevId, prevItem] of prevMap) {
+      if (prevItem.list.length > 0) {
+        runInteractions(prevItem.list, "mouse-leave", hostRef.current, {
+          sourceElementId: prevId || undefined
+        });
       }
     }
   }, []);
@@ -397,6 +490,7 @@ export function usePrototypeTriggers({
   return {
     stageHost,
     gestureHost,
+    resolveChain,
     handlePointerDown,
     handlePointerMove,
     handlePointerLeave,

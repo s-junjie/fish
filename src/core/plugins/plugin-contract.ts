@@ -42,6 +42,26 @@ export interface PluginCommentsBridge {
   replace?: (doc: FishCommentsDocument) => void;
 }
 
+export interface PluginMcpGrant {
+  endpoint: string;
+  token: string;
+  sessionId?: string;
+}
+
+export interface PluginMcpBootstrap {
+  getGrant: () => PluginMcpGrant | null;
+  subscribeGrant: (cb: (grant: PluginMcpGrant | null) => void) => () => void;
+}
+
+export interface PluginMcpStatus {
+  phase: "off" | "connecting" | "connected" | "error";
+  mode: "off" | "hosted" | "local";
+  endpoint?: string;
+  error?: string;
+  activeTool?: string | null;
+  agentName?: string | null;
+}
+
 export interface PluginHeaderControls {
   onNewChat?: () => void;
   onOpenSettings?: () => void;
@@ -74,6 +94,11 @@ export interface PluginHostContext {
   consumeHandoff?: (id: number) => void;
   checkLive?: (options?: { strict?: boolean; geometry?: boolean; ink?: boolean; strictAssets?: boolean }) => Promise<CheckReport>;
   exportCanvasPng?: (options?: ExportOptions) => Promise<string | null>;
+  exportCanvasSvg?: (options?: ExportOptions) => Promise<string | null>;
+  mcpBootstrap?: PluginMcpBootstrap;
+  reportMcpStatus?: (status: PluginMcpStatus) => void;
+  saveToBridge?: () => Promise<{ ok: boolean; error?: string }>;
+  isCanvasDragging?: () => boolean;
   comments?: PluginCommentsBridge;
   setHeaderControls?: (controls: PluginHeaderControls | null) => void;
 }

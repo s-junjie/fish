@@ -115,32 +115,11 @@ export type PastePlacement =
   | { kind: "beside-original" }
   | { kind: "onto-canvas" };
 
-export function resolvePastePlacement(
-  elements: DesignElement[],
-  sources: readonly DesignElement[],
-  selectedIds: Iterable<string>
-): PastePlacement {
-  const selected = Array.from(new Set(selectedIds))
-    .map((id) => findElementById(elements, id))
-    .filter((el): el is DesignElement => Boolean(el));
-
-  const containerIds = selected
-    .filter((el): el is ContainerElement => isContainer(el) && !el.locked)
-    .filter((el) => !sources.some((s) => s.id === el.id))
-    .map((el) => el.id);
-
-  if (containerIds.length > 0) return { kind: "into", containerIds };
-
-  if (selected.length === 0) return { kind: "onto-canvas" };
-
-  const allAtPageRoot = sources.every((s) => !findParentById(elements, s.id));
-  return allAtPageRoot ? { kind: "beside-original" } : { kind: "onto-canvas" };
+export interface ResolvePasteOptions {
+  viewport?: Rect;
 }
 
-export function offsetCenteringSourcesIn(
-  sources: readonly DesignElement[],
-  target: Rect
-): { x: number; y: number } {
+export function computeSourcesBounds(sources: readonly DesignElement[]): Rect | null {
   let minX = Infinity;
   let minY = Infinity;
   let maxX = -Infinity;
@@ -154,10 +133,154 @@ export function offsetCenteringSourcesIn(
     maxY = Math.max(maxY, box.y + box.height);
   }
 
-  if (!Number.isFinite(minX)) return { x: 0, y: 0 };
+  if (!Number.isFinite(minX)) return null;
+  return { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
+}
+
+export function containerLocalInnerBox(container: ContainerElement): Rect {
+  const padding = layoutOf(container)?.padding;
+  if (padding === undefined) {
+    return { x: 0, y: 0, width: container.width, height: container.height };
+  }
+  const [top, right, bottom, left] =
+    typeof padding === "number" ? [padding, padding, padding, padding] : padding;
   return {
-    x: Math.round(target.x + target.width / 2 - (minX + maxX) / 2),
-    y: Math.round(target.y + target.height / 2 - (minY + maxY) / 2)
+    x: left,
+    y: top,
+    width: Math.max(0, container.width - left - right),
+    height: Math.max(0, container.height - top - bottom)
+  };
+}
+
+export function worldBoxOfContainer(
+  elements: readonly DesignElement[],
+  container: ContainerElement
+): Rect {
+  const origin = computeParentOrigin(elements as DesignElement[], container.id);
+  return {
+    x: origin.x + container.x,
+    y: origin.y + container.y,
+    width: container.width,
+    height: container.height
+  };
+}
+
+export function isRectNearViewport(rect: Rect, viewport: Rect): boolean {
+  const gapX = Math.max(0, rect.x - (viewport.x + viewport.width), viewport.x - (rect.x + rect.width));
+  const gapY = Math.max(0, rect.y - (viewport.y + viewport.height), viewport.y - (rect.y + rect.height));
+  return gapX <= viewport.width * 0.5 && gapY <= viewport.height * 0.5;
+}
+
+export function visibleLocalBox(
+  elements: readonly DesignElement[],
+  container: ContainerElement,
+  viewport?: Rect
+): Rect {
+  const inner = containerLocalInnerBox(container);
+  if (!viewport) return inner;
+  const origin = computeParentOrigin(elements as DesignElement[], container.id);
+  const worldInner: Rect = {
+    x: origin.x + container.x + inner.x,
+    y: origin.y + container.y + inner.y,
+    width: inner.width,
+    height: inner.height
+  };
+  const visX = Math.max(worldInner.x, viewport.x);
+  const visY = Math.max(worldInner.y, viewport.y);
+  const visR = Math.min(worldInner.x + worldInner.width, viewport.x + viewport.width);
+  const visB = Math.min(worldInner.y + worldInner.height, viewport.y + viewport.height);
+  if (visR > visX && visB > visY) {
+    return {
+      x: visX - (origin.x + container.x),
+      y: visY - (origin.y + container.y),
+      width: visR - visX,
+      height: visB - visY
+    };
+  }
+  return inner;
+}
+
+export function offsetMatchingContainerAxes(
+  sources: readonly DesignElement[],
+  inner: Rect,
+  centerTarget: Rect
+): { x: number; y: number } {
+  const bounds = computeSourcesBounds(sources);
+  if (!bounds) return { x: 0, y: 0 };
+
+  const fitsX = bounds.x + bounds.width > inner.x && bounds.x < inner.x + inner.width;
+  const fitsY = bounds.y + bounds.height > inner.y && bounds.y < inner.y + inner.height;
+
+  return {
+    x: fitsX ? 0 : Math.round(centerTarget.x + centerTarget.width / 2 - (bounds.x + bounds.width / 2)),
+    y: fitsY ? 0 : Math.round(centerTarget.y + centerTarget.height / 2 - (bounds.y + bounds.height / 2))
+  };
+}
+
+export function resolvePastePlacement(
+  elements: DesignElement[],
+  sources: readonly DesignElement[],
+  selectedIds: Iterable<string>,
+  options?: ResolvePasteOptions
+): PastePlacement {
+  const selected = Array.from(new Set(selectedIds))
+    .map((id) => findElementById(elements, id))
+    .filter((el): el is DesignElement => Boolean(el));
+
+  const selectedContainers = selected
+    .filter((el): el is ContainerElement => isContainer(el) && !el.locked)
+    .filter((el) => !sources.some((s) => s.id === el.id));
+
+  if (selectedContainers.length > 0) {
+    const eligible = options?.viewport
+      ? selectedContainers.filter((c) => isRectNearViewport(worldBoxOfContainer(elements, c), options.viewport!))
+      : selectedContainers;
+    if (eligible.length > 0) {
+      return { kind: "into", containerIds: eligible.map((el) => el.id) };
+    }
+    return { kind: "onto-canvas" };
+  }
+
+  if (selected.length === 0) return { kind: "onto-canvas" };
+
+  const allAtPageRoot = sources.every((s) => !findParentById(elements, s.id));
+  if (allAtPageRoot) return { kind: "beside-original" };
+
+  const sourceParents = sources.map((s) => findParentById(elements, s.id));
+  if (sourceParents.every((p): p is ContainerElement => Boolean(p && !p.locked))) {
+    const parentIds = new Set(sourceParents.map((p) => p!.id));
+    const sharesParentWithSelection = selected.some((el) => {
+      const p = findParentById(elements, el.id);
+      return Boolean(p && parentIds.has(p.id));
+    });
+    if (sharesParentWithSelection) return { kind: "beside-original" };
+  }
+
+  const siblingContainerIds: string[] = [];
+  for (const el of selected) {
+    if (sources.some((s) => s.id === el.id)) continue;
+    const parent = findParentById(elements, el.id);
+    if (!parent || !isContainer(parent) || parent.locked) continue;
+    if (siblingContainerIds.includes(parent.id)) continue;
+    if (options?.viewport && !isRectNearViewport(worldBoxOfContainer(elements, parent), options.viewport)) continue;
+    siblingContainerIds.push(parent.id);
+  }
+  if (siblingContainerIds.length > 0) {
+    return { kind: "into", containerIds: siblingContainerIds };
+  }
+
+  return { kind: "onto-canvas" };
+}
+
+export function offsetCenteringSourcesIn(
+  sources: readonly DesignElement[],
+  target: Rect
+): { x: number; y: number } {
+  const bounds = computeSourcesBounds(sources);
+  if (!bounds) return { x: 0, y: 0 };
+  return {
+    x: Math.round(target.x + target.width / 2 - (bounds.x + bounds.width / 2)),
+    y: Math.round(target.y + target.height / 2 - (bounds.y + bounds.height / 2))
   };
 }
 
@@ -309,47 +432,11 @@ export function insertClonesIntoContainer(
         translateTreeInPlace(clone, 20, 20);
       }
     } else {
-      let minX = Infinity;
-      let minY = Infinity;
-      let maxX = -Infinity;
-      let maxY = -Infinity;
-
+      const inner = containerLocalInnerBox(target);
+      const centerBox = visibleLocalBox(elements, target, options?.viewport);
+      const delta = offsetMatchingContainerAxes(clones, inner, centerBox);
       for (const clone of clones) {
-        const box = elementAABB(clone);
-        minX = Math.min(minX, box.x);
-        minY = Math.min(minY, box.y);
-        maxX = Math.max(maxX, box.x + box.width);
-        maxY = Math.max(maxY, box.y + box.height);
-      }
-
-      const completelyOutside = maxX <= 0 || minX >= target.width || maxY <= 0 || minY >= target.height;
-      if (completelyOutside) {
-        let targetBox: Rect = { x: 0, y: 0, width: target.width, height: target.height };
-        if (options?.viewport) {
-          const origin = computeParentOrigin(elements, target.id);
-          const worldTarget: Rect = {
-            x: origin.x + target.x,
-            y: origin.y + target.y,
-            width: target.width,
-            height: target.height
-          };
-          const visX = Math.max(worldTarget.x, options.viewport.x);
-          const visY = Math.max(worldTarget.y, options.viewport.y);
-          const visR = Math.min(worldTarget.x + worldTarget.width, options.viewport.x + options.viewport.width);
-          const visB = Math.min(worldTarget.y + worldTarget.height, options.viewport.y + options.viewport.height);
-          if (visR > visX && visB > visY) {
-            targetBox = {
-              x: visX - worldTarget.x,
-              y: visY - worldTarget.y,
-              width: visR - visX,
-              height: visB - visY
-            };
-          }
-        }
-        const delta = offsetCenteringSourcesIn(clones, targetBox);
-        for (const clone of clones) {
-          translateTreeInPlace(clone, delta.x, delta.y);
-        }
+        translateTreeInPlace(clone, delta.x, delta.y);
       }
     }
   }

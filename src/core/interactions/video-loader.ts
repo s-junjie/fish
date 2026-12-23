@@ -3,6 +3,7 @@ import { getActivePage } from "../dsl/document-ops";
 import { createId } from "../id";
 import { flattenElements } from "../geometry/tree-ops";
 import { externalFetch } from "../net/external-fetch";
+import { registerVideoBlob } from "../engine/video-poster-cache";
 import {
   MAX_VIDEO_EDGE,
   computeVideoTargetSize,
@@ -193,6 +194,7 @@ export async function loadVideoFromFile(
   const { width, height } = computeVideoTargetSize(naturalW, naturalH, MAX_VIDEO_EDGE);
 
   const dataUri = await blobToDataUri(file);
+  registerVideoBlob(dataUri, file);
   const assetId = createId("asset");
   const name = (file as File).name ? (file as File).name.replace(/\.[^/.]+$/, "") : defaultName;
 
@@ -290,6 +292,7 @@ export async function embedExternalVideoAsset(asset: AssetRef): Promise<AssetRef
   }
   const blob = await response.blob();
   const dataUri = await blobToDataUri(blob);
+  registerVideoBlob(dataUri, blob);
   const { width, height, duration } = await measureVideoIntrinsicSize(blob);
 
   return {

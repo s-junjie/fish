@@ -69,7 +69,6 @@ jobs:
             fi
           fi
           echo "value=${VERSION}" >> "${GITHUB_OUTPUT}"
-          echo "FISH_KIT_URL=${ORIGIN}/kit/fish-agent-kit-${VERSION}.zip" >> "${GITHUB_ENV}"
 
       - name: Install dependencies
         run: npm ci
@@ -90,13 +89,6 @@ jobs:
           set -euo pipefail
           export FISH_UPDATE_MANIFEST_URL="${ORIGIN}/stable/manifest.json"
           npm run build
-          # A kit whose bundle lost its origin answers "there is nothing to
-          # compare against", which reads exactly like being current. Nothing
-          # downstream notices, so the artifact is asked directly.
-          grep -qF "${ORIGIN}/stable/manifest.json" dist/fish-agent-kit/tools/fish.cjs || {
-            echo "::error::the kit bundle does not carry ${ORIGIN}/stable/manifest.json — its freshness check would have nothing to ask"
-            exit 1
-          }
 
       - name: Isolated artifact tests
         run: npm run test:isolated
@@ -110,10 +102,8 @@ jobs:
             --shell dist/index.html \
             --out dist/manifest.json
 
-      - name: Pack catalog and agent kit
-        run: |
-          npm run release:catalog
-          npm run release:kit
+      - name: Build plugin catalog
+        run: npm run release:catalog
 
       - name: Assemble the site
         run: npm run release:assemble -- --origin "${ORIGIN}"
@@ -168,7 +158,6 @@ jobs:
           mkdir -p release-assets
           cp "release-site/shell/${VERSION}/index.html" release-assets/blank.fish.html
           cp "release-site/manifests/${VERSION}.json" release-assets/manifest.json
-          cp "release-site/kit/fish-agent-kit-${VERSION}.zip" release-assets/
           cp dist-plugins/fish-figma-plugin.zip release-assets/
           cp dist-plugins/fish-chrome-extension.zip release-assets/
           cp release-site/skill.md release-assets/SKILL.md

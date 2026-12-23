@@ -438,6 +438,71 @@ describe("pasting a fragment into a foreign document", () => {
     expect(pasted.y).toBe(125);
   });
 
+  it("centres in local coordinates when the target frame is offset on the canvas", () => {
+    const rect: DesignElement = { id: "r1", type: "rect", x: 30, y: 70, width: 200, height: 150 };
+    const frame: FrameElement = {
+      id: "f1",
+      type: "frame",
+      x: 1000,
+      y: 500,
+      width: 600,
+      height: 400,
+      children: []
+    };
+    const viewport = { x: 800, y: 300, width: 1200, height: 800 };
+    const { doc, newIds } = paste(makeDoc([frame]), makeDoc([rect]), [rect], ["f1"], viewport);
+    const pasted = findElementById(getActivePage(next(doc)).children, newIds[0])!;
+    expect(pasted.x).toBe(200);
+    expect(pasted.y).toBe(125);
+  });
+
+  it("falls back to the viewport center when the selected frame is far off-screen", () => {
+    const rect: DesignElement = { id: "r1", type: "rect", x: 30, y: 70, width: 200, height: 150 };
+    const farFrame: FrameElement = {
+      id: "f_far",
+      type: "frame",
+      x: 5000,
+      y: 5000,
+      width: 600,
+      height: 400,
+      children: []
+    };
+    const viewport = { x: 0, y: 0, width: 800, height: 600 };
+    const { doc, newIds } = paste(makeDoc([farFrame]), makeDoc([rect]), [rect], ["f_far"], viewport);
+    const roots = getActivePage(next(doc)).children;
+    const targetFrame = findElementById(roots, "f_far") as FrameElement;
+    const pasted = findElementById(roots, newIds[0])!;
+    expect(targetFrame.children).toHaveLength(0);
+    expect(pasted.x).toBe(300);
+    expect(pasted.y).toBe(225);
+  });
+
+  it("clones independently with unique ids when pasting into multiple selected frames", () => {
+    const rect: DesignElement = { id: "r1", type: "rect", x: 30, y: 70, width: 200, height: 150 };
+    const f1: FrameElement = { id: "f1", type: "frame", x: 0, y: 0, width: 400, height: 300, children: [] };
+    const f2: FrameElement = { id: "f2", type: "frame", x: 500, y: 0, width: 600, height: 400, children: [] };
+    const viewport = { x: 0, y: 0, width: 1200, height: 800 };
+    const { doc, newIds } = paste(makeDoc([f1, f2]), makeDoc([rect]), [rect], ["f1", "f2"], viewport);
+    const roots = getActivePage(next(doc)).children;
+    const first = (findElementById(roots, "f1") as FrameElement).children[0];
+    const second = (findElementById(roots, "f2") as FrameElement).children[0];
+    expect(new Set(newIds).size).toBe(2);
+    expect(first.id).not.toBe(second.id);
+    expect([first.x, first.y]).toEqual([100, 75]);
+    expect([second.x, second.y]).toEqual([200, 125]);
+  });
+
+  it("parks carried masters horizontally aligned with the pasted content", () => {
+    const source = makeDoc([richMaster("cmp1", labelIn("cmp1")), instanceOf("cmp1")]);
+    const viewport = { x: 1000, y: 500, width: 800, height: 600 };
+    const { doc, newIds } = paste(makeDoc([]), source, [getActivePage(source).children[1]], [], viewport);
+    const roots = getActivePage(next(doc)).children;
+    const master = roots.find((e) => e.type === "component")!;
+    const instance = findElementById(roots, newIds[0])!;
+    expect(master.x).toBe(instance.x);
+    expect(master.y + master.height).toBeLessThanOrEqual(instance.y);
+  });
+
   it("parks carried masters behind the content and above it on the canvas", () => {
     const source = makeDoc([richMaster("cmp1", labelIn("cmp1")), instanceOf("cmp1")]);
     const { doc } = paste(makeDoc([]), source, [getActivePage(source).children[1]]);

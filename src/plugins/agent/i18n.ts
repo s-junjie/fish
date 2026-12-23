@@ -21,6 +21,7 @@ export interface AgentStrings {
   apiKeyLocalHint: string;
   apiKeyStoredPlaceholder: string;
   apiKeyLockedPlaceholder: string;
+  apiKeyEndpointChangedPlaceholder: string;
   clearKey: string;
   vaultDeviceOn: string;
   vaultUnavailable: string;
@@ -144,6 +145,23 @@ export interface AgentStrings {
   insufficientBalanceHint: string;
   aborted: string;
   noModelSelected: string;
+  mcpTitle: string;
+  mcpHint: string;
+  mcpLiveLink: string;
+  mcpStatusConnected: (endpoint: string) => string;
+  mcpStatusConnecting: string;
+  mcpStatusOff: string;
+  mcpStatusError: (msg: string) => string;
+  mcpStatusBridgeNotRunning: (endpoint: string) => string;
+  mcpEnable: string;
+  mcpDisable: string;
+  mcpCopyConfig: string;
+  mcpCopyHint: string;
+  mcpCopied: string;
+  mcpAgentActive: (name: string) => string;
+  mcpAgentIdle: string;
+  mcpBadgeLive: string;
+  mcpBadgeActive: string;
   providers: {
     openai: string;
     anthropic: string;
@@ -174,13 +192,14 @@ const en: AgentStrings = {
   baseUrlLabel: "Endpoint URL",
   apiKeyLabel: "API Key",
   apiKeyPlaceholder: "sk-… / AIza… / sk-ant-…",
-  apiKeyLocalHint: "Encrypted before saving in this browser. Prefer a scoped, revocable key.",
+  apiKeyLocalHint: "Encrypted before saving in this browser. Set a passphrase to lock saved keys; prefer a scoped, revocable key.",
   apiKeyStoredPlaceholder: "Saved key (encrypted). Type a new key to replace.",
   apiKeyLockedPlaceholder: "Saved key is locked. Unlock to replace.",
+  apiKeyEndpointChangedPlaceholder: "Provider or endpoint changed. Enter the key again.",
   clearKey: "Clear Key",
-  vaultDeviceOn: "API keys are encrypted and saved in this browser",
+  vaultDeviceOn: "Keys are saved encrypted in this browser. Set a passphrase to lock them.",
   vaultUnavailable: "This environment cannot encrypt saved keys; keys stay for this session only",
-  vaultPassphraseOn: "Passphrase protection is on",
+  vaultPassphraseOn: "Passphrase protection is on. Keys lock after 30 minutes idle.",
   vaultLocked: "API keys are locked",
   vaultUnlock: "Unlock",
   vaultLockNow: "Lock now",
@@ -331,6 +350,23 @@ const en: AgentStrings = {
     "Upstream rejected the request because the account balance or quota is insufficient (429). Top up the provider account or switch API key/model.",
   aborted: "Stopped.",
   noModelSelected: "Connect an API key and select a model in Settings first.",
+  mcpTitle: "MCP Server",
+  mcpHint: "Let external agents edit this open document through the local bridge.",
+  mcpLiveLink: "MCP Server",
+  mcpStatusConnected: (endpoint) => `Bridge connected · ${endpoint}`,
+  mcpStatusConnecting: "Bridge connecting…",
+  mcpStatusOff: "Bridge off",
+  mcpStatusError: (msg) => `Unavailable: ${msg}`,
+  mcpStatusBridgeNotRunning: (endpoint) => `Local bridge not running (${endpoint}) · retrying…`,
+  mcpEnable: "Enable",
+  mcpDisable: "Disable",
+  mcpCopyConfig: "Copy MCP Config",
+  mcpCopyHint: "Copy MCP Config and send to your agent to connect.",
+  mcpCopied: "Copied",
+  mcpAgentActive: (name) => `Agent connected · ${name}`,
+  mcpAgentIdle: "Waiting for an external agent",
+  mcpBadgeLive: "MCP · Live",
+  mcpBadgeActive: "MCP · Active",
   providers: {
     openai: "OpenAI",
     anthropic: "Anthropic",

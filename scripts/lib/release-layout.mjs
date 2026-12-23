@@ -8,10 +8,8 @@ export const MANIFEST_DIR = "manifests";
 export const STABLE_MANIFEST = "stable/manifest.json";
 export const STABLE_SHELL = "stable/fish.html";
 export const CATALOG_PATH = "catalog.json";
-export const KIT_DIR = "kit";
 export const SKILL_DIR = "skill";
 export const STABLE_SKILL = "skill.md";
-export const STABLE_KIT = "stable/fish-agent-kit.zip";
 export const SUMS_PATH = "sha256sums.txt";
 export const HEADERS_PATH = "_headers";
 
@@ -23,16 +21,8 @@ export function manifestPath(version) {
   return `${MANIFEST_DIR}/${version}.json`;
 }
 
-export function kitPath(version) {
-  return `${KIT_DIR}/fish-agent-kit-${version}.zip`;
-}
-
 export function skillPath(version) {
   return `${SKILL_DIR}/${version}/SKILL.md`;
-}
-
-export function skillRefPath(version, name) {
-  return `${SKILL_DIR}/${version}/references/${name}`;
 }
 
 export function pluginPath(id, version) {

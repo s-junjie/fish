@@ -14,12 +14,7 @@ import { paintGhostLabel, paintImageUri, paintRowLabel, paintSwatchBackground } 
 import { STROKE_PAINT_TABS } from "../paint-kind";
 import { renderStylePreview } from "./StylePreview";
 import { StylePill } from "./StylePill";
-import {
-  PAINT_ROW_RULE_IDLE,
-  PAINT_ROW_RULE_OPEN,
-  PAINT_ROW_CLASS
-} from "./paint-row-style";
-import { addTokenToDoc, bindCompositeStrokeStyle, unbindCompositeStrokeStyle } from "../../core/interactions/style-ops";
+import { bindCompositeStrokeStyle, unbindCompositeStrokeStyle } from "../../core/interactions/style-ops";
 import { colorTokenColor } from "../../core/interactions/token-ops";
 import { bindNumberTokenToElement, unbindNumberTokenFromElement, findNumberToken } from "../../core/interactions/number-token-ops";
 import { NumberTokenPicker } from "./NumberTokenPicker";
@@ -31,6 +26,7 @@ import { setGradientEditTarget } from "../hooks/gradient-edit";
 import { Section } from "./SectionHeader";
 import { Button } from "../Button";
 import { ColorRow } from "./ColorRow";
+import { ensureDocToken } from "./doc-token";
 
 const STROKE_SWATCH_FALLBACK = "#000000";
 
@@ -135,7 +131,9 @@ export function StrokeSection({
       ? paint.color
       : paint.type === "pattern"
         ? paint.foreground
-        : (paint as { from?: string }).from || STROKE_SWATCH_FALLBACK;
+        : paint.type === "shader"
+          ? STROKE_SWATCH_FALLBACK
+          : (paint as { from?: string }).from || STROKE_SWATCH_FALLBACK;
 
   const handleAddStroke = () => {
     const lastStroke = strokes[strokes.length - 1];
@@ -194,10 +192,7 @@ export function StrokeSection({
   const handleBindToken = (index: number, token: ColorToken) => {
     const stroke = strokes[index];
     if (!stroke) return;
-    const exists = (docRef.current.tokens || []).some((t) => t.id === token.id);
-    if (!exists) {
-      docRef.current = addTokenToDoc(docRef.current, token);
-    }
+    ensureDocToken(docRef, token);
     const color = colorTokenColor(token, docRef.current.activeTheme, docRef.current.tokens);
     handleUpdateStroke(
       index,
@@ -383,11 +378,12 @@ export function StrokeSection({
             const isSettingsOpen = settingsOpen?.index === idx;
             const strokePaint = paintOf(stroke);
             const isSolid = strokePaint.type === "solid";
-            const isEditable = isSolid || isGradientPaint(strokePaint) || strokePaint.type === "pattern";
+            const isEditable = isSolid || isGradientPaint(strokePaint) || strokePaint.type === "pattern" || strokePaint.type === "shader";
             const swatchBackground = paintSwatchBackground(
               strokePaint,
               stroke.color || STROKE_SWATCH_FALLBACK,
-              imageUriOf
+              imageUriOf,
+              docRef.current.shaders
             );
             const dropIndicator = (
               <PaintDropIndicator
@@ -395,9 +391,6 @@ export function StrokeSection({
                 isLast={uiPos === rows.length - 1}
               />
             );
-            const stateClass = `${isOpen || isSettingsOpen ? PAINT_ROW_RULE_OPEN : PAINT_ROW_RULE_IDLE} ${
-              !isEnabled ? "opacity-50" : ""
-            } ${dragUi?.fromUi === uiPos ? "opacity-40" : ""}`;
 
             return (
               <div key={idx}>
@@ -517,9 +510,7 @@ export function StrokeSection({
           currentValue={strokes[strokeWidthPicker.index]?.width || 1}
           category="stroke"
           onSelect={(tok) => {
-            if (!docRef.current.tokens?.some((t) => t.id === tok.id)) {
-              docRef.current = addTokenToDoc(docRef.current, tok);
-            }
+            ensureDocToken(docRef, tok);
             onMutate((el) => {
               const bound = bindNumberTokenToElement(el, "strokeWidth", tok.id, tok.value);
               const nextStrokes = ((bound as any).strokes || []).map((s: Stroke) =>

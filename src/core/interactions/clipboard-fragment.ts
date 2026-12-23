@@ -1,4 +1,4 @@
-import { AssetRef, ComponentElement, ContainerElement, DesignDocument, DesignElement, DesignStyle, DesignToken, InstanceElement } from "../dsl/types";
+import { AssetRef, ComponentElement, DesignDocument, DesignElement, DesignStyle, DesignToken, InstanceElement } from "../dsl/types";
 import { getActivePage, updateActivePageElements } from "../dsl/document-ops";
 import { STYLE_BINDING_FIELDS } from "../dsl/constants";
 import { createId } from "../id";
@@ -13,9 +13,11 @@ import { elementAABB } from "../geometry/element-bounds";
 import type { Rect } from "../geometry/bounds";
 import { relayoutDocumentTree } from "../compile";
 import {
+  cloneWithNewIds,
   offsetCenteringSourcesIn,
   resolvePastePlacement,
-  translateTreeInPlace
+  translateTreeInPlace,
+  visibleLocalBox
 } from "./clipboard";
 import type { FishClipboardPayload } from "./clipboard-payload";
 import { syncDualStorage } from "./style-ops";
@@ -222,7 +224,7 @@ export function pasteFragmentIntoDoc(
   options: PasteFragmentOptions
 ): { doc: DesignDocument; newIds: string[]; carriedMasters: number } {
   const active = getActivePage(doc).children;
-  const placement = resolvePastePlacement(active, fragment.sources, selectedIds);
+  const placement = resolvePastePlacement(active, fragment.sources, selectedIds, { viewport: options.viewport });
   const sources = fragment.sources.map(toPastedContent);
   const rootIdBySource = new Map(sources.map((s, i) => [fragment.sources[i].id, s.id]));
 
@@ -232,13 +234,17 @@ export function pasteFragmentIntoDoc(
   if (placement.kind === "into") {
     nextElements = active;
     const allNew: string[] = [];
-    for (const containerId of placement.containerIds) {
+    for (let i = 0; i < placement.containerIds.length; i++) {
+      const containerId = placement.containerIds[i];
+      const batch = i === 0 ? sources.map((s) => deepClone(s)) : sources.map((s) => cloneWithNewIds(s).clone);
       const target = findElementById(nextElements, containerId);
-      const moved = target && isContainer(target) && layoutOf(target) ? sources : centerIn(nextElements, sources, containerId);
+      const moved =
+        target && isContainer(target) && layoutOf(target)
+          ? batch
+          : centerIn(nextElements, batch, containerId, options.viewport);
       nextElements = appendIntoContainer(nextElements, containerId, moved);
       allNew.push(...moved.map((s) => s.id));
     }
-    nextElements = nextElements;
     newIds = allNew;
   } else {
     const delta = offsetCenteringSourcesIn(sources, options.viewport);
@@ -286,34 +292,21 @@ function toPastedContent(el: DesignElement): DesignElement {
   } as InstanceElement;
 }
 
-function innerBox(frame: ContainerElement): Rect {
-  const padding = layoutOf(frame)?.padding;
-  if (padding === undefined) {
-    return { x: frame.x, y: frame.y, width: frame.width, height: frame.height };
-  }
-  const [top, right, bottom, left] =
-    typeof padding === "number" ? [padding, padding, padding, padding] : padding;
-  return {
-    x: frame.x + left,
-    y: frame.y + top,
-    width: frame.width - left - right,
-    height: frame.height - top - bottom
-  };
-}
-
 function shifted(el: DesignElement, delta: { x: number; y: number }): DesignElement {
-  translateTreeInPlace(el, delta.x, delta.y);
-  return el;
+  const copy = deepClone(el);
+  translateTreeInPlace(copy, delta.x, delta.y);
+  return copy;
 }
 
 function centerIn(
   elements: DesignElement[],
   sources: readonly DesignElement[],
-  containerId: string
+  containerId: string,
+  viewport?: Rect
 ): DesignElement[] {
   const container = findElementById(elements, containerId);
   if (!container || !isContainer(container) || layoutOf(container)) return [...sources];
-  const delta = offsetCenteringSourcesIn(sources, innerBox(container));
+  const delta = offsetCenteringSourcesIn(sources, visibleLocalBox(elements, container, viewport));
   if (delta.x === 0 && delta.y === 0) return [...sources];
   return sources.map((s) => shifted(s, delta));
 }
@@ -336,17 +329,26 @@ function parkMastersAbove(
   masters: readonly ComponentElement[],
   intoContainerId: string | null
 ): DesignElement[] {
+  let referenceX = 0;
   let referenceY = 0;
   if (intoContainerId) {
     const container = findElementById(elements, intoContainerId);
-    if (container) referenceY = container.y + computeParentOrigin(elements, intoContainerId).y;
+    if (container) {
+      const origin = computeParentOrigin(elements, intoContainerId);
+      referenceX = origin.x + container.x;
+      referenceY = origin.y + container.y;
+    }
   } else {
     const first = pastedIds.length > 0 ? findElementById(elements, pastedIds[0]) : null;
-    if (first) referenceY = elementAABB(first).y;
+    if (first) {
+      const box = elementAABB(first);
+      referenceX = box.x;
+      referenceY = box.y;
+    }
   }
 
   const rowHeight = masters.reduce((h, m) => h + m.height + MASTER_ITEM_GAP, 0);
-  let cursorX = 0;
+  let cursorX = referenceX;
   let cursorY = referenceY - rowHeight - MASTER_ROW_GAP;
   const placed = masters.map((m) => {
     const next: ComponentElement = { ...m, x: cursorX, y: cursorY };

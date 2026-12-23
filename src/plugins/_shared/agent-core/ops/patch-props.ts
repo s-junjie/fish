@@ -277,8 +277,9 @@ export function unknownAuthoredKeyInSubtree(
 export function preparePatch(
   target: DesignElement,
   props: Record<string, unknown>
-): { element: Record<string, unknown>; css: boolean; keys: string[] } {
+): { element: Record<string, unknown>; css: boolean; keys: string[]; notes: string[] } {
   const out = { ...(target as unknown as Record<string, unknown>) };
+  const notes: string[] = [];
 
   const hadFillAlias = props.fill !== undefined;
   let normalizedInput = props;
@@ -289,14 +290,25 @@ export function preparePatch(
     if (nextInput.width === undefined) nextInput.width = sizeVal;
     if (nextInput.height === undefined) nextInput.height = sizeVal;
     normalizedInput = nextInput;
+    notes.push(`expanded "size" to width/height on ${target.type}`);
   }
-  const foldedBase = foldAuthoredElementAliases(normalizedInput, target.type, "/patch", []);
+  const aliasRepairs: NormalizationRepair[] = [];
+  const foldedBase = foldAuthoredElementAliases(normalizedInput, target.type, "/patch", aliasRepairs);
+  for (const r of aliasRepairs) {
+    if (r.severity === "info" && r.message) notes.push(r.message);
+  }
   const folded: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(foldedBase)) {
     if (isBenignCssInertiaProp(key, value)) continue;
     if (canonicalKey(key) === "display" && typeof value === "string") {
       const disp = value.trim().toLowerCase();
-      folded[foldPatchKey(key)] = disp === "inline-flex" ? "flex" : disp === "inline-grid" ? "grid" : value;
+      if (disp === "inline-flex" || disp === "inline-grid") {
+        const mapped = disp === "inline-flex" ? "flex" : "grid";
+        folded[foldPatchKey(key)] = mapped;
+        notes.push(`folded "${disp}" to "${mapped}"`);
+        continue;
+      }
+      folded[foldPatchKey(key)] = value;
       continue;
     }
     folded[foldPatchKey(key)] = value;
@@ -304,13 +316,26 @@ export function preparePatch(
   props = folded;
 
   const carried: Record<string, unknown> = { ...props };
-  if (typeof carried.display === "string" && canonicalKey(carried.display).replace(/^inline-/, "") === "none") {
-    delete carried.display;
-    if (carried.visible === undefined) carried.visible = false;
+  if (typeof carried.display === "string") {
+    const dispKey = canonicalKey(carried.display).replace(/^inline-/, "");
+    if (dispKey === "none") {
+      delete carried.display;
+      if (carried.visible === undefined) carried.visible = false;
+      notes.push('folded "display: none" to "visible: false"');
+    } else if (
+      (dispKey === "flex" || dispKey === "grid") &&
+      target.visible === false &&
+      carried.visible === undefined &&
+      carried.visibility === undefined
+    ) {
+      carried.visible = true;
+      notes.push(`restored "visible: true" from "display: ${carried.display}"`);
+    }
   }
   if (target.type === "text" && hadFillAlias && typeof carried.background === "string" && carried.color === undefined && carried.fills === undefined) {
     carried.color = carried.background;
     delete carried.background;
+    notes.push('folded "fill" on text to "color"');
   }
   const propCanon = new Set(Object.keys(carried).map(canonicalKey));
   const has = (...names: string[]): boolean => names.some((name) => propCanon.has(canonicalKey(name)));
@@ -506,7 +531,7 @@ export function preparePatch(
   }
   if (has("filter") && !has("adjust")) delete out.adjust;
 
-  return { element: mergeProps(out, carried), css, keys: Object.keys(props) };
+  return { element: mergeProps(out, carried), css, keys: Object.keys(props), notes };
 }
 
 export function parentBoxOf(

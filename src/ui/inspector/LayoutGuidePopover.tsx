@@ -5,8 +5,7 @@ import type { GuideBox } from "../../core/layout/layout-guides";
 import { PanelHeader } from "../PanelHeader";
 import { POPOVER_SURFACE_CLASS } from "../menu-style";
 import { LayoutGuideFields } from "./layout-guide-fields";
-import { useAnchoredPosition, placementStyle, sidePanelCompute } from "../hooks/useAnchoredPosition";
-import { useDismiss } from "../hooks/useDismiss";
+import { usePopover } from "../hooks/usePopover";
 import { mergeRefs } from "../hooks/lifecycle";
 import { usePickerFocus } from "../hooks/picker-focus";
 import { t } from "../../i18n";
@@ -32,17 +31,16 @@ export function LayoutGuidePopover({
   onDragEnd: () => void;
   onClose: () => void;
 }) {
-  const panelRef = useRef<HTMLDivElement | null>(null);
   const anchorRef = useRef<HTMLElement | null>(anchor);
   anchorRef.current = anchor;
 
-  const pos = useAnchoredPosition({
+  const { host: panelHost, style } = usePopover({
     anchorRef,
-    panelRef,
-    deps: [guide],
-    compute: sidePanelCompute(GUIDE_POPOVER_WIDTH, 320)
+    onClose,
+    width: GUIDE_POPOVER_WIDTH,
+    fallbackHeight: 320,
+    deps: [guide]
   });
-  const panelHost = useDismiss(onClose, panelRef, anchorRef);
   const pickerHost = usePickerFocus();
 
   return createPortal(
@@ -52,7 +50,7 @@ export function LayoutGuidePopover({
       aria-label={t("layoutGuide.title")}
       data-layout-guide-popover={guide.kind}
       data-host-popover="true"
-      style={placementStyle(pos, GUIDE_POPOVER_WIDTH)}
+      style={style}
       className={`fixed z-[70] px-2.5 py-2 flex flex-col gap-1.5 text-ui select-none ${POPOVER_SURFACE_CLASS}`}
     >
       <PanelHeader title={t("layoutGuide.title")} onClose={onClose} />

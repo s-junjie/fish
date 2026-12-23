@@ -25,9 +25,9 @@ export const pendingHandoff = signal<PluginHandoff | null>(null);
 
 export const agentRuntime = signal<PluginRuntime>({ status: "idle" });
 export const agentPanelOpen = signal<boolean>(false);
+export const mcpPanelOpen = signal<boolean>(false);
 export const agentPlacement = signal<PluginPlacement>(readStoredAgentPlacement().value);
 export const agentPendingHandoff = signal<PluginHandoff | null>(null);
-export const quickPromptOpen = signal<boolean>(false);
 
 let requested: string | null = null;
 let agentRequested = false;
@@ -74,6 +74,20 @@ export function toggleAgentPanel(): void {
   else openAgentPanel();
 }
 
+export function openMcpPanel(): void {
+  mcpPanelOpen.value = true;
+  loadAgentPlugin();
+}
+
+export function closeMcpPanel(): void {
+  mcpPanelOpen.value = false;
+}
+
+export function toggleMcpPanel(): void {
+  if (mcpPanelOpen.peek()) closeMcpPanel();
+  else openMcpPanel();
+}
+
 export function toggleAgentPlacement(): void {
   const next: PluginPlacement = agentPlacement.peek() === "dock-right" ? "floating" : "dock-right";
   agentPlacement.value = next;
@@ -84,14 +98,6 @@ export function toggleAgentPlacement(): void {
   } else if (inspectorTab.peek() === "agent") {
     inspectorTab.value = "design";
   }
-}
-
-export function openQuickPrompt(): void {
-  quickPromptOpen.value = true;
-}
-
-export function closeQuickPrompt(): void {
-  quickPromptOpen.value = false;
 }
 
 export function consumeAgentHandoff(id: number): void {

@@ -71,6 +71,7 @@ export function AgentPanelView({ context }: { context: PluginHostContext }) {
   const [detachedSelection, setDetachedSelection] = useState(false);
   const [vault, setVault] = useState<VaultStatus>({ mode: "device", locked: false, cryptoAvailable: true });
   const [lastDiff, setLastDiff] = useState<LastTurnDiff | null>(null);
+  const [draftPrefill, setDraftPrefill] = useState<{ id: number; text: string } | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
   const hydratedRef = useRef(false);
@@ -546,7 +547,9 @@ export function AgentPanelView({ context }: { context: PluginHostContext }) {
 
   const handoffHost = useRefEffect<HTMLDivElement>(() => {
     const pending = context.handoff;
-    if (!pending || pending.id === lastHandoffIdRef.current || !hasModel || busy) return;
+    if (!pending || pending.id === lastHandoffIdRef.current) return;
+    const isAutoSend = pending.autoSend !== false;
+    if (isAutoSend && (!hasModel || busy)) return;
     lastHandoffIdRef.current = pending.id;
     context.consumeHandoff?.(pending.id);
     const promptText = pending.prompt ?? pending.text ?? "";
@@ -554,12 +557,14 @@ export function AgentPanelView({ context }: { context: PluginHostContext }) {
     const targetIds = new Set(pending.targetIds ?? []);
     if (targetIds.size > 0) context.select(targetIds);
     queueMicrotask(() => {
-      if (pending.autoSend !== false) {
+      if (isAutoSend) {
         void executeTurn({
           prompt: promptText,
           selectedIds: targetIds.size > 0 ? targetIds : activeSelection,
           threadId: pending.threadId
         });
+      } else {
+        setDraftPrefill({ id: pending.id, text: promptText });
       }
     });
   }, [context.handoff?.id, hasModel, busy]);
@@ -625,6 +630,7 @@ export function AgentPanelView({ context }: { context: PluginHostContext }) {
             visionCapable={visionCapable}
             selectionActive={activeSelection.size > 0}
             queuedText={queued?.prompt}
+            draftPrefill={draftPrefill}
             contextPct={contextPct}
             contextUsageTitle={contextUsageTitle}
             contextOpen={usageOpen}

@@ -15,6 +15,7 @@ export interface DslBlockResult {
   hint?: string;
   reason?: string;
   warnings?: string[];
+  notes?: string[];
 }
 
 export interface SandboxDslResult {
@@ -104,11 +105,19 @@ export function sandboxApplyDslBlocks(
       const missingPatch =
         block.kind === "patch" ? /^no element with id "([^"]+)"$/.exec(failedOutcome.detail) : null;
       const strayMarginAuto = /margin: "auto"/.test(failedOutcome.detail);
+      const rawDetail = (failedOutcome.detail ?? "").trim();
+      const opPrefix = `${failedOutcome.op}:`;
+      const cleanedDetail = rawDetail.toLowerCase().startsWith(opPrefix.toLowerCase())
+        ? rawDetail.slice(opPrefix.length).trim()
+        : rawDetail;
+      const formattedError = cleanedDetail
+        ? `${failedOutcome.op}: ${cleanedDetail}`
+        : `${failedOutcome.op}: failed with no detail (block #${block.blockId})`;
       results.push({
         blockId: block.blockId,
         line: block.line,
         ok: false,
-        error: `${failedOutcome.op}: ${failedOutcome.detail}`,
+        error: formattedError,
         ...(missingPatch
           ? {
               hint: `A bare #id { ... } block only patches existing elements; to create #${missingPatch[1]} add its type, e.g. #${missingPatch[1]} frame "Name" { ... } (or text/icon/rect/...)`
@@ -149,12 +158,14 @@ export function sandboxApplyDslBlocks(
     }
 
     const blockWarnings: string[] = [];
+    const blockNotes: string[] = [];
     for (const o of applied.outcomes) {
       if (
         /matched master default|cannot take children|could not move|already match \(unchanged\)/i.test(o.detail)
       ) {
         blockWarnings.push(`${o.id ? `#${o.id}` : `#${block.blockId}`}: ${o.detail}`);
       }
+      if (o.notes && o.notes.length > 0) blockNotes.push(...o.notes);
     }
     if (block.kind === "patch" && blockWarnings.length === 0) {
       const beforeKids = getActivePage(beforeBlock).children;
@@ -181,7 +192,8 @@ export function sandboxApplyDslBlocks(
       line: block.line,
       ok: true,
       ids,
-      ...(blockWarnings.length > 0 ? { warnings: blockWarnings } : {})
+      ...(blockWarnings.length > 0 ? { warnings: blockWarnings } : {}),
+      ...(blockNotes.length > 0 ? { notes: blockNotes } : {})
     });
   }
 

@@ -230,13 +230,84 @@ function instanceSignature(el: DesignElement): string {
   return JSON.stringify(canonicalizeNode(el, true));
 }
 
-function cloneTree(elements: DesignElement[]): DesignElement[] {
-  return elements.map((el) => {
-    const next = { ...el };
+function collectAllIds(elements: readonly DesignElement[], out: Set<string>): void {
+  for (const el of elements) {
+    out.add(el.id);
     const children = (el as { children?: DesignElement[] }).children;
-    if (children) (next as { children: DesignElement[] }).children = cloneTree(children);
-    return next;
-  });
+    if (children?.length) collectAllIds(children, out);
+  }
+}
+
+function mintDescendantId(masterId: string, oldId: string, usedIds: Set<string>): string {
+  let candidate = `${masterId}__${oldId}`;
+  let n = 1;
+  while (usedIds.has(candidate)) {
+    n += 1;
+    candidate = `${masterId}__${oldId}_${n}`;
+  }
+  usedIds.add(candidate);
+  return candidate;
+}
+
+function mapPath(target: string, idMap: Map<string, string>): string {
+  if (!target.includes("/")) return idMap.get(target) ?? target;
+  return target
+    .split("/")
+    .map((step) => idMap.get(step) ?? step)
+    .join("/");
+}
+
+function remapLocalRefs(elements: DesignElement[], idMap: Map<string, string>): void {
+  for (const el of elements) {
+    const loose = el as unknown as Record<string, unknown>;
+    const onPath = loose.onPath as { pathId?: string } | undefined;
+    if (onPath && typeof onPath.pathId === "string" && idMap.has(onPath.pathId)) {
+      loose.onPath = { ...onPath, pathId: idMap.get(onPath.pathId)! };
+    }
+    if (Array.isArray(el.interactions) && el.interactions.length > 0) {
+      let changed = false;
+      const mapped = el.interactions.map((item) => {
+        const nextFrame = item.frame && idMap.has(item.frame) ? idMap.get(item.frame)! : item.frame;
+        const nextTarget = item.target && idMap.has(item.target) ? idMap.get(item.target)! : item.target;
+        if (nextFrame === item.frame && nextTarget === item.target) return item;
+        changed = true;
+        return {
+          ...item,
+          ...(nextFrame !== undefined ? { frame: nextFrame } : {}),
+          ...(nextTarget !== undefined ? { target: nextTarget } : {})
+        };
+      });
+      if (changed) el.interactions = mapped;
+    }
+    if (el.type === "instance" && Array.isArray((el as { overrides?: Array<{ targetId: string }> }).overrides)) {
+      const inst = el as { overrides: Array<{ targetId: string }> };
+      inst.overrides = inst.overrides.map((o) => {
+        const targetId = mapPath(o.targetId, idMap);
+        return targetId === o.targetId ? o : { ...o, targetId };
+      });
+    }
+    if (el.type === "component" && typeof loose.setId === "string" && idMap.has(loose.setId)) {
+      loose.setId = idMap.get(loose.setId);
+    }
+    const children = (el as { children?: DesignElement[] }).children;
+    if (children?.length) remapLocalRefs(children, idMap);
+  }
+}
+
+function cloneTreeWithFreshIds(elements: DesignElement[], masterId: string, usedIds: Set<string>): DesignElement[] {
+  const localMap = new Map<string, string>();
+  const clone = (list: DesignElement[]): DesignElement[] =>
+    list.map((el) => {
+      const freshId = mintDescendantId(masterId, el.id, usedIds);
+      localMap.set(el.id, freshId);
+      const next = { ...el, id: freshId };
+      const children = (el as { children?: DesignElement[] }).children;
+      if (children) (next as { children: DesignElement[] }).children = clone(children);
+      return next;
+    });
+  const cloned = clone(elements);
+  remapLocalRefs(cloned, localMap);
+  return cloned;
 }
 
 function collectInstanceFrames(elements: DesignElement[], out: DesignElement[] = []): DesignElement[] {
@@ -300,6 +371,7 @@ export function promoteFigmaInstances(pages: Page[]): Page[] {
   const masters: DesignElement[] = [];
   const masterByInstanceId = new Map<string, string>();
   const usedIds = new Set<string>();
+  for (const page of pages) collectAllIds(page.children, usedIds);
 
   const groups = new Map<string, Map<string, DesignElement[]>>();
   for (const instance of instances) {
@@ -356,7 +428,7 @@ export function promoteFigmaInstances(pages: Page[]): Page[] {
               : {}),
             borderRadius: (sample as { borderRadius?: number | [number, number, number, number] }).borderRadius,
             metadata: { figmaComponentId: componentId },
-            children: cloneTree((sample as { children?: DesignElement[] }).children ?? [])
+            children: cloneTreeWithFreshIds((sample as { children?: DesignElement[] }).children ?? [], masterId, usedIds)
           } as ComponentElement,
           layoutOf(sample)
         )

@@ -755,7 +755,7 @@ export function normalizeElement(
   });
   if (placedCell) base["grid-area"] = placedCell;
 
-  const effects = normalizeEffects(el.effects);
+  const effects = normalizeEffects(el.effects, `${path}/effects`, repairs);
 
   const backdropFilterRaw = el["backdrop-filter"];
   if (

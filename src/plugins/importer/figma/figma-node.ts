@@ -646,6 +646,7 @@ export function mapFigmaNode(
     case "FRAME":
     case "GROUP":
     case "INSTANCE":
+    case "SLOT":
     case "BRUSH":
     case "SLICE":
       out = mapContainer(node, rect, originX, originY, state, "frame", xform);

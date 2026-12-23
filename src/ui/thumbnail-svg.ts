@@ -1,27 +1,13 @@
-import { render, h } from "preact";
-import type { DesignDocument, DesignElement, ComponentElement, InstanceElement } from "../core/dsl/types";
+import type { DesignDocument } from "../core/dsl/types";
 import { flattenElements } from "../core/geometry/tree-ops";
-import { findMasterComponent } from "../core/interactions/component-inventory";
-import { buildReferenceRegistry } from "./canvas/reference-registry";
-import { renderNodeList } from "./canvas/SvgNodeRenderer";
-import { CanvasDefs } from "./canvas/CanvasDefs";
-import { thumbnailContext } from "./assets/asset-cards";
 import { findThumbnailTargetFrame } from "../core/thumbnail-target";
-import { convertForeignObjectsToSvg } from "../core/export-text";
-import { proxyInlineUri, restoreSourceUris, sourceUriFor, withStoredUris } from "../core/assets/render-uri";
+import { proxyInlineUri, sourceUriFor, withStoredUris } from "../core/assets/render-uri";
 import { materializeAssetRefs } from "../core/assets/asset-source";
 import { DEFAULT_CANVAS_BACKGROUND } from "../core/dsl/defaults";
+import { serializeElementToSvgString } from "../core/export-svg-serialize";
 
 export interface ThumbnailArt {
   svg: string;
-  width: number;
-  height: number;
-  background: string;
-}
-
-interface ThumbnailRender {
-  container: HTMLDivElement;
-  svg: SVGSVGElement;
   width: number;
   height: number;
   background: string;
@@ -36,25 +22,21 @@ export function thumbnailBackground(doc: DesignDocument): string {
 }
 
 export function buildThumbnailSvg(doc: DesignDocument): ThumbnailArt | null {
-  const art = renderThumbnail(doc);
-  if (!art) return null;
-  try {
-    restoreSourceUris(art.svg);
-  } catch (err) {
-    console.warn("FISH: failed to restore source URIs for thumbnail:", err);
-  }
-  return finishThumbnail(art);
+  const targetFrame = findThumbnailTargetFrame(doc);
+  if (!targetFrame) return null;
+  const out = withStoredUris(() => serializeElementToSvgString(doc, targetFrame));
+  if (!out.svg || !out.svg.includes("<svg")) return null;
+  return { svg: out.svg, width: out.width, height: out.height, background: thumbnailBackground(doc) };
 }
 
 export async function buildThumbnailArt(doc: DesignDocument): Promise<ThumbnailArt | null> {
-  const art = renderThumbnail(await withCoverAssetBytes(doc));
-  if (!art) return null;
-  try {
-    await inlineProxies(art.svg);
-  } catch (err) {
-    console.warn("FISH: failed to inline proxy images for thumbnail:", err);
-  }
-  return finishThumbnail(art);
+  const hydrated = await withCoverAssetBytes(doc);
+  const targetFrame = findThumbnailTargetFrame(hydrated);
+  if (!targetFrame) return null;
+  const out = withStoredUris(() => serializeElementToSvgString(hydrated, targetFrame));
+  if (!out.svg || !out.svg.includes("<svg")) return null;
+  const inlined = await inlineDataUrisInSvg(out.svg);
+  return { svg: inlined, width: out.width, height: out.height, background: thumbnailBackground(hydrated) };
 }
 
 async function withCoverAssetBytes(doc: DesignDocument): Promise<DesignDocument> {
@@ -78,18 +60,17 @@ async function withCoverAssetBytes(doc: DesignDocument): Promise<DesignDocument>
   return { ...doc, assets: doc.assets.map((ref) => byId.get(ref.id) ?? ref) };
 }
 
-async function inlineProxies(root: ParentNode): Promise<void> {
-  const nodes = root.querySelectorAll("image, feImage");
+async function inlineDataUrisInSvg(svg: string): Promise<string> {
+  const matches = [...svg.matchAll(/href="((?:blob:|data:)[^"]+)"/g)];
+  if (matches.length === 0) return svg;
   const resolved = new Map<string, Promise<string | null>>();
+  const replacements = new Map<string, string>();
   const jobs: Promise<void>[] = [];
-  for (let i = 0; i < nodes.length; i += 1) {
-    const el = nodes[i];
-    const attr = el.getAttribute("href") !== null ? "href" : "xlink:href";
-    const value = el.getAttribute(attr);
-    if (!value) continue;
-    const isHandle = value.startsWith("blob:");
-    if (!isHandle && !value.startsWith("data:")) continue;
-    const source = isHandle ? sourceUriFor(value) : value;
+  for (const m of matches) {
+    const raw = m[1];
+    if (replacements.has(raw)) continue;
+    const isHandle = raw.startsWith("blob:");
+    const source = isHandle ? sourceUriFor(raw) : raw;
     let pending = resolved.get(source);
     if (!pending) {
       pending = source.startsWith("data:")
@@ -97,92 +78,15 @@ async function inlineProxies(root: ParentNode): Promise<void> {
         : Promise.resolve(null);
       resolved.set(source, pending);
     }
-    jobs.push(pending.then((uri) => el.setAttribute(attr, uri ?? source)));
+    jobs.push(
+      pending.then((uri) => {
+        replacements.set(raw, uri ?? source);
+      })
+    );
   }
   await Promise.all(jobs);
-}
-
-function finishThumbnail(art: ThumbnailRender): ThumbnailArt | null {
-  try {
-    const markup = art.container.innerHTML;
-    if (!markup || !markup.includes("<svg")) return null;
-    return { svg: markup, width: art.width, height: art.height, background: art.background };
-  } finally {
-    render(null, art.container);
-  }
-}
-
-function renderThumbnail(doc: DesignDocument): ThumbnailRender | null {
-  if (typeof document === "undefined") return null;
-  const targetFrame = findThumbnailTargetFrame(doc);
-  if (!targetFrame) return null;
-
-  const bw = Math.max(1, targetFrame.width || 1);
-  const bh = Math.max(1, targetFrame.height || 1);
-  const x = targetFrame.x || 0;
-  const y = targetFrame.y || 0;
-
-  const own = flattenElements([targetFrame]);
-  const ids = new Set(own.map((e) => e.id));
-  const masters: ComponentElement[] = [];
-  let frontier: DesignElement[] = own;
-  for (let depth = 0; depth < 4 && frontier.length > 0; depth++) {
-    const next: DesignElement[] = [];
-    for (const e of frontier) {
-      if (e.type !== "instance") continue;
-      const cid = (e as InstanceElement).componentId;
-      if (!cid || ids.has(cid)) continue;
-      const master = findMasterComponent(doc, cid);
-      if (!master) continue;
-      ids.add(cid);
-      masters.push(master);
-      next.push(master);
-    }
-    frontier = next;
-  }
-  const defElements = masters.length > 0 ? [...own, ...flattenElements(masters)] : own;
-
-  const docRef = { current: doc };
-  const ctx = thumbnailContext(docRef);
-  ctx.registry = buildReferenceRegistry(doc);
-
-  const container = document.createElement("div");
-  try {
-    withStoredUris(() =>
-      render(
-        h(
-          "svg",
-          {
-            xmlns: "http://www.w3.org/2000/svg",
-            viewBox: `0 0 ${bw} ${bh}`,
-            style: "width:100%;height:100%;max-width:100vw;max-height:100vh;display:block",
-            preserveAspectRatio: "xMidYMid meet"
-          },
-          h(CanvasDefs, {
-            allElements: defElements,
-            viewportBox: null,
-            selectedIds: new Set<string>(),
-            assets: doc.assets
-          }),
-          h("g", { transform: `translate(${-x}, ${-y})` }, renderNodeList([targetFrame], ctx, true))
-        ),
-        container
-      )
-    );
-  } catch (err) {
-    render(null, container);
-    throw err;
-  }
-
-  const svg = container.querySelector("svg") as SVGSVGElement | null;
-  if (!svg) {
-    render(null, container);
-    return null;
-  }
-  try {
-    convertForeignObjectsToSvg(svg, doc);
-  } catch (err) {
-    console.warn("FISH: preview text could not be converted to SVG text:", err);
-  }
-  return { container, svg, width: bw, height: bh, background: thumbnailBackground(doc) };
+  return svg.replace(/href="((?:blob:|data:)[^"]+)"/g, (full, raw: string) => {
+    const next = replacements.get(raw);
+    return next ? `href="${next}"` : full;
+  });
 }

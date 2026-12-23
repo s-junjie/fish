@@ -8,6 +8,8 @@
   const BADGE_ID = "__fish_inspect_badge__";
   const BANNER_ID = "__fish_inspect_banner__";
   const TOAST_ID = "__fish_toast_notification__";
+  const MAX_CLIPBOARD_CHARS = 64000000;
+  const INLINE_IMAGE_BUDGET_CHARS = 30000000;
 
   let isInspectMode = false;
   let hoveredElement = null;
@@ -200,28 +202,6 @@
     removeInspectUI();
   }
 
-  function collectStylesheets() {
-    const rules = [];
-    try {
-      for (const sheet of document.styleSheets) {
-        try {
-          if (sheet.cssRules) {
-            for (let i = 0; i < sheet.cssRules.length; i++) {
-              rules.push(sheet.cssRules[i].cssText);
-            }
-          }
-        } catch {
-          if (sheet.href) {
-            rules.push(`@import url("${sheet.href}");`);
-          }
-        }
-      }
-    } catch (err) {
-      console.warn("FISH: Could not read all document stylesheets:", err);
-    }
-    return rules.join("\n");
-  }
-
   async function triggerLazyLoad() {
     try {
       const lazyImgs = document.querySelectorAll('img[loading="lazy"]');
@@ -251,9 +231,9 @@
     }
 
     try {
-      const containers = Array.from(document.querySelectorAll("main, [role='main'], #root, #__next, .main-content")).filter(
-        (el) => el.scrollHeight > el.clientHeight + 200
-      );
+      const containers = Array.from(
+        document.querySelectorAll("main, [role='main'], #root, #__next, .main-content")
+      ).filter((el) => el.scrollHeight > el.clientHeight + 200);
       for (const container of containers) {
         const origTop = container.scrollTop;
         const sh = container.scrollHeight;
@@ -274,7 +254,11 @@
         await Promise.race([
           Promise.all(
             pendingImages.slice(0, 30).map((img) =>
-              img.decode ? img.decode().catch(() => {}) : new Promise((r) => { img.onload = img.onerror = r; })
+              img.decode
+                ? img.decode().catch(() => {})
+                : new Promise((r) => {
+                    img.onload = img.onerror = r;
+                  })
             )
           ),
           new Promise((r) => setTimeout(r, 600))
@@ -283,415 +267,64 @@
     } catch {}
   }
 
-  function inlineComputedStyles(origEl, cloneEl, isRoot) {
-    if (!(origEl instanceof Element)) return;
-    const cs = window.getComputedStyle(origEl);
-    if (!cs) return;
-
-    if (isRoot) {
-      const rect = origEl.getBoundingClientRect();
-      cloneEl.style.position = "relative";
-      cloneEl.style.left = "0px";
-      cloneEl.style.top = "0px";
-      cloneEl.style.margin = "0px";
-      cloneEl.style.width = `${Math.round(rect.width)}px`;
-    }
-
-    const styleMap = {};
-
-    styleMap["color"] = cs.color;
-    styleMap["font-family"] = cs.fontFamily;
-    styleMap["font-size"] = cs.fontSize;
-    styleMap["font-weight"] = cs.fontWeight;
-    if (cs.fontStyle && cs.fontStyle !== "normal") styleMap["font-style"] = cs.fontStyle;
-    if (cs.fontVariantNumeric && cs.fontVariantNumeric !== "normal") styleMap["font-variant-numeric"] = cs.fontVariantNumeric;
-    if (cs.lineHeight && cs.lineHeight !== "normal") styleMap["line-height"] = cs.lineHeight;
-    if (cs.letterSpacing && cs.letterSpacing !== "normal") styleMap["letter-spacing"] = cs.letterSpacing;
-    if (cs.textAlign) styleMap["text-align"] = cs.textAlign;
-    if (cs.textTransform && cs.textTransform !== "none") styleMap["text-transform"] = cs.textTransform;
-    if (cs.textDecorationLine && cs.textDecorationLine !== "none") {
-      styleMap["text-decoration-line"] = cs.textDecorationLine;
-      styleMap["text-decoration-color"] = cs.textDecorationColor;
-      if (cs.textDecorationStyle && cs.textDecorationStyle !== "solid") {
-        styleMap["text-decoration-style"] = cs.textDecorationStyle;
-      }
-    }
-    if (cs.whiteSpace && cs.whiteSpace !== "normal") styleMap["white-space"] = cs.whiteSpace;
-    if (cs.textShadow && cs.textShadow !== "none") styleMap["text-shadow"] = cs.textShadow;
-
-    if (cs.backgroundColor && cs.backgroundColor !== "rgba(0, 0, 0, 0)" && cs.backgroundColor !== "transparent") {
-      styleMap["background-color"] = cs.backgroundColor;
-    }
-    if (cs.backgroundImage && cs.backgroundImage !== "none") {
-      styleMap["background-image"] = cs.backgroundImage;
-      styleMap["background-size"] = cs.backgroundSize;
-      styleMap["background-position"] = cs.backgroundPosition;
-      styleMap["background-repeat"] = cs.backgroundRepeat;
-    }
-
-    for (const side of ["top", "right", "bottom", "left"]) {
-      const w = cs.getPropertyValue(`border-${side}-width`);
-      const s = cs.getPropertyValue(`border-${side}-style`);
-      const c = cs.getPropertyValue(`border-${side}-color`);
-      if (parseFloat(w) > 0 && s !== "none" && s !== "hidden") {
-        styleMap[`border-${side}-width`] = w;
-        styleMap[`border-${side}-style`] = s;
-        styleMap[`border-${side}-color`] = c;
-      }
-    }
-    const hasRadius = (r) => r && r !== "0px";
-    if (hasRadius(cs.borderTopLeftRadius)) styleMap["border-top-left-radius"] = cs.borderTopLeftRadius;
-    if (hasRadius(cs.borderTopRightRadius)) styleMap["border-top-right-radius"] = cs.borderTopRightRadius;
-    if (hasRadius(cs.borderBottomRightRadius)) styleMap["border-bottom-right-radius"] = cs.borderBottomRightRadius;
-    if (hasRadius(cs.borderBottomLeftRadius)) styleMap["border-bottom-left-radius"] = cs.borderBottomLeftRadius;
-
-    styleMap["box-sizing"] = cs.boxSizing || "border-box";
-    styleMap["display"] = cs.display;
-
-    for (const side of ["top", "right", "bottom", "left"]) {
-      const p = cs.getPropertyValue(`padding-${side}`);
-      if (p && p !== "0px") styleMap[`padding-${side}`] = p;
-    }
-
-    if (!isRoot) {
-      for (const side of ["top", "right", "bottom", "left"]) {
-        const m = cs.getPropertyValue(`margin-${side}`);
-        if (m && m !== "0px") styleMap[`margin-${side}`] = m;
-      }
-    }
-
-    const isFlex = cs.display.includes("flex");
-    const isGrid = cs.display.includes("grid");
-    if (isFlex || isGrid) {
-      if (cs.gap && cs.gap !== "normal" && cs.gap !== "0px") styleMap["gap"] = cs.gap;
-      if (cs.rowGap && cs.rowGap !== "normal" && cs.rowGap !== "0px") styleMap["row-gap"] = cs.rowGap;
-      if (cs.columnGap && cs.columnGap !== "normal" && cs.columnGap !== "0px") styleMap["column-gap"] = cs.columnGap;
-      if (cs.justifyContent && cs.justifyContent !== "normal") styleMap["justify-content"] = cs.justifyContent;
-      if (cs.alignItems && cs.alignItems !== "normal") styleMap["align-items"] = cs.alignItems;
-      if (cs.alignContent && cs.alignContent !== "normal") styleMap["align-content"] = cs.alignContent;
-    }
-    if (isFlex) {
-      if (cs.flexDirection && cs.flexDirection !== "row") styleMap["flex-direction"] = cs.flexDirection;
-      if (cs.flexWrap && cs.flexWrap !== "nowrap") styleMap["flex-wrap"] = cs.flexWrap;
-    }
-    if (isGrid) {
-      if (cs.gridTemplateColumns && cs.gridTemplateColumns !== "none") styleMap["grid-template-columns"] = cs.gridTemplateColumns;
-      if (cs.gridTemplateRows && cs.gridTemplateRows !== "none") styleMap["grid-template-rows"] = cs.gridTemplateRows;
-    }
-
-    if (cs.flexGrow && cs.flexGrow !== "0") styleMap["flex-grow"] = cs.flexGrow;
-    if (cs.flexShrink && cs.flexShrink !== "1") styleMap["flex-shrink"] = cs.flexShrink;
-    if (cs.flexBasis && cs.flexBasis !== "auto") styleMap["flex-basis"] = cs.flexBasis;
-    if (cs.alignSelf && cs.alignSelf !== "auto") styleMap["align-self"] = cs.alignSelf;
-
-    if (cs.boxShadow && cs.boxShadow !== "none") styleMap["box-shadow"] = cs.boxShadow;
-    if (cs.opacity && cs.opacity !== "1") styleMap["opacity"] = cs.opacity;
-    if (cs.filter && cs.filter !== "none") styleMap["filter"] = cs.filter;
-    if (cs.backdropFilter && cs.backdropFilter !== "none") styleMap["backdrop-filter"] = cs.backdropFilter;
-    if (cs.mixBlendMode && cs.mixBlendMode !== "normal") styleMap["mix-blend-mode"] = cs.mixBlendMode;
-    if (cs.overflow && cs.overflow !== "visible") styleMap["overflow"] = cs.overflow;
-    if (cs.overflowX && cs.overflowX !== "visible") styleMap["overflow-x"] = cs.overflowX;
-    if (cs.overflowY && cs.overflowY !== "visible") styleMap["overflow-y"] = cs.overflowY;
-
-    if (cs.transform && cs.transform !== "none") {
-      styleMap["transform"] = cs.transform;
-      styleMap["transform-origin"] = cs.transformOrigin;
-    }
-
-    if (origEl instanceof SVGElement) {
-      if (cs.fill && cs.fill !== "none") styleMap["fill"] = cs.fill;
-      if (cs.stroke && cs.stroke !== "none") styleMap["stroke"] = cs.stroke;
-      if (cs.strokeWidth) styleMap["stroke-width"] = cs.strokeWidth;
-    }
-
-    for (const [prop, val] of Object.entries(styleMap)) {
-      try {
-        cloneEl.style.setProperty(prop, val);
-      } catch {}
-    }
-  }
-
-  function resolveAbsoluteUrl(raw) {
-    if (!raw || typeof raw !== "string") return "";
-    const trimmed = raw.trim();
-    if (
-      trimmed.startsWith("data:") ||
-      trimmed.startsWith("blob:") ||
-      trimmed.startsWith("#") ||
-      trimmed.startsWith("javascript:")
-    ) {
-      return trimmed;
-    }
-    try {
-      return new URL(trimmed, window.location.href).href;
-    } catch {
-      return trimmed;
-    }
-  }
-
-  function blobToDataUrl(blob) {
-    return new Promise((resolve) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(String(reader.result));
-      reader.onerror = () => resolve(null);
-      reader.readAsDataURL(blob);
-    });
-  }
-
-  async function inlineImages(urls) {
-    const result = {};
-    if (!Array.isArray(urls) || urls.length === 0) return result;
-
-    const needFetch = [];
-
-    for (const raw of urls) {
-      if (!raw || typeof raw !== "string") continue;
-      const url = raw.trim();
-      if (!url) continue;
-
-      if (url.startsWith("data:")) {
-        result[url] = url;
-        continue;
-      }
-
-      if (url.startsWith("blob:")) {
-        try {
-          const resp = await fetch(url);
-          if (resp.ok) {
-            const dataUrl = await blobToDataUrl(await resp.blob());
-            if (dataUrl) result[url] = dataUrl;
-          }
-        } catch {}
-        continue;
-      }
-
-      if (/^https?:\/\//i.test(url)) {
-        needFetch.push(url);
-      }
-    }
-
-    if (needFetch.length === 0) return result;
-
-    const uniqueHttp = Array.from(new Set(needFetch));
-
-    try {
-      if (typeof chrome !== "undefined" && chrome.runtime?.sendMessage) {
-        const response = await new Promise((resolve) => {
-          const timer = setTimeout(() => resolve(null), 10000);
-          chrome.runtime.sendMessage({ action: "inline-images", urls: uniqueHttp }, (res) => {
-            clearTimeout(timer);
-            resolve(res);
-          });
-        });
-        if (response && response.success && response.results) {
-          Object.assign(result, response.results);
-        }
-      }
-    } catch (e) {
-      console.warn("FISH: Background image inlining threw:", e);
-    }
-
-    const remaining = uniqueHttp.filter((u) => !result[u]);
-    if (remaining.length > 0) {
-      await Promise.all(
-        remaining.map(async (url) => {
-          try {
-            const resp = await fetch(url, { cache: "force-cache" });
-            if (resp.ok) {
-              const dataUrl = await blobToDataUrl(await resp.blob());
-              if (dataUrl) result[url] = dataUrl;
-            }
-          } catch {}
-        })
-      );
-    }
-
-    return result;
-  }
-
-  async function serializeSubtree(node, isPickedElement = false) {
-    try {
-      const clone = node.cloneNode(true);
-      const canvasSwaps = [];
-
-      try {
-        const origCanvases = node.querySelectorAll ? [node, ...node.querySelectorAll("canvas")] : [];
-        const cloneCanvases = clone.querySelectorAll ? [clone, ...clone.querySelectorAll("canvas")] : [];
-        for (let i = 0; i < origCanvases.length; i++) {
-          if (origCanvases[i].tagName === "CANVAS" && cloneCanvases[i]) {
-            try {
-              const dataUrl = origCanvases[i].toDataURL();
-              if (dataUrl && dataUrl.length > 20) {
-                const img = document.createElement("img");
-                img.src = dataUrl;
-                img.className = origCanvases[i].className;
-                canvasSwaps.push({ from: cloneCanvases[i], to: img });
-              }
-            } catch {
-            }
-          }
-        }
-      } catch {}
-
-      if (isPickedElement && node.nodeType === Node.ELEMENT_NODE) {
-        try {
-          const origElements = [node, ...(node.querySelectorAll ? node.querySelectorAll("*") : [])];
-          const cloneElements = [clone, ...(clone.querySelectorAll ? clone.querySelectorAll("*") : [])];
-          const len = Math.min(origElements.length, cloneElements.length);
-          for (let i = 0; i < len; i++) {
-            inlineComputedStyles(origElements[i], cloneElements[i], i === 0);
-          }
-        } catch (e) {
-          console.warn("FISH: Failed to inline computed styles on picked element:", e);
-        }
-      }
-
-      const origElements = [node, ...(node.querySelectorAll ? node.querySelectorAll("*") : [])];
-      const cloneElements = [clone, ...(clone.querySelectorAll ? clone.querySelectorAll("*") : [])];
-      const count = Math.min(origElements.length, cloneElements.length);
-
-      const urlsToInline = new Set();
-      const imageEntries = [];
-
-      for (let i = 0; i < count; i++) {
-        const origEl = origElements[i];
-        const cloneEl = cloneElements[i];
-        if (!origEl || !cloneEl || origEl.nodeType !== Node.ELEMENT_NODE) continue;
-
-        if (origEl.tagName === "IMG") {
-          const raw =
-            origEl.currentSrc ||
-            origEl.src ||
-            origEl.getAttribute("src") ||
-            origEl.getAttribute("data-src") ||
-            origEl.getAttribute("data-original") ||
-            "";
-          const resolved = resolveAbsoluteUrl(raw);
-          if (resolved) {
-            urlsToInline.add(resolved);
-            imageEntries.push({ cloneEl, origEl, type: "img", rawUrl: resolved });
-          }
-        }
-
-        if (origEl.tagName === "IMAGE" || origEl.tagName === "image") {
-          const raw =
-            origEl.getAttribute("href") ||
-            origEl.getAttribute("xlink:href") ||
-            cloneEl.getAttribute("href") ||
-            cloneEl.getAttribute("xlink:href") ||
-            "";
-          const resolved = resolveAbsoluteUrl(raw);
-          if (resolved) {
-            urlsToInline.add(resolved);
-            imageEntries.push({ cloneEl, origEl, type: "svg-image", rawUrl: resolved });
-          }
-        }
-
-        try {
-          const csBg =
-            (isPickedElement ? cloneEl.style.backgroundImage : null) ||
-            window.getComputedStyle(origEl).backgroundImage;
-          if (csBg && csBg !== "none" && csBg.includes("url(")) {
-            for (const match of csBg.matchAll(/url\((["']?)([^"')]+)\1\)/g)) {
-              const bgUrl = resolveAbsoluteUrl(match[2]);
-              if (bgUrl) {
-                urlsToInline.add(bgUrl);
-              }
-            }
-            imageEntries.push({ cloneEl, origEl, type: "bg", csBg });
-          }
-        } catch {}
-
-        if (origEl.tagName === "A") {
-          try {
-            const href = cloneEl.getAttribute("href");
-            if (href && !href.startsWith("#") && !href.startsWith("javascript:")) {
-              cloneEl.href = resolveAbsoluteUrl(href);
-            }
-          } catch {}
-        }
-      }
-
-      if (urlsToInline.size > 0) {
-        const urlMap = await inlineImages(Array.from(urlsToInline));
-
-        for (const entry of imageEntries) {
-          const { cloneEl, type, rawUrl, csBg } = entry;
-          if (type === "img") {
-            const inlined = urlMap[rawUrl];
-            if (inlined) {
-              cloneEl.src = inlined;
-              cloneEl.setAttribute("src", inlined);
-              cloneEl.removeAttribute("srcset");
-              cloneEl.removeAttribute("loading");
-            } else if (rawUrl) {
-              cloneEl.src = rawUrl;
-              cloneEl.setAttribute("src", rawUrl);
-            }
-            const picture = cloneEl.closest ? cloneEl.closest("picture") : null;
-            if (picture) {
-              for (const s of Array.from(picture.querySelectorAll("source"))) {
-                s.remove();
-              }
-            }
-          } else if (type === "svg-image") {
-            const inlined = urlMap[rawUrl];
-            if (inlined) {
-              cloneEl.setAttribute("href", inlined);
-              if (cloneEl.hasAttribute("xlink:href")) {
-                cloneEl.setAttribute("xlink:href", inlined);
-              }
-            } else if (rawUrl) {
-              cloneEl.setAttribute("href", rawUrl);
-            }
-          } else if (type === "bg" && csBg) {
-            let nextBg = csBg;
-            for (const match of csBg.matchAll(/url\((["']?)([^"')]+)\1\)/g)) {
-              const bgUrl = resolveAbsoluteUrl(match[2]);
-              const inlined = urlMap[bgUrl];
-              if (inlined) {
-                nextBg = nextBg.replaceAll(match[0], `url("${inlined}")`);
-              }
-            }
-            if (nextBg !== csBg) {
-              cloneEl.style.backgroundImage = nextBg;
-            }
-          }
-        }
-      }
-
-      for (const swap of canvasSwaps) {
-        const style = swap.from.getAttribute("style");
-        if (style) swap.to.setAttribute("style", style);
-        swap.from.replaceWith(swap.to);
-      }
-
-      return clone.outerHTML || clone.innerHTML;
-    } catch (err) {
-      console.warn("FISH: serializeSubtree encountered an error, falling back:", err);
-      return node.outerHTML || node.innerHTML;
-    }
-  }
-
   function escapeHtmlText(value) {
     return String(value).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   }
 
-  function buildHtmlEnvelope(bodyHtml, title) {
-    const styles = collectStylesheets();
+  function escapeStyleText(value) {
+    return String(value).replace(/<\/(style)/gi, "<\\/$1");
+  }
+
+  async function buildHtmlEnvelope(bodyHtml, title, options = {}) {
+    const styles = await globalThis.FishExt.collectStylesheets(document, options.shadowScopes || []);
+    const bodyAttrs =
+      options.bodyAttrs === undefined
+        ? ' style="margin:0;padding:0;background:transparent;"'
+        : options.bodyAttrs
+          ? ` ${options.bodyAttrs}`
+          : "";
     return `<!DOCTYPE html>
 <html>
 <head>
   <meta charset="utf-8">
   <title>${escapeHtmlText(title)}</title>
   <style>
-    ${styles.replace(/<\/(style)/gi, "<\\/$1")}
+    ${escapeStyleText(styles)}
   </style>
 </head>
-<body style="margin:0;padding:0;background:transparent;">
-  ${bodyHtml}
+<body${bodyAttrs}>${bodyHtml}
 </body>
 </html>`;
+  }
+
+  async function captureEnvelope(targetNode, mode, title, maxChars) {
+    const EXT = globalThis.FishExt;
+    const run = async (inlineImages, budget) => {
+      const captured = await EXT.serializeCapture(targetNode, {
+        inlineStyles: mode === "element",
+        inlineImages,
+        budget
+      });
+      if (mode === "page") {
+        const bodyAttrs = EXT.serializeElementAttributes(captured.clone);
+        return buildHtmlEnvelope(captured.clone.innerHTML, title, {
+          bodyAttrs,
+          shadowScopes: captured.shadowScopes
+        });
+      }
+      return buildHtmlEnvelope(captured.clone.outerHTML || captured.clone.innerHTML, title, {
+        shadowScopes: captured.shadowScopes
+      });
+    };
+
+    let html = await run(true, { remaining: INLINE_IMAGE_BUDGET_CHARS });
+    if (html.length > maxChars) {
+      html = await run(false, { remaining: 0 });
+    }
+    if (html.length > maxChars) {
+      throw new Error(`Captured content exceeds FISH's import limit (${MAX_CLIPBOARD_CHARS} characters)`);
+    }
+    return html;
   }
 
   async function writeClipboardText(text) {
@@ -706,7 +339,8 @@
 
     const textarea = document.createElement("textarea");
     textarea.value = text;
-    textarea.style.cssText = "position:fixed;left:10px;top:10px;width:10px;height:10px;opacity:0.01;z-index:2147483647;";
+    textarea.style.cssText =
+      "position:fixed;left:10px;top:10px;width:10px;height:10px;opacity:0.01;z-index:2147483647;";
     (document.body || document.documentElement).appendChild(textarea);
     textarea.focus();
     textarea.select();
@@ -725,25 +359,33 @@
   async function serializeAndCopy(targetNode, mode = "element") {
     try {
       const title = document.title || "Captured Webpage";
-      const bodyHtml = await serializeSubtree(targetNode, mode === "element");
-      const completeHtml = buildHtmlEnvelope(bodyHtml, title);
-
+      const html = await captureEnvelope(targetNode, mode, title, MAX_CLIPBOARD_CHARS - 512);
       const payload = {
         format: "fish-html-clip",
         version: "0.1",
         mode,
         title: mode === "element" ? `${targetNode.tagName.toLowerCase()} · ${title}` : title,
         url: window.location.href,
-        html: completeHtml
+        html
       };
 
-      await writeClipboardText(JSON.stringify(payload));
+      const text = JSON.stringify(payload);
+      if (text.length > MAX_CLIPBOARD_CHARS) {
+        throw new Error(`Captured page exceeds FISH's import limit (${MAX_CLIPBOARD_CHARS} characters)`);
+      }
+      await writeClipboardText(text);
       showToast(`Copied! Switch to FISH and press ⌘V to paste.`, false);
     } catch (err) {
       console.error("FISH Capture error:", err);
       showToast(`Capture failed: ${err.message || String(err)}`, true);
     }
   }
+
+  globalThis.FishCapture = {
+    serializeAndCopy,
+    captureEnvelope,
+    buildHtmlEnvelope
+  };
 
   chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     if (msg.action === "ping") {
@@ -763,12 +405,10 @@
           await triggerLazyLoad();
           const title = document.title || "Captured Page";
           const root = document.body || document.documentElement;
-          const bodyHtml = await serializeSubtree(root, false);
-          const completeHtml = buildHtmlEnvelope(bodyHtml, title);
-
+          const html = await captureEnvelope(root, "page", title, MAX_CLIPBOARD_CHARS - 1024);
           sendResponse({
             success: true,
-            html: completeHtml,
+            html,
             title,
             url: window.location.href
           });

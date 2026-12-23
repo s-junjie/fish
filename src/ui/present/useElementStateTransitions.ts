@@ -5,6 +5,7 @@ import { findMasterComponent } from "../../core/interactions/component-inventory
 import { easeAt } from "../../core/presentation/slide";
 import {
   applyRuntimeElementStates,
+  applyRuntimeNodeState,
   collectRuntimeStateMap,
   elementHasStateOverrides,
   interpolateElementState,
@@ -13,6 +14,7 @@ import {
   resolveRuntimeElementState,
   type ElementEditState
 } from "../../core/prototype/element-states";
+import { collectSceneStatesAtPoint, type PresentStageHitTarget } from "./present-hit";
 
 interface ElementStateAnim {
   fromEl: DesignElement;
@@ -102,12 +104,14 @@ export function useElementStateTransitions({
   elements,
   doc,
   resetKey,
-  holdReset = false
+  holdReset = false,
+  getStages
 }: {
   elements: readonly DesignElement[];
   doc: DesignDocument;
   resetKey: string;
   holdReset?: boolean;
+  getStages?: () => PresentStageHitTarget[];
 }) {
   const [settledModes, setSettledModes] = useState<Record<string, ElementEditState>>({});
   const [animatedFrames, setAnimatedFrames] = useState<Record<string, DesignElement>>({});
@@ -329,8 +333,16 @@ export function useElementStateTransitions({
         leavingIdsRef.current = new Set();
       }
 
+      const resolveStates = (e: PointerEvent) => {
+        const stages = getStages?.() ?? [];
+        if (stages.length > 0 && typeof e.clientX === "number" && typeof e.clientY === "number") {
+          return collectSceneStatesAtPoint(stages, e.clientX, e.clientY, docRef.current);
+        }
+        return collectStatesAlongPath(e.target, el);
+      };
+
       const handlePointerMove = (e: PointerEvent) => {
-        const { hover } = collectStatesAlongPath(e.target, el);
+        const { hover } = resolveStates(e);
         if (!sameSet(hover, hoveredRef.current)) {
           syncStates(hover, pressedRef.current);
         }
@@ -338,7 +350,7 @@ export function useElementStateTransitions({
 
       const handlePointerDown = (e: PointerEvent) => {
         if (e.button !== 0 && e.pointerType === "mouse") return;
-        const { hover, press } = collectStatesAlongPath(e.target, el);
+        const { hover, press } = resolveStates(e);
         syncStates(hover, press);
       };
 
@@ -377,5 +389,16 @@ export function useElementStateTransitions({
     [animatedFrames, settledModes, hoveredIds, doc]
   );
 
-  return { applyStates, host };
+  const hasRuntimeStates =
+    Object.keys(animatedFrames).length > 0 || Object.keys(settledModes).length > 0;
+  const applyNodeState = useMemo(
+    () =>
+      hasRuntimeStates
+        ? (el: DesignElement) =>
+            applyRuntimeNodeState(el, animatedFrames, settledModes, hoveredIds, doc)
+        : undefined,
+    [hasRuntimeStates, animatedFrames, settledModes, hoveredIds, doc]
+  );
+
+  return { applyStates, applyNodeState, host };
 }

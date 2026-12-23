@@ -108,6 +108,7 @@ export default {
         coral: color("coral"),
         "snap-pink": color("snap-pink"),
         "measure-coral": color("measure-coral"),
+        success: color("success"),
 
         selection: color("selection"),
         "selection-hover": color("selection-hover"),

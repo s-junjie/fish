@@ -67,38 +67,6 @@ export const FIND_LAYERS: KeyRule = {
   }
 };
 
-export const TOGGLE_AGENT: KeyRule = {
-  when: (e, ctx) =>
-    !isInputTarget(e) &&
-    !ctx.presentation &&
-    !ctx.editingPathId &&
-    isMod(e) &&
-    !e.altKey &&
-    !e.shiftKey &&
-    letterOf(e) === "j",
-  run: (e, ctx) => {
-    swallow(e);
-    ctx.onToggleAgent?.();
-    return true;
-  }
-};
-
-export const QUICK_AGENT_PROMPT: KeyRule = {
-  when: (e, ctx) =>
-    !isInputTarget(e) &&
-    !ctx.presentation &&
-    !ctx.editingPathId &&
-    isMod(e) &&
-    !e.altKey &&
-    !e.shiftKey &&
-    letterOf(e) === "k",
-  run: (e, ctx) => {
-    swallow(e);
-    ctx.onQuickAgentPrompt?.();
-    return true;
-  }
-};
-
 export const ZOOM_IN: KeyRule = {
   when: (e) => isPlain(e) && (e.code === "Equal" || e.code === "NumpadAdd"),
   run: (e, ctx) => {

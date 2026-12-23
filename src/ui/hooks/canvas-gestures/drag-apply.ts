@@ -1,4 +1,4 @@
-import { DesignDocument, DesignElement } from "../../../core/dsl/types";
+import { DesignDocument, DesignElement, TextElement } from "../../../core/dsl/types";
 import { getActivePage, updateActivePageElements } from "../../../core/dsl/document-ops";
 import { relayoutDocumentTree, computeDropSlot, computeAppendSlot, DropSlot } from "../../../core/compile";
 import { layoutOf } from "../../../core/dsl/layout-flat";
@@ -10,6 +10,10 @@ import { measureSpan } from "../../../core/perf";
 import { moveElementTo } from "../../../core/interactions/line-ops";
 import { insertClones } from "../../../core/interactions/clipboard";
 import { selectionWorldBounds } from "../../../core/interactions/scale-ops";
+import { hasBooleanAncestor } from "../../../core/geometry/boolean-hit";
+import { getActiveRenderScene } from "../../../core/engine/active-scene";
+import { resolveOnPathSvgGuide } from "../../../core/engine/canvas2d-on-path";
+import { clearDragPreview, publishDragPreview } from "../../../core/engine/drag-bus";
 import {
   collectDescendantIds,
   computeParentOrigin,
@@ -22,6 +26,7 @@ import {
   ownMasterId,
   removeElementFromTree
 } from "../../../core/geometry/tree-ops";
+
 interface Box {
   x: number;
   y: number;
@@ -32,8 +37,48 @@ interface Box {
 interface DragOrigin {
   x: number;
   y: number;
-  
   startOffset?: number;
+}
+
+interface DragSessionMeta {
+  selection: ReadonlySet<string>;
+  canUseFastDrag: boolean;
+  rootIds: ReadonlySet<string>;
+  parentId: string | null;
+  excludeForFrameHit: string[];
+  draggedIsFree: boolean;
+}
+
+function guidesEqual(a: readonly GuideLine[], b: readonly GuideLine[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const ga = a[i];
+    const gb = b[i];
+    if (
+      ga.orientation !== gb.orientation ||
+      ga.position !== gb.position ||
+      ga.start !== gb.start ||
+      ga.end !== gb.end
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function dropSlotEqual(a: DropSlot | null, b: DropSlot | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return (
+    a.index === b.index &&
+    a.x === b.x &&
+    a.y === b.y &&
+    a.width === b.width &&
+    a.height === b.height &&
+    a.parentId === b.parentId &&
+    a.cell?.row === b.cell?.row &&
+    a.cell?.column === b.cell?.column
+  );
 }
 
 export function projectOffsetAlongTangent(
@@ -54,17 +99,12 @@ export function slideStartOffset(
   baseOffset: number,
   dx: number,
   dy: number,
-  textId: string
+  textEl: TextElement,
+  elements: DesignElement[]
 ): number | null {
-  const guide = document.getElementById(`guide_path_${textId}`) as SVGPathElement | null;
-  if (!guide) return null;
-  let total: number;
-  try {
-    total = guide.getTotalLength();
-  } catch {
-    return null;
-  }
-  if (!(total > 0)) return null;
+  const resolved = resolveOnPathSvgGuide(elements, textEl);
+  if (!resolved) return null;
+  const { pathEl: guide, totalLength: total } = resolved;
   const at = (total * Math.max(0, Math.min(100, baseOffset))) / 100;
   let from: DOMPoint;
   let to: DOMPoint;
@@ -78,13 +118,9 @@ export function slideStartOffset(
 }
 
 export interface DuplicateUndo {
-  
   cloneIds: string[];
-  
   origins: Map<string, DragOrigin>;
-  
   selection: Set<string>;
-  
   primary: { id: string; box: Box } | null;
 }
 
@@ -93,7 +129,6 @@ export interface SnapCandidateCache {
   excluded: ReadonlySet<string>;
   viewportKey: string;
   list: DesignElement[];
-  
   lines: GuideLineSet;
 }
 
@@ -107,7 +142,6 @@ export interface DragApplyContext {
   setDragOverFrameId: (id: string | null) => void;
   setDropSlot: (slot: DropSlot | null) => void;
   setSelectedIds: (ids: Set<string>) => void;
-  
   duplicateUndoRef: { current: DuplicateUndo | null };
   dragStartElements: { current: Map<string, DragOrigin> };
   dragSelectionRef: { current: Set<string> };
@@ -118,6 +152,7 @@ export interface DragApplyContext {
   hasMovedBeyondThreshold: { current: boolean };
   dropSlotRef: { current: DropSlot | null };
   dropSlotParentRef: { current: string | null };
+  pendingDragDeltaRef?: { current: { dx: number; dy: number } | null };
 }
 
 export function createDragApply(ctx: DragApplyContext) {
@@ -142,10 +177,110 @@ export function createDragApply(ctx: DragApplyContext) {
     dropSlotRef,
     dropSlotParentRef
   } = ctx;
+  const pendingDragDeltaRef = ctx.pendingDragDeltaRef ?? { current: null };
+
+  let sessionMeta: DragSessionMeta | null = null;
+  let lastGuides: GuideLine[] = [];
+  let lastDragOverId: string | null | undefined = undefined;
+
+  const commitTranslationToDoc = (dx: number, dy: number) => {
+    setDoc((prev) => {
+      const pageChildren = getActivePage(prev).children;
+      return updateActivePageElements(
+        prev,
+        mapElements(pageChildren, (el) => {
+          const origin = dragStartElements.current.get(el.id);
+          if (origin) {
+            if (el.type === "text" && el.onPath?.pathId && origin.startOffset !== undefined) {
+              const next = slideStartOffset(origin.startOffset, dx, dy, el, pageChildren);
+              return next === null ? el : { ...el, onPath: { ...el.onPath, startOffset: next } };
+            }
+            return moveElementTo(el, origin.x + dx, origin.y + dy);
+          }
+          return el;
+        })
+      );
+    });
+  };
+
+  const flushPendingDrag = () => {
+    const pending = pendingDragDeltaRef.current;
+    pendingDragDeltaRef.current = null;
+    sessionMeta = null;
+    lastGuides = [];
+    lastDragOverId = undefined;
+    if (pending) {
+      commitTranslationToDoc(pending.dx, pending.dy);
+    }
+    clearDragPreview();
+  };
+
+  const resolveSessionMeta = (children: DesignElement[]): DragSessionMeta => {
+    const draggedIds = dragSelectionRef.current;
+    if (sessionMeta && sessionMeta.selection === draggedIds) {
+      return sessionMeta;
+    }
+
+    const rootIds = new Set<string>(dragStartElements.current.keys());
+    const primary = dragPrimary.current;
+    const draggedEl = primary ? findElementById(children, primary.id) : null;
+    const forbidden =
+      draggedEl?.type === "component"
+        ? flattenElements(children)
+            .filter((el) => el.type === "component" || el.type === "componentSet")
+            .map((el) => el.id)
+        : [ownMasterId(draggedEl)].filter((id): id is string => Boolean(id));
+    const parentId = primary ? (findParentById(children, primary.id)?.id ?? null) : null;
+    const draggedIsFree = Array.from(draggedIds).some(
+      (id) => findElementById(children, id)?.position === "absolute"
+    );
+
+    const activeScene = getActiveRenderScene();
+    let canUseFastDrag = Boolean(activeScene && rootIds.size > 0 && rootIds.size <= 32);
+    if (canUseFastDrag && activeScene) {
+      for (const [id, origin] of dragStartElements.current) {
+        if (origin.startOffset !== undefined) {
+          canUseFastDrag = false;
+          break;
+        }
+        const el = findElementById(children, id);
+        if (!el || !activeScene.byId.has(id) || hasBooleanAncestor(children, id)) {
+          canUseFastDrag = false;
+          break;
+        }
+        if (activeScene.onPathGuides.size > 0) {
+          const boundIds = new Set([id, ...collectDescendantIds(el)]);
+          for (const textId of activeScene.onPathGuides.keys()) {
+            const textNode = activeScene.byId.get(textId);
+            const pathId = (textNode?.el as { onPath?: { pathId?: string } } | undefined)?.onPath?.pathId;
+            if (boundIds.has(textId) || (pathId && boundIds.has(pathId))) {
+              canUseFastDrag = false;
+              break;
+            }
+          }
+          if (!canUseFastDrag) break;
+        }
+      }
+    }
+
+    sessionMeta = {
+      selection: draggedIds,
+      canUseFastDrag,
+      rootIds,
+      parentId,
+      excludeForFrameHit: [...draggedIds, ...forbidden],
+      draggedIsFree
+    };
+    return sessionMeta;
+  };
 
   const materializeDragDuplicates = () => {
     const sourceIds = [...dragStartElements.current.keys()];
     if (sourceIds.length === 0) return;
+
+    pendingDragDeltaRef.current = null;
+    sessionMeta = null;
+    clearDragPreview();
 
     const before = getActivePage(docRef.current).children;
 
@@ -169,10 +304,7 @@ export function createDragApply(ctx: DragApplyContext) {
 
     const needsStackSlot = newIds.some((id) => Boolean(layoutOf(findParentById(elements, id))));
     const laidOut = needsStackSlot ? relayoutDocumentTree(elements) : elements;
-    setDoc((prev) => {
-      const nextDoc = updateActivePageElements(prev, laidOut);
-      return nextDoc;
-    });
+    setDoc((prev) => updateActivePageElements(prev, laidOut));
 
     const after = getActivePage(docRef.current).children;
     const cloneIds = new Set<string>();
@@ -204,7 +336,6 @@ export function createDragApply(ctx: DragApplyContext) {
       : undefined;
     const nextPrimary = primaryCloneId ? findElementById(after, primaryCloneId) : null;
     if (nextPrimary) {
-
       const unionBox = selectionWorldBounds(after, cloneIds);
       dragPrimary.current = unionBox ? { id: nextPrimary.id, box: unionBox } : null;
     } else {
@@ -216,11 +347,13 @@ export function createDragApply(ctx: DragApplyContext) {
     const undo = duplicateUndoRef.current;
     if (!undo) return false;
     duplicateUndoRef.current = null;
+    pendingDragDeltaRef.current = null;
+    sessionMeta = null;
+    clearDragPreview();
 
     let stripped = getActivePage(docRef.current).children;
     let restacked = false;
     for (const id of undo.cloneIds) {
-
       if (layoutOf(findParentById(stripped, id))) restacked = true;
       stripped = removeElementFromTree(stripped, id)[0];
     }
@@ -257,16 +390,20 @@ export function createDragApply(ctx: DragApplyContext) {
     if (lockX) totalDx = 0;
     if (lockY) totalDy = 0;
 
+    const page = getActivePage(docRef.current);
+    const children = page.children;
+    const meta = resolveSessionMeta(children);
     const primary = dragPrimary.current;
+
     if (primary) {
       const startBox = primary.box;
       const rect = currentContainerRect();
       const draggedIds = dragSelectionRef.current;
-      const pageCanvas = getActivePage(docRef.current).canvas;
+      const pageCanvas = page.canvas;
       {
         const vp = rect ? calculateVisibleViewport(pan, zoom, rect.width, rect.height, 0) : null;
         const snapExcluded = dragSnapExcludeRef.current;
-        
+
         const vpKey = vp ? `${vp.x}|${vp.y}|${vp.width}|${vp.height}` : "";
         const cached = snapCacheRef.current;
         const reusable =
@@ -277,17 +414,13 @@ export function createDragApply(ctx: DragApplyContext) {
         const siblings = reusable
           ? cached.list
           : measureSpan("fish.snapCandidates", () => {
-              const children = getActivePage(docRef.current).children;
               const list = snapCandidates(children, draggedIds, snapExcluded, vp);
-
-              const owner = findParentById(children, primary.id)?.id;
               snapCacheRef.current = {
                 dragged: draggedIds,
                 excluded: snapExcluded,
                 viewportKey: vpKey,
                 list,
-
-                lines: guideSnapLines(children, owner)
+                lines: guideSnapLines(children, meta.parentId ?? undefined)
               };
               return list;
             });
@@ -300,59 +433,53 @@ export function createDragApply(ctx: DragApplyContext) {
           snapCacheRef.current?.lines
         );
 
+        let nextGuides: GuideLine[];
         if (lockX) {
           totalDy = Math.round(snap.snappedY - startBox.y);
-          setActiveGuides(snap.guides.filter((g) => g.orientation === "horizontal"));
+          nextGuides = snap.guides.filter((g) => g.orientation === "horizontal");
         } else if (lockY) {
           totalDx = Math.round(snap.snappedX - startBox.x);
-          setActiveGuides(snap.guides.filter((g) => g.orientation === "vertical"));
+          nextGuides = snap.guides.filter((g) => g.orientation === "vertical");
         } else {
           totalDx = Math.round(snap.snappedX - startBox.x);
           totalDy = Math.round(snap.snappedY - startBox.y);
-          setActiveGuides(snap.guides);
+          nextGuides = snap.guides;
+        }
+        if (!guidesEqual(lastGuides, nextGuides)) {
+          lastGuides = nextGuides;
+          setActiveGuides(nextGuides);
         }
       }
 
       const curCx = startBox.x + totalDx + startBox.width / 2;
       const curCy = startBox.y + totalDy + startBox.height / 2;
 
-      const draggedEl = findElementById(getActivePage(docRef.current).children, primary.id);
-      const forbidden =
-        draggedEl?.type === "component"
-          ? flattenElements(getActivePage(docRef.current).children)
-              .filter((el) => el.type === "component" || el.type === "componentSet")
-              .map((el) => el.id)
-          : [ownMasterId(draggedEl)].filter((id): id is string => Boolean(id));
-
-      const target = findFrameAtPoint(getActivePage(docRef.current).children, curCx, curCy, [
-        ...draggedIds,
-        ...forbidden
-      ]);
-      const parentId = findParentById(getActivePage(docRef.current).children, primary.id)?.id ?? null;
-
-      const nextHighlight = target && target.id !== parentId ? target.id : null;
-      setDragOverFrameId(nextHighlight);
+      const target = findFrameAtPoint(children, curCx, curCy, meta.excludeForFrameHit);
+      const nextHighlight = target && target.id !== meta.parentId ? target.id : null;
+      if (nextHighlight !== lastDragOverId) {
+        lastDragOverId = nextHighlight;
+        setDragOverFrameId(nextHighlight);
+      }
 
       if (rect) {
         const worldX = ((clientX - rect.left) - pan.x) / zoom;
         const worldY = ((clientY - rect.top) - pan.y) / zoom;
-        const targetId = nextHighlight ?? parentId;
-        const container = targetId ? findElementById(getActivePage(docRef.current).children, targetId) : null;
+        const targetId = nextHighlight ?? meta.parentId;
+        const container = targetId ? findElementById(children, targetId) : null;
 
-        const draggedIsFree = Array.from(draggedIds).some(
-          (id) => findElementById(getActivePage(docRef.current).children, id)?.position === "absolute"
-        );
-        if (container && isContainer(container) && layoutOf(container) && !draggedIsFree) {
-          const parentOrigin = computeParentOrigin(getActivePage(docRef.current).children, container.id);
+        if (container && isContainer(container) && layoutOf(container) && !meta.draggedIsFree) {
+          const parentOrigin = computeParentOrigin(children, container.id);
           const containerWorldOrigin = { x: parentOrigin.x + container.x, y: parentOrigin.y + container.y };
           const containerLayout = layoutOf(container);
           const isGridTarget = containerLayout?.mode === "grid" && containerLayout.masonry !== true;
-          const slot = !isGridTarget && nextHighlight && nextHighlight !== parentId
+          const slot = !isGridTarget && nextHighlight && nextHighlight !== meta.parentId
             ? computeAppendSlot(container, draggedIds, containerWorldOrigin)
             : computeDropSlot(container, draggedIds, { x: worldX, y: worldY }, containerWorldOrigin);
-          dropSlotRef.current = slot;
-          dropSlotParentRef.current = container.id;
-          setDropSlot(slot);
+          if (!dropSlotEqual(dropSlotRef.current, slot)) {
+            dropSlotRef.current = slot;
+            dropSlotParentRef.current = container.id;
+            setDropSlot(slot);
+          }
         } else if (dropSlotRef.current) {
           dropSlotRef.current = null;
           dropSlotParentRef.current = null;
@@ -361,24 +488,14 @@ export function createDragApply(ctx: DragApplyContext) {
       }
     }
 
-    setDoc((prev) => {
-      const nextDoc = updateActivePageElements(
-        prev,
-        mapElements(getActivePage(prev).children, (el) => {
-          const origin = dragStartElements.current.get(el.id);
-          if (origin) {
+    if (meta.canUseFastDrag) {
+      pendingDragDeltaRef.current = { dx: totalDx, dy: totalDy };
+      publishDragPreview(meta.rootIds, totalDx, totalDy);
+      return;
+    }
 
-            if (el.type === "text" && el.onPath?.pathId && origin.startOffset !== undefined) {
-              const next = slideStartOffset(origin.startOffset, totalDx, totalDy, el.id);
-              return next === null ? el : { ...el, onPath: { ...el.onPath, startOffset: next } };
-            }
-            return moveElementTo(el, origin.x + totalDx, origin.y + totalDy);
-          }
-          return el;
-        })
-      );
-      return nextDoc;
-    });
+    commitTranslationToDoc(totalDx, totalDy);
   };
-  return { materializeDragDuplicates, revertDragDuplicates, applyDragFrame };
+
+  return { materializeDragDuplicates, revertDragDuplicates, applyDragFrame, flushPendingDrag };
 }

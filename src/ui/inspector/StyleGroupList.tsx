@@ -1,5 +1,5 @@
 import { useRef } from "preact/hooks";
-import { DesignStyle, Paint, PaintStyle, StyleType } from "../../core/dsl/types";
+import { DesignStyle, Paint, StyleType } from "../../core/dsl/types";
 import { PaintDragGhost } from "../PaintDragGhost";
 import { PaintDropIndicator } from "./PaintDropIndicator";
 import { getStyleSubtitle, renderStylePreview } from "./StylePreview";

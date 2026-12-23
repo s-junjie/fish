@@ -34,9 +34,9 @@ function rigs(): string[] {
 }
 
 /**
- * Close over "named by something that itself runs": `shot.sh` is not in any
- * npm script, but `build-fish-agent-kit.mjs` copies it into the kit, and that
- * one is. A single pass is not enough, so iterate until nothing new is named.
+ * Close over "named by something that itself runs": helper scripts called by
+ * registered npm scripts stay reachable. A single pass is not enough, so
+ * iterate until nothing new is named.
  */
 function reachable(): Set<string> {
   const pool = new Map(rigs().map((rel) => [rel, read(rel)]));

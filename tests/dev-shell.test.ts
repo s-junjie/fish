@@ -9,6 +9,7 @@ import {
   writeFileSafely
 } from "../src/core/data-bridge";
 import { saveDocAsNewFile } from "../src/core/persistence/writeback";
+import { setFileStamp } from "../src/core/persistence/file-stamp";
 import {
   DEV_SHELL_MISSING,
   forgetStandaloneShell,
@@ -74,11 +75,15 @@ function writeHandle(existing = "") {
 const cleanups: (() => void)[] = [];
 const restore = (fn: () => void) => cleanups.push(fn);
 
-beforeEach(() => forgetStandaloneShell());
+beforeEach(() => {
+  forgetStandaloneShell();
+  setFileStamp(undefined);
+});
 
 afterEach(() => {
   while (cleanups.length) cleanups.pop()!();
   clearFileHandle();
+  setFileStamp(undefined);
   forgetStandaloneShell();
 });
 

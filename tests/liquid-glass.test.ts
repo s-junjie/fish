@@ -15,8 +15,7 @@ import {
 } from "../src/core/dsl/liquid-glass";
 import { liquidGlassFrom } from "../src/core/dsl/normalize/effects";
 import { LiquidGlassEffect, Paint } from "../src/core/dsl/types";
-import { resolveSolidPaintBlend } from "../src/ui/canvas/SvgShapeNode";
-import { backdropShapeStyle } from "../src/ui/canvas/backdrop-shape";
+import { resolveSolidPaintBlend } from "../src/core/geometry/paint-blend";
 import { analyticShapeOf } from "../src/ui/canvas/liquid-glass";
 
 // The effect's authoring surface IS the feature: a designer who has used Figma's
@@ -27,11 +26,11 @@ import { analyticShapeOf } from "../src/ui/canvas/liquid-glass";
 const FIGMA_ORDER: Array<[string, string, number, number, number]> = [
   ["refraction", "Refraction", 0, 100, 80],
   ["depth", "Depth", 1, 100, 10],
-  ["dispersion", "Dispersion", 0, 100, 30],
-  ["frost", "Frost", 0, 100, 4],
+  ["dispersion", "Dispersion", 0, 100, 50],
+  ["frost", "Frost", 0, 100, 0],
   ["splay", "Splay", 0, 100, 20],
-  ["lightAngle", "Light angle", -180, 180, -35],
-  ["lightIntensity", "Light intensity", 0, 100, 85]
+  ["lightAngle", "Light angle", -180, 180, -45],
+  ["lightIntensity", "Light intensity", 0, 100, 95]
 ];
 
 const glass = (over: Partial<LiquidGlassEffect> = {}): LiquidGlassEffect => ({
@@ -108,8 +107,8 @@ describe("derived geometry", () => {
     const d = glassDerived(liquidGlassParams(glass()), 400, 240);
     expect(d.depth).toBe(10);
     expect(d.peak).toBeCloseTo(GLASS_PEAK_RATIO * 10 * 0.8, 10);
-    expect(d.frostPx).toBe(2);
-    expect(d.intensity).toBeCloseTo(0.85, 10);
+    expect(d.frostPx).toBe(0);
+    expect(d.intensity).toBeCloseTo(0.95, 10);
     expect(d.darkW).toBe(1.5);
   });
 
@@ -158,27 +157,26 @@ describe("the deflection profile", () => {
     expect(glassProfile(Number.NaN)).toBe(0);
   });
 
-  it("peaks near the outer rim, normalised to exactly 1", () => {
+  it("peaks at the outer rim, where the bezel bends hardest", () => {
     let best = { u: 0, v: 0 };
     for (let u = 0.0005; u < 1; u += 0.0005) {
       const v = glassProfile(u);
       if (v > best.v) best = { u, v };
     }
-    expect(best.u).toBeCloseTo(0.0625, 3);
-    expect(best.v).toBeCloseTo(1, 6); // the norm is the value AT the peak
+    expect(best.u).toBeLessThan(0.002);
+    expect(best.v).toBeCloseTo(1, 4);
   });
 
-  it("rises then falls smoothly across the bevel, and never exceeds 1", () => {
-    let prev = 0;
-    let peakSeen = 0;
-    for (let u = 0.001; u < 1; u += 0.005) {
+  it("falls smoothly across the bevel from the rim, and never exceeds 1", () => {
+    let prev = 1;
+    for (let u = 0.0005; u < 1; u += 0.005) {
       const v = glassProfile(u);
       expect(v).toBeLessThanOrEqual(1 + 1e-9);
-      if (u < 0.06) expect(v).toBeGreaterThan(prev);
-      else peakSeen = Math.max(peakSeen, v);
+      expect(v).toBeLessThanOrEqual(prev + 1e-9);
       prev = v;
     }
-    expect(peakSeen).toBeGreaterThan(0.9);
+    expect(glassProfile(0.5)).toBeCloseTo(Math.pow(0.5, 1.5), 6);
+    expect(glassProfile(0.95)).toBeLessThan(0.02);
   });
 });
 
@@ -213,42 +211,6 @@ describe("analytical ellipse signed distance", () => {
   });
 });
 
-describe("backdrop shape clipping for Chromium foreignObject compositor", () => {
-  it("uses border-radius: 50% for full ellipses so ancestor SVG clip-paths do not flatten the backdrop to a box", () => {
-    const el = { id: "e1", name: "Oval", type: "ellipse", x: 0, y: 0, width: 120, height: 35 } as any;
-    expect(backdropShapeStyle(el, 120, 35, "M 60 0 A 60 17.5 0 1 1 60 35 Z")).toEqual({
-      borderRadius: "50%"
-    });
-  });
-
-  it("uses border-radius for rects and frames without corner smoothing", () => {
-    const el = { id: "r1", name: "Rect", type: "rect", x: 0, y: 0, width: 120, height: 35, borderRadius: 12 } as any;
-    expect(backdropShapeStyle(el, 120, 35, "M0,0 H120 V35 H0 Z")).toEqual({
-      borderRadius: "12px 12px 12px 12px"
-    });
-  });
-
-  it("falls back to clip-path: path(...) for partial arcs, smoothed corners, and arbitrary paths", () => {
-    const arc = { id: "e2", name: "Arc", type: "ellipse", x: 0, y: 0, width: 100, height: 100, sweep: 270 } as any;
-    expect(backdropShapeStyle(arc, 100, 100, "M0,0 Z")).toEqual({
-      clipPath: "path('M0,0 Z')"
-    });
-    const smoothRect = {
-      id: "r2",
-      name: "Squircle",
-      type: "rect",
-      x: 0,
-      y: 0,
-      width: 100,
-      height: 100,
-      borderRadius: 20,
-      cornerSmoothing: 0.6
-    } as any;
-    expect(backdropShapeStyle(smoothRect, 100, 100, "M20,0 Z")).toEqual({
-      clipPath: "path('M20,0 Z')"
-    });
-  });
-});
 
 describe("the rounded-rect signed distance", () => {
   const rect: [number, number, number, number] = [30, 30, 30, 30];

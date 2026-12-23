@@ -1,6 +1,6 @@
 import type { PluginHostContext } from "../../../core/plugins/plugin-contract";
 import { useState } from "../../_host";
-import { CheckGlyph, PencilGlyph, PlusGlyph, SpinnerGlyph, TrashGlyph } from "../../_shared/glyphs";
+import { CheckGlyph, ChevronDownGlyph, PencilGlyph, PlusGlyph, SpinnerGlyph, TrashGlyph } from "../../_shared/glyphs";
 import type { AgentStrings } from "../i18n";
 import {
   DEFAULT_ENDPOINTS,
@@ -84,8 +84,21 @@ export function ByokSettingsDrawer({
   const existingProfileFor = (profile: ProviderProfile) =>
     profiles.find((p) => p.profileId === profile.profileId);
 
-  const effectiveKeyFor = (profile: ProviderProfile) =>
-    profile.apiKey.trim() || existingProfileFor(profile)?.apiKey || "";
+  const normalizeEndpoint = (value: string) => value.trim().replace(/\/+$/, "");
+
+  const endpointChangedFor = (profile: ProviderProfile) => {
+    const existing = existingProfileFor(profile);
+    if (!existing) return false;
+    return (
+      existing.provider !== profile.provider ||
+      normalizeEndpoint(existing.baseUrl) !== normalizeEndpoint(profile.baseUrl)
+    );
+  };
+
+  const effectiveKeyFor = (profile: ProviderProfile) => {
+    if (endpointChangedFor(profile)) return profile.apiKey.trim();
+    return profile.apiKey.trim() || existingProfileFor(profile)?.apiKey || "";
+  };
 
   const handleProviderChange = (provider: ProviderId) => {
     setDraft((prev) => ({
@@ -93,7 +106,9 @@ export function ByokSettingsDrawer({
       provider,
       baseUrl: DEFAULT_ENDPOINTS[provider],
       modelsCache: [],
-      model: ""
+      modelsFetchedAt: 0,
+      model: "",
+      apiKey: ""
     }));
     setErrorMsg(null);
   };
@@ -140,7 +155,7 @@ export function ByokSettingsDrawer({
 
   const handleSave = () => {
     const effectiveKey = effectiveKeyFor(draft);
-    const cleared = Boolean(draft.apiKeyCleared) && !effectiveKey;
+    const cleared = !effectiveKey && (Boolean(draft.apiKeyCleared) || endpointChangedFor(draft));
     const saved: ProviderProfile = {
       ...draft,
       apiKey: effectiveKey,
@@ -281,6 +296,15 @@ export function ByokSettingsDrawer({
   }
 
   const hasModels = draft.modelsCache.length > 0;
+  const endpointChanged = endpointChangedFor(draft);
+  const showsStoredKey = Boolean(draft.apiKeyStored && !draft.apiKeyCleared && !endpointChanged);
+  const keyPlaceholder = showsStoredKey
+    ? vault.mode === "passphrase" && vault.locked
+      ? strings.apiKeyLockedPlaceholder
+      : strings.apiKeyStoredPlaceholder
+    : endpointChanged
+      ? strings.apiKeyEndpointChangedPlaceholder
+      : strings.apiKeyPlaceholder;
   const formTitle =
     editingId === "__new__"
       ? profiles.length > 0
@@ -321,17 +345,20 @@ export function ByokSettingsDrawer({
 
       <label className="flex flex-col gap-1">
         <span className="text-meta text-ink-dim">{strings.providerLabel}</span>
-        <select
-          value={draft.provider}
-          onChange={(e) => handleProviderChange((e.target as HTMLSelectElement).value as ProviderId)}
-          className="h-7 px-2 rounded-ctl bg-field border border-rule text-ui text-ink focus:outline-none focus:border-rule-strong"
-        >
-          {PROVIDERS.map((p) => (
-            <option key={p} value={p}>
-              {strings.providers[p]}
-            </option>
-          ))}
-        </select>
+        <span className="relative flex items-center">
+          <select
+            value={draft.provider}
+            onChange={(e) => handleProviderChange((e.target as HTMLSelectElement).value as ProviderId)}
+            className="w-full appearance-none h-7 pl-2 pr-6 rounded-ctl bg-field border border-rule text-ui text-ink cursor-pointer focus:outline-none focus:border-rule-strong"
+          >
+            {PROVIDERS.map((p) => (
+              <option key={p} value={p}>
+                {strings.providers[p]}
+              </option>
+            ))}
+          </select>
+          <ChevronDownGlyph size={12} className="absolute right-2 pointer-events-none text-ink-dim" />
+        </span>
       </label>
 
       <label className="flex flex-col gap-1">
@@ -350,7 +377,7 @@ export function ByokSettingsDrawer({
       <div className="flex flex-col gap-1">
         <div className="flex items-center justify-between gap-2">
           <span className="text-meta text-ink-dim">{strings.apiKeyLabel}</span>
-          {(draft.apiKey || (draft.apiKeyStored && !draft.apiKeyCleared)) && (
+          {(draft.apiKey || showsStoredKey) && (
             <button
               type="button"
               onClick={handleClearKey}
@@ -364,13 +391,7 @@ export function ByokSettingsDrawer({
           type="password"
           value={draft.apiKey}
           disabled={vault.mode === "passphrase" && vault.locked}
-          placeholder={
-            draft.apiKeyStored && !draft.apiKeyCleared
-              ? vault.mode === "passphrase" && vault.locked
-                ? strings.apiKeyLockedPlaceholder
-                : strings.apiKeyStoredPlaceholder
-              : strings.apiKeyPlaceholder
-          }
+          placeholder={keyPlaceholder}
           onInput={(e) => invalidateCache({ apiKey: (e.target as HTMLInputElement).value })}
           onBlur={() => {
             if (effectiveKeyFor(draft) && draft.modelsCache.length === 0) {

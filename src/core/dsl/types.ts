@@ -74,6 +74,7 @@ export interface DesignDocument {
   assets?: AssetRef[];
 
   htmlSources?: Record<string, HtmlSource>;
+  shaders?: ShaderDef[];
   fonts?: FontSpec[];
   thumbnailNodeId?: string;
 
@@ -1004,7 +1005,34 @@ export type Paint =
 
     crop?: ImageCrop;
   })
-  | PatternPaint;
+  | PatternPaint
+  | ShaderPaint;
+
+export type ShaderParamValue = number | string | [number, number];
+
+export type ShaderInput =
+  | { name: string; label?: string; kind: "number"; default: number; min?: number; max?: number; step?: number }
+  | { name: string; label?: string; kind: "color"; default: string }
+  | { name: string; label?: string; kind: "point"; default: [number, number] }
+  | { name: string; label?: string; kind: "choice"; options: string[]; default: string };
+
+export interface ShaderDef {
+  id: string;
+  name: string;
+  kind: "fill";
+  lang: "glsl";
+  source: string;
+  inputs?: ShaderInput[];
+}
+
+export type ShaderPaint = PaintCommon & {
+  type: "shader";
+  shader: string;
+  params?: Record<string, ShaderParamValue>;
+  seed?: number;
+  time?: number;
+  speed?: number;
+};
 
 export interface ImageCrop {
   x: number;

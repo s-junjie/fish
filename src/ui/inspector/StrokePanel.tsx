@@ -5,10 +5,8 @@ import { StrokeLineControls } from "./StrokeLineControls";
 import { ScrubInput } from "../ScrubInput";
 import { SegmentedControl } from "../SegmentedControl";
 import { Select } from "../Select";
-import { Button } from "../Button";
 import { PanelHeader } from "../PanelHeader";
-import { useAnchoredPosition, placementStyle, sidePanelCompute } from "../hooks/useAnchoredPosition";
-import { useDismiss } from "../hooks/useDismiss";
+import { usePopover } from "../hooks/usePopover";
 import { mergeRefs } from "../hooks/lifecycle";
 import { usePickerFocus } from "../hooks/picker-focus";
 import { t } from "../../i18n";
@@ -38,20 +36,18 @@ export function StrokePanel({
   onGestureEnd,
   elementType
 }: StrokePanelProps) {
-  const panelRef = useRef<HTMLDivElement | null>(null);
-  const panelHost = usePickerFocus(panelRef);
   const anchorRef = useRef<HTMLElement | null>(anchor);
   anchorRef.current = anchor;
-  const dismissHost = useDismiss(onClose, panelRef, anchorRef);
 
-  const pos = useAnchoredPosition({
+  const { panelRef, host: dismissHost, style } = usePopover({
     anchorRef,
-    panelRef,
-    deps: [anchor, stroke.side, stroke.align],
-    compute: sidePanelCompute(PANEL_WIDTH, 300)
+    onClose,
+    width: PANEL_WIDTH,
+    fallbackHeight: 300,
+    deps: [anchor, stroke.side, stroke.align]
   });
+  const panelHost = usePickerFocus(panelRef);
 
-  
   const strokeAlign = stroke.align || "center";
 
   return createPortal(
@@ -60,7 +56,7 @@ export function StrokePanel({
       role="dialog"
       data-stroke-panel="1"
       data-inspector-activity="true"
-      style={placementStyle(pos, PANEL_WIDTH)}
+      style={style}
       className="fixed z-[60] bg-panel rounded-popover shadow-popover p-2.5 space-y-2.5 text-ui text-ink select-none animate-pop-in"
     >
       <PanelHeader title={t("paint.settings")} onClose={onClose} className="pb-1.5 border-b border-rule" />

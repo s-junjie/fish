@@ -183,7 +183,8 @@ check("the top tip touches the box top", Math.abs(ink.top) < 0.01, `y=${ink.top}
 // disc is that some horizontal scan crosses the outline twice: a convex shape
 // fills exactly one run on every row, a star leaves a notch open between two
 // spikes. Judged on COLOUR, since the clone has a transparent (not page) ground.
-const shape = await page.evaluate(() => {
+const readShape = () =>
+  page.evaluate(() => {
   const stage = document.querySelector("[data-canvas-stage]");
   const ctx = stage.getContext("2d");
   const c = stage;
@@ -239,6 +240,12 @@ const shape = await page.evaluate(() => {
     })()
   };
 });
+
+let shape = await readShape();
+for (let attempt = 0; attempt < 100 && !(shape.inkW > 20 && shape.inkH > 20); attempt++) {
+  await page.waitForTimeout(50);
+  shape = await readShape();
+}
 
 check("the star painted a body", shape.inkW > 20 && shape.inkH > 20, `${shape.inkW}x${shape.inkH}`);
 check("a control band above the ink is empty", shape.bandAboveOpaque === false);

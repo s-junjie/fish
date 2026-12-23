@@ -15,7 +15,6 @@ import {
 } from "../size-modes";
 import { ScrubInput, FIELD_BUTTON_CLASS } from "../ScrubInput";
 import { bindNumberTokenToElement, unbindNumberTokenFromElement, findNumberToken } from "../../core/interactions/number-token-ops";
-import { addTokenToDoc } from "../../core/interactions/style-ops";
 import { NumberTokenPicker } from "./NumberTokenPicker";
 import { FieldDropdown } from "./FieldDropdown";
 import {
@@ -47,6 +46,7 @@ import {
   resetVisualScale
 } from "./transform-defaults";
 import { TransformHintRow } from "./TransformHintRow";
+import { ensureDocToken } from "./doc-token";
 
 type BoundKind = "min" | "max";
 type BoundKey = "minWidth" | "maxWidth" | "minHeight" | "maxHeight";
@@ -166,7 +166,46 @@ export function SizeFields({
   const pinResizedAxis = (el: DesignElement, axis: SizingAxis): DesignElement =>
     containerSizesAxis(el, parent, axis) ? withAxisMode(el, axis, "fixed") : el;
 
-  const renderSizeField = (axis: SizingAxis, label: string, onResize: (v: number) => void) => {
+  const resizeAxis = (axis: SizingAxis, value: number) => {
+    if (multiBounds) {
+      onMutate((el) => resizeSelectedMember(el, axis, value));
+      return;
+    }
+    if (!primarySelected) return;
+    const targetId = primarySelected.id;
+    if (isLineElement(primarySelected)) {
+      if (axis === "height") return;
+      onMutate((el) =>
+        el.id === targetId && isLineElement(el)
+          ? setLineLength(unbindNumberTokenFromElement(el, "width") as LineElementLike, value)
+          : el
+      );
+      return;
+    }
+    const ratio = primarySelected.width / Math.max(1, primarySelected.height);
+    const width =
+      axis === "width"
+        ? value
+        : isAspectLocked
+          ? Math.max(1, Math.round(value * ratio))
+          : primarySelected.width;
+    const height =
+      axis === "height"
+        ? value
+        : isAspectLocked
+          ? Math.max(1, Math.round(value / ratio))
+          : primarySelected.height;
+    onMutate((el) =>
+      el.id === targetId
+        ? pinResizedAxis(
+            resizeElementWithConstraints(unbindNumberTokenFromElement(el, axis), { width, height }),
+            axis
+          )
+        : el
+    );
+  };
+
+  const renderSizeField = (axis: SizingAxis, label: string) => {
     const lineHeightLocked = axis === "height" && allLines;
     const modeState =
       selectedElements.length > 0
@@ -179,18 +218,17 @@ export function SizeFields({
     const selectable = !locked && !lineHeightLocked && selectedElements.length > 0 && openAxis !== null;
     const boundTokenId = lineHeightLocked ? undefined : singleSelected?.tokenBindings?.[axis];
     const boundToken = boundTokenId ? findNumberToken(docRef.current.tokens ?? [], boundTokenId) : undefined;
+    const shared = multi ? (axis === "width" ? sharedWidth : sharedHeight) : null;
     return (
       <ScrubInput
         key={singleSelected ? `${singleSelected.id}_${axis}` : `multi_${axis}`}
         label={label}
         value={lineHeightLocked
           ? 0
-          : multi
-            ? (axis === "width" ? sharedWidth : sharedHeight).mixed
-              ? undefined
-              : (axis === "width" ? sharedWidth : sharedHeight).value
+          : shared
+            ? shared.mixed ? undefined : shared.value
             : axisValue(axis, primarySelected?.[axis] ?? 1)}
-        mixed={lineHeightLocked ? false : multi ? (axis === "width" ? sharedWidth : sharedHeight).mixed : false}
+        mixed={lineHeightLocked ? false : Boolean(shared?.mixed)}
         min={lineHeightLocked || (axis === "width" && allLines) ? 0 : 1}
         disabled={readOnly}
         tokenName={boundToken?.name}
@@ -206,7 +244,7 @@ export function SizeFields({
         }
         onDragStart={onDragStart}
         onDragEnd={onDragEnd}
-        onChange={onResize}
+        onChange={(v) => resizeAxis(axis, v)}
         title={
           locked
             ? t("component.geometryFromMain")
@@ -247,59 +285,8 @@ export function SizeFields({
     <div className="space-y-2" data-inspector-section="size">
       <div className="relative flex items-center gap-1.5" ref={menuHostHost}>
         <div className="grid grid-cols-2 gap-1 flex-1">
-          {renderSizeField("width", "W", (newW) => {
-              if (multiBounds) {
-                onMutate((el) => resizeSelectedMember(el, "width", newW));
-              } else if (primarySelected) {
-                const targetId = primarySelected.id;
-                if (isLineElement(primarySelected)) {
-                  onMutate((el) =>
-                    el.id === targetId && isLineElement(el)
-                      ? setLineLength(unbindNumberTokenFromElement(el, "width") as LineElementLike, newW)
-                      : el
-                  );
-                } else {
-                  const curW = primarySelected.width;
-                  const curH = primarySelected.height;
-                  const ratio = curW / Math.max(1, curH);
-                  const newH = isAspectLocked ? Math.max(1, Math.round(newW / ratio)) : curH;
-                  onMutate((el) =>
-                    el.id === targetId
-                      ? pinResizedAxis(
-                          resizeElementWithConstraints(unbindNumberTokenFromElement(el, "width"), {
-                            width: newW,
-                            height: newH
-                          }),
-                          "width"
-                        )
-                      : el
-                  );
-                }
-              }
-            })}
-            {renderSizeField("height", "H", (newH) => {
-              if (multiBounds) {
-                onMutate((el) => resizeSelectedMember(el, "height", newH));
-              } else if (primarySelected) {
-                if (isLineElement(primarySelected)) return;
-                const targetId = primarySelected.id;
-                const curW = primarySelected.width;
-                const curH = primarySelected.height;
-                const ratio = curW / Math.max(1, curH);
-                const newW = isAspectLocked ? Math.max(1, Math.round(newH * ratio)) : curW;
-                onMutate((el) =>
-                  el.id === targetId
-                    ? pinResizedAxis(
-                        resizeElementWithConstraints(unbindNumberTokenFromElement(el, "height"), {
-                          width: newW,
-                          height: newH
-                        }),
-                        "height"
-                      )
-                    : el
-                );
-              }
-            })}
+          {renderSizeField("width", "W")}
+          {renderSizeField("height", "H")}
           </div>
 
           <button
@@ -468,9 +455,7 @@ export function SizeFields({
           currentValue={axisValue(tokenPicker.axis, primarySelected?.[tokenPicker.axis] ?? 1)}
           category="size"
           onSelect={(tok) => {
-            if (!docRef.current.tokens?.some((t) => t.id === tok.id)) {
-              docRef.current = addTokenToDoc(docRef.current, tok);
-            }
+            ensureDocToken(docRef, tok);
             const axis = tokenPicker.axis;
             if (primarySelected) {
               const targetId = primarySelected.id;

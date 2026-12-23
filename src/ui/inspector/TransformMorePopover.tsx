@@ -6,8 +6,7 @@ import { PanelHeader } from "../PanelHeader";
 import { POPOVER_SURFACE_CLASS } from "../menu-style";
 import { SUB_LABEL_CLASS } from "../label-tier";
 import { ScrubInput } from "../ScrubInput";
-import { placementStyle, sidePanelCompute, useAnchoredPosition } from "../hooks/useAnchoredPosition";
-import { useDismiss } from "../hooks/useDismiss";
+import { usePopover } from "../hooks/usePopover";
 import { mergeRefs } from "../hooks/lifecycle";
 import { usePickerFocus } from "../hooks/picker-focus";
 import { POPOVER_WIDTH } from "./StylePickerPopover";
@@ -59,18 +58,16 @@ export function TransformMorePopover({
   onDragStart,
   onDragEnd
 }: TransformMorePopoverProps) {
-  const panelRef = useRef<HTMLDivElement | null>(null);
-  const panelHost = usePickerFocus(panelRef);
   const anchorRef = useRef<HTMLElement | null>(anchor);
   anchorRef.current = anchor;
-  const dismissHost = useDismiss(onClose, panelRef, anchorRef);
-
-  const pos = useAnchoredPosition({
+  const { panelRef, host: dismissHost, style } = usePopover({
     anchorRef,
-    panelRef,
-    compute: sidePanelCompute(POPOVER_WIDTH, 240),
+    onClose,
+    width: POPOVER_WIDTH,
+    fallbackHeight: 240,
     deps: [anchor]
   });
+  const panelHost = usePickerFocus(panelRef);
   
   const fieldKey = (name: string) => (elementId ? `${elementId}_${name}` : `multi_${name}`);
 
@@ -81,7 +78,7 @@ export function TransformMorePopover({
       aria-label={t("properties.transformSettings")}
       data-transform-more-popover="true"
       data-host-popover="true"
-      style={placementStyle(pos, POPOVER_WIDTH)}
+      style={style}
       className={`fixed z-[70] px-2.5 py-2 flex flex-col gap-2 text-ui select-none ${POPOVER_SURFACE_CLASS}`}
     >
       <PanelHeader title={t("properties.transformSettings")} onClose={onClose} />

@@ -1,0 +1,19 @@
+{
+  "name": "fish-mcp-bridge",
+  "version": "0.1.0",
+  "type": "module",
+  "files": [
+    "dist",
+    "SKILL.md"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "description": "Zero-dependency local MCP server for FISH",
+  "bin": {
+    "fish-mcp-bridge": "dist/index.js"
+  },
+  "scripts": {
+    "build": "node ../../scripts/build-mcp-bridge.mjs"
+  }
+}

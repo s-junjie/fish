@@ -1,8 +1,54 @@
 import type { Effect, LiquidGlassEffect } from "../types";
 import { LIQUID_GLASS_DEFAULTS, clampGlassParam } from "../liquid-glass";
-import { asBoolean, asNumber, isPlainObject, pxLength } from "./shared";
+import { asBoolean, asNumber, isPlainObject, pxLength, type NormalizationRepair } from "./shared";
 import { readBlendMode } from "./blend-mode";
 import { normalizeTear } from "./tear";
+
+const EFFECT_META_KEYS = ["type", "enabled", "tokenId", "tokenBindings"];
+const SHADOW_KEYS = ["color", "offset", "offsetX", "offsetY", "x", "y", "blur", "spread", "blendMode", "blend", "mix-blend-mode"];
+const EFFECT_TYPE_KEYS: Readonly<Record<string, readonly string[]>> = {
+  "drop-shadow": SHADOW_KEYS,
+  "inner-shadow": SHADOW_KEYS,
+  "layer-blur": ["blur"],
+  "backdrop-blur": ["blur"],
+  "liquid-glass": ["frost", "refraction", "depth", "dispersion", "lightAngle", "lightIntensity", "splay"],
+  tear: ["form", "profile", "side", "at", "scale", "roughness", "fiber", "seed", "inset"]
+};
+const EFFECT_KEY_HINTS: Readonly<Record<string, string>> = {
+  radius: "blur",
+  blurRadius: "blur",
+  blurradius: "blur",
+  sigma: "blur",
+  strength: "blur",
+  amount: "blur",
+  colour: "color",
+  colors: "color",
+  opacity: "enabled"
+};
+
+function reportUnknownEffectKeys(
+  item: Record<string, unknown>,
+  type: string,
+  index: number,
+  path: string | undefined,
+  repairs: NormalizationRepair[] | undefined
+): void {
+  if (!path || !repairs) return;
+  const allowed = new Set([...EFFECT_META_KEYS, ...(EFFECT_TYPE_KEYS[type] ?? [])]);
+  for (const key of Object.keys(item)) {
+    if (allowed.has(key)) continue;
+    const lowered = key.toLowerCase();
+    const suggestion =
+      EFFECT_KEY_HINTS[key] ??
+      EFFECT_KEY_HINTS[lowered] ??
+      (allowed.has(lowered) ? lowered : undefined);
+    repairs.push({
+      kind: "effect",
+      path: `${path}/${index}/${key}`,
+      message: `unknown key "${key}" in effects entry (${type})${suggestion ? ` — did you mean "${suggestion}"?` : ""}; allowed keys: ${[...allowed].join(", ")}`
+    });
+  }
+}
 
 function effectTokens(raw: Record<string, unknown>): { tokenId?: string; tokenBindings?: Record<string, string> } {
   const tokenId = typeof raw.tokenId === "string" && raw.tokenId ? raw.tokenId : undefined;
@@ -75,28 +121,51 @@ export function liquidGlassFrom(raw: unknown): LiquidGlassEffect | undefined {
   };
 }
 
-export function normalizeEffects(raw: unknown): Effect[] {
+export function normalizeEffects(
+  raw: unknown,
+  path?: string,
+  repairs?: NormalizationRepair[]
+): Effect[] {
   if (!Array.isArray(raw)) return [];
   const out: Effect[] = [];
-  for (const item of raw) {
-    if (!isPlainObject(item)) continue;
+  raw.forEach((item, index) => {
+    if (!isPlainObject(item)) return;
     const type = typeof item.type === "string" ? item.type.toLowerCase() : "";
+    if (!EFFECT_TYPE_KEYS[type]) {
+      if (path && repairs) {
+        repairs.push({
+          kind: "effect",
+          path: `${path}/${index}/type`,
+          message: `unknown effect type ${JSON.stringify(item.type)}; expected one of: ${Object.keys(EFFECT_TYPE_KEYS).join(" | ")}`
+        });
+      }
+      return;
+    }
+    reportUnknownEffectKeys(item, type, index, path, repairs);
     if (type === "drop-shadow") {
       const effect = dropShadowFrom(item);
       if (effect) out.push(effect);
     } else if (type === "inner-shadow") {
       const effect = innerShadowFrom(item);
       if (effect) out.push(effect);
-    } else if (type === "layer-blur") {
+    } else if (type === "layer-blur" || type === "backdrop-blur") {
+      if (path && repairs) {
+        if (item.blur === undefined) {
+          repairs.push({
+            kind: "effect",
+            path: `${path}/${index}/blur`,
+            message: `${type} needs "blur" in px, e.g. { "type": "${type}", "blur": 22 }`
+          });
+        } else if (pxLength(item.blur) === undefined) {
+          repairs.push({
+            kind: "effect",
+            path: `${path}/${index}/blur`,
+            message: `${type} "blur" must be a pixel number; got ${JSON.stringify(item.blur)}`
+          });
+        }
+      }
       out.push({
-        type: "layer-blur",
-        blur: Math.max(0, pxLength(item.blur) ?? 0),
-        ...effectTokens(item),
-        enabled: asBoolean(item.enabled) ?? true
-      });
-    } else if (type === "backdrop-blur") {
-      out.push({
-        type: "backdrop-blur",
+        type,
         blur: Math.max(0, pxLength(item.blur) ?? 0),
         ...effectTokens(item),
         enabled: asBoolean(item.enabled) ?? true
@@ -108,6 +177,6 @@ export function normalizeEffects(raw: unknown): Effect[] {
       const effect = normalizeTear(item);
       if (effect) out.push(effect);
     }
-  }
+  });
   return out;
 }

@@ -1,102 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
-import { describe, expect, it, vi } from "vitest";
-import { renderNodeList } from "../src/ui/canvas/SvgNodeRenderer";
-import * as liquidGlass from "../src/ui/canvas/liquid-glass";
-import { LATEST_DOCUMENT_VERSION } from "../src/core/dsl/version";
-import type { DesignDocument } from "../src/core/dsl/types";
-
-function collectVNodes(node: unknown, out: Array<{ type: unknown; props: Record<string, any> }> = []): Array<{ type: unknown; props: Record<string, any> }> {
-  if (!node) return out;
-  if (Array.isArray(node)) {
-    for (const child of node) collectVNodes(child, out);
-    return out;
-  }
-  if (typeof node === "object" && "props" in (node as object)) {
-    const vnode = node as { type: unknown; props: Record<string, any> };
-    out.push(vnode);
-    collectVNodes(vnode.props?.children, out);
-  }
-  return out;
-}
+import { describe, expect, it } from "vitest";
 
 const read = (rel: string) => fs.readFileSync(path.resolve(process.cwd(), rel), "utf8");
 
 describe("Canvas, Inspector, Presentation & IME bug fixes", () => {
-  it("passes ctx.defsPrefix into masked liquid-glass backdrops in renderNodeList", () => {
-    const maskEl: any = {
-      id: "mask_1",
-      type: "ellipse",
-      isMask: true,
-      maskMode: "luminance",
-      x: 0,
-      y: 0,
-      width: 100,
-      height: 100,
-      fills: [{ type: "solid", color: "#808080" }]
-    };
-    const glassChild: any = {
-      id: "glass_1",
-      type: "rect",
-      x: 0,
-      y: 0,
-      width: 100,
-      height: 100,
-      fills: [{ type: "solid", color: "#ffffff", opacity: 0.1 }],
-      effects: [{ type: "liquid-glass", depth: 12, frost: 8, enabled: true }]
-    };
-    const doc: DesignDocument = {
-      id: "doc_1",
-      version: LATEST_DOCUMENT_VERSION,
-      name: "Mask Glass",
-      createdAt: "2026-01-01T00:00:00Z",
-      updatedAt: "2026-01-01T00:00:00Z",
-      canvas: { width: 200, height: 200, unit: "px", background: { type: "solid", color: "#ffffff" } },
-      pages: [{ id: "p1", name: "P1", canvas: { width: 200, height: 200, unit: "px", background: { type: "solid", color: "#ffffff" } }, children: [maskEl, glassChild] }],
-      activePageId: "p1"
-    };
-    vi.spyOn(liquidGlass, "bakeGlass").mockReturnValue({
-      params: {} as any,
-      derived: { frostPx: 4 } as any,
-      field: { width: 100, height: 100, uri: "data:image/png;base64,AA==", scale: 1 } as any,
-      light: null,
-      dark: null,
-      shapeD: "M0,0 H100 V100 H0 Z"
-    });
-    try {
-      const vnodes = renderNodeList(
-        [maskEl, glassChild],
-        {
-          docRef: { current: doc },
-          zoom: 1,
-          selectedIds: new Set<string>(),
-          setSelectedIds: () => {},
-          activeTool: "select",
-          dragOverFrameId: null,
-          editingCanvasTextId: null,
-          canvasTextDraft: "",
-          setCanvasTextDraft: () => {},
-          canvasTextInputRef: { current: null },
-          onElementMouseDown: () => {},
-          onStartCanvasTextEdit: () => {},
-          onCommitCanvasText: () => {},
-          onCancelCanvasText: () => {},
-          rasterScale: 1,
-          worldBounds: new Map(),
-          defsPrefix: "slide_1_"
-        },
-        true,
-        "slide_1_"
-      );
-      const flat = collectVNodes(vnodes);
-      const bdDiv = flat.find((v) => v.type === "div" && v.props["data-backdrop-chain"]);
-      expect(bdDiv).toBeTruthy();
-      expect(String(bdDiv!.props.style.backdropFilter)).toContain("url(#slide_1_");
-    } finally {
-      vi.restoreAllMocks();
-    }
-  });
-
   it("allows touch taps on foreignObject inside PresentOverlay", () => {
     const src = read("src/ui/present/PresentOverlay.tsx");
     expect(src).not.toContain('target.closest(\'foreignObject');

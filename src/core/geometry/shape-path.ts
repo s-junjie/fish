@@ -143,7 +143,7 @@ const clampInnerRadius = (v: unknown): number => {
 
 const clampAngle = (v: unknown): number => {
   const n = typeof v === "number" && Number.isFinite(v) ? v : 0;
-  return Math.min(360, Math.max(0, n));
+  return ((n % 360) + 360) % 360;
 };
 
 const clampGap = (v: unknown): number => {
@@ -217,6 +217,27 @@ export function polygonToPathData(el: PolygonElement): string {
     verts.push({ x: rx + rx * Math.cos(angle), y: ry + ry * Math.sin(angle) });
   }
   return closedOutlineToPathData(verts, el.borderRadius ?? 0, el.cornerSmoothing ?? 0);
+}
+
+export function resolveInstanceShapePath(
+  el: { borderRadius?: RectElement["borderRadius"]; cornerSmoothing?: number },
+  box: {
+    width: number;
+    height: number;
+    borderRadius?: RectElement["borderRadius"];
+    cornerSmoothing?: number;
+    borderRadiusY?: RectElement["borderRadiusY"];
+  } | null,
+  fallbackWidth = 0,
+  fallbackHeight = 0
+): string {
+  return rectToPathData({
+    width: box ? box.width : fallbackWidth,
+    height: box ? box.height : fallbackHeight,
+    borderRadius: box ? box.borderRadius : el.borderRadius,
+    cornerSmoothing: box?.cornerSmoothing ?? el.cornerSmoothing,
+    borderRadiusY: box?.borderRadiusY
+  } as RectElement);
 }
 
 export function starToPathData(el: StarElement): string {

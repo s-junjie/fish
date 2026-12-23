@@ -1,17 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { Fragment } from "preact";
-import type { ComponentElement, DesignDocument, DesignElement, InstanceElement, PathElement, RectElement } from "../src/core/dsl/types";
+import type { ComponentElement, DesignDocument, InstanceElement, PathElement, RectElement } from "../src/core/dsl/types";
 import { getShapeLocalPath } from "../src/core/geometry/gradient-utils";
 import { scaleElementGeometry } from "../src/core/geometry/scale-geometry";
 import { validateDocument } from "../src/core/validate";
 import { performBooleanOperation } from "../src/core/geometry/boolean-ops";
 import { convertShapeToPathElement, ensurePathNetwork } from "../src/core/geometry/path-convert";
 import { flattenElement } from "../src/core/geometry/path-ops";
-import { CanvasDefs } from "../src/ui/canvas/CanvasDefs";
-import { VectorNetworkShape } from "../src/ui/canvas/VectorNetworkShape";
 import { compileVectorNetwork } from "../src/core/geometry/vector-network";
 import { resolveInstanceContent } from "../src/core/interactions/instance-resolve";
-import { defById } from "./support/defs";
+import { serializeDocumentToSvgString } from "../src/core/export-svg-serialize";
 
 const twoCellNetwork = (): PathElement => ({
   id: "grid2",
@@ -51,25 +48,6 @@ const twoCellNetwork = (): PathElement => ({
   }
 });
 
-const collectNodes = (vnode: any, out: any[] = []): any[] => {
-  if (!vnode) return out;
-  if (Array.isArray(vnode)) {
-    for (const c of vnode) collectNodes(c, out);
-    return out;
-  }
-  if (typeof vnode !== "object") return out;
-  if (typeof vnode.type === "function") {
-    collectNodes(vnode.type(vnode.props), out);
-    return out;
-  }
-  if (vnode.type === Fragment) {
-    collectNodes(vnode.props?.children, out);
-    return out;
-  }
-  out.push(vnode);
-  collectNodes(vnode.props?.children, out);
-  return out;
-};
 
 describe("vector-network WP-3 integration", () => {
   it("resolves getShapeLocalPath and scaleElementGeometry for network paths", () => {
@@ -153,38 +131,22 @@ describe("vector-network WP-3 integration", () => {
     expect(flat.network?.regions?.length).toBe(1);
   });
 
-  it("emits scoped region defs in CanvasDefs and renders multi-region fills and custom caps", () => {
-    const el: PathElement = {
-      ...twoCellNetwork(),
-      network: {
-        ...twoCellNetwork().network!,
-        vertices: twoCellNetwork().network!.vertices.map((v, i) =>
-          i === 0 ? { ...v, strokeCap: "round" } : v
-        )
-      }
+  it("serializes multi-region fills and gradients in SVG export", () => {
+    const el = twoCellNetwork();
+    const doc: DesignDocument = {
+      version: "0.1",
+      id: "doc_vec",
+      name: "vec",
+      createdAt: "",
+      updatedAt: "",
+      canvas: { width: 200, height: 100, unit: "px", background: { type: "solid", color: "#FFFFFF" } },
+      activePageId: "p1",
+      pages: [{ id: "p1", name: "Page 1", canvas: { width: 200, height: 100, unit: "px", background: { type: "solid", color: "#FFFFFF" } }, children: [el] }]
     };
-    const defs = CanvasDefs({ allElements: [el], selectedIds: new Set() });
-    expect(defById(defs, "grad_rfill_grid2_1_0")).toBeTruthy();
-
-    const compiled = compileVectorNetwork(el.network!);
-    const tree = VectorNetworkShape({
-      el,
-      compiled,
-      activeFills: el.fills ?? [],
-      activeStrokes: el.strokes ?? [],
-      fillLayerIndex: (f, fb) => (el.fills ?? []).indexOf(f) >= 0 ? (el.fills ?? []).indexOf(f) : fb,
-      strokeLayerIndex: (s, fb) => (el.strokes ?? []).indexOf(s) >= 0 ? (el.strokes ?? []).indexOf(s) : fb,
-      resolveAssetUri: () => undefined,
-      isMaskStencil: false,
-      hasGlass: false,
-      ownsInterior: true,
-      defsPrefix: "",
-      onMouseDown: () => {},
-      onDblClick: () => {}
-    });
-    const paths = collectNodes(tree).filter((n) => n.type === "path");
-    expect(paths.some((p) => p.props.fill === "#3366FF")).toBe(true);
-    expect(paths.some((p) => p.props.fill === "url(#grad_rfill_grid2_1_0)")).toBe(true);
+    const svg = serializeDocumentToSvgString(doc);
+    expect(svg).toContain('fill="#3366FF"');
+    expect(svg).toContain("<linearGradient");
+    expect(svg).toContain("#FF0000");
   });
 
   it("applies instance fills overrides to network regions without custom fills", () => {
@@ -225,22 +187,6 @@ describe("vector-network WP-3 integration", () => {
     const clonedPath = resolved.children[0] as PathElement;
     expect(clonedPath.fills).toEqual([{ type: "solid", color: "#E8A33D" }]);
     const compiled = compileVectorNetwork(clonedPath.network!);
-    const tree = VectorNetworkShape({
-      el: clonedPath,
-      compiled,
-      activeFills: clonedPath.fills ?? [],
-      activeStrokes: [],
-      fillLayerIndex: (_f, fb) => fb,
-      strokeLayerIndex: (_s, fb) => fb,
-      resolveAssetUri: () => undefined,
-      isMaskStencil: false,
-      hasGlass: false,
-      ownsInterior: true,
-      defsPrefix: "",
-      onMouseDown: () => {},
-      onDblClick: () => {}
-    });
-    const paths = collectNodes(tree).filter((n) => n.type === "path");
-    expect(paths.some((p) => p.props.fill === "#E8A33D")).toBe(true);
+    expect(compiled.fillRegions).toHaveLength(1);
   });
 });

@@ -40,6 +40,7 @@ export interface UseShortcutsOptions {
   onStartPathEdit?: (el: DesignElement) => void;
   onExitPathEdit?: (forceExit?: boolean) => void;
   visibleWorldRect?: () => Rect;
+  revealBounds?: (bounds: Rect | null) => void;
   onZoomToFit?: () => void;
   onZoomToActualSize?: () => void;
   onZoomIn?: () => void;
@@ -51,8 +52,6 @@ export interface UseShortcutsOptions {
   onToggleBothPanels?: () => void;
   onToggleQuickProperties?: () => void;
   onOpenLayerSearch?: () => void;
-  onToggleAgent?: () => void;
-  onQuickAgentPrompt?: () => void;
   onImportFigmaExport?: (text: string) => Promise<void> | void;
   onImportHtmlClip?: (
     text: string,
@@ -94,8 +93,6 @@ export interface ShortcutContext {
   onToggleBothPanels?: () => void;
   onToggleQuickProperties?: () => void;
   onOpenLayerSearch?: () => void;
-  onToggleAgent?: () => void;
-  onQuickAgentPrompt?: () => void;
   presentation: PresentationKeys | null;
   onTogglePresent?: () => void;
   activeEls: () => DesignElement[];

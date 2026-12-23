@@ -1,12 +1,9 @@
-import { useMemo, useRef, useState } from "preact/hooks";
-import { flushSync } from "preact/compat";
+import { useMemo, useState } from "preact/hooks";
 import { DesignDocument, DesignElement } from "../../core/dsl/types";
 import { getActivePage } from "../../core/dsl/document-ops";
 import { exportCanvasAsBlob, exportCanvasAsSvgBlob, ExportBounds } from "../../core/export";
 import { exportBounds } from "./export-bounds";
 import { exportNames, exportUnits } from "./export-units";
-import { liveCanvasIsShort } from "../canvas/export-source";
-import { ExportMirror } from "../canvas/ExportMirror";
 import { t } from "../../i18n";
 import { Select } from "../Select";
 import { Download } from "lucide-react";
@@ -26,15 +23,11 @@ interface ExportSectionProps {
 
 export function ExportSection({
   doc,
-  docRef,
-  canvasContainerRef,
   selectedElements
 }: ExportSectionProps) {
   const [scale, setScale] = useState(1);
   const [format, setFormat] = useState<ExportFormat>("png");
   const [isExporting, setIsExporting] = useState(false);
-  const [mirrorMounted, setMirrorMounted] = useState(false);
-  const mirrorHostRef = useRef<HTMLDivElement | null>(null);
 
   const settledDoc = useSettledValue(doc, 120);
   const units = useMemo(() => exportUnits(doc, selectedElements), [doc, selectedElements]);
@@ -65,10 +58,7 @@ export function ExportSection({
   };
 
   const handleExport = async () => {
-    if (!canvasContainerRef.current) return;
-
     setIsExporting(true);
-    let needsMirror = false;
     try {
       const batch: (DesignElement | null)[] = units.length > 0 ? [...units] : [null];
       const names =
@@ -78,13 +68,6 @@ export function ExportSection({
       const crops: ExportBounds[] =
         units.length > 0 ? units.map((unit) => exportBounds(doc, [unit])) : [exportBounds(doc, [])];
 
-      needsMirror = liveCanvasIsShort(doc, canvasContainerRef.current, crops);
-      let source: HTMLElement | null = canvasContainerRef.current;
-      if (needsMirror) {
-        flushSync(() => setMirrorMounted(true));
-        source = mirrorHostRef.current ?? source;
-      }
-
       for (const [i, unit] of batch.entries()) {
         const options = {
           scale,
@@ -93,10 +76,10 @@ export function ExportSection({
         };
         const blob =
           format === "svg"
-            ? await exportCanvasAsSvgBlob(doc, source, options)
+            ? await exportCanvasAsSvgBlob(doc, null, options)
             : await exportCanvasAsBlob(
                 doc,
-                source,
+                null,
                 options,
                 format === "webp"
                   ? "image/webp"
@@ -110,7 +93,6 @@ export function ExportSection({
     } catch (err) {
       console.error(`Export ${format.toUpperCase()} failed`, err);
     } finally {
-      if (needsMirror) flushSync(() => setMirrorMounted(false));
       setIsExporting(false);
     }
   };
@@ -139,7 +121,6 @@ export function ExportSection({
           <option value={2}>2x</option>
           <option value={3}>3x</option>
         </Select>
-        {}
         <button
           onClick={handleExport}
           disabled={isExporting}
@@ -159,7 +140,6 @@ export function ExportSection({
           </span>
         </button>
       </div>
-      {mirrorMounted && <ExportMirror doc={doc} docRef={docRef} hostRef={mirrorHostRef} />}
     </Section>
   );
 }

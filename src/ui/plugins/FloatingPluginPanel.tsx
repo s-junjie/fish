@@ -18,13 +18,31 @@ interface FloatingPluginPanelProps {
   hidden?: boolean;
 }
 
+const SHARED_PLUGIN_POS_KEY = "fish:plugin-window-pos";
+const TOOLBAR_GAP = 12;
+const FALLBACK_DOCK_OFFSET = 56;
+
+function defaultAboveToolbar(width: number, height?: number): { x: number; y: number } {
+  const vpW = typeof window !== "undefined" ? window.innerWidth : 1280;
+  const vpH = typeof window !== "undefined" ? window.innerHeight : 800;
+  const panelH = height ?? 360;
+  const dockEl = typeof document !== "undefined" ? document.querySelector('[data-ui-panel="dock"]') : null;
+  const dockRect = dockEl ? dockEl.getBoundingClientRect() : null;
+  const centerX = dockRect && dockRect.width > 0 ? dockRect.left + dockRect.width / 2 : vpW / 2;
+  const dockTop = dockRect && dockRect.height > 0 ? dockRect.top : vpH - FALLBACK_DOCK_OFFSET;
+  return {
+    x: Math.round(centerX - width / 2),
+    y: Math.round(dockTop - TOOLBAR_GAP - panelH)
+  };
+}
+
 export function FloatingPluginPanel({
   pluginId,
   title,
   onClose,
   children,
-  initialX = 120,
-  initialY = 80,
+  initialX,
+  initialY,
   width = 340,
   height,
   minWidth = 280,
@@ -33,6 +51,9 @@ export function FloatingPluginPanel({
   attribution,
   hidden = false
 }: FloatingPluginPanelProps) {
+  const fallback = defaultAboveToolbar(width, height);
+  const resolvedX = initialX ?? fallback.x;
+  const resolvedY = initialY ?? fallback.y;
   const attributionList = attribution
     ? Array.isArray(attribution)
       ? attribution
@@ -43,8 +64,10 @@ export function FloatingPluginPanel({
     <FloatingWindow
       title={title}
       onClose={onClose}
-      initialX={initialX}
-      initialY={initialY}
+      storageKey={SHARED_PLUGIN_POS_KEY}
+      persistPositionOnly={true}
+      initialX={resolvedX}
+      initialY={resolvedY}
       width={width}
       height={height}
       minWidth={minWidth}

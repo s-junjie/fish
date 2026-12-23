@@ -79,7 +79,6 @@ export async function runFigmaImport(
       ...extraNotes
     ].filter(Boolean);
     const fullMessage = notes.length > 0 ? `${message} · ${notes.join(" · ")}` : message;
-    context.notify(fullMessage);
 
     return {
       source: "Figma",

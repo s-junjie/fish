@@ -2,10 +2,8 @@ import { describe, expect, it } from "vitest";
 import { normalizeDesignDocument } from "../src/core/dsl/normalize";
 import { applyCssSpelling } from "../src/core/dsl/css-spelling";
 import { rectToPathData, cornerRadiiXYOf } from "../src/core/geometry/shape-path";
-import { resolveStrokeWeights, strokeDashAttrs } from "../src/core/geometry/stroke-utils";
 import { relayoutDocumentTree } from "../src/core/layout/auto-layout";
 import { applyOps } from "../src/core/ops/apply-ops";
-import { renderNonUniformStroke } from "../src/ui/canvas/non-uniform-stroke";
 import type { DesignDocument, FrameElement, RectElement } from "../src/core/dsl/types";
 
 function docWith(children: unknown[], variables?: Record<string, unknown>) {
@@ -272,21 +270,9 @@ describe("P1-2 — % sizes, mixed calc(), CSS auto, and elliptical border-radius
     expect(pathD).toContain("A 20 15 0 0 1");
     expect(pathD).toContain("A 10 5 0 0 1");
 
-    // Non-uniform stroke with elliptical radii emits rx/ry SVG arcs
     const [radii, radiiY] = cornerRadiiXYOf(elliptical.borderRadius, elliptical.borderRadiusY, 120, 80);
-    const weights = resolveStrokeWeights({ width: 4, side: "custom", sides: { top: 4, right: 0, bottom: 0, left: 4 } });
-    const strokeNode: any = renderNonUniformStroke(
-      weights,
-      { width: 120, height: 80, radii, radiiY },
-      "#000",
-      "center",
-      strokeDashAttrs({ width: 4 }),
-      1,
-      "c",
-      "m"
-    );
-    const cornerArc = ([].concat(strokeNode.props.children) as any[]).find((c: any) => c.key === "c_tl");
-    expect(cornerArc?.props.d).toBe("M 10 0 A 10 5 0 0 0 0 5");
+    expect(radii).toEqual([10, 20, 10, 20]);
+    expect(radiiY).toEqual([5, 15, 5, 15]);
 
     // Parent resize + relayout updates child dynamic 50% / 25% borderRadius + borderRadiusY
     const resized = applyOps(norm.document as DesignDocument, [

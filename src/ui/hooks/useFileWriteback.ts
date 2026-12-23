@@ -69,6 +69,8 @@ import { documentFromPayload } from "../../core/persistence/container";
 import { readHtmlSlices } from "../../core/persistence/slice-read";
 import { reconcileCommentsBlock } from "../../core/comments/comments-bridge";
 import { computePayloadHash } from "../../core/persistence/recovery";
+import { isBridgeHosted, saveDocumentToBridge, scheduleBridgeSave } from "../../core/plugins/mcp-bootstrap";
+import { canvasElementDragging } from "../workspace-state";
 
 export type { SaveStatusKind, SaveStatusState } from "./useSaveStatus";
 
@@ -174,7 +176,11 @@ const openedDocName =
       getDoc: () => store.getDoc(),
       getWritebackDoc: fileDoc,
       getComments: comments?.get,
-      subscribe: (cb) => store.subscribe(cb),
+      subscribe: (cb) =>
+        store.subscribe((doc) => {
+          cb(doc);
+          scheduleBridgeSave(doc);
+        }),
       recovery: createRecoveryStore(backend),
       assets: createAssetStore(backend),
       timeline: createTimelineStore(backend),
@@ -354,6 +360,18 @@ if (restored && perm === "denied") {
   }, [openedDocName, rejectTarget, store, fileDoc, latestBaseline, markSaved, armWriteback, noteSavedBestEffort]);
 
   const triggerSave = useCallback(async () => {
+    if (isBridgeHosted()) {
+      flashSaveStatus(t("app.saving"), "busy");
+      const sourceDoc = store.getDoc();
+      const res = await saveDocumentToBridge(sourceDoc);
+      if (res.ok) {
+        markSaved(sourceDoc);
+        flashSaveStatus(t("app.saved"));
+      } else {
+        flashSaveStatus(t("app.saveFailed"), "error");
+      }
+      return;
+    }
     const canPickWriteback = typeof window !== "undefined" && typeof (window as any).showOpenFilePicker === "function";
     if (canPickWriteback && (showActivateAutosave || !getFileHandle())) {
       await activateAutosave();
@@ -597,14 +615,18 @@ const checkForExternalUpdate = useCallback(async () => {
       setFileConflict(true);
     } else if (outcome.status === "updated") {
       seenDiskMtimeRef.current = outcome.mtime;
-      setFileUpdated(true);
+      if (!hasLocalEdits && !canvasElementDragging.peek() && !showHistoryRef.current) {
+        await loadFromDisk();
+      } else {
+        setFileUpdated(true);
+      }
     } else if (outcome.status === "unchanged") {
       setFileUpdated(false);
     }
   } finally {
     checkingDiskRef.current = false;
   }
-  }, [store, latestBaseline, getLastSavedDoc]);
+  }, [store, latestBaseline, getLastSavedDoc, loadFromDisk, showHistoryRef]);
 
 const externalUpdateRef = useRef(checkForExternalUpdate);
 externalUpdateRef.current = checkForExternalUpdate;
@@ -619,9 +641,15 @@ useHostLifecycle(() => {
       void externalUpdateRef.current();
     }
   };
+  const pollTimer = setInterval(() => {
+    if (isBridgeHosted() || !getFileHandle()) return;
+    if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+    void externalUpdateRef.current();
+  }, 1500);
   window.addEventListener("focus", onFocus);
   document.addEventListener("visibilitychange", onVisibility);
   return () => {
+    clearInterval(pollTimer);
     window.removeEventListener("focus", onFocus);
     document.removeEventListener("visibilitychange", onVisibility);
   };

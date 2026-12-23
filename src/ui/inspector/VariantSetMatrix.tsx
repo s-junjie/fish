@@ -6,8 +6,7 @@ import {
   removeVariantProperty,
   removeVariantValue,
   renameVariantProperty,
-  renameVariantValue,
-  setVariantValue
+  renameVariantValue
 } from "../../core/interactions/component-variants";
 import { variantTableOf } from "../../core/interactions/component-inventory";
 import { t } from "../../i18n";
@@ -16,7 +15,6 @@ import { InstanceMark, VariantSetMark } from "../ComponentMark";
 import { Plus, Trash2 } from "lucide-react";
 import { TEXT_FIELD_CLASS } from "../ScrubInput";
 import { ACTION_BAR_CLASS, ACTION_BAR_ON } from "./action-bar-style";
-import { SUB_LABEL_CLASS } from "../label-tier";
 import { Button } from "../Button";
 
 export function VariantSetMatrix({

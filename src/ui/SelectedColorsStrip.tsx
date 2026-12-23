@@ -31,6 +31,7 @@ import { Section } from "./inspector/SectionHeader";
 
 
 const PATTERN_EDIT_TABS: PaintTab[] = [...COLOR_TABS, "pattern"];
+const SHADER_EDIT_TABS: PaintTab[] = [...COLOR_TABS, "shader"];
 
 interface SelectedColorsProps {
   elements: DesignElement[];
@@ -197,7 +198,24 @@ export function SelectedColorsStrip({
           doc={docRef.current}
           docRef={docRef}
           tokenBindable
-          tabs={editingColor.kind === "pattern" ? PATTERN_EDIT_TABS : COLOR_TABS}
+          tabs={
+            editingColor.kind === "pattern"
+              ? PATTERN_EDIT_TABS
+              : editingColor.kind === "shader"
+                ? SHADER_EDIT_TABS
+                : COLOR_TABS
+          }
+          shaderTarget={editingColor.elementIds[0] ? { id: editingColor.elementIds[0] } : null}
+          onUpdateShaders={(nextShaders, nextPaint) => {
+            const nextDoc = { ...docRef.current, shaders: nextShaders };
+            if (nextPaint) {
+              const all = getActivePage(nextDoc).children;
+              const updated = applyPaintToSelection(nextDoc, all, editingColor, nextPaint, { allowKindChange: false });
+              onWrite(updateActivePageElements(nextDoc, updated), true);
+            } else {
+              onWrite(nextDoc, true);
+            }
+          }}
           assets={docRef.current.assets}
           onChange={(paint, discrete, cause) => apply(editingColor, paint, discrete, cause === "kind")}
           onGestureStart={onDragStart}

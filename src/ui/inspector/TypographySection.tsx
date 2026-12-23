@@ -10,7 +10,7 @@ import { Button } from "../Button";
 import { StylePill } from "./StylePill";
 import { DEFAULT_FONT_FAMILY } from "../../core/font-stack";
 import { renderStylePreview } from "./StylePreview";
-import { addTokenToDoc, bindTextStyle, unbindTextStyle } from "../../core/interactions/style-ops";
+import { bindTextStyle, unbindTextStyle } from "../../core/interactions/style-ops";
 import {
   bindNumberTokenToElement,
   findNumberToken,
@@ -23,11 +23,11 @@ import type { ActiveTextRange } from "../hooks/useInlineEditing";
 import { DECORATION_LINES, hasDecoration, toggledDecoration } from "../../core/dsl/text-decoration";
 import { useStyleBindAction } from "../hooks/useStyleBindAction";
 import { Section } from "./SectionHeader";
-import { TEXT_FIELD_CLASS } from "../ScrubInput";
 import { SUB_LABEL_CLASS } from "../label-tier";
-import { MIXED_LABEL, resolveAcross } from "./mixed";
+import { resolveAcross } from "./mixed";
 import { ROW_SPREAD_CLASS } from "../row-style";
 import type { ElementEditState } from "../../core/prototype/element-states";
+import { ensureDocToken } from "./doc-token";
 
 interface TypographySectionProps {
   textElement: TextElement;
@@ -438,9 +438,7 @@ export function TypographySection({
                   : parseFloat(String(textElement.style?.lineHeight || currentSize)) || 0
           }
           onSelect={(token) => {
-            if (!docRef.current.tokens?.some((t) => t.id === token.id)) {
-              docRef.current = addTokenToDoc(docRef.current, token);
-            }
+            ensureDocToken(docRef, token);
             onMutate((el) => bindNumberTokenToElement(el, tokenPicker.prop, token.id, token.value), true);
             setTokenPicker(null);
           }}

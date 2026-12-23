@@ -7,6 +7,7 @@ import { fetchPluginCatalog, isNewerVersion } from "../../core/plugins/catalog";
 import { installPluginFile, installPluginOnline, pluginList } from "../../core/plugins/store";
 import { Button } from "../Button";
 import { FloatingWindow } from "../FloatingWindow";
+import { PANEL_FLOAT_INSET } from "../panel-shell-style";
 import { useRefEffect } from "../hooks/lifecycle";
 import { useSignalValue } from "../hooks/useSignalValue";
 import { DARK_RING_CLASS } from "../ring-style";
@@ -437,12 +438,12 @@ export function AgentPanelHost({
     );
   }
 
-  const vpW = typeof window !== "undefined" ? window.innerWidth : 1280;
   const vpH = typeof window !== "undefined" ? window.innerHeight : 800;
   const winW = 400;
   const winH = Math.min(620, Math.max(400, vpH - 128));
-  const initialX = Math.max(16, vpW - rightOffset - winW - 12);
+  const initialX = PANEL_FLOAT_INSET;
   const initialY = Math.max(60, vpH - winH - 60);
+  void rightOffset;
   return (
     <FloatingWindow
       storageKey={FLOATING_RECT_KEY}

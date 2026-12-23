@@ -3,12 +3,15 @@ import {
   blendModeIsLive,
   deviceMatrix,
   extractBackdropTargets,
+  hasLiveBlendInTree,
+  insertBakedBackdropForTarget,
   insertBakedBackdrops,
+  parseTransform,
   scaledCanvasFilter,
   type BackdropPlan,
   type BackdropTarget
 } from "../src/core/export-backdrop";
-import { rasterizeSvg } from "../src/core/export";
+import { convertForeignObjectsToSvg } from "../src/core/export-text";
 
 describe("backdrop export", () => {
   // The chain the renderer writes resolves lengths in SVG user space; `ctx.filter`
@@ -230,6 +233,7 @@ describe("backdrop export coordinate transforms and cleanup", () => {
       group: group as unknown as Element,
       id: "glass",
       filter: "blur(8px)",
+      refractFilterId: null,
       clipPathD: null,
       radius: null,
       x: 5,
@@ -264,6 +268,7 @@ describe("backdrop export coordinate transforms and cleanup", () => {
       group: group as unknown as Element,
       id: "card",
       filter: "blur(8px)",
+      refractFilterId: null,
       clipPathD: null,
       radius: null,
       x: 10,
@@ -307,24 +312,170 @@ describe("backdrop export coordinate transforms and cleanup", () => {
     expect(worldChain.d).toBeCloseTo(1);
   });
 
-  it("revokes blobUrl in rasterizeSvg when Image loading fails", async () => {
-    const revoke = vi.fn();
-    vi.stubGlobal("XMLSerializer", class { serializeToString() { return "<svg/>"; } });
-    vi.stubGlobal("URL", { createObjectURL: () => "blob:fish/svg-err", revokeObjectURL: revoke });
-    vi.stubGlobal(
-      "Image",
-      class {
-        onload: (() => void) | null = null;
-        onerror: ((e: unknown) => void) | null = null;
-        set src(_v: string) {
-          queueMicrotask(() => this.onerror?.(new Error("decode error")));
-        }
-      }
-    );
 
-    await expect(rasterizeSvg({} as SVGSVGElement, { x: 0, y: 0, width: 10, height: 10 }, 1)).rejects.toThrow(
-      "decode error"
+  it("preserves refractFilterId with and without frost", () => {
+    const withFrost = `backdrop-filter: blur(4px) url(#lg_refract_p1); clip-path: path('${D}') margin-box;`;
+    const [t1] = extractBackdropTargets(
+      fakeClone([fakeFo(withFrost, { x: "0", y: "0", width: "100", height: "80" }, "p1")]) as never
     );
-    expect(revoke).toHaveBeenCalledWith("blob:fish/svg-err");
+    expect(t1.refractFilterId).toBe("lg_refract_p1");
+    expect(t1.filter).toBe("blur(4px)");
+
+    const noFrost = `backdrop-filter: url(#lg_refract_p2); pointer-events: none`;
+    const [t2] = extractBackdropTargets(
+      fakeClone([fakeFo(noFrost, { x: "0", y: "0", width: "100", height: "80" }, "p2")]) as never
+    );
+    expect(t2.refractFilterId).toBe("lg_refract_p2");
+    expect(t2.filter).toBe("");
+  });
+
+  it("parses matrix() and scale() transforms in order", () => {
+    vi.stubGlobal("DOMMatrix", ShimDOMMatrix);
+    const flipped = parseTransform("translate(100, 20) scale(-1, 1)")!;
+    expect(flipped.a).toBeCloseTo(-1);
+    expect(flipped.d).toBeCloseTo(1);
+    expect(flipped.e).toBeCloseTo(100);
+    expect(flipped.f).toBeCloseTo(20);
+
+    const mat = parseTransform("matrix(2, 0, 0, 3, 10, 40)")!;
+    expect([mat.a, mat.b, mat.c, mat.d, mat.e, mat.f]).toEqual([2, 0, 0, 3, 10, 40]);
+  });
+
+  it("detects live blend modes in a subtree", () => {
+    const makeEl = (style: string | null, children: Array<{ getAttribute(n: string): string | null }> = []) => ({
+      getAttribute: (n: string) => (n === "style" ? style : null),
+      querySelectorAll: () => children
+    });
+    expect(hasLiveBlendInTree(makeEl("mix-blend-mode: normal;") as never)).toBe(false);
+    expect(hasLiveBlendInTree(makeEl("mix-blend-mode: multiply;") as never)).toBe(true);
+    expect(hasLiveBlendInTree(makeEl(null, [makeEl("mix-blend-mode: difference;")]) as never)).toBe(true);
+    expect(hasLiveBlendInTree(makeEl(null, [makeEl("mix-blend-mode: plus-lighter;")]) as never)).toBe(true);
+  });
+
+  it("insertBakedBackdropForTarget resolves target group inside a cloned svg", () => {
+    vi.stubGlobal("DOMMatrix", ShimDOMMatrix);
+    const originalGroup = makeFakeSvgNode("g", { "data-element-id": "glass1", transform: "translate(20, 30)" });
+    const clonedDefs = makeFakeSvgNode("defs");
+    const clonedGroup = makeFakeSvgNode("g", { "data-element-id": "glass1", transform: "translate(20, 30)" });
+    const clonedSvg = {
+      ownerDocument: {
+        createElementNS: (_ns: string, tag: string) => makeFakeSvgNode(tag)
+      },
+      contains: () => false,
+      querySelector: (sel: string) => {
+        if (sel === "defs") return clonedDefs;
+        if (sel.includes('data-element-id="glass1"')) return clonedGroup;
+        return null;
+      }
+    };
+    const target: BackdropTarget = {
+      group: originalGroup as unknown as Element,
+      id: "glass1",
+      filter: "blur(4px)",
+      refractFilterId: "lg_refract_glass1",
+      clipPathD: null,
+      radius: null,
+      x: 0,
+      y: 0,
+      width: 100,
+      height: 80
+    };
+    insertBakedBackdropForTarget(
+      clonedSvg as unknown as SVGSVGElement,
+      target,
+      { uri: "data:image/png;base64,AA==", x: 20, y: 30, width: 100, height: 80 },
+      0,
+      0,
+      0
+    );
+    expect(originalGroup.children.length).toBe(0);
+    expect(clonedGroup.children.length).toBe(1);
+    expect(clonedDefs.children.length).toBe(1);
+    expect(clonedDefs.children[0].getAttribute("id")).toBe("bd_clip_glass1_0");
+  });
+
+  it("converts text drop shadows to user-space SVG filters instead of unscaled CSS text-shadow", () => {
+    const prevDoc = (globalThis as any).document;
+    const makeDomNode = (tagName: string, attrs: Record<string, string> = {}) => {
+      const node: any = {
+        tagName,
+        attrs: { ...attrs },
+        children: [] as any[],
+        textContent: "",
+        get firstChild() {
+          return this.children[0] ?? null;
+        },
+        setAttribute(k: string, v: string) {
+          this.attrs[k] = v;
+        },
+        getAttribute(k: string) {
+          return this.attrs[k] ?? null;
+        },
+        appendChild(ch: any) {
+          this.children.push(ch);
+          return ch;
+        },
+        insertBefore(ch: any, ref: any) {
+          const i = ref ? this.children.indexOf(ref) : -1;
+          if (i >= 0) this.children.splice(i, 0, ch);
+          else this.children.push(ch);
+          return ch;
+        },
+        replaceWith(next: any) {
+          this.replacedBy = next;
+        },
+        remove() {},
+        querySelector() {
+          return null;
+        },
+        closest() {
+          return { getAttribute: (n: string) => (n === "data-element-id" ? "t1" : null) };
+        }
+      };
+      return node;
+    };
+    const fakeDoc = { createElementNS: (_ns: string, tag: string) => makeDomNode(tag) };
+    (globalThis as any).document = fakeDoc;
+    try {
+      const defs = makeDomNode("defs");
+      const fo = makeDomNode("foreignObject");
+      const clone: any = {
+        ownerDocument: fakeDoc,
+        firstChild: defs,
+        querySelector: (sel: string) => (sel === "defs" ? defs : null),
+        querySelectorAll: (sel: string) => (sel === "foreignObject" ? [fo] : []),
+        insertBefore: () => {}
+      };
+      const doc: any = {
+        version: "0.1",
+        activePageId: "p1",
+        pages: [{
+          id: "p1",
+          name: "Page 1",
+          children: [{
+            id: "t1",
+            type: "text",
+            x: 20,
+            y: 30,
+            width: 200,
+            height: 40,
+            content: "Hello",
+            style: { fontFamily: "Inter", fontSize: 24 },
+            fills: [{ type: "solid", color: "#000000" }],
+            effects: [{ type: "drop-shadow", color: "rgba(239,68,68,0.7)", offset: { x: 8, y: 8 }, blur: 4, enabled: true }]
+          }]
+        }]
+      };
+      convertForeignObjectsToSvg(clone, doc);
+      expect(fo.replacedBy.getAttribute("filter")).toBe("url(#ts_filter_0)");
+      expect(fo.replacedBy.getAttribute("style")).toBeNull();
+      const filter = defs.children[0];
+      expect(filter.tagName).toBe("filter");
+      expect(filter.getAttribute("filterUnits")).toBe("userSpaceOnUse");
+      expect(filter.children.some((c: any) => c.tagName === "feOffset" && c.getAttribute("dx") === "8" && c.getAttribute("dy") === "8")).toBe(true);
+      expect(filter.children.some((c: any) => c.tagName === "feGaussianBlur" && c.getAttribute("stdDeviation") === "2")).toBe(true);
+    } finally {
+      (globalThis as any).document = prevDoc;
+    }
   });
 });

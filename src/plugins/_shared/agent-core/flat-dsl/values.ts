@@ -208,7 +208,10 @@ export function buildPropsFromDeclarations(
             line: decl.line,
             blockId,
             severity: "error",
-            message: `invalid child selector "${tok}" in children list`
+            message: `invalid child selector "${tok}" in children list`,
+            hint: !tok.trim().startsWith("#")
+              ? `Prefix child ids with "#", e.g. children: #${tok.trim()};`
+              : `Use [A-Za-z0-9_$:-] or quote special ids as #'id'`
           });
         }
       }
@@ -217,7 +220,16 @@ export function buildPropsFromDeclarations(
     if (key === "parent") {
       const id = parseSelectorToken(decl.value);
       if (id) parentId = id;
-      else diagnostics.push({ line: decl.line, blockId, severity: "error", message: `invalid parent selector "${decl.value}"` });
+      else
+        diagnostics.push({
+          line: decl.line,
+          blockId,
+          severity: "error",
+          message: `invalid parent selector "${decl.value}"`,
+          hint: !decl.value.trim().startsWith("#")
+            ? `Prefix parent id with "#", e.g. parent: #${decl.value.trim()};`
+            : `Use [A-Za-z0-9_$:-] or quote special ids as #'id'`
+        });
       continue;
     }
     if (key === "index") {
@@ -276,12 +288,14 @@ export function buildPropsFromDeclarations(
     if (JSON_LITERAL_KEYS.has(key) && (trimmedVal.startsWith("[") || trimmedVal.startsWith("{"))) {
       try {
         props[rawKey] = JSON.parse(trimmedVal);
-      } catch {
+      } catch (err) {
+        const detail = err instanceof Error ? err.message : String(err);
+        const shown = trimmedVal.length > 90 ? `${trimmedVal.slice(0, 87)}...` : trimmedVal;
         diagnostics.push({
           line: decl.line,
           blockId,
           severity: "error",
-          message: `invalid inline JSON for "${rawKey}"`,
+          message: `invalid inline JSON for "${rawKey}" (${detail}) — got: ${shown}`,
           hint: `Use strict JSON with double-quoted keys and strings, e.g. ${rawKey}: [{...}];`
         });
       }

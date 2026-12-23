@@ -378,9 +378,18 @@ export function componentSwapOptions(
     }),
     ...singles.map((entry) => ({ id: entry.id, label: entry.name, kind: "component" as const }))
   ];
-  if (!swapNodeId) return options;
+  if (!swapNodeId || !node || node.type !== "instance") return options;
+  const ancestors = componentAncestors(doc, swapNodeId);
+  const descendants = componentDescendants(doc, swapNodeId);
   return options.map((option) => {
-    const refusal = swapRefusal(doc, swapNodeId, option.id);
+    const refusal: SwapRefusal | null =
+      option.id === currentComponentId
+        ? "same-component"
+        : ancestors.has(option.id)
+        ? "contains-instance"
+        : descendants.has(option.id)
+        ? "inside-instance"
+        : null;
     return refusal ? { ...option, disabled: true, refusal } : option;
   });
 }

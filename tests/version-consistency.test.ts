@@ -34,7 +34,7 @@ import {
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const read = (p: string) => fs.readFileSync(path.join(root, p), "utf-8");
-const DSL_DOC = "agent-kit/references/dsl.md";
+const DSL_DOC = "src/plugins/_shared/agent-core/dsl.md";
 const docBlock = (html: string) =>
   /<script\s+id=["']design-doc["'][^>]*>([\s\S]*?)<\/script>/i.exec(html)?.[1] ?? "";
 
@@ -303,8 +303,8 @@ it("does not tell authors that fonts[] is inert when the export honours it", () 
 expect(skill).not.toMatch(/renderer does not read it/);
     expect(skill).not.toMatch(/no `@font-face` is injected from it/);
     expect(skill).toMatch(/@font-face[\s\S]*exportCanvasSvg|exportCanvasSvg`? emits an `@font-face`/);
-expect(read("src/core/export-defs.ts")).toMatch(/export function injectFontFaces/);
-    expect(read("src/core/export.ts")).toMatch(/injectFontFaces\(clone, doc\)/);
+    expect(read("src/core/export-svg-serialize.ts")).toMatch(/serializeFontFaces\(doc\)/);
+    expect(read("src/core/export.ts")).toMatch(/serializeDocumentToSvgString/);
   });
 
 it("declares exactly the AssetRef fields the engine stores", () => {
@@ -373,13 +373,13 @@ describe("dsl.md", () => {
     });
 
     it("keeps dsl.md as the single Flat DSL specification", () => {
-      const refsDir = path.join(root, "agent-kit", "references");
+      const agentCoreDir = path.join(root, "src/plugins/_shared/agent-core");
       const specs = fs
-        .readdirSync(refsDir)
+        .readdirSync(agentCoreDir)
         .filter((name) => name.endsWith(".md") && name !== "dsl.md")
-        .filter((name) => /^##\s+Flat DSL\b/m.test(fs.readFileSync(path.join(refsDir, name), "utf8")));
+        .filter((name) => /^##\s+Flat DSL\b/m.test(fs.readFileSync(path.join(agentCoreDir, name), "utf8")));
       expect(specs).toEqual([]);
-      expect(read("agent-kit/references/workflow.md")).toContain("schema --topic syntax");
+      expect(fs.existsSync(path.join(agentCoreDir, "dsl.md"))).toBe(true);
     });
 
     it("documents exactly the element types the DSL has", () => {

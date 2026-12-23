@@ -113,7 +113,7 @@ export const normalizeInstance: ElementBranch = ({ el, base, sizing, path, repai
   }
 
   if (INSTANCE_FILL_KEYS.some((key) => el[key] !== undefined)) {
-    base.fills = normalizeFillStack(el, path, repairs, authoredHooks) || [];
+    base.fills = normalizeFillStack(el, path, repairs, authoredHooks, box) || [];
   }
   if (INSTANCE_STROKE_KEYS.some((key) => el[key] !== undefined)) {
     base.strokes = normalizeStrokes(el, path, repairs) || [];

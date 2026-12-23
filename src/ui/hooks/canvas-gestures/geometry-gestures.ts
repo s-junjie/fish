@@ -25,10 +25,10 @@ import { isDerivedNode } from "../../../core/interactions/component-inventory";
 import { writeNodeEdit } from "../../../core/interactions/instance-overrides";
 import { parsePathData, serializePathData, scalePathData } from "../../../core/geometry/path-data";
 import { scaleVectorNetwork } from "../../../core/geometry/vector-network";
+import { resolveOnPathSvgGuide } from "../../../core/engine/canvas2d-on-path";
 import {
   collectDescendantIds,
   computeParentOrigin,
-  findElementById,
   findParentById,
   isContainer,
   mapElements
@@ -140,28 +140,22 @@ export function createGeometryGestures(ctx: GeometryGestureContext) {
       setHintMessage(t("component.derivedChildLocked"));
       return;
     }
-    const guide = document.getElementById(`guide_path_${el.id}`) as SVGPathElement | null;
-    if (!guide) return;
-    let total = 0;
-    try {
-      total = guide.getTotalLength();
-    } catch {
-      return;
-    }
-    if (!(total > 0)) return;
+    const pageChildren = getActivePage(docRef.current).children;
+    const resolved = resolveOnPathSvgGuide(pageChildren, el);
+    if (!resolved) return;
+    const { pathEl: guide, totalLength: total, targetX, targetY } = resolved;
 
     const container = canvasContainerRef.current;
     if (!container) return;
     const rect = container.getBoundingClientRect();
-    const parentOrigin = computeParentOrigin(getActivePage(docRef.current).children, el.id);
-    const target = findElementById(getActivePage(docRef.current).children, el.onPath.pathId);
+    const parentOrigin = computeParentOrigin(pageChildren, el.id);
 
     startDragGesture();
 
     const SAMPLES = 256;
     const project = (worldX: number, worldY: number): number => {
-      const localX = worldX - parentOrigin.x - (target ? target.x : 0);
-      const localY = worldY - parentOrigin.y - (target ? target.y : 0);
+      const localX = worldX - parentOrigin.x - targetX;
+      const localY = worldY - parentOrigin.y - targetY;
       let bestLen = 0;
       let bestDist = Infinity;
       for (let i = 0; i <= SAMPLES; i++) {

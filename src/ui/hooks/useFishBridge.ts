@@ -1,7 +1,5 @@
 import { DesignDocument } from "../../core/dsl/types";
-import { getActivePage } from "../../core/dsl/document-ops";
 import { ViewportBox } from "../../core/geometry/cull";
-import { resolvePageExportBounds } from "../../core/geometry/page-bounds";
 import { measureDocument, measureElement } from "../../core/measure";
 import { layoutDebug } from "../../core/layout-debug";
 import { validateDocument } from "../../core/validate";
@@ -12,7 +10,6 @@ import { runCheckWith, withFindings, type CheckFinding, type CheckReport } from 
 import { auditTextInk, DEFAULT_TOLERANCE, inkGateLevel } from "../../core/audit/text-ink";
 import { collectTextInk, scaledTolerance } from "../canvas/text-ink-samples";
 import { fontsSettled } from "../canvas/fonts-settled";
-import { withExportSource } from "../canvas/export-source";
 
 interface FishBridgeOptions {
   docRef: { current: DesignDocument };
@@ -33,7 +30,7 @@ let live: FishBridgeOptions | null = null;
 let installed = false;
 
 function liveViewport(): ViewportBox | undefined {
-  const canvas = live?.canvasContainerRef.current?.querySelector("svg");
+  const canvas = live?.canvasContainerRef.current?.querySelector("canvas, svg");
   if (!canvas || !live) return undefined;
   const r = canvas.getBoundingClientRect();
   const { zoom, pan } = live;
@@ -63,12 +60,7 @@ export async function runLiveCheck(
   if (!options.ink) return base.report;
 
   const liveContainer = live?.canvasContainerRef.current ?? null;
-  const pageBounds = resolvePageExportBounds(doc, getActivePage(doc), { includeEffects: true });
-  const collection = liveContainer
-    ? await withExportSource(doc, live?.docRef ?? { current: doc }, liveContainer, [pageBounds], async (source) =>
-        collectTextInk(doc, doc, source ?? document)
-      )
-    : collectTextInk(doc, doc);
+  const collection = collectTextInk(doc, doc, liveContainer ?? document);
   const tolerance = scaledTolerance(collection, DEFAULT_TOLERANCE);
   const inkAudit = auditTextInk(collection.samples, tolerance);
   const inkFindings: CheckFinding[] = inkAudit.map((finding) => ({
@@ -110,14 +102,9 @@ function exportThroughBridge<T>(
   run: (doc: DesignDocument, source: HTMLElement | null, opts?: ExportOptions) => Promise<T>
 ): Promise<T> {
   const current = live!;
-  const baseDoc = current.docRef.current;
-  const doc = resolveExportDocument(baseDoc, options?.pageId);
+  const doc = resolveExportDocument(current.docRef.current, options?.pageId);
   if (!doc) return Promise.reject(new Error(`Unknown page "${options?.pageId}"`));
-  const crop = options?.bounds ?? resolvePageExportBounds(doc, getActivePage(doc), { includeEffects: true });
-  const docRef = doc === baseDoc ? current.docRef : { current: doc };
-  return withExportSource(doc, docRef, current.canvasContainerRef.current, [crop], (source) =>
-    run(doc, source, options)
-  );
+  return run(doc, null, options);
 }
 
 function installBridge(): void {

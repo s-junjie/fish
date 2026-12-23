@@ -1,7 +1,6 @@
-import type { CheckReport } from "../../../core/check-report-core";
 import type { DesignDocument } from "../../../core/dsl/types";
 import type { PluginHostContext, PluginTransactionHandle } from "../../../core/plugins/plugin-contract";
-import { flattenElements, measureElement, normalizeRuntimeDocument, resolvePageExportBounds, runCheckWith, withActivePage } from "../../_host";
+import { flattenElements, measureElement, resolvePageExportBounds } from "../../_host";
 import { buildSceneBrief } from "../../_shared/agent-core/brief";
 import { inspectElement, type Inspection } from "../../_shared/agent-core/inspect";
 import {
@@ -22,45 +21,35 @@ import {
   type DeclaredParentMap
 } from "../../_shared/agent-core/flat-dsl";
 import { findElementById, getActivePage } from "../../_host";
+import { runCheckDesignTool } from "./check-design-tool";
 import { executeCommentsTool } from "./comment-tool";
 import { runFlatDslBatches } from "./dsl-exec";
 import { DSL_GUIDE_TOPICS, readDslGuideSection } from "./dsl-guide";
 import { applyBrowserInsertHtmlOp, hasRealDomLayout } from "./html-import-bridge";
 import { buildLayoutWarnings } from "./layout-receipt";
 import { resolvePageScope } from "./page-scope";
+import { rememberedToolPageId, rememberToolPage } from "./page-memory";
 import { annotatePreviewDataUrl, collectPreviewAnnotationBoxes } from "./preview-annotate";
 import {
   collectTouchedIds,
+  resolveDslPageId,
   sandboxApplyOps,
   sandboxValidateCandidate,
-  summarizeCheckReport,
-  summarizeNewCheckReport,
   type SandboxApplyResult,
   type SandboxFailure
 } from "./sandbox-commit";
 import { salvageTruncatedDslFromRaw } from "./stream-dsl-arg";
+import { toolError } from "./tool-error";
+import { waitForDomRender } from "./wait-dom-render";
 import { applyKnownRenames } from "./op-renames";
 import type { OpOutcome } from "../../_shared/agent-core/ops/apply-ops";
 import { AGENT_TOOLS } from "./tool-schemas";
 
 export { AGENT_TOOLS } from "./tool-schemas";
+export { toolError };
+export { waitForDomRender };
 
 const AGENT_TOOL_NAMES = new Set(AGENT_TOOLS.map((tool) => tool.name));
-
-export async function waitForDomRender(timeoutMs = 200): Promise<void> {
-  if (typeof requestAnimationFrame !== "function") return;
-  await new Promise<void>((resolve) => {
-    let settled = false;
-    const done = () => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      resolve();
-    };
-    const timer = setTimeout(done, timeoutMs);
-    requestAnimationFrame(() => requestAnimationFrame(done));
-  });
-}
 
 function compactOutcomes(outcomes: OpOutcome[]): Array<Record<string, unknown>> {
   return outcomes.map((o) => ({
@@ -217,21 +206,8 @@ export function parseOpsArray(raw: unknown): { ok: true; ops: unknown[] } | { ok
   return { ok: true, ops: value };
 }
 
-export function toolError(error: string, hint: string, extra: Record<string, unknown> = {}): string {
-  return JSON.stringify({ ok: false, error, hint, ...extra });
-}
-
 function readPageParam(args: Record<string, unknown>): string | undefined {
   return typeof args.pageId === "string" && args.pageId.trim() ? args.pageId.trim() : undefined;
-}
-
-function filterReportToPageIds(report: CheckReport, pageIds: ReadonlySet<string>): CheckReport {
-  const findings = report.findings.filter((f) => Boolean(f.elementId && pageIds.has(f.elementId)));
-  const counts = { ...report.counts };
-  counts.error = findings.filter((f) => f.level === "error").length;
-  counts.warning = findings.filter((f) => f.level === "warning").length;
-  counts.info = findings.filter((f) => f.level === "info").length;
-  return { ...report, ok: counts.error === 0, counts, findings };
 }
 
 export async function executeAgentTool(
@@ -259,7 +235,7 @@ async function runAgentTool(
   switch (name) {
     case "get_brief": {
       const maxDepth = typeof args.maxDepth === "number" ? args.maxDepth : 2;
-      const scope = resolvePageScope(doc, pageParam);
+      const scope = resolvePageScope(doc, pageParam ?? rememberedToolPageId(exec.host, doc));
       if (!scope.ok) return { ok: false, output: toolError(scope.error, scope.hint, { pages: scope.pages }) };
       const brief = buildSceneBrief(doc, {
         selectedIds: exec.selectedIds,
@@ -310,7 +286,8 @@ async function runAgentTool(
           box: found.box,
           ...(found.flow ? { flow: found.flow } : {}),
           dsl,
-          ...(found.instance ? { instance: found.instance } : {})
+          ...(found.instance ? { instance: found.instance } : {}),
+          ...(found.master ? { master: found.master } : {})
         };
       };
       if (rawIds.length > 0 && !singleId) {
@@ -353,7 +330,7 @@ async function runAgentTool(
     }
 
     case "query_nodes": {
-      const scope = resolvePageScope(doc, pageParam);
+      const scope = resolvePageScope(doc, pageParam ?? rememberedToolPageId(exec.host, doc));
       if (!scope.ok) return { ok: false, output: toolError(scope.error, scope.hint, { pages: scope.pages }) };
       const rawGroupBy = typeof args.groupBy === "string" && args.groupBy.trim() ? args.groupBy.trim() : undefined;
       const VALID_GROUPS: ReadonlySet<string> = new Set(["type", "fill", "stroke", "fontSize", "parentId"]);
@@ -372,7 +349,7 @@ async function runAgentTool(
         : undefined;
       const filter: NodeQueryFilter = {
         ...(args as NodeQueryFilter),
-        ...(pageParam ? { pageId: scope.page.id } : {}),
+        pageId: scope.page.id,
         ...(fields && fields.length > 0 ? { fields } : {})
       };
       if (rawGroupBy) {
@@ -420,6 +397,10 @@ async function runAgentTool(
           truncated = salvaged.truncated;
         }
       }
+      if (!effectivePageParam) {
+        const rememberedPageId = rememberedToolPageId(exec.host, doc);
+        if (rememberedPageId) effectivePageParam = rememberedPageId;
+      }
       if (effectivePageParam) {
         const scope = resolvePageScope(doc, effectivePageParam);
         if (!scope.ok) {
@@ -453,11 +434,19 @@ async function runAgentTool(
         exec.markDirty();
         exec.recordTouchedIds?.(run.appliedIds);
       }
+      const finalPageId =
+        run.pageId ?? (effectivePageParam ? resolveDslPageId(run.doc, effectivePageParam) : undefined);
+      if (finalPageId) rememberToolPage(exec.host, finalPageId, run.doc);
+      const finalPage = finalPageId ? (run.doc.pages ?? []).find((page) => page.id === finalPageId) : undefined;
+      const pageInfo = finalPage
+        ? { page: { id: finalPage.id, name: finalPage.name ?? finalPage.id } }
+        : {};
       const truncHint = truncated
         ? "Output was truncated; earlier complete blocks were applied — continue with the remaining blocks."
         : "";
       const layoutWarnings = run.appliedCount > 0 ? buildLayoutWarnings(run.doc, run.appliedIds) : [];
       const warnings = run.warnings.slice(0, 8);
+      const adapted = run.adapted;
       if (!run.hadFailures) {
         return {
           ok: true,
@@ -469,6 +458,8 @@ async function runAgentTool(
             skippedCount: 0,
             appliedIds: [...run.appliedIds],
             visualChanged: run.visualChanged,
+            ...pageInfo,
+            ...(adapted.length > 0 ? { adapted } : {}),
             ...(warnings.length > 0 ? { warnings } : {}),
             ...(layoutWarnings.length > 0 ? { layoutWarnings } : {}),
             ...(truncated ? { truncated: true, hint: truncHint } : {})
@@ -477,10 +468,14 @@ async function runAgentTool(
       }
       const idPreview =
         run.committedIds.length > 0
-          ? ` (${run.committedIds.slice(0, 12).map((id) => (id.startsWith(":") || id.startsWith("page:") ? id : `#${id}`)).join(", ")}${run.committedIds.length > 12 ? `, +${run.committedIds.length - 12} more` : ""})`
+          ? ` (${run.committedIds.slice(0, 6).map((id) => (id.startsWith(":") || id.startsWith("page:") ? id : `#${id}`)).join(", ")}${run.committedIds.length > 6 ? `, +${run.committedIds.length - 6} more` : ""})`
           : "";
+      const keptSummary =
+        run.keptLines && (run.appliedCount > 8 || run.keptLines.length > 60)
+          ? `${run.appliedCount} blocks`
+          : `${run.keptLines ?? ""}${idPreview}`;
       const baseHint = run.keptLines
-        ? `Already committed and kept (do NOT re-emit): ${run.keptLines}${idPreview}. Fix and send only ${run.failedLines ?? "the failed lines"} in the next edit_canvas call.`
+        ? `Fix and send only ${run.failedLines ?? "the failed lines"} in the next edit_canvas call. Already committed and kept (do NOT re-emit): ${keptSummary}.`
         : `Nothing was applied. Fix ${run.failedLines ?? "the errors below"} and retry edit_canvas.`;
       const errorMsg =
         run.appliedCount > 0
@@ -497,7 +492,9 @@ async function runAgentTool(
           failedCount: run.failedCount,
           skippedCount: run.skippedCount,
           visualChanged: run.visualChanged,
+          ...pageInfo,
           ...(run.appliedIds.size > 0 ? { appliedIds: [...run.appliedIds] } : {}),
+          ...(adapted.length > 0 ? { adapted } : {}),
           ...(warnings.length > 0 ? { warnings } : {}),
           ...(layoutWarnings.length > 0 ? { layoutWarnings } : {}),
           ...(run.keptLines ? { keptLines: run.keptLines } : {}),
@@ -541,7 +538,7 @@ async function runAgentTool(
           output: toolError(parsedOps.error, parsedOps.hint)
         };
       }
-      const pageScope = resolvePageScope(doc, pageParam);
+      const pageScope = resolvePageScope(doc, pageParam ?? rememberedToolPageId(exec.host, doc));
       if (!pageScope.ok) {
         return { ok: false, mutating: true, output: toolError(pageScope.error, pageScope.hint, { pages: pageScope.pages }) };
       }
@@ -612,6 +609,7 @@ async function runAgentTool(
         exec.setDoc(restored);
         exec.tx.preview(restored);
         exec.markDirty();
+        rememberToolPage(exec.host, pageScope.page.id, restored);
         const batchTouched = collectTouchedIds(assetResolved.ops, allOutcomes);
         exec.recordTouchedIds?.(batchTouched);
         return {
@@ -650,6 +648,7 @@ async function runAgentTool(
       exec.setDoc(restored);
       exec.tx.preview(restored);
       exec.markDirty();
+      rememberToolPage(exec.host, pageScope.page.id, restored);
       const batchTouched = collectTouchedIds(assetResolved.ops, res.outcomes);
       exec.recordTouchedIds?.(batchTouched);
       return {
@@ -678,58 +677,7 @@ async function runAgentTool(
     }
 
     case "check_design": {
-      const pageScope = resolvePageScope(doc, pageParam);
-      if (!pageScope.ok) return { ok: false, output: toolError(pageScope.error, pageScope.hint, { pages: pageScope.pages }) };
-      const targetPage = pageScope.page;
-      const isActivePage = targetPage.id === doc.activePageId;
-      let report: CheckReport;
-      let inkSkipped: string | undefined;
-      if (isActivePage) {
-        if (!exec.host.checkLive) {
-          return { ok: false, output: toolError("checkLive is unavailable in this host", "Skip check_design and finish with the available tools.") };
-        }
-        await waitForDomRender();
-        report = await exec.host.checkLive({
-          strict: Boolean(args.strict),
-          geometry: args.geometry !== false,
-          ink: args.ink !== false,
-          ...(args.strictAssets ? { strictAssets: true } : {})
-        });
-      } else {
-        const scoped = withActivePage(doc, targetPage.id);
-        report = runCheckWith(
-          scoped,
-          {
-            strict: Boolean(args.strict),
-            geometry: args.geometry !== false,
-            ...(args.strictAssets ? { strictAssets: true } : {})
-          },
-          normalizeRuntimeDocument
-        ).report;
-        inkSkipped = "inactive-page";
-      }
-      const pageIds = new Set(flattenElements(targetPage.children ?? []).map((el) => el.id));
-      const scopedReport = pageParam ? filterReportToPageIds(report, pageIds) : report;
-      const extra = inkSkipped ? { inkSkipped } : {};
-      if (args.scope === "all") {
-        return { ok: scopedReport.ok, output: JSON.stringify({ ...summarizeCheckReport(scopedReport), ...extra }) };
-      }
-      const explicitTargets = Array.isArray(args.targetIds)
-        ? new Set(args.targetIds.filter((id): id is string => typeof id === "string" && id.length > 0))
-        : null;
-      const activeScope =
-        explicitTargets && explicitTargets.size > 0
-          ? explicitTargets
-          : exec.getTouchedIds && exec.getTouchedIds().size > 0
-            ? exec.getTouchedIds()
-            : exec.selectedIds.size > 0
-              ? exec.selectedIds
-              : null;
-      if (activeScope) {
-        const scoped = summarizeNewCheckReport(exec.beforeDoc ?? doc, scopedReport, activeScope, doc);
-        return { ok: scoped.ok, output: JSON.stringify({ ...scoped, ...extra }) };
-      }
-      return { ok: scopedReport.ok, output: JSON.stringify({ ...summarizeCheckReport(scopedReport), ...extra }) };
+      return runCheckDesignTool(args, exec, doc, pageParam);
     }
 
     case "capture_preview": {
@@ -740,7 +688,9 @@ async function runAgentTool(
       if (!pageScope.ok) return { ok: false, output: toolError(pageScope.error, pageScope.hint, { pages: pageScope.pages }) };
       await waitForDomRender();
       const elementId = typeof args.elementId === "string" && args.elementId.trim() ? args.elementId.trim() : undefined;
-      let exportPage = pageScope.page;
+      const rememberedPageId = !pageParam && !elementId ? rememberedToolPageId(exec.host, doc) : undefined;
+      const rememberedPage = rememberedPageId ? (doc.pages ?? []).find((page) => page.id === rememberedPageId) : undefined;
+      let exportPage = rememberedPage ?? pageScope.page;
       if (elementId) {
         if (pageParam) {
           const onPage = flattenElements(exportPage.children ?? []).some((el) => el.id === elementId);
@@ -803,7 +753,7 @@ async function runAgentTool(
           .filter((x): x is string => typeof x === "string" && Boolean(x.trim()))
           .map((x) => x.trim())
           .slice(0, 6);
-        const results: Array<{ elementId: string; bytes: number; annotated?: number; annotationsApplied?: boolean }> = [];
+        const results: Array<{ elementId: string; bytes: number; bounds: { width: number; height: number }; annotated?: number; annotationsApplied?: boolean }> = [];
         const missing: string[] = [];
         for (const eid of ids) {
           let elPage = exportPage;
@@ -826,6 +776,7 @@ async function runAgentTool(
           results.push({
             elementId: eid,
             bytes: ann.dataUrl.length,
+            bounds: { width: Math.round(elBounds.width * 100) / 100, height: Math.round(elBounds.height * 100) / 100 },
             ...(wantAnnotations ? (ann.applied ? { annotated: ann.count } : { annotationsApplied: false }) : {})
           });
         }
@@ -946,6 +897,7 @@ async function runAgentTool(
           ok: true,
           captured: true,
           bytes: ann.dataUrl.length,
+          bounds: { width: Math.round(bounds.width * 100) / 100, height: Math.round(bounds.height * 100) / 100 },
           ...(crop ? { cropped: true } : {}),
           ...(wantAnnotations
             ? ann.applied

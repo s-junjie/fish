@@ -29,7 +29,8 @@ export const PAINT_TYPES = [
   "angular-gradient",
   "diamond-gradient",
   "image",
-  "pattern"
+  "pattern",
+  "shader"
 ] as const;
 
 export const PATTERN_MOTIFS = [

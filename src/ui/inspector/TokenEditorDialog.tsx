@@ -9,8 +9,7 @@ import { TEXT_FIELD_CLASS } from "../ScrubInput";
 import { SUB_LABEL_CLASS } from "../label-tier";
 import { ROW_CLASS } from "../row-style";
 import { POPOVER_SURFACE_CLASS } from "../menu-style";
-import { useAnchoredPosition, placementStyle, sidePanelCompute } from "../hooks/useAnchoredPosition";
-import { useDismiss } from "../hooks/useDismiss";
+import { usePopover } from "../hooks/usePopover";
 import { usePickerFocus } from "../hooks/picker-focus";
 import { focusAndSelectOnMount, useRefEffect } from "../hooks/lifecycle";
 import { POPOVER_WIDTH } from "./StylePickerPopover";
@@ -67,7 +66,6 @@ export function TokenEditorDialog({
   undoHost,
   children
 }: TokenEditorDialogProps) {
-  const panelRef = useRef<HTMLDivElement | null>(null);
   const pickerHost = usePickerFocus();
   const nameRef = useRef<HTMLInputElement | null>(null);
   const nameHost = useRefEffect<HTMLInputElement>((el) => {
@@ -75,14 +73,16 @@ export function TokenEditorDialog({
     focusAndSelectOnMount(el);
   });
 
-  const pos = useAnchoredPosition({
+  const { host: panelHost, style } = usePopover({
     anchorRef,
-    panelRef,
+    onClose,
+    width: POPOVER_WIDTH,
+    fallbackHeight,
     deps,
-    compute: sidePanelCompute(POPOVER_WIDTH, fallbackHeight, hostSelector)
+    hostSelector,
+    keepInside: keepOpenFor,
+    pickerAbove: nestedOpen
   });
-
-  const panelHost = useDismiss(onClose, panelRef, anchorRef, keepOpenFor, nestedOpen);
   const dialogHost = undoHost ? mergeRefs(panelHost, undoHost, pickerHost) : mergeRefs(panelHost, pickerHost);
 
   const submit = (event?: Event) => {
@@ -103,7 +103,7 @@ export function TokenEditorDialog({
       data-host-popover="true"
       data-field-tab-scope={fieldScope}
       data-inspector-activity="true"
-      style={placementStyle(pos, POPOVER_WIDTH)}
+      style={style}
       className={`fixed z-[80] px-2.5 py-3 flex flex-col text-ui select-none max-h-[85vh] overflow-y-auto ${POPOVER_SURFACE_CLASS}`}
     >
       <form onSubmit={submit} className="flex flex-col space-y-3">

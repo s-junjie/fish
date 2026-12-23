@@ -7,8 +7,7 @@ import { Button } from "../Button";
 import { PanelHeader } from "../PanelHeader";
 import { TEXT_FIELD_CLASS } from "../ScrubInput";
 import { POPOVER_SURFACE_CLASS } from "../menu-style";
-import { useAnchoredPosition, placementStyle, sidePanelCompute } from "../hooks/useAnchoredPosition";
-import { useDismiss } from "../hooks/useDismiss";
+import { usePopover } from "../hooks/usePopover";
 import { mergeRefs } from "../hooks/lifecycle";
 import { usePickerFocus } from "../hooks/picker-focus";
 import { focusOnMount } from "../hooks/lifecycle";
@@ -85,7 +84,6 @@ export function TokenPickerPopover<T>({
 }: TokenPickerPopoverProps<T>) {
   const [filter, setFilter] = useState("");
   const pickerHost = usePickerFocus();
-  const panelRef = useRef<HTMLDivElement | null>(null);
   const anchorRef = useRef<HTMLElement | null>(anchor);
   anchorRef.current = anchor;
 
@@ -97,14 +95,16 @@ export function TokenPickerPopover<T>({
 
   const rows = filtered.map((token) => ({ token, view: row(token) }));
 
-  const pos = useAnchoredPosition({
+  const { panelRef, host: panelHost, style } = usePopover({
     anchorRef,
-    panelRef,
+    onClose,
+    width: POPOVER_WIDTH,
+    fallbackHeight: 280,
     deps: [filter, tokens.length, ...extraDeps],
-    compute: sidePanelCompute(POPOVER_WIDTH, 280, hostSelector)
+    hostSelector,
+    keepInside: keepOpenFor,
+    pickerAbove: nestedOpen
   });
-
-  const panelHost = useDismiss(onClose, panelRef, anchorRef, keepOpenFor, nestedOpen);
 
   return createPortal(
     <div
@@ -114,7 +114,7 @@ export function TokenPickerPopover<T>({
       {...rootAttr}
       data-host-popover="true"
       data-field-tab-scope={fieldScope}
-      style={placementStyle(pos, POPOVER_WIDTH)}
+      style={style}
       className={`fixed z-[70] px-2.5 py-3 flex flex-col text-ui select-none max-h-[85vh] overflow-y-auto ${POPOVER_SURFACE_CLASS}`}
     >
       <PanelHeader

@@ -3,7 +3,7 @@ import { applyNormalizedBorderRadius, normalizeStrokes } from "../stroke";
 import { normalizeCornerControls, type ElementBranch } from "./shared";
 
 export const normalizeRect: ElementBranch = ({ el, base, sizing, path, repairs, box, authoredHooks }) => {
-  const fills = normalizeFillStack(el, path, repairs, authoredHooks);
+  const fills = normalizeFillStack(el, path, repairs, authoredHooks, box);
   if (fills !== undefined) {
     base.fills = fills;
   } else {

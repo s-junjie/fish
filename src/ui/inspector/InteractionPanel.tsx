@@ -21,8 +21,7 @@ import type {
   SlideTransition
 } from "../../core/dsl/types";
 import type { PresentationFrame } from "../../core/presentation/frames";
-import { useAnchoredPosition, placementStyle, sidePanelCompute } from "../hooks/useAnchoredPosition";
-import { useDismiss } from "../hooks/useDismiss";
+import { usePopover } from "../hooks/usePopover";
 import { Timer } from "lucide-react";
 import { CheckRow } from "../CheckRow";
 import { PanelHeader } from "../PanelHeader";
@@ -38,6 +37,42 @@ const PANEL_WIDTH = 272;
 const FIELD_LABEL_CLASS = `${SUB_LABEL_CLASS} w-20 shrink-0`;
 const VARIANT_TRANSITIONS: readonly SlideTransition[] = ["none", "dissolve", "morph"];
 const NO_TRIGGERS: ReadonlySet<InteractionTrigger> = new Set();
+
+const TRIGGER_OPTIONS: ReadonlyArray<[InteractionTrigger, string]> = [
+  ["click", t("interactions.triggerClick")],
+  ["drag", t("interactions.triggerDragOption")],
+  ["hover", t("interactions.triggerHoverOption")],
+  ["press", t("interactions.triggerPressOption")],
+  ["delay", t("interactions.triggerDelayOption")],
+  ["mouse-enter", t("interactions.triggerMouseEnter")],
+  ["mouse-leave", t("interactions.triggerMouseLeave")],
+  ["mouse-down", t("interactions.triggerMouseDown")],
+  ["mouse-up", t("interactions.triggerMouseUp")]
+];
+
+const ACTION_OPTIONS: ReadonlyArray<[InteractionAction, string]> = [
+  ["navigate", t("interactions.actionNavigate")],
+  ["back", t("interactions.actionBack")],
+  ["scroll-to", t("interactions.actionScrollTo")],
+  ["change-to", t("interactions.actionChangeTo")],
+  ["open-overlay", t("interactions.actionOpenOverlay")],
+  ["swap-overlay", t("interactions.actionSwapOverlay")],
+  ["close-overlay", t("interactions.actionCloseOverlay")],
+  ["url", t("interactions.actionUrl")]
+];
+
+const POSITION_LABELS: Record<OverlayPosition, string> = {
+  center: t("interactions.posCenter"),
+  "top-left": t("interactions.posTopLeft"),
+  "top-center": t("interactions.posTopCenter"),
+  "top-right": t("interactions.posTopRight"),
+  "bottom-left": t("interactions.posBottomLeft"),
+  "bottom-center": t("interactions.posBottomCenter"),
+  "bottom-right": t("interactions.posBottomRight"),
+  left: t("interactions.posLeft"),
+  right: t("interactions.posRight"),
+  custom: t("interactions.posCustom")
+};
 
 export interface InteractionPanelProps {
   interaction: Interaction;
@@ -57,30 +92,6 @@ export interface InteractionPanelProps {
   onDragEnd: () => void;
 }
 
-function positionLabel(pos: OverlayPosition): string {
-  switch (pos) {
-    case "center":
-      return t("interactions.posCenter");
-    case "top-left":
-      return t("interactions.posTopLeft");
-    case "top-center":
-      return t("interactions.posTopCenter");
-    case "top-right":
-      return t("interactions.posTopRight");
-    case "bottom-left":
-      return t("interactions.posBottomLeft");
-    case "bottom-center":
-      return t("interactions.posBottomCenter");
-    case "bottom-right":
-      return t("interactions.posBottomRight");
-    case "left":
-      return t("interactions.posLeft");
-    case "right":
-      return t("interactions.posRight");
-    case "custom":
-      return t("interactions.posCustom");
-  }
-}
 
 export function InteractionPanel({
   interaction,
@@ -99,7 +110,6 @@ export function InteractionPanel({
   onDragStart,
   onDragEnd
 }: InteractionPanelProps) {
-  const panelRef = useRef<HTMLDivElement | null>(null);
   const anchorRef = useRef<HTMLElement | null>(anchor);
   anchorRef.current = anchor;
 
@@ -111,14 +121,13 @@ export function InteractionPanel({
   const resolvedSlide = resolveSlide(extractSlideSpec(interaction));
   const resolvedOverlay = resolveOverlaySpec(interaction.overlay);
 
-  const pos = useAnchoredPosition({
+  const { host: panelHost, style } = usePopover({
     anchorRef,
-    panelRef,
-    deps: [anchor, action, trigger, resolvedOverlay.position],
-    compute: sidePanelCompute(PANEL_WIDTH, 380)
+    onClose,
+    width: PANEL_WIDTH,
+    fallbackHeight: 380,
+    deps: [anchor, action, trigger, resolvedOverlay.position]
   });
-
-  const panelHost = useDismiss(onClose, panelRef, anchorRef);
 
   const switchTrigger = (nextTrigger: InteractionTrigger) => {
     const next: Interaction = { ...interaction, trigger: nextTrigger };
@@ -260,7 +269,7 @@ export function InteractionPanel({
       role="dialog"
       data-interaction-panel="1"
       data-inspector-activity="true"
-      style={placementStyle(pos, PANEL_WIDTH)}
+      style={style}
       className="fixed z-[60] bg-panel rounded-popover shadow-popover p-2.5 space-y-2.5 text-ui text-ink select-none animate-pop-in"
     >
       <PanelHeader
@@ -279,15 +288,7 @@ export function InteractionPanel({
             onChange={(val) => switchTrigger(val as InteractionTrigger)}
             aria-label={t("interactions.triggerLabel")}
           >
-            {triggerOption("click", t("interactions.triggerClick"))}
-            {triggerOption("drag", t("interactions.triggerDragOption"))}
-            {triggerOption("hover", t("interactions.triggerHoverOption"))}
-            {triggerOption("press", t("interactions.triggerPressOption"))}
-            {triggerOption("delay", t("interactions.triggerDelayOption"))}
-            {triggerOption("mouse-enter", t("interactions.triggerMouseEnter"))}
-            {triggerOption("mouse-leave", t("interactions.triggerMouseLeave"))}
-            {triggerOption("mouse-down", t("interactions.triggerMouseDown"))}
-            {triggerOption("mouse-up", t("interactions.triggerMouseUp"))}
+            {TRIGGER_OPTIONS.map(([value, label]) => triggerOption(value, label))}
           </Select>
         </div>
 
@@ -324,14 +325,7 @@ export function InteractionPanel({
             aria-label={t("interactions.actionLabel")}
             onChange={(val) => switchAction(val as InteractionAction)}
           >
-            {actionOption("navigate", t("interactions.actionNavigate"))}
-            {actionOption("back", t("interactions.actionBack"))}
-            {actionOption("scroll-to", t("interactions.actionScrollTo"))}
-            {actionOption("change-to", t("interactions.actionChangeTo"))}
-            {actionOption("open-overlay", t("interactions.actionOpenOverlay"))}
-            {actionOption("swap-overlay", t("interactions.actionSwapOverlay"))}
-            {actionOption("close-overlay", t("interactions.actionCloseOverlay"))}
-            {actionOption("url", t("interactions.actionUrl"))}
+            {ACTION_OPTIONS.map(([value, label]) => actionOption(value, label))}
           </Select>
         </div>
 
@@ -606,7 +600,7 @@ export function InteractionPanel({
             >
               {OVERLAY_POSITIONS.map((opt) => (
                 <option key={opt} value={opt}>
-                  {positionLabel(opt)}
+                  {POSITION_LABELS[opt]}
                 </option>
               ))}
             </Select>

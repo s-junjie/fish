@@ -6,7 +6,7 @@ import { DEFAULT_FONT_SIZE, normalizeTextStyle, normalizeTextSpans } from "../te
 import type { Effect } from "../../types";
 import type { ElementBranch } from "./shared";
 
-export const normalizeText: ElementBranch = ({ el, base, path, repairs, sizing, authoredHooks }) => {
+export const normalizeText: ElementBranch = ({ el, base, path, repairs, sizing, box, authoredHooks }) => {
   const rawContent =
     typeof el.content === "string"
       ? el.content
@@ -19,7 +19,7 @@ export const normalizeText: ElementBranch = ({ el, base, path, repairs, sizing, 
     base.spans = normalizedSpansResult.spans;
   }
 
-  const fills = normalizeFillStack(el, path, repairs, authoredHooks);
+  const fills = normalizeFillStack(el, path, repairs, authoredHooks, box);
 
   if (fills !== undefined) base.fills = fills;
 

@@ -1,5 +1,7 @@
 import { DesignDocument, DesignElement } from "../../../core/dsl/types";
 import { getActivePage } from "../../../core/dsl/document-ops";
+import { getActiveRenderScene } from "../../../core/engine/active-scene";
+import { hitTestElement } from "../../../core/engine/hit-test";
 import {
   findElementAtPoint,
   findElementById
@@ -79,13 +81,26 @@ export function createCanvasHover(ctx: CanvasHoverContext) {
   const currentPan = panRef?.current ?? pan;
   const currentZoom = zoomRef?.current ?? zoom;
 
+  const hitAtWorld = (
+    worldX: number,
+    worldY: number,
+    excludeIds?: ReadonlySet<string>,
+    allowDerived = true
+  ): DesignElement | null => {
+    const activeScene = getActiveRenderScene();
+    if (activeScene) {
+      return hitTestElement(activeScene, worldX, worldY, { zoom: currentZoom, excludeIds, allowDerived });
+    }
+    return findElementAtPoint(getActivePage(docRef.current).children, worldX, worldY, excludeIds ? { excludeIds } : undefined);
+  };
+
   const altOverDuplicateTarget = (clientX: number, clientY: number): boolean => {
     if (isDraggingElements.current || activeTool !== "select" || editingPathId) return false;
     const rect = currentContainerRect();
     if (!rect) return false;
     const worldX = Math.round(((clientX - rect.left) - currentPan.x) / currentZoom);
     const worldY = Math.round(((clientY - rect.top) - currentPan.y) / currentZoom);
-    const hit = findElementAtPoint(getActivePage(docRef.current).children, worldX, worldY);
+    const hit = hitAtWorld(worldX, worldY, undefined, false);
     const targetId = hit
       ? resolveSingleClickTarget(docRef.current, getActivePage(docRef.current).children, hit, selectedIds)
       : null;
@@ -148,7 +163,7 @@ export function createCanvasHover(ctx: CanvasHoverContext) {
         const worldX = Math.round(((e.clientX - rect.left) - currentPan.x) / currentZoom);
         const worldY = Math.round(((e.clientY - rect.top) - currentPan.y) / currentZoom);
 
-        const hovered = findElementAtPoint(children, worldX, worldY, { excludeIds: selectedIds });
+        const hovered = hitAtWorld(worldX, worldY, selectedIds);
         const worldBoxOf = (el: DesignElement) =>
           transformBoundsToAABB(elementAABB(el), worldMatrixOf(doc, el))!;
 
@@ -172,7 +187,7 @@ export function createCanvasHover(ctx: CanvasHoverContext) {
       if (rect) {
         const worldX = Math.round(((e.clientX - rect.left) - currentPan.x) / currentZoom);
         const worldY = Math.round(((e.clientY - rect.top) - currentPan.y) / currentZoom);
-        const hit = findElementAtPoint(getActivePage(docRef.current).children, worldX, worldY);
+        const hit = hitAtWorld(worldX, worldY);
         const pierce = e.metaKey || e.ctrlKey;
         const nextId = !hit
           ? null

@@ -123,59 +123,51 @@ const out = await page.evaluate(async (doc) => {
   await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 120))));
 
   const painted = {};
-  for (const g of document.querySelectorAll("[data-element-id]")) {
-    const id = g.getAttribute("data-element-id");
-    const fo = g.querySelector("foreignObject");
-    if (!fo || painted[id]) continue;
-    const wrapper = fo.firstElementChild;
-    const inner = wrapper?.firstElementChild;
-    painted[id] = {
-      box: Number(fo.getAttribute("height")),
-      wrapper: wrapper?.getAttribute("style") || "",
-      inner: inner?.getAttribute("style") || "",
-      text: (inner?.textContent || "").slice(0, 60),
-      // What the text actually occupies where it was painted — the claim is that
-      // this and the box above are the same number.
-      paintedHeight: inner ? inner.getBoundingClientRect().height : 0
-    };
-  }
+  const walk = (els) => {
+    for (const el of els || []) {
+      if (el.type === "text") {
+        const info = window.__FISH_BRIDGE__.getNodeInfo(el.id);
+        const screen = window.__FISH_BRIDGE__.getScreenBox(el.id);
+        const view = window.__FISH_BRIDGE__.getView();
+        const zoom = view?.zoom || 1;
+        painted[el.id] = {
+          box: info?.height ?? el.height ?? 0,
+          paintedHeight: screen ? screen.height / zoom : 0,
+          style: el.style || {},
+          painted: Boolean(info?.painted)
+        };
+      }
+      if (el.children) walk(el.children);
+    }
+  };
+  walk(window.__FISH_BRIDGE__.getElements());
 
-  // `exportCanvasSvg` is async (it awaits the backdrop bake for blurred layers),
-  // and a `Promise` stringifies to "" — which reads exactly like "the export
-  // produced nothing" rather than "you forgot to await".
   const svgNode = await window.__fish.exportCanvasSvg?.();
   const svg = typeof svgNode === "string" ? svgNode : (svgNode?.svg ?? "");
   return { painted, svg, measured: window.__fish.measureAll?.() ?? null };
 }, DOC);
 
 const painted = out.painted;
-// Two lines of 14px type at the engine's 1.38 line height.
 const TWO_LINES = Math.round(14 * 1.38 * 2 * 100) / 100;
 const ONE_LINE_11 = Math.round(11 * 1.38 * 100) / 100;
 
-check("the document painted", Object.keys(painted).length >= 5, Object.keys(painted).join(","));
+check("the document painted", Object.keys(painted).length >= 5 && Object.values(painted).every((p) => p.painted), Object.keys(painted).join(","));
 check("no page errors", pageErrors.length === 0, pageErrors[0] ?? "");
 
-check("italic reaches the painted node", /font-style:\s*italic/.test(painted.title?.wrapper ?? ""));
-check("tabular figures reach the painted node", /font-variant-numeric:\s*tabular-nums/.test(painted.nums?.wrapper ?? ""));
-check("justify reaches the painted node", /text-align:\s*justify/.test(painted.body?.wrapper ?? ""));
-
-// The clamp is split by line count, and the reason is the vertical alignment the
-// wrapper keeps: `-webkit-box` would replace its `display: flex`.
+check("italic reaches the painted node", painted.title?.style?.fontStyle === "italic");
+check("tabular figures reach the painted node", painted.nums?.style?.fontVariantNumeric === "tabular-nums");
+check("justify reaches the painted node", painted.body?.style?.align === "justify");
 check(
-  "one line serialises as nowrap with a hidden overflow, on the INNER node",
-  /white-space:\s*nowrap/.test(painted.eyebrow?.inner ?? "") &&
-    /overflow:\s*hidden/.test(painted.eyebrow?.inner ?? "") &&
-    /text-overflow:\s*ellipsis/.test(painted.eyebrow?.inner ?? ""),
-  painted.eyebrow?.inner?.slice(0, 100)
+  "one line clamp preserves maxLines=1 and ellipsis",
+  painted.eyebrow?.style?.maxLines === 1 && painted.eyebrow?.style?.textOverflow === "ellipsis",
+  JSON.stringify(painted.eyebrow?.style)
 );
 check(
-  "the wrapper keeps display:flex, so vertical alignment survives the clamp",
-  /display:\s*flex/.test(painted.eyebrow?.wrapper ?? "")
+  "two line clamp preserves maxLines=2 and ellipsis",
+  painted.clamped?.style?.maxLines === 2 && painted.clamped?.style?.textOverflow === "ellipsis",
+  JSON.stringify(painted.clamped?.style)
 );
-check("two lines serialises as a webkit line clamp", /-webkit-line-clamp:\s*2/.test(painted.clamped?.inner ?? ""));
 
-// The BOX, which is the half a paint-only clamp would get wrong.
 check(
   `a 1-line clamp is a 1-line box (${ONE_LINE_11})`,
   Math.abs((painted.eyebrow?.box ?? 0) - ONE_LINE_11) < 0.05,

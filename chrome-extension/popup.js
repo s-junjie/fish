@@ -3,6 +3,9 @@ async function getActiveTab() {
   return tab;
 }
 
+const CONTENT_FILES = ["shared.js", "styles.js", "authored.js", "svg-defs.js", "serialize.js", "content.js"];
+const MAX_CLIPBOARD_CHARS = 64000000;
+
 const btnPick = document.getElementById("btn-pick");
 const btnPage = document.getElementById("btn-page");
 const statusBox = document.getElementById("status-box");
@@ -34,7 +37,7 @@ async function ensureContentScript(tabId) {
   try {
     await chrome.scripting.executeScript({
       target: { tabId },
-      files: ["content.js"]
+      files: CONTENT_FILES
     });
     await new Promise((r) => setTimeout(r, 80));
     return true;
@@ -121,6 +124,9 @@ btnPage?.addEventListener("click", async () => {
     };
 
     const jsonStr = JSON.stringify(payload);
+    if (jsonStr.length > MAX_CLIPBOARD_CHARS) {
+      throw new Error(`Captured page exceeds FISH's import limit (${MAX_CLIPBOARD_CHARS} characters)`);
+    }
     await navigator.clipboard.writeText(jsonStr);
 
     showStatus("✓ Copied! Switch to FISH & press ⌘V", "success");

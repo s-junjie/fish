@@ -4,13 +4,14 @@ import { elementRotatedAABB } from "../../core/geometry/element-bounds";
 import { resizeElementWithConstraints } from "../../core/geometry/constraints";
 import { withAxisMode } from "../../core/geometry/resolve-axis";
 import { instanceSizeResolver } from "../../core/interactions/instance-resolve";
-import { PresentationFrame, mergeStageAllElements, overlayFrameById } from "../../core/presentation/frames";
+import { PresentationFrame, overlayFrameById } from "../../core/presentation/frames";
 import { ActiveOverlay } from "../../core/prototype/session";
 import { overlayPaint } from "../../core/presentation/animate";
 import { applyInstanceVariants, type VariantTransitionState } from "../../core/prototype/variant-change";
-import { DocumentStage } from "../canvas/DocumentStage";
+import type { RenderScene } from "../../core/engine/scene-graph";
 import type { PresentFitResult, PresentViewport } from "./presentScale";
 import type { OverlayTransition } from "./usePresentation";
+import { PresentCanvasStage } from "./PresentCanvasStage";
 
 function overlayPositionClass(position: OverlayPosition): string {
   switch (position) {
@@ -36,6 +37,15 @@ function overlayPositionClass(position: OverlayPosition): string {
   }
 }
 
+export interface OverlayStageRegistration {
+  id: string;
+  frameId: string;
+  scene: RenderScene | null;
+  container: HTMLElement | null;
+  pan: { x: number; y: number };
+  zoom: number;
+}
+
 export interface OverlayLayersProps {
   overlays: ActiveOverlay[];
   overlayTransition: OverlayTransition | null;
@@ -49,6 +59,8 @@ export interface OverlayLayersProps {
   instanceVariants: Readonly<Record<string, string>>;
   variantTransitions: Readonly<Record<string, VariantTransitionState>>;
   applyStates?: (els: DesignElement[]) => DesignElement[];
+  applyNodeState?: (el: DesignElement) => DesignElement;
+  onOverlayStageUpdate?: (reg: OverlayStageRegistration) => void;
 }
 
 export function OverlayLayers({
@@ -60,10 +72,11 @@ export function OverlayLayers({
   scrollY,
   viewport,
   docRef,
-  pageElements,
   instanceVariants,
   variantTransitions,
-  applyStates
+  applyStates,
+  applyNodeState,
+  onOverlayStageUpdate
 }: OverlayLayersProps) {
   const zoom = fit?.zoom ?? 1;
 
@@ -150,6 +163,10 @@ export function OverlayLayers({
                 ...(op ? { opacity: op.opacity, ...(stageTransform ? { transform: stageTransform } : {}) } : {})
               }
             : undefined;
+        const pan = { x: -stageBounds.x * zoom, y: -stageBounds.y * zoom };
+        const rendered = (applyStates ?? ((els) => els))(
+          applyInstanceVariants(stageElements, instanceVariants, docRef.current, variantTransitions)
+        );
         return (
           <div
             key={entry.id}
@@ -167,32 +184,23 @@ export function OverlayLayers({
               style={stageStyle}
               className={isCustom ? "shadow-modal" : "max-h-full max-w-full shadow-modal"}
             >
-              <svg
+              <PresentCanvasStage
+                elements={rendered}
+                doc={docRef.current}
+                docRef={docRef}
+                pan={pan}
+                zoom={zoom}
                 width={w}
                 height={h}
-                viewBox={`${stageBounds.x} ${stageBounds.y} ${stageBounds.width} ${stageBounds.height}`}
-                preserveAspectRatio="xMidYMid meet"
                 className={isCustom ? "block" : "block max-h-screen max-w-screen"}
-              >
-                <DocumentStage
-                  elements={(applyStates ?? ((els) => els))(
-                    applyInstanceVariants(
-                      stageElements,
-                      instanceVariants,
-                      docRef.current,
-                      variantTransitions
-                    )
-                  )}
-                  allElements={mergeStageAllElements(pageElements, stageElements)}
-                  docRef={docRef}
-                  zoom={zoom}
-                  viewportBox={null}
-                  assets={docRef.current.assets}
-                  applyRuntimeStates={applyStates}
-                  frameTitles={false}
-                  defsPrefix={`present_ov_${idx}_`}
-                />
-              </svg>
+                applyNodeState={applyNodeState}
+                onStageRef={(container) =>
+                  onOverlayStageUpdate?.({ id: entry.id, frameId: entry.frameId, scene: null, container, pan, zoom })
+                }
+                onSceneReady={(scene) =>
+                  onOverlayStageUpdate?.({ id: entry.id, frameId: entry.frameId, scene, container: null, pan, zoom })
+                }
+              />
             </div>
           </div>
         );

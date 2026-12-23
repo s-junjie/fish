@@ -4,8 +4,10 @@ import { relayoutDocumentTree } from "../../core/compile";
 import { instanceSizeResolver } from "../../core/interactions/instance-size";
 import { clearHeldMasters } from "../../core/interactions/detached-masters";
 import { perfClear, perfTotals } from "../../core/perf";
+import { getPresentStages } from "../../core/engine/active-scene";
 import { compileRenderScene, type RenderNode } from "../../core/engine/scene-graph";
 import { hitTestScene } from "../../core/engine/hit-test";
+import { transformBoundsToAABB } from "../../core/geometry/bounds";
 
 export interface UseTestBridgeOptions {
   docRef: { current: DesignDocument };
@@ -70,12 +72,22 @@ function isPaintedSelf(node: RenderNode): boolean {
   );
 }
 
+function nodeContentBounds(scene: ReturnType<typeof activeScene>, n: RenderNode): InkBounds {
+  if (n.type === "text" && scene.onPathGuides.has(n.id) && n.width > 0 && n.height > 0) {
+    const box = transformBoundsToAABB({ x: 0, y: 0, width: n.width, height: n.height }, n.worldMatrix);
+    if (box) {
+      return { minX: box.x, minY: box.y, maxX: box.x + box.width, maxY: box.y + box.height };
+    }
+  }
+  return { minX: n.minX, minY: n.minY, maxX: n.maxX, maxY: n.maxY };
+}
+
 function inkBoundsOf(scene: ReturnType<typeof activeScene>, node: RenderNode, paint: boolean): InkBounds | null {
   let bounds: InkBounds | null = null;
   const add = (n: RenderNode) => {
     const next: InkBounds = paint
       ? { minX: n.paintMinX, minY: n.paintMinY, maxX: n.paintMaxX, maxY: n.paintMaxY }
-      : { minX: n.minX, minY: n.minY, maxX: n.maxX, maxY: n.maxY };
+      : nodeContentBounds(scene, n);
     if (!bounds) {
       bounds = next;
       return;
@@ -109,6 +121,7 @@ function screenBoxOf(node: RenderNode, scene: ReturnType<typeof activeScene>, pa
 }
 
 function serializeNode(node: RenderNode) {
+  const elAny = node.el as unknown as Record<string, unknown>;
   return {
     id: node.id,
     type: node.type,
@@ -127,9 +140,42 @@ function serializeNode(node: RenderNode) {
     fills: JSON.parse(JSON.stringify(node.fills ?? [])),
     strokes: JSON.parse(JSON.stringify(node.strokes ?? [])),
     effects: JSON.parse(JSON.stringify(node.effects ?? [])),
+    interactions: elAny.interactions ? JSON.parse(JSON.stringify(elAny.interactions)) : undefined,
+    textColor: (elAny.style as { color?: string } | undefined)?.color,
+    textDecoration: (elAny.style as { textDecoration?: string[] } | undefined)?.textDecoration,
+    textContent: typeof elAny.content === "string" ? elAny.content : undefined,
+    painted: isPaintedSelf(node),
     shapePathD: node.shapePathD,
     fillRule: node.fillRule
   };
+}
+
+function findPresentNode(id: string) {
+  const stages = getPresentStages();
+  for (let i = stages.length - 1; i >= 0; i--) {
+    const st = stages[i];
+    const node = st.scene.byId.get(id);
+    if (node) return { st, node };
+  }
+  return null;
+}
+
+function presentScreenBoxOf(id: string, paint = false) {
+  const hit = findPresentNode(id);
+  if (!hit) return null;
+  const { st, node } = hit;
+  const rect = st.el.getBoundingClientRect();
+  const bounds = inkBoundsOf(st.scene, node, paint) ?? {
+    minX: node.minX,
+    minY: node.minY,
+    maxX: node.maxX,
+    maxY: node.maxY
+  };
+  const left = rect.left + st.pan.x + bounds.minX * st.zoom;
+  const top = rect.top + st.pan.y + bounds.minY * st.zoom;
+  const right = rect.left + st.pan.x + bounds.maxX * st.zoom;
+  const bottom = rect.top + st.pan.y + bounds.maxY * st.zoom;
+  return { left, top, right, bottom, width: right - left, height: bottom - top };
 }
 
 function installBridge(): void {
@@ -172,12 +218,28 @@ function installBridge(): void {
       return scene.nodes.map((n) => ({ id: n.id, type: n.type, isDerived: n.isDerived }));
     },
     getPaintedIds: () => activeScene().nodes.map((n) => n.id),
+    getPresentElementIds: () => {
+      const ids: string[] = [];
+      for (const st of getPresentStages()) {
+        for (const n of st.scene.nodes) ids.push(n.id);
+      }
+      return ids;
+    },
+    getPresentScreenBox: (id: string) => presentScreenBoxOf(id, false),
+    getPresentNodeInfo: (id: string) => {
+      const hit = findPresentNode(id);
+      return hit ? serializeNode(hit.node) : null;
+    },
     getScreenBox: (id: string) => {
+      const presentBox = presentScreenBoxOf(id, false);
+      if (presentBox) return presentBox;
       const scene = activeScene();
       const node = scene.byId.get(id);
       return node ? screenBoxOf(node, scene) : null;
     },
     getScreenPaintBox: (id: string) => {
+      const presentBox = presentScreenBoxOf(id, true);
+      if (presentBox) return presentBox;
       const scene = activeScene();
       const node = scene.byId.get(id);
       return node ? screenBoxOf(node, scene, true) : null;
@@ -186,12 +248,19 @@ function installBridge(): void {
       const scene = activeScene();
       const out: Record<string, ReturnType<typeof screenBoxOf>> = {};
       for (const id of ids) {
+        const presentBox = presentScreenBoxOf(id, false);
+        if (presentBox) {
+          out[id] = presentBox;
+          continue;
+        }
         const node = scene.byId.get(id);
         out[id] = node ? screenBoxOf(node, scene) : null;
       }
       return out;
     },
     getNodeInfo: (id: string) => {
+      const presentHit = findPresentNode(id);
+      if (presentHit) return serializeNode(presentHit.node);
       const node = activeScene().byId.get(id);
       return node ? serializeNode(node) : null;
     },

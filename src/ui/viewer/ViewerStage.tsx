@@ -1,11 +1,16 @@
 import type { Ref } from "preact";
-import { useMemo } from "preact/hooks";
+import { useMemo, useRef } from "preact/hooks";
 import type { DesignDocument, DesignElement, Page } from "../../core/dsl/types";
 import { DEFAULT_CANVAS_BACKGROUND } from "../../core/dsl/defaults";
 import type { ViewportBox } from "../../core/geometry/cull";
 import { hasExplicitCanvasSize } from "../../core/geometry/page-bounds";
-import { DocumentStage } from "../canvas/DocumentStage";
-import { pageNeedsBackdropSafeStage } from "../canvas/stage-transform-mode";
+import { compileRenderScene, type RenderScene } from "../../core/engine/scene-graph";
+import { CanvasStage } from "../canvas/CanvasStage";
+import {
+  collectMountedMediaIds,
+  computeMediaLayerSplit,
+  EmbeddedMediaOverlay
+} from "../canvas/EmbeddedMediaOverlay";
 import type { ViewerCamera } from "./viewer-camera";
 
 interface ViewerStageProps {
@@ -18,7 +23,11 @@ interface ViewerStageProps {
   viewportBox: ViewportBox | null;
   panning: boolean;
   suspended?: boolean;
+  onSceneReady?: (scene: RenderScene) => void;
 }
+
+const NO_SELECTION: Set<string> = new Set();
+const noop = () => {};
 
 export function ViewerStage({
   hostRef,
@@ -29,25 +38,49 @@ export function ViewerStage({
   camera,
   viewportBox,
   panning,
-  suspended = false
+  suspended = false,
+  onSceneReady
 }: ViewerStageProps) {
-  const needsGroup = useMemo(() => pageNeedsBackdropSafeStage(elements), [elements]);
-  const canvas = page.canvas ?? docRef.current.canvas;
+  const doc = docRef.current;
+  const canvas = page.canvas ?? doc.canvas;
   const explicitCanvas = hasExplicitCanvasSize(canvas);
   const surface = canvas?.background?.type === "solid" ? canvas.background.color : null;
   const background = surface ?? DEFAULT_CANVAS_BACKGROUND;
+  const overlaySvgRef = useRef<SVGSVGElement | null>(null);
+  const dummyContainerRef = useRef<HTMLDivElement | null>(null);
 
-  const cssTransform = needsGroup
-    ? undefined
-    : `translate(${camera.pan.x}px, ${camera.pan.y}px) scale(${camera.zoom})`;
-  const stageTransform = needsGroup
-    ? `translate(${camera.pan.x}, ${camera.pan.y}) scale(${camera.zoom})`
-    : undefined;
+  const renderScene = useMemo(
+    () => (!suspended ? compileRenderScene(doc, elements) : null),
+    [suspended, doc, elements]
+  );
+
+  const hasMedia = useMemo(
+    () => allElements.some((el) => el.visible !== false && (el.type === "html" || el.type === "video")),
+    [allElements]
+  );
+
+  const mediaSplit = useMemo(() => {
+    if (suspended || !hasMedia || !renderScene) return null;
+    const mounted = collectMountedMediaIds(elements, doc, {
+      presentMode: false,
+      zoom: camera.zoom,
+      selectedIds: NO_SELECTION,
+      interactiveMediaId: null,
+      viewportBox
+    });
+    return computeMediaLayerSplit(renderScene, mounted);
+  }, [suspended, hasMedia, renderScene, elements, doc, camera.zoom, viewportBox]);
+
+  const bgColor = surface ? surface : !explicitCanvas ? background : "rgb(var(--fish-paper))";
 
   return (
     <div
       ref={hostRef}
       data-viewer-stage="true"
+      data-viewer-page={page.id}
+      data-camera-zoom={String(Math.round(camera.zoom * 1000) / 1000)}
+      data-camera-x={String(Math.round(camera.pan.x))}
+      data-camera-y={String(Math.round(camera.pan.y))}
       style={{
         touchAction: "none",
         cursor: panning ? "grabbing" : "grab",
@@ -55,41 +88,54 @@ export function ViewerStage({
       }}
       className="absolute inset-0 overflow-hidden bg-panel select-none"
     >
-      <svg
-        style={{
-          display: "block",
-          overflow: "visible",
-          width: "100%",
-          height: "100%",
-          transform: cssTransform,
-          transformOrigin: "0 0",
-          "--fish-zoom": camera.zoom
-        }}
-      >
-        <g transform={stageTransform} data-stage-transform="true">
-          {explicitCanvas && (
-            <rect
-              x={0}
-              y={0}
-              width={canvas.width}
-              height={canvas.height}
-              fill={background}
-            />
-          )}
-          {!suspended && viewportBox && (
-            <DocumentStage
-              elements={elements}
-              allElements={allElements}
-              docRef={docRef}
-              zoom={camera.zoom}
-              viewportBox={viewportBox}
-              assets={docRef.current.assets}
-              frameTitles={false}
-              presentMode={false}
-            />
-          )}
-        </g>
-      </svg>
+      {!suspended && (
+        <CanvasStage
+          elements={elements}
+          doc={doc}
+          docRef={docRef}
+          scene={renderScene}
+          zoom={camera.zoom}
+          pan={camera.pan}
+          isGesturing={panning}
+          backgroundColor={bgColor}
+          hiddenIds={mediaSplit?.aboveMediaIds ?? null}
+          onElementMouseDown={noop}
+          overlaySvgRef={overlaySvgRef}
+          onSceneReady={onSceneReady}
+        />
+      )}
+      {!suspended && hasMedia && (
+        <EmbeddedMediaOverlay
+          elements={elements}
+          doc={doc}
+          docRef={docRef}
+          pan={camera.pan}
+          zoom={camera.zoom}
+          viewportBox={viewportBox}
+          selectedIds={NO_SELECTION}
+          setSelectedIds={noop}
+          activeTool="select"
+          interactiveMediaId={null}
+          canvasContainerRef={dummyContainerRef}
+          onEmbedWheel={noop}
+          onElementMouseDown={noop}
+        />
+      )}
+      {!suspended && mediaSplit && (
+        <CanvasStage
+          elements={elements}
+          doc={doc}
+          docRef={docRef}
+          scene={renderScene}
+          zoom={camera.zoom}
+          pan={camera.pan}
+          isGesturing={panning}
+          backgroundColor="transparent"
+          hiddenIds={mediaSplit.belowAndMediaIds}
+          isOverlayLayer={true}
+          onElementMouseDown={noop}
+        />
+      )}
     </div>
   );
 }

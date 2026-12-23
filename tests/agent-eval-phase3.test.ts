@@ -16,24 +16,18 @@ import {
   agentPanelOpen,
   agentPendingHandoff,
   closeAgentPanel,
-  closeQuickPrompt,
-  openAgentPanel,
-  openQuickPrompt,
-  quickPromptOpen
+  openAgentPanel
 } from "../src/ui/plugins/plugin-runtime";
-import { QUICK_AGENT_PROMPT } from "../src/ui/hooks/shortcuts/view";
 
 let realFetch: typeof globalThis.fetch;
 
 beforeEach(() => {
   realFetch = globalThis.fetch;
-  closeQuickPrompt();
   closeAgentPanel();
 });
 
 afterEach(() => {
   globalThis.fetch = realFetch;
-  closeQuickPrompt();
   closeAgentPanel();
 });
 
@@ -137,28 +131,8 @@ function sseJson(toolCalls: Array<{ id: string; name: string; args: unknown }>, 
   }) as typeof fetch;
 }
 
-describe("Phase 3 Cmd+K micro-interactions & Agent Golden Evaluation Suite", () => {
-  it("opens QuickPromptBar on Mod+K shortcut when not editing a path and dispatches handoff", () => {
-    const ctxBase = {
-      presentation: null,
-      editingPathId: null,
-      onQuickAgentPrompt: openQuickPrompt
-    } as never;
-    const ev = {
-      key: "k",
-      code: "KeyK",
-      metaKey: true,
-      ctrlKey: false,
-      altKey: false,
-      shiftKey: false,
-      preventDefault: () => {},
-      stopPropagation: () => {}
-    } as unknown as KeyboardEvent;
-
-    expect(QUICK_AGENT_PROMPT.when(ev, ctxBase)).toBe(true);
-    expect(QUICK_AGENT_PROMPT.run(ev, ctxBase)).toBe(true);
-    expect(quickPromptOpen.value).toBe(true);
-
+describe("Agent Golden Evaluation Suite", () => {
+  it("opens Agent panel and preserves prompt handoff targetIds", () => {
     openAgentPanel({ id: 101, kind: "prompt", prompt: "Tighten card gap", targetIds: ["card_a"], autoSend: true });
     expect(agentPanelOpen.value).toBe(true);
     expect(agentPendingHandoff.value?.targetIds).toEqual(["card_a"]);

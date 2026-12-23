@@ -30,7 +30,8 @@ import { t } from "../../i18n";
 import { cropPlacementOf } from "./ImageCropOverlay";
 import type { GradientHandle } from "../hooks/canvas-gestures/gradient-gesture";
 import type { MarqueeRect } from "../hooks/useCanvasGestures";
-import { findParentById, findElementById } from "../../core/geometry/tree-ops";
+import { findParentById } from "../../core/geometry/tree-ops";
+import { resolveOnPathSvgGuide } from "../../core/engine/canvas2d-on-path";
 import { worldMatrixOf } from "../../core/interactions/component-swap";
 import { modifierResizesOwnBox, resolveAxis } from "../../core/geometry/resolve-axis";
 import { scalableAxes } from "../../core/interactions/scale-ops";
@@ -39,6 +40,7 @@ import { SmartSelectionOverlay } from "./SmartSelectionOverlay";
 import { BooleanChildOverlay } from "./BooleanOverlay";
 import { isSelectingTool } from "../../core/geometry/shape-creation";
 import { runEditorCommand } from "../commands/editor-commands";
+import { ShaderPlayBadge, resolveElementShaderState } from "./ShaderPlayBadge";
 import type { ToolType } from "../../core/tools";
 import {
   CANVAS_CORAL,
@@ -71,6 +73,7 @@ interface SelectionOverlayProps {
   smartSelection?: SmartSelectionInfo | null;
   isEditingPath?: boolean;
   isEditingText?: boolean;
+  isDragging?: boolean;
   transformLocked?: boolean;
   handlesHidden?: boolean;
   hideSmart?: boolean;
@@ -124,6 +127,7 @@ export function SelectionOverlay({
   smartSelection,
   isEditingPath,
   isEditingText,
+  isDragging,
   transformLocked,
   handlesHidden,
   hideSmart,
@@ -175,6 +179,7 @@ const handleStroke = 1.5 / zoom;
   const modifierHeld = useFrameResizeModifier();
   const frameResizeKey = frameResizeKeyProp ?? modifierHeld;
   const paddingFrame =
+    !isDragging &&
     !isEditingPath &&
     !isEditingText &&
     !hideSmart &&
@@ -195,10 +200,17 @@ const handleStroke = 1.5 / zoom;
       : null;
   return (
     <>
-      {!isEditingPath && !isEditingText && visibleSelected.length > 0 && isSelectingTool(activeTool as ToolType) && (
+      {!isDragging && !isEditingPath && !isEditingText && visibleSelected.length > 0 && isSelectingTool(activeTool as ToolType) && (
         <BooleanChildOverlay doc={doc} elements={visibleSelected} zoom={zoom} />
       )}
-      {primarySelected && primarySelected.visible !== false && selectedElements.length === 1 && isSelectingTool(activeTool as ToolType) && !isEditingPath && (() => {
+      {(!isDragging ||
+        (gradientDrag && gradientDrag.elId === primarySelected?.id) ||
+        (endpointHud && endpointHud.elId === primarySelected?.id)) &&
+        primarySelected &&
+        primarySelected.visible !== false &&
+        selectedElements.length === 1 &&
+        isSelectingTool(activeTool as ToolType) &&
+        !isEditingPath && (() => {
         const el = primarySelected;
 const worldM = worldMatrixOf(doc, el);
         const worldX = el.x;
@@ -213,6 +225,7 @@ const lockedEl =
 
 const tiltOutline = tiltOutlinePoints(el);
         const transformHandlesHidden = lockedEl || tiltOutline !== null || handlesHidden === true;
+        const shaderState = resolveElementShaderState(doc, el);
 
 const gradientTarget =
           gradientEdit && gradientEdit.elId === el.id && !lockedEl && !isEditingText
@@ -335,19 +348,15 @@ const rot = matrixRotationDeg(worldM);
 let offsetHandle: { x: number; y: number } | null = null;
         if (el.type === "text" && (el as TextElement).onPath?.pathId && !isEditingText && !transformHandlesHidden) {
           const onPath = (el as TextElement).onPath!;
-          const target = findElementById(getActivePage(doc).children, onPath.pathId);
-          const guide = target ? (document.getElementById(`guide_path_${el.id}`) as SVGPathElement | null) : null;
-          if (target && guide) {
+          const resolved = resolveOnPathSvgGuide(getActivePage(doc).children, el as TextElement);
+          if (resolved) {
             try {
-              const total = guide.getTotalLength();
-              if (total > 0) {
-                const p = guide.getPointAtLength(
-                  (total * Math.max(0, Math.min(100, onPath.startOffset || 0))) / 100
-                );
-                offsetHandle = { x: p.x + target.x, y: p.y + target.y };
-              }
+              const p = resolved.pathEl.getPointAtLength(
+                (resolved.totalLength * Math.max(0, Math.min(100, onPath.startOffset || 0))) / 100
+              );
+              offsetHandle = { x: p.x + resolved.targetX, y: p.y + resolved.targetY };
             } catch {
-}
+            }
           }
         }
 
@@ -549,6 +558,24 @@ const cornerCursor = (base: string) => {
               />
             ))}
 
+            {!isEditingText &&
+              !gradientTarget &&
+              !cropTarget &&
+              !handlesHidden &&
+              shaderState.hasShader &&
+              (!lockedEl || shaderState.hasSpeed) && (
+                <ShaderPlayBadge
+                  elId={el.id}
+                  x={worldX}
+                  y={worldY}
+                  width={el.width}
+                  zoom={zoom}
+                  accentColor={accentColor}
+                  hasSpeed={shaderState.hasSpeed}
+                  onToggle={() => runEditorCommand("toggleShaderPreview", el.id)}
+                />
+              )}
+
             {!isEditingText && !transformHandlesHidden && !gradientTarget && !cropTarget && el.type === "rect" && (() => {
               const [tl] = cornerRadiiOf((el as RectElement).borderRadius, el.width, el.height);
 const inset = Math.min(Math.max(tl, 10 / zoom), Math.min(el.width, el.height) / 2);
@@ -621,7 +648,7 @@ const inset = Math.min(Math.max(tl, 10 / zoom), Math.min(el.width, el.height) / 
         />
       )}
 
-      {visibleSelected.length > 1 && (
+      {!isDragging && visibleSelected.length > 1 && (
         <>
           {selectionBoxes.length > 0 && (
             <g
@@ -739,7 +766,7 @@ const inset = Math.min(Math.max(tl, 10 / zoom), Math.min(el.width, el.height) / 
         />
       )}
 
-      {(gapDragActive || (!hideSmart && smartHoverActive)) && smartSelection && (onGapDragStart || onTidySpacing) && (
+      {(gapDragActive || (!isDragging && !hideSmart && smartHoverActive)) && smartSelection && (onGapDragStart || onTidySpacing) && (
         <SmartSelectionOverlay
           smartSelection={smartSelection}
           zoom={zoom}

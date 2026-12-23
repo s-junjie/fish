@@ -1,7 +1,9 @@
-import type { ImagePaint, Paint, PathElement, PatternPaint, TextElement } from "../dsl/types";
-import { getGradientStops, isGradientPaint, linearLeverEndpoints } from "../geometry/gradient-utils";
+import type { ImagePaint, Paint, PathElement, TextElement } from "../dsl/types";
+import { parseColorAlpha } from "../geometry/color-utils";
+import { isGradientPaint } from "../geometry/gradient-utils";
 import { croppedPlacement } from "../geometry/image-crop";
 import { focalAnchor } from "../geometry/image-fit";
+import { resolveSolidPaintBlend, shouldKnockOutDropShadow } from "../geometry/paint-blend";
 import { resolveStrokeWeights, strokeDashAttrs } from "../geometry/stroke-utils";
 import { cornerRadiiXYOf } from "../geometry/shape-path";
 import { compileVectorNetwork } from "../geometry/vector-network";
@@ -15,13 +17,121 @@ import {
   type Any2DContext,
   type AnyCanvas
 } from "./canvas2d-effects";
+import {
+  createCanvasGradient,
+  createPatternStyle,
+  isEllipticalRadialGradient,
+  paintDiamondGradient,
+  paintEllipticalRadialGradient,
+  paintPatternFill
+} from "./canvas2d-patterns";
+import { findLiquidGlassEffect, paintLiquidGlassBackdrop, paintLiquidGlassOptics } from "./canvas2d-liquid-glass";
+import { createShaderPatternStyle, paintShaderFill } from "./canvas2d-shader";
 import { paintTextNode } from "./canvas2d-text";
+import { LOW_LOD_EFFECT_SCALE } from "./display-list";
+import type { EngineMemoryBudget } from "./memory-budget";
+import { getVideoPoster } from "./video-poster-cache";
 import type { RenderNode, RenderScene } from "./scene-graph";
+
+export { createCanvasGradient };
 
 const MAX_PATH_CACHE = 4096;
 const path2dCache = new Map<string, Path2D>();
-const diamondCache = new Map<string, AnyCanvas>();
-const patternTileCache = new Map<string, AnyCanvas>();
+const MAX_LARGE_BLUR_CACHE = 32;
+const MAX_LARGE_BLUR_BYTES = 32 * 1024 * 1024;
+const LARGE_BLUR_THRESHOLD_PX = 24;
+const MAX_BLUR_BUFFER_DIM = 512;
+
+interface CachedBlurSurface {
+  canvas: AnyCanvas;
+  sig: string;
+  pad: number;
+  totalW: number;
+  totalH: number;
+  bufW: number;
+  bufH: number;
+  bytes: number;
+}
+
+export class LargeBlurCache {
+  private readonly entries = new Map<string, CachedBlurSurface>();
+  private readonly budget: EngineMemoryBudget | null;
+  private totalBytes = 0;
+
+  constructor(budget?: EngineMemoryBudget) {
+    this.budget = budget ?? null;
+  }
+
+  get(nodeId: string, sig: string): CachedBlurSurface | null {
+    const cached = this.entries.get(nodeId);
+    if (!cached || cached.sig !== sig) return null;
+    this.entries.delete(nodeId);
+    this.entries.set(nodeId, cached);
+    return cached;
+  }
+
+  set(nodeId: string, entry: CachedBlurSurface): void {
+    const prev = this.entries.get(nodeId);
+    if (prev) {
+      this.totalBytes = Math.max(0, this.totalBytes - prev.bytes);
+      this.entries.delete(nodeId);
+    }
+    this.entries.set(nodeId, entry);
+    this.totalBytes += entry.bytes;
+    this.trimToBudget(nodeId);
+  }
+
+  trimToBudget(keepNodeId = ""): void {
+    const maxBytes = this.budget ? this.budget.maxBlurBytes() : MAX_LARGE_BLUR_BYTES;
+    while (
+      this.entries.size > 0 &&
+      (this.entries.size > MAX_LARGE_BLUR_CACHE || this.totalBytes > maxBytes)
+    ) {
+      let evictedKey: string | null = null;
+      for (const key of this.entries.keys()) {
+        if (key === keepNodeId && this.entries.size > 1) continue;
+        evictedKey = key;
+        break;
+      }
+      if (!evictedKey) break;
+      const removed = this.entries.get(evictedKey);
+      this.entries.delete(evictedKey);
+      if (removed) this.totalBytes = Math.max(0, this.totalBytes - removed.bytes);
+      if (evictedKey === keepNodeId) break;
+    }
+    this.budget?.setBlurBytes(this.totalBytes);
+  }
+
+  clear(): void {
+    this.entries.clear();
+    this.totalBytes = 0;
+    this.budget?.setBlurBytes(0);
+  }
+
+  size(): number {
+    return this.entries.size;
+  }
+
+  getTotalBytes(): number {
+    return this.totalBytes;
+  }
+}
+
+function createBlurSurface(w: number, h: number): { canvas: AnyCanvas; ctx: Any2DContext } | null {
+  if (typeof OffscreenCanvas !== "undefined") {
+    const canvas = new OffscreenCanvas(w, h);
+    const ctx = canvas.getContext("2d") as Any2DContext | null;
+    return ctx ? { canvas, ctx } : null;
+  }
+  if (typeof document !== "undefined") {
+    const canvas = document.createElement("canvas");
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext("2d") as Any2DContext | null;
+    return ctx ? { canvas, ctx } : null;
+  }
+  return null;
+}
 
 export function resolvePath2D(d: string): Path2D | null {
   if (!d || typeof Path2D === "undefined") return null;
@@ -43,66 +153,192 @@ export function resolvePath2D(d: string): Path2D | null {
 export interface PaintContext {
   scene: RenderScene;
   bitmaps: BitmapCache;
+  blurCache?: LargeBlurCache;
   targetCanvas: AnyCanvas;
   tileOriginX: number;
   tileOriginY: number;
   worldScale: number;
   excludeIds?: ReadonlySet<string>;
+  skipOuterClipDepth?: number;
+  skipOuterMaskCount?: number;
+  isGesturing?: boolean;
+  activeTileRect?: { minX: number; minY: number; maxX: number; maxY: number };
+  backdropCanvas?: AnyCanvas;
+  backdropOriginX?: number;
+  backdropOriginY?: number;
+  skipSubpixelCull?: boolean;
+  disableLowLodDegrade?: boolean;
+  liveShaderTime?: number | null;
+  shaderResolutionScale?: number;
+  animatedShaderIds?: ReadonlySet<string> | null;
 }
 
-export function paintRenderNode(ctx: Any2DContext, node: RenderNode, pctx: PaintContext): void {
-  if (node.isMask || node.effectiveOpacity <= 0.001) return;
-  if (pctx.excludeIds && pctx.excludeIds.has(node.id)) return;
+function liveShaderTimeForNode(node: RenderNode, pctx?: PaintContext): number | null | undefined {
+  if (!pctx || pctx.liveShaderTime == null) return pctx?.liveShaderTime;
+  if (!pctx.animatedShaderIds) return pctx.liveShaderTime;
+  return pctx.animatedShaderIds.has(node.id) ? pctx.liveShaderTime : null;
+}
+
+export function nodeIntersectsActiveTile(node: RenderNode, pctx: PaintContext): boolean {
+  const r = pctx.activeTileRect;
+  if (!r) return true;
+  return node.maxX >= r.minX && node.minX <= r.maxX && node.maxY >= r.minY && node.minY <= r.maxY;
+}
+
+export interface PaintNodeOptions {
+  groupContentOnly?: boolean;
+  asMaskSource?: boolean;
+  skipOuterTransform?: boolean;
+  skipLayerBlur?: boolean;
+  skipAdjust?: boolean;
+  skipOuterComposite?: boolean;
+}
+
+function baseFillAlphaOf(fills: readonly Paint[]): number {
+  let transparency = 1;
+  let seen = false;
+  for (let i = 0; i < fills.length; i++) {
+    const f = fills[i];
+    if (!f || f.enabled === false) continue;
+    seen = true;
+    if (f.type !== "solid") return 1;
+    const alpha = (parseColorAlpha(f.color).alphaPct / 100) * (f.opacity ?? 1);
+    transparency *= Math.max(0, 1 - Math.max(0, Math.min(1, alpha)));
+    if (transparency <= 0.001) return 1;
+  }
+  return seen ? Math.max(0, 1 - transparency) : 1;
+}
+
+function hasOpaqueBaseFill(fills: readonly Paint[]): boolean {
+  for (let i = 0; i < fills.length; i++) {
+    const f = fills[i];
+    if (!f || f.enabled === false) continue;
+    if (f.type === "solid" && (f.opacity ?? 1) >= 0.999 && (!f.blendMode || f.blendMode === "normal")) {
+      const c = f.color.trim().toLowerCase();
+      if (c.startsWith("#") && c.length === 7) return true;
+      if (c.startsWith("#") && c.length === 4) return true;
+      if (c.startsWith("rgb(")) return true;
+    }
+  }
+  return false;
+}
+
+export function paintRenderNode(
+  ctx: Any2DContext,
+  node: RenderNode,
+  pctx: PaintContext,
+  opts?: PaintNodeOptions
+): void {
+  const asMaskSource = Boolean(opts?.asMaskSource);
+  const groupContentOnly = Boolean(opts?.groupContentOnly);
+  if (!asMaskSource && node.isMask) return;
+  if (!groupContentOnly && !asMaskSource && node.effectiveOpacity <= 0.001) return;
+  if (!asMaskSource && pctx.excludeIds && pctx.excludeIds.has(node.id)) return;
 
   ctx.save();
 
-  applyClipChain(ctx, node, pctx);
+  if (!opts?.skipOuterTransform) {
+    applyClipChain(ctx, node, pctx);
 
-  const m = node.worldMatrix;
+    const m = node.worldMatrix;
+    const s = pctx.worldScale;
+    ctx.setTransform(
+      m.a * s,
+      m.b * s,
+      m.c * s,
+      m.d * s,
+      (m.e - pctx.tileOriginX) * s,
+      (m.f - pctx.tileOriginY) * s
+    );
+  }
+
   const s = pctx.worldScale;
-  ctx.setTransform(
-    m.a * s,
-    m.b * s,
-    m.c * s,
-    m.d * s,
-    (m.e - pctx.tileOriginX) * s,
-    (m.f - pctx.tileOriginY) * s
-  );
-
-  if (node.effectiveOpacity < 1) {
-    ctx.globalAlpha = node.effectiveOpacity;
-  }
-  const compositeOp = mapBlendMode(node.blendMode);
-  if (compositeOp) {
-    ctx.globalCompositeOperation = compositeOp;
+  if (asMaskSource) {
+    if (node.localOpacity < 1) ctx.globalAlpha = node.localOpacity;
+  } else if (!groupContentOnly && !opts?.skipOuterComposite) {
+    if (node.effectiveOpacity < 1) {
+      ctx.globalAlpha = node.effectiveOpacity;
+    }
+    const compositeOp = mapBlendMode(node.blendMode);
+    if (compositeOp) {
+      ctx.globalCompositeOperation = compositeOp;
+    }
   }
 
-  const effects = extractNodeEffects(node.effects);
+  const lowLod = !asMaskSource && !pctx.disableLowLodDegrade && s < LOW_LOD_EFFECT_SCALE;
+  const rawEffects = extractNodeEffects(node.effects);
+  const effects = lowLod
+    ? { dropShadows: [], innerShadows: [], layerBlur: rawEffects.layerBlur, backdropBlur: null }
+    : rawEffects;
+  const adjustCss = !groupContentOnly && !asMaskSource && !opts?.skipAdjust ? colorFilterToCss(node.el.adjust) : null;
+
+  const hasBackdropOrGlass = Boolean(effects.backdropBlur) || Boolean(!lowLod && findLiquidGlassEffect(node));
+  if (
+    !opts?.skipLayerBlur &&
+    !asMaskSource &&
+    !groupContentOnly &&
+    !hasBackdropOrGlass &&
+    effects.layerBlur &&
+    effects.layerBlur.blur * s > LARGE_BLUR_THRESHOLD_PX &&
+    node.type !== "line" &&
+    node.type !== "arrow"
+  ) {
+    if (paintLargeLayerBlur(ctx, node, pctx, effects.layerBlur.blur, adjustCss, lowLod)) {
+      ctx.restore();
+      return;
+    }
+  }
+
   const filterParts: string[] = [];
-  if (effects.layerBlur && effects.layerBlur.blur > 0) {
-    const blurPx = Math.min(64, effects.layerBlur.blur * s);
+  if (!opts?.skipLayerBlur && effects.layerBlur && effects.layerBlur.blur > 0 && (asMaskSource || !groupContentOnly)) {
+    const blurPx = Math.min(256, effects.layerBlur.blur * s);
     if (blurPx >= 0.4) filterParts.push(`blur(${blurPx.toFixed(1)}px)`);
   }
-  const adjustCss = colorFilterToCss(node.el.adjust);
-  if (adjustCss) filterParts.push(adjustCss);
+  if (adjustCss) {
+    filterParts.push(adjustCss);
+  }
   if (filterParts.length > 0) {
     ctx.filter = filterParts.join(" ");
   }
 
+  if (node.isMissingMaster && !asMaskSource) {
+    ctx.fillStyle = "rgba(255, 83, 83, 0.08)";
+    ctx.fillRect(0, 0, Math.max(1, node.width), Math.max(1, node.height));
+    ctx.strokeStyle = "#FF5353";
+    ctx.lineWidth = 1 / Math.max(0.05, s);
+    ctx.setLineDash([4 / Math.max(0.05, s), 3 / Math.max(0.05, s)]);
+    ctx.strokeRect(0, 0, Math.max(1, node.width), Math.max(1, node.height));
+    ctx.restore();
+    return;
+  }
+
   if (node.type === "text") {
-    paintTextNode(ctx, node.el as TextElement, node.fills, node.strokes, s, resolvePath2D, createCanvasGradient);
+    paintTextNode(
+      ctx,
+      node.el as TextElement,
+      node.fills,
+      node.strokes,
+      s,
+      resolvePath2D,
+      createCanvasGradient,
+      effects,
+      pctx.scene.onPathGuides.get(node.id),
+      pctx.scene.shaders,
+      liveShaderTimeForNode(node, pctx),
+      pctx.shaderResolutionScale
+    );
     ctx.restore();
     return;
   }
 
   if (node.type === "line" || node.type === "arrow") {
-    paintLineOrArrow(ctx, node, s);
+    paintLineOrArrow(ctx, node, pctx, effects);
     ctx.restore();
     return;
   }
 
   if (node.type === "path" && (node.el as PathElement).network) {
-    paintVectorNetwork(ctx, node, pctx);
+    paintVectorNetwork(ctx, node, pctx, effects, asMaskSource, groupContentOnly);
     ctx.restore();
     return;
   }
@@ -119,7 +355,27 @@ export function paintRenderNode(ctx: Any2DContext, node: RenderNode, pctx: Paint
     return;
   }
 
-  if (effects.backdropBlur) {
+  if (asMaskSource) {
+    if (node.fills.length > 0) {
+      paintFills(ctx, node, path, node.fillRule, pctx, true);
+    } else {
+      ctx.fillStyle = "#FFFFFF";
+      ctx.fill(path, node.fillRule);
+    }
+    ctx.restore();
+    return;
+  }
+
+  const glassEffect = !groupContentOnly && !lowLod ? findLiquidGlassEffect(node) : null;
+  const paintBackdropInTile = nodeIntersectsActiveTile(node, pctx) || Boolean(effects.layerBlur);
+  if (glassEffect && paintBackdropInTile) {
+    paintLiquidGlassBackdrop(ctx, pctx.targetCanvas, node, path, glassEffect, s, pctx.tileOriginX, pctx.tileOriginY, {
+      isGesturing: pctx.isGesturing,
+      backdropCanvas: pctx.backdropCanvas,
+      backdropOriginX: pctx.backdropOriginX,
+      backdropOriginY: pctx.backdropOriginY
+    });
+  } else if (!groupContentOnly && effects.backdropBlur && paintBackdropInTile) {
     paintBackdropBlur(
       ctx,
       pctx.targetCanvas,
@@ -136,15 +392,25 @@ export function paintRenderNode(ctx: Any2DContext, node: RenderNode, pctx: Paint
     );
   }
 
-  if (effects.dropShadows.length > 0 && (node.fills.length > 0 || node.strokes.length > 0)) {
-    paintDropShadows(ctx, path, node.fillRule, effects.dropShadows, s);
+  if (!groupContentOnly && effects.dropShadows.length > 0 && (node.fills.length > 0 || node.strokes.length > 0)) {
+    paintDropShadows(ctx, path, node.fillRule, effects.dropShadows, s, {
+      knockOutInterior: shouldKnockOutDropShadow(node.fills, node.effects),
+      opaqueBaseFill: hasOpaqueBaseFill(node.fills),
+      baseFillAlpha: baseFillAlphaOf(node.fills),
+      width: node.width,
+      height: node.height
+    });
   }
 
   if (node.fills.length > 0) {
-    paintFills(ctx, node, path, node.fillRule, pctx);
+    paintFills(ctx, node, path, node.fillRule, pctx, false);
   }
 
-  if (effects.innerShadows.length > 0) {
+  if (glassEffect) {
+    paintLiquidGlassOptics(ctx, node, path, glassEffect, s);
+  }
+
+  if (!groupContentOnly && effects.innerShadows.length > 0) {
     paintInnerShadows(ctx, path, node.fillRule, effects.innerShadows, node.width, node.height, s);
   }
 
@@ -155,9 +421,66 @@ export function paintRenderNode(ctx: Any2DContext, node: RenderNode, pctx: Paint
   ctx.restore();
 }
 
-function applyClipChain(ctx: Any2DContext, node: RenderNode, pctx: PaintContext): void {
+function paintLargeLayerBlur(
+  ctx: Any2DContext,
+  node: RenderNode,
+  pctx: PaintContext,
+  blurWorld: number,
+  adjustCss: string | null,
+  outerLowLod: boolean
+): boolean {
+  const w = Math.max(1, node.width);
+  const h = Math.max(1, node.height);
+  const pad = blurWorld * 2.5 + 4;
+  const totalW = w + pad * 2;
+  const totalH = h + pad * 2;
+  const maxDim = pctx.worldScale > 1.5 ? MAX_BLUR_BUFFER_DIM * 2 : MAX_BLUR_BUFFER_DIM;
+  const desiredBlurScale = Math.min(LARGE_BLUR_THRESHOLD_PX / Math.max(1, blurWorld), pctx.worldScale);
+  const effScale = Math.max(
+    1 / Math.max(totalW, totalH),
+    Math.min(desiredBlurScale, maxDim / Math.max(totalW, totalH))
+  );
+  const bufW = Math.max(1, Math.ceil(totalW * effScale));
+  const bufH = Math.max(1, Math.ceil(totalH * effScale));
+  const effBlur = blurWorld * effScale;
+  const sig = `${node.contentSig}|${bufW}x${bufH}|${effBlur.toFixed(2)}|${adjustCss ?? ""}|${outerLowLod ? 1 : 0}`;
+
+  const blurCache = pctx.blurCache;
+  let cached = blurCache ? blurCache.get(node.id, sig) : null;
+  if (!cached) {
+    const surf = createBlurSurface(bufW, bufH);
+    if (!surf) return false;
+    const octx = surf.ctx;
+    octx.setTransform(1, 0, 0, 1, 0, 0);
+    octx.clearRect(0, 0, bufW, bufH);
+    octx.setTransform(effScale, 0, 0, effScale, pad * effScale, pad * effScale);
+    const parts = [`blur(${effBlur.toFixed(2)}px)`];
+    if (adjustCss) parts.push(adjustCss);
+    octx.filter = parts.join(" ");
+    paintRenderNode(octx, node, { ...pctx, worldScale: effScale, disableLowLodDegrade: !outerLowLod }, {
+      skipOuterTransform: true,
+      skipLayerBlur: true,
+      skipAdjust: true,
+      skipOuterComposite: true
+    });
+    cached = { canvas: surf.canvas, sig, pad, totalW, totalH, bufW, bufH, bytes: bufW * bufH * 4 };
+    blurCache?.set(node.id, cached);
+  }
+
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(cached.canvas as CanvasImageSource, 0, 0, cached.bufW, cached.bufH, -cached.pad, -cached.pad, cached.totalW, cached.totalH);
+  return true;
+}
+
+export function applyClipChain(
+  ctx: Any2DContext,
+  node: RenderNode,
+  pctx: PaintContext
+): void {
   const s = pctx.worldScale;
-  for (let i = 0; i < node.clips.length; i++) {
+  const clipStart = pctx.skipOuterClipDepth ?? 0;
+  for (let i = clipStart; i < node.clips.length; i++) {
     const clip = node.clips[i];
     const cp = resolvePath2D(clip.pathD);
     if (!cp) continue;
@@ -172,27 +495,22 @@ function applyClipChain(ctx: Any2DContext, node: RenderNode, pctx: PaintContext)
     );
     ctx.clip(cp);
   }
-  if (node.mask && node.mask.maskPathD) {
-    const mp = resolvePath2D(node.mask.maskPathD);
-    if (mp) {
-      const mm = node.mask.worldMatrix;
-      ctx.setTransform(
-        mm.a * s,
-        mm.b * s,
-        mm.c * s,
-        mm.d * s,
-        (mm.e - pctx.tileOriginX) * s,
-        (mm.f - pctx.tileOriginY) * s
-      );
-      if (node.mask.invert) {
-        const inv = new Path2D();
-        inv.rect(-1e5, -1e5, 2e5, 2e5);
-        inv.addPath(mp);
-        ctx.clip(inv, "evenodd");
-      } else {
-        ctx.clip(mp);
-      }
-    }
+  const maskStart = pctx.skipOuterMaskCount ?? 0;
+  for (let i = maskStart; i < node.masks.length; i++) {
+    const mask = node.masks[i];
+    if (!mask.maskPathD || !mask.isSimpleClip) continue;
+    const mp = resolvePath2D(mask.maskPathD);
+    if (!mp) continue;
+    const mm = mask.worldMatrix;
+    ctx.setTransform(
+      mm.a * s,
+      mm.b * s,
+      mm.c * s,
+      mm.d * s,
+      (mm.e - pctx.tileOriginX) * s,
+      (mm.f - pctx.tileOriginY) * s
+    );
+    ctx.clip(mp, mask.fillRule);
   }
 }
 
@@ -201,31 +519,35 @@ function paintFills(
   node: RenderNode,
   path: Path2D,
   fillRule: CanvasFillRule,
-  pctx: PaintContext
+  pctx: PaintContext,
+  isMaskStencil: boolean
 ): void {
   const baseAlpha = ctx.globalAlpha;
   for (let i = 0; i < node.fills.length; i++) {
     const fill = node.fills[i];
     if (!fill || fill.enabled === false) continue;
-    const op = typeof fill.opacity === "number" ? fill.opacity : 1;
-    if (op <= 0.001) continue;
+    const resolved = resolveSolidPaintBlend(fill, node.fills, false, isMaskStencil);
+    if (resolved.opacity <= 0.001) continue;
 
     ctx.save();
-    ctx.globalAlpha = baseAlpha * op;
-    const bm = mapBlendMode(fill.blendMode);
+    ctx.globalAlpha = baseAlpha * resolved.opacity;
+    const bm = mapBlendMode(resolved.blendMode);
     if (bm) ctx.globalCompositeOperation = bm;
 
     if (fill.type === "solid") {
-      ctx.fillStyle = fill.color;
+      ctx.fillStyle = resolved.fillVal ?? fill.color;
       ctx.fill(path, fillRule);
     } else if (fill.type === "diamond-gradient") {
       paintDiamondGradient(ctx, fill, path, fillRule, node.width, node.height);
-    } else if (
-      fill.type === "radial-gradient" &&
-      ((fill.rx !== undefined && fill.ry !== undefined && Math.abs(fill.rx * node.width - fill.ry * node.height) > 0.5) ||
-        Boolean(fill.angle))
-    ) {
-      paintEllipticalRadialGradient(ctx, fill, path, fillRule, node.width, node.height);
+    } else if (isEllipticalRadialGradient(fill, node.width, node.height)) {
+      paintEllipticalRadialGradient(
+        ctx,
+        fill as Extract<Paint, { type: "radial-gradient" }>,
+        path,
+        fillRule,
+        node.width,
+        node.height
+      );
     } else if (isGradientPaint(fill)) {
       const grad = createCanvasGradient(ctx, fill, node.width, node.height);
       if (grad) {
@@ -235,221 +557,24 @@ function paintFills(
     } else if (fill.type === "image") {
       paintImageFill(ctx, node, path, fillRule, fill, pctx);
     } else if (fill.type === "pattern") {
-      paintPatternFill(ctx, fill, path, fillRule);
+      paintPatternFill(ctx, fill, path, fillRule, node.width, node.height, pctx.worldScale);
+    } else if (fill.type === "shader") {
+      ctx.save();
+      ctx.clip(path, fillRule);
+      paintShaderFill(
+        ctx as CanvasRenderingContext2D,
+        fill,
+        node.width,
+        node.height,
+        pctx.scene.shaders,
+        liveShaderTimeForNode(node, pctx),
+        pctx.shaderResolutionScale,
+        pctx.worldScale
+      );
+      ctx.restore();
     }
     ctx.restore();
   }
-}
-
-function paintEllipticalRadialGradient(
-  ctx: Any2DContext,
-  paint: Extract<Paint, { type: "radial-gradient" }>,
-  path: Path2D,
-  fillRule: CanvasFillRule,
-  width: number,
-  height: number
-): void {
-  const stops = getGradientStops(paint);
-  if (stops.length === 0) return;
-  const w = Math.max(1, width);
-  const h = Math.max(1, height);
-  const cx = (paint.center?.x ?? 0.5) * w;
-  const cy = (paint.center?.y ?? 0.5) * h;
-  const rx = Math.max(1, (paint.rx ?? paint.radius ?? 0.5) * w);
-  const ry = Math.max(1, (paint.ry ?? paint.radius ?? 0.5) * h);
-  const angleRad = ((paint.angle ?? 0) * Math.PI) / 180;
-
-  ctx.save();
-  ctx.clip(path, fillRule);
-  ctx.translate(cx, cy);
-  if (angleRad) ctx.rotate(angleRad);
-  ctx.scale(rx, ry);
-  const grad = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
-  for (const st of stops) {
-    grad.addColorStop(Math.max(0, Math.min(1, st.offset)), st.color);
-  }
-  const extent = Math.max(w / rx, h / ry) * 2 + 2;
-  ctx.fillStyle = grad;
-  ctx.fillRect(-extent, -extent, extent * 2, extent * 2);
-  ctx.restore();
-}
-
-function makeOffscreen(w: number, h: number): { canvas: AnyCanvas; ctx: Any2DContext } | null {
-  const cw = Math.max(1, Math.round(w));
-  const ch = Math.max(1, Math.round(h));
-  let canvas: AnyCanvas;
-  if (typeof OffscreenCanvas !== "undefined") {
-    canvas = new OffscreenCanvas(cw, ch);
-  } else if (typeof document !== "undefined") {
-    const el = document.createElement("canvas");
-    el.width = cw;
-    el.height = ch;
-    canvas = el;
-  } else {
-    return null;
-  }
-  const ctx = canvas.getContext("2d") as Any2DContext | null;
-  return ctx ? { canvas, ctx } : null;
-}
-
-function resolveDiamondCanvas(stops: Array<{ offset: number; color: string }>): AnyCanvas | null {
-  const key = stops.map((s) => `${s.offset.toFixed(3)}:${s.color}`).join("|");
-  const hit = diamondCache.get(key);
-  if (hit) return hit;
-
-  const ramp = makeOffscreen(256, 1);
-  const out = makeOffscreen(64, 64);
-  if (!ramp || !out) return null;
-
-  const lg = ramp.ctx.createLinearGradient(0, 0, 255, 0);
-  for (const st of stops) lg.addColorStop(Math.max(0, Math.min(1, st.offset)), st.color);
-  ramp.ctx.fillStyle = lg;
-  ramp.ctx.fillRect(0, 0, 256, 1);
-  const lut = ramp.ctx.getImageData(0, 0, 256, 1).data;
-
-  const img = out.ctx.createImageData(64, 64);
-  const data = img.data;
-  for (let y = 0; y < 64; y++) {
-    const dy = Math.abs((y + 0.5) / 32 - 1);
-    for (let x = 0; x < 64; x++) {
-      const dx = Math.abs((x + 0.5) / 32 - 1);
-      const t = Math.min(1, dx + dy);
-      const idx = Math.round(t * 255) * 4;
-      const p = (y * 64 + x) * 4;
-      data[p] = lut[idx];
-      data[p + 1] = lut[idx + 1];
-      data[p + 2] = lut[idx + 2];
-      data[p + 3] = lut[idx + 3];
-    }
-  }
-  out.ctx.putImageData(img, 0, 0);
-
-  if (diamondCache.size >= 128) {
-    const oldest = diamondCache.keys().next().value;
-    if (oldest !== undefined) diamondCache.delete(oldest);
-  }
-  diamondCache.set(key, out.canvas);
-  return out.canvas;
-}
-
-function paintDiamondGradient(
-  ctx: Any2DContext,
-  paint: Extract<Paint, { type: "diamond-gradient" }>,
-  path: Path2D,
-  fillRule: CanvasFillRule,
-  width: number,
-  height: number
-): void {
-  const stops = getGradientStops(paint);
-  if (stops.length === 0) return;
-  const img = resolveDiamondCanvas(stops);
-  if (!img) {
-    ctx.fillStyle = stops[0].color;
-    ctx.fill(path, fillRule);
-    return;
-  }
-  const w = Math.max(1, width);
-  const h = Math.max(1, height);
-  const cx = (paint.center?.x ?? 0.5) * w;
-  const cy = (paint.center?.y ?? 0.5) * h;
-  const rx = Math.max(1, (paint.rx ?? paint.radius ?? 0.5) * w);
-  const ry = Math.max(1, (paint.ry ?? paint.radius ?? 0.5) * h);
-  const angleRad = ((paint.angle ?? 0) * Math.PI) / 180;
-
-  ctx.save();
-  ctx.clip(path, fillRule);
-  ctx.fillStyle = stops[stops.length - 1].color;
-  ctx.fillRect(-w, -h, w * 3, h * 3);
-  ctx.translate(cx, cy);
-  if (angleRad) ctx.rotate(angleRad);
-  ctx.drawImage(img as CanvasImageSource, -rx, -ry, rx * 2, ry * 2);
-  ctx.restore();
-}
-
-function resolvePatternTile(paint: PatternPaint): AnyCanvas | null {
-  const scale = Math.max(0.1, paint.scale ?? 1);
-  const tw = Math.max(2, Math.round((paint.tile?.width || 16) * scale + (paint.spacing?.x ?? 0)));
-  const th = Math.max(2, Math.round((paint.tile?.height || 16) * scale + (paint.spacing?.y ?? 0)));
-  const weight = Math.max(0.5, (paint.weight ?? 1.5) * scale);
-  const fg = paint.foreground || "#000000";
-  const bg = paint.background || "";
-  const key = `${paint.motif}|${tw}|${th}|${weight.toFixed(2)}|${fg}|${bg}`;
-  const hit = patternTileCache.get(key);
-  if (hit) return hit;
-
-  const tile = makeOffscreen(paint.motif === "checker" ? tw * 2 : tw, paint.motif === "checker" ? th * 2 : th);
-  if (!tile) return null;
-  const tctx = tile.ctx;
-  const cw = tile.canvas.width;
-  const ch = tile.canvas.height;
-
-  if (bg) {
-    tctx.fillStyle = bg;
-    tctx.fillRect(0, 0, cw, ch);
-  }
-  tctx.fillStyle = fg;
-  tctx.strokeStyle = fg;
-  tctx.lineWidth = weight;
-
-  if (paint.motif === "dots") {
-    tctx.beginPath();
-    tctx.arc(cw * 0.5, ch * 0.5, Math.max(0.75, Math.min(cw, ch) * 0.18 * (weight / Math.max(0.5, 1.5 * scale))), 0, Math.PI * 2);
-    tctx.fill();
-  } else if (paint.motif === "grid") {
-    tctx.beginPath();
-    tctx.moveTo(0, weight * 0.5);
-    tctx.lineTo(cw, weight * 0.5);
-    tctx.moveTo(weight * 0.5, 0);
-    tctx.lineTo(weight * 0.5, ch);
-    tctx.stroke();
-  } else if (paint.motif === "diagonal-stripes") {
-    tctx.beginPath();
-    tctx.moveTo(-cw * 0.5, ch);
-    tctx.lineTo(cw, -ch * 0.5);
-    tctx.moveTo(0, ch);
-    tctx.lineTo(cw, 0);
-    tctx.moveTo(0, ch * 1.5);
-    tctx.lineTo(cw * 1.5, 0);
-    tctx.stroke();
-  } else if (paint.motif === "crosshatch") {
-    tctx.beginPath();
-    tctx.moveTo(0, ch);
-    tctx.lineTo(cw, 0);
-    tctx.moveTo(0, 0);
-    tctx.lineTo(cw, ch);
-    tctx.stroke();
-  } else if (paint.motif === "checker") {
-    tctx.fillRect(0, 0, tw, th);
-    tctx.fillRect(tw, th, tw, th);
-  }
-
-  if (patternTileCache.size >= 128) {
-    const oldest = patternTileCache.keys().next().value;
-    if (oldest !== undefined) patternTileCache.delete(oldest);
-  }
-  patternTileCache.set(key, tile.canvas);
-  return tile.canvas;
-}
-
-function paintPatternFill(
-  ctx: Any2DContext,
-  paint: PatternPaint,
-  path: Path2D,
-  fillRule: CanvasFillRule
-): void {
-  const tile = resolvePatternTile(paint);
-  if (!tile) {
-    ctx.fillStyle = paint.background || paint.foreground || "#cccccc";
-    ctx.fill(path, fillRule);
-    return;
-  }
-  const pat = ctx.createPattern(tile as CanvasImageSource, "repeat");
-  if (!pat) return;
-  if (paint.angle && typeof DOMMatrix !== "undefined" && "setTransform" in pat) {
-    pat.setTransform(new DOMMatrix().rotate(paint.angle));
-  }
-  ctx.fillStyle = pat;
-  ctx.fill(path, fillRule);
 }
 
 function paintImageFill(
@@ -462,7 +587,8 @@ function paintImageFill(
 ): void {
   const uri = pctx.scene.assetUriById.get(fill.assetId);
   if (!uri) return;
-  const edgePx = Math.max(node.width, node.height) * pctx.worldScale;
+  const cropScale = fill.fit === "crop" && fill.crop?.scale ? Math.max(1, fill.crop.scale) : 1;
+  const edgePx = Math.max(node.width, node.height) * pctx.worldScale * cropScale;
   const bm = pctx.bitmaps.get(uri, edgePx);
   if (!bm) {
     ctx.fillStyle = "rgba(128,128,128,0.12)";
@@ -521,7 +647,11 @@ function paintImageFill(
   ctx.restore();
 }
 
-function applyStrokeStyleAttrs(ctx: Any2DContext, s: any): void {
+function applyStrokeStyleAttrs(
+  ctx: Any2DContext,
+  s: any,
+  override?: { cap?: CanvasLineCap; join?: CanvasLineJoin }
+): void {
   const dash = strokeDashAttrs(s);
   if (dash.strokeDasharray) {
     const nums = dash.strokeDasharray
@@ -534,8 +664,10 @@ function applyStrokeStyleAttrs(ctx: Any2DContext, s: any): void {
     const off = Number(dash.strokeDashoffset);
     if (Number.isFinite(off)) ctx.lineDashOffset = off;
   }
-  if (dash.strokeLinecap) ctx.lineCap = dash.strokeLinecap;
-  if (dash.strokeLinejoin) ctx.lineJoin = dash.strokeLinejoin;
+  if (override?.cap) ctx.lineCap = override.cap;
+  else if (dash.strokeLinecap) ctx.lineCap = dash.strokeLinecap;
+  if (override?.join) ctx.lineJoin = override.join;
+  else if (dash.strokeLinejoin) ctx.lineJoin = dash.strokeLinejoin;
   if (dash.strokeMiterlimit !== undefined) ctx.miterLimit = dash.strokeMiterlimit;
 }
 
@@ -543,28 +675,37 @@ function paintStrokes(
   ctx: Any2DContext,
   node: RenderNode,
   path: Path2D,
-  _pctx: PaintContext
+  pctx: PaintContext,
+  strokeOverride?: { cap?: CanvasLineCap; join?: CanvasLineJoin }
 ): void {
   const baseAlpha = ctx.globalAlpha;
+  const isRectangular =
+    node.type === "rect" ||
+    node.type === "frame" ||
+    node.type === "component" ||
+    node.type === "instance";
+  const borderRadius = node.type === "instance" ? node.instanceBox?.borderRadius ?? (node.el as any).borderRadius : (node.el as any).borderRadius;
+  const borderRadiusY = node.type === "instance" ? node.instanceBox?.borderRadiusY : (node.el as any).borderRadiusY;
+
   for (let i = 0; i < node.strokes.length; i++) {
     const s = node.strokes[i];
     if (!s || s.enabled === false) continue;
-    const op = typeof s.opacity === "number" ? s.opacity : 1;
+    const baseOp = typeof s.opacity === "number" ? s.opacity : 1;
+    const resolvedPaint = s.paint ? resolveSolidPaintBlend(s.paint, [s.paint], false, false) : null;
+    const op = resolvedPaint ? baseOp * resolvedPaint.opacity : baseOp;
     if (op <= 0.001) continue;
 
-    const style = resolveStrokeStyle(ctx, s, node.width, node.height);
+    const style = resolveStrokeStyle(ctx, s, node.width, node.height, pctx.worldScale, resolvedPaint?.fillVal, pctx, node);
     if (!style) continue;
 
     ctx.save();
     ctx.globalAlpha = baseAlpha * op;
+    const bm = mapBlendMode(resolvedPaint?.blendMode);
+    if (bm) ctx.globalCompositeOperation = bm;
     ctx.strokeStyle = style;
-    applyStrokeStyleAttrs(ctx, s);
+    applyStrokeStyleAttrs(ctx, s, strokeOverride);
 
-    const weights =
-      node.type === "rect" || node.type === "frame" || node.type === "component"
-        ? resolveStrokeWeights(s)
-        : null;
-
+    const weights = isRectangular ? resolveStrokeWeights(s) : null;
     if (weights && !weights.isUniform) {
       paintNonUniformRectStroke(
         ctx,
@@ -572,8 +713,8 @@ function paintStrokes(
         node.fillRule,
         node.width,
         node.height,
-        (node.el as any).borderRadius,
-        (node.el as any).borderRadiusY,
+        borderRadius,
+        borderRadiusY,
         weights,
         style,
         s.align || "center"
@@ -614,7 +755,7 @@ function paintNonUniformRectStroke(
   radiusX: any,
   radiusY: any,
   weights: { top: number; right: number; bottom: number; left: number },
-  style: string | CanvasGradient,
+  style: string | CanvasGradient | CanvasPattern,
   align: "inside" | "center" | "outside"
 ): void {
   const { top, right, bottom, left } = weights;
@@ -690,111 +831,288 @@ function paintNonUniformRectStroke(
   ctx.restore();
 }
 
-function paintLineOrArrow(ctx: Any2DContext, node: RenderNode, _worldScale: number): void {
+function drawArrowMarker(
+  ctx: Any2DContext,
+  x: number,
+  y: number,
+  angle: number,
+  strokeWidth: number,
+  kind: "arrow-triangle" | "arrow-lines",
+  style: string | CanvasGradient | CanvasPattern
+): void {
+  const s = Math.max(1, strokeWidth);
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(angle);
+  ctx.setLineDash([]);
+  if (kind === "arrow-triangle") {
+    ctx.fillStyle = style;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(-10 * s, -3.5 * s);
+    ctx.lineTo(-10 * s, 3.5 * s);
+    ctx.closePath();
+    ctx.fill();
+  } else {
+    ctx.strokeStyle = style;
+    ctx.lineWidth = 1.5 * s;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    ctx.beginPath();
+    ctx.moveTo(-6 * s, -3.5 * s);
+    ctx.lineTo(0, 0);
+    ctx.lineTo(-6 * s, 3.5 * s);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function paintLineOrArrow(
+  ctx: Any2DContext,
+  node: RenderNode,
+  pctx: PaintContext,
+  effects: ReturnType<typeof extractNodeEffects>
+): void {
   const dx = (node.el as any).dx ?? node.width;
   const dy = (node.el as any).dy ?? node.height;
-  for (let i = 0; i < node.strokes.length; i++) {
-    const s = node.strokes[i];
+  const strokes =
+    node.strokes.length > 0
+      ? node.strokes
+      : [{ color: (node.el as any).strokes?.[0]?.color || "#FFFFFF", width: 2 }];
+
+  for (let i = 0; i < strokes.length; i++) {
+    const s = strokes[i];
     if (!s || s.enabled === false) continue;
-    const op = typeof s.opacity === "number" ? s.opacity : 1;
+    const baseOp = typeof s.opacity === "number" ? s.opacity : 1;
+    const resolvedPaint = s.paint ? resolveSolidPaintBlend(s.paint, [s.paint], false, false) : null;
+    const op = resolvedPaint ? baseOp * resolvedPaint.opacity : baseOp;
     if (op <= 0.001) continue;
-    const style = resolveStrokeStyle(ctx, s, Math.max(1, Math.abs(dx)), Math.max(1, Math.abs(dy)));
+    const style = resolveStrokeStyle(
+      ctx,
+      s,
+      Math.max(1, Math.abs(dx)),
+      Math.max(1, Math.abs(dy)),
+      pctx.worldScale,
+      resolvedPaint?.fillVal,
+      pctx,
+      node
+    );
     if (!style) continue;
+
     ctx.save();
     ctx.globalAlpha *= op;
+    const bm = mapBlendMode(resolvedPaint?.blendMode);
+    if (bm) ctx.globalCompositeOperation = bm;
     ctx.strokeStyle = style;
-    ctx.lineWidth = Number(s.width) || 1;
+    ctx.lineWidth = Number(s.width) || 2;
     ctx.lineCap = s.cap || "round";
     applyStrokeStyleAttrs(ctx, s);
+
+    if (effects.dropShadows.length > 0) {
+      const sh = effects.dropShadows[0];
+      ctx.shadowColor = sh.color || "rgba(0,0,0,0.25)";
+      ctx.shadowBlur = Math.min(96, (Number(sh.blur) || 0) * pctx.worldScale);
+      ctx.shadowOffsetX = (Number(sh.offset?.x) || 0) * pctx.worldScale;
+      ctx.shadowOffsetY = (Number(sh.offset?.y) || 0) * pctx.worldScale;
+    }
+
     ctx.beginPath();
     ctx.moveTo(0, 0);
     ctx.lineTo(dx, dy);
     ctx.stroke();
 
-    if (node.type === "arrow") {
-      ctx.setLineDash([]);
+    if (node.type === "arrow" && i === strokes.length - 1) {
       const angle = Math.atan2(dy, dx);
-      const headLen = Math.max(8, ctx.lineWidth * 4);
-      ctx.beginPath();
-      ctx.moveTo(dx, dy);
-      ctx.lineTo(dx - headLen * Math.cos(angle - Math.PI / 6), dy - headLen * Math.sin(angle - Math.PI / 6));
-      ctx.moveTo(dx, dy);
-      ctx.lineTo(dx - headLen * Math.cos(angle + Math.PI / 6), dy - headLen * Math.sin(angle + Math.PI / 6));
-      ctx.stroke();
+      drawArrowMarker(ctx, dx, dy, angle, ctx.lineWidth, "arrow-triangle", style);
     }
     ctx.restore();
   }
 }
 
-function paintVectorNetwork(ctx: Any2DContext, node: RenderNode, pctx: PaintContext): void {
-  const compiled = compileVectorNetwork((node.el as PathElement).network!);
-  for (const region of compiled.fillRegions) {
-    const rp = resolvePath2D(region.d);
-    if (!rp) continue;
-    const fills = region.fills?.length ? region.fills : node.fills;
-    if (fills.length > 0) {
-      paintFills(ctx, { ...node, fills }, rp, "nonzero", pctx);
+function paintVectorNetwork(
+  ctx: Any2DContext,
+  node: RenderNode,
+  pctx: PaintContext,
+  effects: ReturnType<typeof extractNodeEffects>,
+  asMaskSource: boolean,
+  groupContentOnly: boolean
+): void {
+  const pathEl = node.el as PathElement;
+  const compiled = compileVectorNetwork(pathEl.network!);
+  const outlinePath = compiled.outlineD ? resolvePath2D(compiled.outlineD) : null;
+
+  if (!asMaskSource && !groupContentOnly && effects.backdropBlur && outlinePath) {
+    paintBackdropBlur(
+      ctx,
+      pctx.targetCanvas,
+      outlinePath,
+      "nonzero",
+      effects.backdropBlur.blur,
+      pctx.worldScale,
+      pctx.tileOriginX,
+      pctx.tileOriginY,
+      node.minX,
+      node.minY,
+      node.maxX,
+      node.maxY
+    );
+  }
+
+  if (!asMaskSource && !groupContentOnly && effects.dropShadows.length > 0 && outlinePath) {
+    paintDropShadows(ctx, outlinePath, "nonzero", effects.dropShadows, pctx.worldScale, {
+      knockOutInterior: shouldKnockOutDropShadow(node.fills, node.effects),
+      opaqueBaseFill: hasOpaqueBaseFill(node.fills),
+      baseFillAlpha: baseFillAlphaOf(node.fills),
+      width: node.width,
+      height: node.height
+    });
+  }
+
+  const fillEnabled = asMaskSource || pathEl.fillEnabled !== false;
+  if (fillEnabled) {
+    for (const region of compiled.fillRegions) {
+      const rp = resolvePath2D(region.d);
+      if (!rp) continue;
+      if (asMaskSource) {
+        ctx.fillStyle = "#FFFFFF";
+        ctx.fill(rp, region.fillRule);
+        continue;
+      }
+      const fills =
+        region.fills !== undefined
+          ? region.fills.filter((f) => f && f.enabled !== false)
+          : node.fills;
+      if (fills.length > 0) {
+        paintFills(ctx, { ...node, fills }, rp, region.fillRule, pctx, false);
+      }
     }
   }
-  if (compiled.outlineD && node.strokes.length > 0) {
-    const sp = resolvePath2D(compiled.outlineD);
-    if (sp) paintStrokes(ctx, node, sp, pctx);
+
+  if (!asMaskSource && !groupContentOnly && effects.innerShadows.length > 0 && outlinePath) {
+    paintInnerShadows(ctx, outlinePath, "nonzero", effects.innerShadows, node.width, node.height, pctx.worldScale);
   }
+
+  if (asMaskSource || node.strokes.length === 0) return;
+
+  if (!compiled.hasCustomVertexCaps) {
+    if (compiled.strokeD) {
+      const sp = resolvePath2D(compiled.strokeD);
+      if (sp) paintStrokes(ctx, node, sp, pctx);
+    }
+    return;
+  }
+
+  for (const seg of compiled.strokePaths) {
+    const sp = resolvePath2D(seg.d);
+    if (!sp) continue;
+    const cap =
+      seg.cap === "butt" || seg.cap === "round" || seg.cap === "square" ? seg.cap : undefined;
+    paintStrokes(ctx, node, sp, pctx, { cap, join: seg.join });
+    const topStroke = node.strokes[node.strokes.length - 1];
+    const style = topStroke
+      ? resolveStrokeStyle(ctx, topStroke, node.width, node.height, pctx.worldScale, undefined, pctx, node)
+      : null;
+    if (!style) continue;
+    const sw = Number(topStroke.width) || 1;
+    const capStartArrow = seg.capStart === "arrow-triangle" || seg.capStart === "arrow-lines" ? seg.capStart : null;
+    const capEndArrow = seg.cap === "arrow-triangle" || seg.cap === "arrow-lines" ? seg.cap : null;
+    if (capStartArrow || capEndArrow) {
+      const ends = pathEndpointsAndAngles(seg.d);
+      if (ends) {
+        if (capStartArrow) {
+          drawArrowMarker(ctx, ends.start.x, ends.start.y, ends.startAngle, sw, capStartArrow, style);
+        }
+        if (capEndArrow) {
+          drawArrowMarker(ctx, ends.end.x, ends.end.y, ends.endAngle, sw, capEndArrow, style);
+        }
+      }
+    }
+  }
+}
+
+function pathEndpointsAndAngles(d: string): {
+  start: { x: number; y: number };
+  end: { x: number; y: number };
+  startAngle: number;
+  endAngle: number;
+} | null {
+  const nums = d.match(/[MLCQZmlcqz]|-?\d*\.?\d+(?:e[-+]?\d+)?/g);
+  if (!nums || nums.length < 3) return null;
+  const pts: Array<{ x: number; y: number }> = [];
+  let i = 0;
+  let cmd = "";
+  while (i < nums.length) {
+    const tok = nums[i];
+    if (/^[MLCQZmlcqz]$/.test(tok)) {
+      cmd = tok;
+      i += 1;
+      continue;
+    }
+    if (cmd === "M" || cmd === "L") {
+      pts.push({ x: Number(nums[i]), y: Number(nums[i + 1]) });
+      i += 2;
+    } else if (cmd === "C") {
+      pts.push({ x: Number(nums[i]), y: Number(nums[i + 1]) });
+      pts.push({ x: Number(nums[i + 2]), y: Number(nums[i + 3]) });
+      pts.push({ x: Number(nums[i + 4]), y: Number(nums[i + 5]) });
+      i += 6;
+    } else if (cmd === "Q") {
+      pts.push({ x: Number(nums[i]), y: Number(nums[i + 1]) });
+      pts.push({ x: Number(nums[i + 2]), y: Number(nums[i + 3]) });
+      i += 4;
+    } else {
+      i += 1;
+    }
+  }
+  if (pts.length < 2) return null;
+  const start = pts[0];
+  const afterStart = pts.find((p) => Math.hypot(p.x - start.x, p.y - start.y) > 1e-4) ?? pts[1];
+  const end = pts[pts.length - 1];
+  let beforeEnd = pts[pts.length - 2];
+  for (let k = pts.length - 2; k >= 0; k--) {
+    if (Math.hypot(pts[k].x - end.x, pts[k].y - end.y) > 1e-4) {
+      beforeEnd = pts[k];
+      break;
+    }
+  }
+  return {
+    start,
+    end,
+    startAngle: Math.atan2(start.y - afterStart.y, start.x - afterStart.x),
+    endAngle: Math.atan2(end.y - beforeEnd.y, end.x - beforeEnd.x)
+  };
 }
 
 function resolveStrokeStyle(
   ctx: Any2DContext,
   stroke: any,
   width: number,
-  height: number
-): string | CanvasGradient | null {
+  height: number,
+  worldScale = 1,
+  resolvedSolid?: string,
+  pctx?: PaintContext,
+  node?: RenderNode
+): string | CanvasGradient | CanvasPattern | null {
   if (stroke.paint && isGradientPaint(stroke.paint)) {
     return createCanvasGradient(ctx, stroke.paint, width, height);
   }
-  if (stroke.paint?.type === "solid") return stroke.paint.color;
+  if (stroke.paint?.type === "pattern") {
+    return createPatternStyle(ctx, stroke.paint, width, height, worldScale);
+  }
+  if (stroke.paint?.type === "shader") {
+    return createShaderPatternStyle(
+      ctx as CanvasRenderingContext2D,
+      stroke.paint,
+      width,
+      height,
+      pctx?.scene.shaders,
+      node ? liveShaderTimeForNode(node, pctx) : pctx?.liveShaderTime,
+      worldScale,
+      pctx?.shaderResolutionScale
+    );
+  }
+  if (stroke.paint?.type === "solid") return resolvedSolid ?? stroke.paint.color;
   return stroke.color || "#000000";
-}
-
-export function createCanvasGradient(
-  ctx: Any2DContext,
-  paint: Paint,
-  width: number,
-  height: number
-): CanvasGradient | null {
-  const stops = getGradientStops(paint);
-  if (stops.length === 0) return null;
-  const w = Math.max(1, width);
-  const h = Math.max(1, height);
-
-  let grad: CanvasGradient | null = null;
-  if (paint.type === "linear-gradient") {
-    const lin = paint as Extract<Paint, { type: "linear-gradient" }>;
-    if (lin.start && lin.end) {
-      grad = ctx.createLinearGradient(lin.start.x * w, lin.start.y * h, lin.end.x * w, lin.end.y * h);
-    } else {
-      const ep = linearLeverEndpoints(typeof lin.angle === "number" ? lin.angle : 0, w, h);
-      grad = ctx.createLinearGradient(ep.start.x, ep.start.y, ep.end.x, ep.end.y);
-    }
-  } else if (paint.type === "radial-gradient") {
-    const rad = paint as Extract<Paint, { type: "radial-gradient" }>;
-    const cx = (rad.center?.x ?? 0.5) * w;
-    const cy = (rad.center?.y ?? 0.5) * h;
-    const r = Math.max(1, ((rad.rx ?? rad.radius ?? 0.5) * w + (rad.ry ?? rad.radius ?? 0.5) * h) * 0.5);
-    grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
-  } else if (paint.type === "angular-gradient" && "createConicGradient" in ctx) {
-    const ang = paint as Extract<Paint, { type: "angular-gradient" }>;
-    const cx = (ang.center?.x ?? 0.5) * w;
-    const cy = (ang.center?.y ?? 0.5) * h;
-    const startRad = (((ang.angle ?? 0) - 90) * Math.PI) / 180;
-    grad = (ctx as CanvasRenderingContext2D).createConicGradient(startRad, cx, cy);
-  } else {
-    grad = ctx.createLinearGradient(0, 0, w, h);
-  }
-
-  for (const st of stops) {
-    grad.addColorStop(Math.max(0, Math.min(1, st.offset)), st.color);
-  }
-  return grad;
 }
 
 function paintMediaFallback(
@@ -803,22 +1121,46 @@ function paintMediaFallback(
   path: Path2D,
   pctx: PaintContext
 ): void {
+  const w = Math.max(1, node.width);
+  const h = Math.max(1, node.height);
   const posterAssetId = (node.el as { posterAssetId?: string }).posterAssetId;
   if (posterAssetId) {
     const uri = pctx.scene.assetUriById.get(posterAssetId);
     if (uri) {
-      const edgePx = Math.max(node.width, node.height) * pctx.worldScale;
+      const edgePx = Math.max(w, h) * pctx.worldScale;
       const bm = pctx.bitmaps.get(uri, edgePx);
       if (bm) {
         ctx.save();
         ctx.clip(path, node.fillRule);
         ctx.imageSmoothingEnabled = true;
         ctx.imageSmoothingQuality = pctx.worldScale < 1 ? "medium" : "high";
-        ctx.drawImage(bm.source, 0, 0, Math.max(1, node.width), Math.max(1, node.height));
+        ctx.drawImage(bm.source, 0, 0, w, h);
         ctx.restore();
         return;
       }
     }
+  }
+  if (node.type === "video") {
+    const assetId = (node.el as { assetId?: string }).assetId;
+    const uri = assetId ? pctx.scene.assetUriById.get(assetId) : undefined;
+    const poster = uri ? getVideoPoster(uri) : null;
+    ctx.save();
+    ctx.clip(path, node.fillRule);
+    ctx.fillStyle = "#000000";
+    ctx.fillRect(0, 0, w, h);
+    if (poster && poster.width > 0 && poster.height > 0) {
+      const videoRatio = poster.width / poster.height;
+      const boxRatio = w / h;
+      let dw = w;
+      let dh = h;
+      if (videoRatio > boxRatio) dh = w / videoRatio;
+      else dw = h * videoRatio;
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = pctx.worldScale < 1 ? "medium" : "high";
+      ctx.drawImage(poster as CanvasImageSource, (w - dw) * 0.5, (h - dh) * 0.5, dw, dh);
+    }
+    ctx.restore();
+    return;
   }
   ctx.fillStyle = "#f4f4f5";
   ctx.fill(path, node.fillRule);
@@ -827,7 +1169,7 @@ function paintMediaFallback(
   ctx.stroke(path);
 }
 
-function mapBlendMode(mode: string | undefined): GlobalCompositeOperation | null {
+export function mapBlendMode(mode: string | undefined): GlobalCompositeOperation | null {
   if (!mode || mode === "normal" || mode === "pass-through") return null;
   if (mode === "plus-lighter") return "lighter";
   return mode as GlobalCompositeOperation;

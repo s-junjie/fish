@@ -53,6 +53,7 @@ html[data-theme="light"] {
   --fish-swatch-ring: rgb(15 23 42 / 0.16);
   --fish-canvas-select: 37 99 235;
   --fish-component: 124 92 230;
+  --fish-success: 22 163 74;
   --fish-selection-solid: 251 240 223;
   --fish-selection-subtree-solid: 252 247 239;
   --fish-selection-subtree-hover-solid: 247 231 205;
@@ -104,7 +105,7 @@ html[data-theme="light"] .fish-switch-thumb {
 }
 
 html[data-theme="light"] .fish-user-bubble {
-  background-color: rgb(var(--fish-ink));
+  background-color: rgb(var(--fish-ink) / 0.85);
   color: rgb(var(--fish-panel));
 }
 

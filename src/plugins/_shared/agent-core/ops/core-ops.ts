@@ -84,6 +84,15 @@ function blockingTokenRepairs(repairs: readonly NormalizationRepair[]): Normaliz
   return repairs.filter((repair) => repair.severity !== "info");
 }
 
+function notableAdaptationNotes(repairs: readonly NormalizationRepair[]): string[] {
+  const out: string[] = [];
+  for (const r of repairs) {
+    if (r.severity !== "info" || !r.message) continue;
+    if (/folded|propagated|ignored on /i.test(r.message)) out.push(r.message);
+  }
+  return out;
+}
+
 export function refuseDerived(doc: DesignDocument, op: string, sel: InstanceSelection): OpStepResult {
   const id = sel.node.id;
   return {
@@ -262,9 +271,11 @@ export function applyPatchOp(
   const parentLayout = parent ? (layoutOf(parent) ?? null) : null;
   const vars = collectVariables(doc.variables);
   const tokenRepairs: NormalizationRepair[] = [];
+  const patchNotes: string[] = [];
   const patched = mapElements(els, (el) => {
     if (el.id !== targetId) return el;
     const prepared = preparePatch(el, props);
+    patchNotes.push(...prepared.notes);
     if (!prepared.css && props.network === undefined) {
       return scalePatchedPath(el, prepared.element as unknown as DesignElement, props);
     }
@@ -297,7 +308,17 @@ export function applyPatchOp(
       );
     }
   }
-  return { doc: next, outcome: { op: "patch", ok: true, detail: `patched ${Object.keys(props).join(", ")}`, id: targetId } };
+  const allNotes = [...patchNotes, ...notableAdaptationNotes(tokenRepairs)];
+  return {
+    doc: next,
+    outcome: {
+      op: "patch",
+      ok: true,
+      detail: `patched ${Object.keys(props).join(", ")}`,
+      id: targetId,
+      ...(allNotes.length > 0 ? { notes: allNotes } : {})
+    }
+  };
 }
 
 function applyOne(doc: DesignDocument, raw: unknown, extra?: OpHandler): OpStepResult {
@@ -452,7 +473,7 @@ function applyOne(doc: DesignDocument, raw: unknown, extra?: OpHandler): OpStepR
       }
       const resolvedEl = resolved.value as Record<string, unknown>;
       const rawPlaced = placeElement(els, resolvedEl as unknown as DesignElement, raw.position, parentId);
-      if (!rawPlaced) return fail(`insert: no container with id "${parentId}"`, parentId);
+      if (!rawPlaced) return fail(`no container with id "${parentId}"`, parentId);
       const parentLayout = parent ? (layoutOf(parent) ?? null) : null;
       const hasCss = needsNormalization(rawPlaced as unknown as Record<string, unknown>);
       const placed = hasCss || withTokens !== baseEl || resolved.value !== withTokens
@@ -468,7 +489,17 @@ function applyOne(doc: DesignDocument, raw: unknown, extra?: OpHandler): OpStepR
       const rawIndex = num(raw.index);
       const insertIndex = rawIndex !== undefined ? Math.max(0, Math.floor(rawIndex)) : undefined;
       const withChild = commit(insertElementIntoContainer(els, placed, parentId, insertIndex));
-      return { doc: withChild, outcome: { op, ok: true, detail: parentId ? `inserted into ${parentId}` : "inserted at canvas level", id } };
+      const insertNotes = notableAdaptationNotes(tokenRepairs);
+      return {
+        doc: withChild,
+        outcome: {
+          op,
+          ok: true,
+          detail: parentId ? `inserted into ${parentId}` : "inserted at canvas level",
+          id,
+          ...(insertNotes.length > 0 ? { notes: insertNotes } : {})
+        }
+      };
     }
 
     default:

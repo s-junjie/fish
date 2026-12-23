@@ -11,7 +11,7 @@ import { ContextMenu } from "./context-menu/ContextMenu";
 import { exportAssetOriginal } from "../core/assets/export-asset";
 import { renderUriRevision } from "../core/assets/render-uri";
 import { useSignalValue } from "./hooks/useSignalValue";
-import { AssetCard, assetPreviewUri, AssetsViewMode, ComponentCard, thumbnailContext } from "./assets/asset-cards";
+import { AssetCard, assetPreviewUri, AssetsViewMode, ComponentCard } from "./assets/asset-cards";
 import { filterAssets, filterComponentItems } from "./assets/asset-filter";
 import { groupComponentSets } from "../core/interactions/component-inventory";
 import { videoAssetIds } from "../core/interactions/video-loader";
@@ -143,7 +143,6 @@ const [expandedSets, setExpandedSets] = useState<Set<string>>(new Set());
     return filterComponentItems(sets, singles, search);
   }, [components, search, docRef]);
 
-  const thumbCtx = useMemo(() => thumbnailContext(docRef), [docRef]);
 
 const videoIds = videoAssetIds(docRef.current);
 
@@ -252,7 +251,7 @@ const videoIds = videoAssetIds(docRef.current);
                   <ComponentCard
                     key={card.entry.id}
                     entry={card.entry}
-                    ctx={thumbCtx}
+                    docRef={docRef}
                     onInsert={onInsert}
                     onLocate={onLocateComponent}
                     viewMode={viewMode}
@@ -266,7 +265,7 @@ const videoIds = videoAssetIds(docRef.current);
                 <ComponentCard
                   key={`set_${card.set.setId}`}
                   entry={card.entry}
-                  ctx={thumbCtx}
+                  docRef={docRef}
                   onInsert={onInsert}
                   onLocate={onLocateComponent}
                   locateId={locateId}
@@ -293,7 +292,7 @@ const videoIds = videoAssetIds(docRef.current);
                         <ComponentCard
                           key={member.id}
                           entry={member}
-                          ctx={thumbCtx}
+                          docRef={docRef}
                           onInsert={onInsert}
                           onLocate={onLocateComponent}
                           variant

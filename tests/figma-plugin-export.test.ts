@@ -531,6 +531,100 @@ describe("parseFigmaExport", () => {
   });
 });
 
+describe("figma plugin variable & aspect-ratio serialization", () => {
+  it("copies prototype-getter variable and collection fields into plain JSON objects", async () => {
+    const { loadCollect } = await import("./helpers/figma-plugin-runtime");
+    const collect = loadCollect();
+
+    const makeProtoObj = (id: string, getters: Record<string, unknown>) => {
+      const proto: Record<string, PropertyDescriptor> = {};
+      for (const [k, v] of Object.entries(getters)) {
+        proto[k] = { get: () => v, enumerable: false };
+      }
+      return Object.create(Object.defineProperties({}, proto), {
+        id: { value: id, enumerable: true }
+      });
+    };
+
+    const rawVar = makeProtoObj("VariableID:1:2", {
+      name: "Colors/Primary",
+      key: "abc",
+      remote: false,
+      resolvedType: "COLOR",
+      variableCollectionId: "VariableCollectionId:1:1",
+      valuesByMode: {
+        "1:0": { r: 0.2, g: 0.4, b: 0.9, a: 1 },
+        "1:1": { type: "VARIABLE_ALIAS", id: "VariableID:1:9" }
+      }
+    });
+    const rawNum = makeProtoObj("VariableID:1:3", {
+      name: "Spacing/Md",
+      resolvedType: "FLOAT",
+      variableCollectionId: "VariableCollectionId:1:1",
+      valuesByMode: { "1:0": 16 }
+    });
+    const rawCol = makeProtoObj("VariableCollectionId:1:1", {
+      name: "Theme",
+      key: "col1",
+      defaultModeId: "1:0",
+      modes: [
+        { modeId: "1:0", name: "Light" },
+        { modeId: "1:1", name: "Dark" }
+      ]
+    });
+
+    const exported = collect.buildExport([], {
+      scope: "page",
+      variables: [rawVar, rawNum],
+      variableCollections: [rawCol]
+    });
+    const roundTripped = JSON.parse(JSON.stringify(exported));
+
+    expect(roundTripped.variables).toEqual([
+      {
+        id: "VariableID:1:2",
+        name: "Colors/Primary",
+        key: "abc",
+        resolvedType: "COLOR",
+        variableCollectionId: "VariableCollectionId:1:1",
+        valuesByMode: {
+          "1:0": { r: 0.2, g: 0.4, b: 0.9, a: 1 },
+          "1:1": { type: "VARIABLE_ALIAS", id: "VariableID:1:9" }
+        }
+      },
+      {
+        id: "VariableID:1:3",
+        name: "Spacing/Md",
+        resolvedType: "FLOAT",
+        variableCollectionId: "VariableCollectionId:1:1",
+        valuesByMode: { "1:0": 16 }
+      }
+    ]);
+    expect(roundTripped.variableCollections).toEqual([
+      {
+        id: "VariableCollectionId:1:1",
+        name: "Theme",
+        key: "col1",
+        defaultModeId: "1:0",
+        modes: [
+          { modeId: "1:0", name: "Light" },
+          { modeId: "1:1", name: "Dark" }
+        ]
+      }
+    ]);
+  });
+
+  it("maps targetAspectRatio to preserveRatio only when locked", async () => {
+    const { loadCollect } = await import("./helpers/figma-plugin-runtime");
+    const collect = loadCollect();
+
+    const unlocked = collect.collectNode({ id: "1:1", type: "FRAME", targetAspectRatio: null });
+    const locked = collect.collectNode({ id: "1:2", type: "FRAME", targetAspectRatio: { x: 16, y: 9 } });
+    expect(unlocked?.preserveRatio).toBeUndefined();
+    expect(locked?.preserveRatio).toBe(true);
+  });
+});
+
 /**
  * The clipboard sniff.
  *

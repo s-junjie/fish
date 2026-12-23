@@ -8,15 +8,14 @@ import {
   countTokenUses,
   createColorToken
 } from "../../core/interactions/token-ops";
-import { addTokenToDoc } from "../../core/interactions/style-ops";
 import { getActiveTheme, getDocumentModes, updateColorTokenWithModes } from "../../core/interactions/mode-ops";
 import { parseColorAlpha } from "../../core/geometry/color-utils";
 import { t } from "../../i18n";
-import { POPOVER_WIDTH } from "./StylePickerPopover";
 import { STYLE_CARD_TRAILING_BG } from "./StyleCard";
 import { renderColorTokenPreview } from "./StylePreview";
 import { TokenEditorPanel } from "./TokenEditorPanel";
 import { TokenPickerPopover } from "./TokenPickerPopover";
+import { ensureDocToken } from "./doc-token";
 
 interface ColorTokenPickerProps {
   doc: DesignDocument;
@@ -119,9 +118,7 @@ export function ColorTokenPicker({
                 undefined,
                 baseModeId
               );
-              if (docRef && !docRef.current.tokens?.some((entry) => entry.id === token.id)) {
-                docRef.current = addTokenToDoc(docRef.current, token);
-              }
+              ensureDocToken(docRef, token);
               onSelect(token);
               setCreating(false);
             }}

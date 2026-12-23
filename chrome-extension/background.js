@@ -1,6 +1,9 @@
 
 const FETCH_TIMEOUT_MS = 8000;
 const MAX_IMAGE_BYTES = 15 * 1024 * 1024;
+const MAX_TEXT_BYTES = 4 * 1024 * 1024;
+const MAX_TEXT_TOTAL_BYTES = 8 * 1024 * 1024;
+const MAX_TEXT_CONCURRENCY = 6;
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (!message || typeof message !== "object") return;
@@ -15,7 +18,63 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       });
     return true;
   }
+
+  if (message.action === "fetch-text") {
+    fetchAllTexts(message.urls || [])
+      .then((results) => {
+        sendResponse({ success: true, results });
+      })
+      .catch((err) => {
+        sendResponse({ success: false, error: err?.message || String(err), results: {} });
+      });
+    return true;
+  }
 });
+
+async function fetchAllTexts(urls) {
+  const results = {};
+  if (!Array.isArray(urls) || urls.length === 0) return results;
+  const unique = Array.from(
+    new Set(urls.filter((url) => typeof url === "string" && /^https?:\/\//i.test(url.trim())))
+  );
+  let cursor = 0;
+  let budget = MAX_TEXT_TOTAL_BYTES;
+
+  const fetchOne = async (url) => {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+      const resp = await fetch(url.trim(), {
+        signal: controller.signal,
+        credentials: "omit",
+        cache: "force-cache"
+      });
+      clearTimeout(timer);
+      if (!resp.ok) return null;
+      if (budget <= 0) return null;
+      const buffer = await resp.arrayBuffer();
+      const byteLength = buffer.byteLength;
+      if (byteLength === 0 || byteLength > MAX_TEXT_BYTES || byteLength > budget) return null;
+      budget -= byteLength;
+      return new TextDecoder().decode(new Uint8Array(buffer));
+    } catch {
+      return null;
+    }
+  };
+
+  const worker = async () => {
+    while (cursor < unique.length) {
+      const url = unique[cursor++];
+      const text = await fetchOne(url);
+      if (typeof text === "string") results[url] = text;
+    }
+  };
+
+  await Promise.all(
+    Array.from({ length: Math.min(MAX_TEXT_CONCURRENCY, unique.length) }, () => worker())
+  );
+  return results;
+}
 
 async function inlineAllImages(urls) {
   const results = {};

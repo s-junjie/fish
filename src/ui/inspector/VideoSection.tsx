@@ -11,8 +11,6 @@ import { t } from "../../i18n";
 import {
   Play,
   Pause,
-  Globe,
-  Package,
   Loader2,
   Volume2,
   VolumeX,

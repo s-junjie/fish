@@ -14,7 +14,7 @@ export const AGENT_TOOLS: ToolSchema[] = [
       type: "object",
       properties: {
         maxDepth: { type: "number", description: "Outline tree depth (default 2)" },
-        pageId: { type: "string", description: "Page id or exact name to outline (default: current page)" }
+        pageId: { type: "string", description: "Page id or exact name to outline (default: last page edited in this session, else active page)" }
       }
     }
   },
@@ -43,7 +43,7 @@ export const AGENT_TOOLS: ToolSchema[] = [
     description:
       "Purpose: find element ids or aggregate large-page audits by type, name substring or /regex/i, parentId, fill/tokenId, unlinkedFills, unlinkedStrokes, fontSize, or textContains. " +
       "When: locate nodes to patch or audit hardcoded colors/types/font sizes across a page in one call (`groupBy` + `unlinkedFills`/`unlinkedStrokes`). " +
-      "Don't: use for one known id (inspect_node). Search scope: `pageId` page, or the current page when omitted. " +
+      "Don't: use for one known id (inspect_node). Search scope: `pageId` page, or the last page edited in this session (else active page) when omitted. " +
       "Returns: { count, nodes: [{ id, name, type, parentId, box, text?, fill?, stroke? }] } (or projected `fields`), or `{ count, groupBy, groups: [{ key, count, sampleIds }] }` when `groupBy` is set. " +
       "Failure: { ok:false, error, hint, pages? } when `pageId` or `groupBy` is unknown; a valid search with no match returns count 0.",
     parameters: {
@@ -52,7 +52,7 @@ export const AGENT_TOOLS: ToolSchema[] = [
         type: { type: "string", description: "Element type (frame, text, rect, component, instance, ...)" },
         name: { type: "string", description: "Name substring or /regex/i" },
         parentId: { type: "string", description: "Restrict search inside container ID" },
-        pageId: { type: "string", description: "Page id or exact name to search (default: current page)" },
+        pageId: { type: "string", description: "Page id or exact name to search (default: last page edited in this session, else active page)" },
         directChildren: { type: "boolean", description: "Only inspect direct children of parentId" },
         fill: { type: "string", description: "Hex color or $token name" },
         tokenId: { type: "string", description: "Token ID or $token name" },
@@ -94,7 +94,7 @@ export const AGENT_TOOLS: ToolSchema[] = [
       "Purpose: create, patch, or restructure canvas elements, tokens, pages, and components using Flat DSL statements. " +
       "When: making any visual, structural, token, or component edit to the document; prefer compact section-sized batches (1–4 KB) rather than one giant dump. " +
       "Don't: emit raw JSON ops unless inside `@ops [...]`, repeat already-committed blocks after a partial failure, or wrap `dsl` in markdown ```fish fences. " +
-      "Returns: { ok, appliedCount, failedCount, skippedCount, appliedIds, layoutWarnings?, keptLines?, failedLines?, failed?, hint? } (valid blocks commit even when later blocks fail). " +
+      "Returns: { ok, appliedCount, failedCount, skippedCount, appliedIds, page?, layoutWarnings?, keptLines?, failedLines?, failed?, hint? } (valid blocks commit even when later blocks fail; `page` is the page the batch ended on and is remembered for later calls without pageId). " +
       "Failure: { ok:false, error, hint, appliedCount?, failed? } when `dsl` is empty, `pageId` is unknown, or one or more blocks fail validation.",
     parameters: {
       type: "object",
@@ -107,7 +107,7 @@ export const AGENT_TOOLS: ToolSchema[] = [
         pageId: {
           type: "string",
           description:
-            "Optional existing page id or exact name to scope initial blocks (default: active page). `@page` / `@add-page` inside `dsl` can switch pages."
+            "Optional existing page id or exact name to scope initial blocks (default: last page edited in this session, else active page). `@page` / `@add-page` inside `dsl` can switch pages and the final target is remembered for later calls."
         }
       },
       required: ["dsl"]
@@ -120,7 +120,7 @@ export const AGENT_TOOLS: ToolSchema[] = [
       "When: mid-turn only when you need current numbers before further editing; an auto-check runs after your final edit. " +
       "Don't: re-run on unchanged output or loop on pre-existing findings. " +
       "Scope: changed (default: touched/selected ids) or all; `pageId` limits findings to that page. " +
-      "Returns: { ok, errorCount, warningCount, findings:[{level,source,elementId?,message,code?}] } (up to 15). " +
+      "Returns: { ok, errorCount, warningCount, findings:[{level,source,elementId?,message,code?}] } (up to 15), plus `inkSkipped: \"inactive-page\"` and an info finding with code `ink-skipped-inactive-page` when `pageId` is not the active page (ink checks run only on the active page; switch to it or pass ink: false to opt out). " +
       "Failure: { ok:false, error } only when the live host is unavailable.",
     parameters: {
       type: "object",
@@ -131,7 +131,8 @@ export const AGENT_TOOLS: ToolSchema[] = [
         strictAssets: { type: "boolean", description: "Fail on unembedded remote assets" },
         scope: { type: "string", enum: ["changed", "all"], description: "Finding scope (default changed)" },
         targetIds: { type: "array", items: { type: "string" }, description: "Explicit element ids to scope findings to" },
-        pageId: { type: "string", description: "Page id or exact name to limit findings to" }
+        excludeCodes: { type: "array", items: { type: "string" }, description: "Optional finding codes to omit (e.g. ['low-contrast', 'component-candidate'])" },
+        pageId: { type: "string", description: "Page id or exact name to limit findings to (default: last page edited in this session, else active page)" }
       }
     }
   },
@@ -150,7 +151,7 @@ export const AGENT_TOOLS: ToolSchema[] = [
         elementId: { type: "string", description: "Element ID to frame (omit to capture the whole page)" },
         elementIds: { type: "array", items: { type: "string" }, description: "Optional batch of up to 6 element IDs to capture in one call" },
         scale: { type: "number", description: "Export scale (default: adaptive 0.5-1 for elements, 0.5-2 for crops, 0.1-1 for pages)" },
-        pageId: { type: "string", description: "Page id or exact name to capture when elementId is omitted" },
+        pageId: { type: "string", description: "Page id or exact name to capture when elementId is omitted (default: last page edited in this session, else active page)" },
         crop: {
           type: "object",
           description: "Optional sub-region `{ x, y, width, height }` to capture (relative to `elementId`'s top-left when `elementId` is set, otherwise page world coordinates). Use this to inspect small details instead of creating temporary crop frames.",

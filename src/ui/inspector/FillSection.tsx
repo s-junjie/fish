@@ -9,36 +9,20 @@ import { DEFAULT_ELEMENT_COLOR } from "../../core/dsl/defaults";
 import { deepEqual } from "../../core/deep-equal";
 import { loadImageFromFile } from "../../core/interactions/image-loader";
 import { ColorPanel } from "../ColorPanel";
-import { ScrubInput } from "../ScrubInput";
-import { HexInput } from "../HexInput";
 import { PaintDragGhost } from "../PaintDragGhost";
-import { parseColorAlpha, composeColorAlpha } from "../../core/geometry/color-utils";
+import { parseColorAlpha } from "../../core/geometry/color-utils";
 import { t } from "../../i18n";
-import { Eye, EyeOff, GripVertical, Link2Off, Plus, Minus, Tag } from "lucide-react";
+import { Eye, EyeOff, GripVertical, Plus, Minus } from "lucide-react";
 import { StylePill } from "./StylePill";
 import { PaintDropIndicator } from "./PaintDropIndicator";
 import { renderStylePreview } from "./StylePreview";
-import {
-  paintGhostLabel,
-  paintImageUri,
-  paintRowLabel,
-  paintSwatchBackground,
-  IMAGE_SWATCH_FALLBACK
-} from "./paint-preview";
-import {
-  PAINT_HEX_FIELD_CLASS,
-  PAINT_ROW_RULE_IDLE,
-  PAINT_ROW_RULE_OPEN,
-  PAINT_ROW_CLASS,
-  PAINT_SWATCH_CHECKER,
-  PAINT_SWATCH_CLASS
-} from "./paint-row-style";
-import { addTokenToDoc, bindFillStyle, unbindFillStyle } from "../../core/interactions/style-ops";
+import { paintGhostLabel, paintImageUri, paintRowLabel, paintSwatchBackground, IMAGE_SWATCH_FALLBACK } from "./paint-preview";
+import { bindFillStyle, unbindFillStyle } from "../../core/interactions/style-ops";
+import { ensureDocToken } from "./doc-token";
 import { colorTokenColor } from "../../core/interactions/token-ops";
-import { ColorTokenPicker } from "./ColorTokenPicker";
 import { applySpanStyleToRange, spanStyleAt } from "../../core/interactions/text-spans";
 import type { ActiveTextRange } from "../hooks/useInlineEditing";
-import { getGradientEditTarget, setGradientEditTarget } from "../hooks/gradient-edit";
+import { setGradientEditTarget } from "../hooks/gradient-edit";
 import {
   beginImageCrop,
   getImageCropTarget,
@@ -122,13 +106,6 @@ const textEl = primarySelected?.type === "text" ? (primarySelected as TextElemen
     (s) => s.id === primarySelected?.fillStyleId && s.styleType === "paint"
   ) as PaintStyle | undefined;
 
-const tokenFor = (paint: Paint): ColorToken | undefined => {
-    if (paint.type !== "solid" || !paint.tokenId) return undefined;
-    return (docRef.current.tokens || []).find(
-      (entry): entry is ColorToken => entry.type === "color" && entry.id === paint.tokenId
-    );
-  };
-
   const imageUri = paintImageUri(docRef.current);
 
 const openImageCropActive =
@@ -175,8 +152,7 @@ const openImageCropActive =
   });
 
 const openPaint = open ? displayFills[open.index] : undefined;
-  const openIsGradient = !!open && isGradientPaint(openPaint);
-  const paintListHost = useRefEffect<HTMLDivElement>((el) => {
+    const paintListHost = useRefEffect<HTMLDivElement>((el) => {
     listRef.current = el;
     const off = subscribeImagePaintOpen((request) => {
       if (request.elId !== selectedId) return;
@@ -270,10 +246,7 @@ const updateLayerFill = (index: number, nextPaint: Paint) => {
   const handleBindToken = (index: number, token: ColorToken) => {
     const fill = fills[index];
     if (!fill || fill.type !== "solid") return;
-    const exists = (docRef.current.tokens || []).some((t) => t.id === token.id);
-    if (!exists) {
-      docRef.current = addTokenToDoc(docRef.current, token);
-    }
+    ensureDocToken(docRef, token);
     const nextFill: Paint = {
       ...fill,
       tokenId: token.id,
@@ -380,9 +353,7 @@ const handleUploadImage = async (file: File) => {
             const isSolid = fill.type === "solid";
             const isImage = fill.type === "image";
             const isEditable =
-              isSolid || isImage || isGradientPaint(fill) || fill.type === "pattern";
-            const boundToken = tokenFor(fill);
-            const isMissingToken = isSolid && !!fill.tokenId && !boundToken;
+              isSolid || isImage || isGradientPaint(fill) || fill.type === "pattern" || fill.type === "shader";
             const parsed = isSolid ? parseColorAlpha(fill.color) : { hex6: "#FFFFFF", alphaPct: 100 };
             const effectiveAlpha = typeof fill.opacity === "number"
               ? Math.round(fill.opacity * 100)
@@ -392,8 +363,8 @@ const handleUploadImage = async (file: File) => {
               ? (docRef.current.assets || []).find((a) => a.id === fill.assetId)
               : undefined;
 
-const swatchBackground = paintSwatchBackground(fill, IMAGE_SWATCH_FALLBACK, imageUri);
-            const rowLabel = paintRowLabel(fill, imageAsset?.name);
+const swatchBackground = paintSwatchBackground(fill, IMAGE_SWATCH_FALLBACK, imageUri, docRef.current.shaders);
+            const rowLabel = paintRowLabel(fill, imageAsset?.name, docRef.current.shaders);
 
             return (
               <ColorRow
@@ -492,6 +463,21 @@ const swatchBackground = paintSwatchBackground(fill, IMAGE_SWATCH_FALLBACK, imag
           doc={docRef.current}
           docRef={docRef}
           tokenBindable
+          shaderTarget={primarySelected ? { id: primarySelected.id, name: primarySelected.name } : null}
+          onUpdateShaders={(nextShaders, nextPaint) => {
+            let nextDoc: DesignDocument = { ...docRef.current, shaders: nextShaders };
+            if (nextPaint && primarySelected) {
+              const idx = open.index;
+              const els = mapElements(getActivePage(nextDoc).children, (el) => {
+                if (el.id !== primarySelected.id) return el;
+                const layers = [...(((el as { fills?: Paint[] }).fills) ?? [])];
+                layers[idx] = nextPaint;
+                return { ...el, fillEnabled: true, fills: layers };
+              });
+              nextDoc = updateActivePageElements(nextDoc, els);
+            }
+            onCommitSnapshot(nextDoc);
+          }}
           onChange={(next, discrete) => {
             if (primarySelected) {
               setGradientEditTarget(

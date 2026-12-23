@@ -100,7 +100,8 @@ export function toCssElementView(el: DesignElement, doc?: DesignDocument): Recor
     } else {
       const shadow = projectSingleShadow(effects);
       if (shadow !== undefined) {
-        out["box-shadow"] = shadow;
+        const key = el.type === "text" && effects[0].type === "drop-shadow" ? "text-shadow" : "box-shadow";
+        out[key] = shadow;
         delete out.effects;
       }
     }

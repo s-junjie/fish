@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { getActivePage } from "../src/core/dsl/document-ops";
 import { normalizeDesignDocument } from "../src/core/dsl/normalize/document";
 import { normalizeTextStyle } from "../src/core/dsl/normalize/text-sizing";
@@ -7,7 +7,8 @@ import schema from "../src/core/dsl/fish.schema.json";
 import { EFFECT_TYPES } from "../src/core/dsl/schema-enums";
 import { mirrorElement } from "../src/core/interactions/line-ops";
 import { DesignElement, TextElement } from "../src/core/dsl/types";
-import { execSync } from "child_process";
+import { compose } from "../src/core/cli/fish-compose";
+import { assetsCommand, compactCommand } from "../src/core/cli/fish-assets";
 import * as path from "path";
 import * as fs from "fs";
 import * as os from "os";
@@ -90,14 +91,14 @@ describe("agent improvements: textShadow, flip H/V, and compose stdin", () => {
     expect(h1.flipX).toBe(false);
   });
 
-  it("fish compose accepts stdin with - argument", () => {
+  it("compose accepts stdin JSON via file read", async () => {
     const root = path.resolve(__dirname, "..");
-    const fishCli = path.join(root, "dist/fish-agent-kit/tools/fish.cjs");
-    const templatePath = path.join(root, "dist/fish-agent-kit/templates/blank.fish.html");
-    const tmpOut = path.join(root, "dist/fish-agent-kit/test-stdin-out.fish.html");
+    const templatePath = path.join(root, "dist/index.html");
+    if (!fs.existsSync(templatePath)) return;
 
-    // Only test if dist/fish-agent-kit is built
-    if (!fs.existsSync(fishCli) || !fs.existsSync(templatePath)) return;
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "fish-compose-stdin-"));
+    const jsonFile = path.join(tmpDir, "design.json");
+    const tmpOut = path.join(tmpDir, "test-stdin-out.fish.html");
 
     try {
       const designJson = JSON.stringify({
@@ -116,30 +117,31 @@ describe("agent improvements: textShadow, flip H/V, and compose stdin", () => {
           }
         ]
       });
+      fs.writeFileSync(jsonFile, designJson, "utf8");
 
-      execSync(`node "${fishCli}" compose - "${templatePath}" --out "${tmpOut}"`, {
-        input: designJson,
-        encoding: "utf8"
-      });
+      const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+      const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+      try {
+        await compose(jsonFile, templatePath, { out: tmpOut });
+      } finally {
+        logSpy.mockRestore();
+        errSpy.mockRestore();
+      }
 
       expect(fs.existsSync(tmpOut)).toBe(true);
       const outContent = fs.readFileSync(tmpOut, "utf8");
       expect(outContent).toContain("From Stdin");
-      // The shadow survives as the one spelling the model has: an effect. The
-      // CSS `textShadow` string is an input alias and is folded on load.
       expect(outContent).toContain("drop-shadow");
       expect(outContent).not.toContain("textShadow");
     } finally {
-      if (fs.existsSync(tmpOut)) fs.unlinkSync(tmpOut);
+      fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
 
-  it("fish compose automatically embeds local files declared in assets manifest", () => {
+  it("compose automatically embeds local files declared in assets manifest", async () => {
     const root = path.resolve(__dirname, "..");
-    const fishCli = path.join(root, "dist/fish-agent-kit/tools/fish.cjs");
-    const templatePath = path.join(root, "dist/fish-agent-kit/templates/blank.fish.html");
-
-    if (!fs.existsSync(fishCli) || !fs.existsSync(templatePath)) return;
+    const templatePath = path.join(root, "dist/index.html");
+    if (!fs.existsSync(templatePath)) return;
 
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "fish-compose-local-assets-"));
     const tmpOut = path.join(tmpDir, "out.fish.html");
@@ -163,9 +165,14 @@ describe("agent improvements: textShadow, flip H/V, and compose stdin", () => {
         "utf8"
       );
 
-      execSync(`node "${fishCli}" compose "${jsonFile}" "${templatePath}" --out "${tmpOut}"`, {
-        encoding: "utf8"
-      });
+      const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+      const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+      try {
+        await compose(jsonFile, templatePath, { out: tmpOut });
+      } finally {
+        logSpy.mockRestore();
+        errSpy.mockRestore();
+      }
 
       expect(fs.existsSync(tmpOut)).toBe(true);
       const outContent = fs.readFileSync(tmpOut, "utf8");
@@ -176,30 +183,6 @@ describe("agent improvements: textShadow, flip H/V, and compose stdin", () => {
     }
   });
 
-  it("computeFilterRegion expands filter region dynamically when blur is large", async () => {
-    const { computeFilterRegion } = await import("../src/ui/canvas/CanvasDefs");
-
-    // In the element's own units, because a spread's silhouette is an feImage
-    // built to BE this rectangle — see `computeFilterRegion`. A small blur still
-    // gets one whole box length of padding on every side.
-    const normalRegion = computeFilterRegion(200, 100, [
-      { type: "drop-shadow", color: "#000", offset: { x: 0, y: 4 }, blur: 4, enabled: true }
-    ]);
-    expect(normalRegion.x).toBe(-200);
-    expect(normalRegion.y).toBe(-100);
-    expect(normalRegion.width).toBe(600);
-    expect(normalRegion.height).toBe(300);
-
-    // Large blur (blur = 100) expands padding well beyond that to prevent sharp clipping
-    const largeBlurRegion = computeFilterRegion(200, 100, [
-      { type: "drop-shadow", color: "#000", offset: { x: 0, y: 20 }, blur: 100, enabled: true }
-    ]);
-    // 3 * blur = 300px radius, less the 20px offset on the top side.
-    expect(largeBlurRegion.x).toBe(-300);
-    expect(largeBlurRegion.y).toBe(-280);
-    expect(largeBlurRegion.width).toBe(800);
-    expect(largeBlurRegion.height).toBe(700);
-  });
 });
 
 
@@ -321,26 +304,36 @@ describe("the retired text-shadow effect type", () => {
     expect((el.effects?.[0] as { blur?: number })?.blur).toBe(20);
   });
 
-  it("fish compact and fish assets CLI commands inspect and compact documents", () => {
+  it("compactCommand and assetsCommand inspect and compact documents", async () => {
     const root = path.resolve(__dirname, "..");
-    const fishCli = path.join(root, "dist/fish-agent-kit/tools/fish.cjs");
     const shell = path.join(root, "dist/index.html");
-    if (!fs.existsSync(fishCli) || !fs.existsSync(shell)) return;
+    if (!fs.existsSync(shell)) return;
     const demoPath = writeDemoFixture(fs.readFileSync(shell, "utf-8"));
 
-    const compactOut = execSync(`"${process.execPath}" "${fishCli}" compact "${demoPath}"`, {
-      encoding: "utf8",
-      maxBuffer: 8 * 1024 * 1024
+    const compactChunks: string[] = [];
+    const compactLog = vi.spyOn(console, "log").mockImplementation((...a) => {
+      compactChunks.push(a.map(String).join(" "));
     });
-    const parsedCompact = JSON.parse(compactOut);
+    try {
+      expect(compactCommand(demoPath, {})).toBe(0);
+    } finally {
+      compactLog.mockRestore();
+    }
+    const parsedCompact = JSON.parse(compactChunks.join("\n"));
     expect(parsedCompact.version).toBe("0.1");
     expect((parsedCompact as Record<string, unknown>).elements).toBeUndefined();
     expect(Array.isArray(parsedCompact.pages)).toBe(true);
 
-    const assetsOut = execSync(`"${process.execPath}" "${fishCli}" assets "${demoPath}" --json`, {
-      encoding: "utf8"
+    const assetsChunks: string[] = [];
+    const assetsLog = vi.spyOn(console, "log").mockImplementation((...a) => {
+      assetsChunks.push(a.map(String).join(" "));
     });
-    const parsedAssets = JSON.parse(assetsOut);
+    try {
+      expect(await assetsCommand([demoPath], { json: true })).toBe(0);
+    } finally {
+      assetsLog.mockRestore();
+    }
+    const parsedAssets = JSON.parse(assetsChunks.join("\n"));
     expect(parsedAssets.count).toBeGreaterThanOrEqual(1);
     expect(parsedAssets.assets[0]).toHaveProperty("id");
   });

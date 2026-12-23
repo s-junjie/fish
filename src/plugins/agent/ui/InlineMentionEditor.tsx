@@ -25,6 +25,7 @@ export interface InlineMentionEditorHandle {
   insertMention: (id: string) => void;
   pinSynced: () => void;
   syncCurrentSelection: () => void;
+  setText: (text: string) => void;
   clear: () => void;
   getSnapshot: () => EditorStateSnapshot & { dismissedIds: string[] };
   focus: () => void;
@@ -198,6 +199,23 @@ export function InlineMentionEditor({
         savedRange: savedRangeRef.current
       });
       emitSnapshot(el);
+    },
+    setText: (text: string) => {
+      const el = domRef.current;
+      if (!el) return;
+      const chips = [...el.querySelectorAll<HTMLElement>("[data-mention-id]")];
+      el.innerHTML = "";
+      for (const chip of chips) {
+        el.appendChild(chip);
+        el.appendChild(document.createTextNode(" "));
+      }
+      const textNode = document.createTextNode(text);
+      el.appendChild(textNode);
+      setCaretAfterNode(el, textNode);
+      savedRangeRef.current = saveCaretRange(el);
+      setMentionMatch(null);
+      emitSnapshot(el);
+      el.focus();
     },
     clear: () => {
       const el = domRef.current;

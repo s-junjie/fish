@@ -1,4 +1,5 @@
-import type { AssetRef, GradientStop, ImagePaint, Paint, PatternPaint } from "../../core/dsl/types";
+import type { AssetRef, GradientStop, ImagePaint, Paint, PatternPaint, ShaderPaint } from "../../core/dsl/types";
+import { DEFAULT_SHADER_ID } from "../../core/shader/presets";
 import { isGradientKind, type GradientKind } from "../paint-kind";
 
 export type GradientPaint = Extract<Paint, { type: GradientKind }>;
@@ -12,6 +13,7 @@ export interface GradientGeometry {
 export interface KindMemory {
   image: ImagePaint | null;
   pattern: PatternPaint | null;
+  shader: ShaderPaint | null;
   gradientKind: GradientKind | null;
   geometry: Partial<Record<GradientKind, GradientGeometry>>;
 }
@@ -19,6 +21,7 @@ export interface KindMemory {
 export const emptyKindMemory = (): KindMemory => ({
   image: null,
   pattern: null,
+  shader: null,
   gradientKind: null,
   geometry: {}
 });
@@ -30,6 +33,9 @@ export function rememberPaint(memory: KindMemory, paint: Paint): void {
       return;
     case "pattern":
       memory.pattern = paint;
+      return;
+    case "shader":
+      memory.shader = paint;
       return;
     case "linear-gradient":
       memory.gradientKind = paint.type;
@@ -68,6 +74,11 @@ export function imageSwitchPaint(memory: KindMemory, assets: AssetRef[]): ImageP
 export function patternSwitchPaint(memory: KindMemory, color: string): PatternPaint {
   if (memory.pattern) return { ...memory.pattern };
   return { type: "pattern", motif: "dots", tile: { width: 16, height: 16 }, foreground: color };
+}
+
+export function shaderSwitchPaint(memory: KindMemory): ShaderPaint {
+  if (memory.shader) return { ...memory.shader };
+  return { type: "shader", shader: DEFAULT_SHADER_ID };
 }
 
 export function gradientSwitchPaint(

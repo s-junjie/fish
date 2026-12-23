@@ -139,6 +139,13 @@
         }
       }
     },
+    "shaders": {
+      "type": "array",
+      "description": "Document-local custom GLSL fragment shader definitions referenced by shader fills.",
+      "items": {
+        "$ref": "#/definitions/ShaderDef"
+      }
+    },
     "styles": {
       "type": "array",
       "items": {
@@ -991,7 +998,8 @@
             "angular-gradient",
             "diamond-gradient",
             "image",
-            "pattern"
+            "pattern",
+            "shader"
           ]
         },
         "color": {
@@ -1228,6 +1236,85 @@
         "background": {
           "type": "string",
           "description": "Pattern only: the colour between motifs. Absent means transparent."
+        },
+        "shader": {
+          "type": "string",
+          "description": "Shader only: built-in `fish:*` shader id or a document-local `doc.shaders[].id`."
+        },
+        "params": {
+          "type": "object",
+          "description": "Shader only: sparse parameter overrides keyed by `ShaderInput.name`.",
+          "additionalProperties": {
+            "oneOf": [
+              { "type": "number" },
+              { "type": "string" },
+              {
+                "type": "array",
+                "items": { "type": "number" },
+                "minItems": 2,
+                "maxItems": 2
+              }
+            ]
+          }
+        },
+        "seed": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Shader only: deterministic noise seed (default 0)."
+        },
+        "time": {
+          "type": "number",
+          "description": "Shader only: static evaluation timestamp in seconds (default 0)."
+        },
+        "speed": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Shader only: live animation playback rate; 0 or absent is static."
+        }
+      }
+    },
+    "ShaderInput": {
+      "type": "object",
+      "required": ["name", "kind", "default"],
+      "properties": {
+        "name": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
+        "label": { "type": "string" },
+        "kind": { "type": "string", "enum": ["number", "color", "point", "choice"] },
+        "default": {
+          "oneOf": [
+            { "type": "number" },
+            { "type": "string" },
+            {
+              "type": "array",
+              "items": { "type": "number" },
+              "minItems": 2,
+              "maxItems": 2
+            }
+          ]
+        },
+        "min": { "type": "number" },
+        "max": { "type": "number" },
+        "step": { "type": "number", "exclusiveMinimum": 0 },
+        "options": {
+          "type": "array",
+          "items": { "type": "string" },
+          "minItems": 1,
+          "maxItems": 16
+        }
+      }
+    },
+    "ShaderDef": {
+      "type": "object",
+      "required": ["id", "name", "kind", "lang", "source"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "name": { "type": "string", "minLength": 1 },
+        "kind": { "type": "string", "enum": ["fill"] },
+        "lang": { "type": "string", "enum": ["glsl"] },
+        "source": { "type": "string", "maxLength": 16384 },
+        "inputs": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/ShaderInput" }
         }
       }
     },

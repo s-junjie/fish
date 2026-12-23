@@ -5,6 +5,7 @@ import { parseColorAlpha } from "./color-utils";
 import { isContainer } from "./tree-ops";
 import { diamondCssLayers } from "./gradient-decomposition";
 import { patternCssBackground } from "./pattern-tile";
+import { shaderFallbackColor } from "../shader/fallback";
 import { compileVectorNetwork } from "./vector-network";
 import { compileBooleanElement } from "./boolean-compile";
 import { linearGradientLineLength } from "./gradient-line";
@@ -59,6 +60,7 @@ export function getPaintColor(paint?: Paint): string {
   if (!paint) return "#3B82F6";
   if (paint.type === "solid") return paint.color;
   if (paint.type === "pattern") return paint.foreground;
+  if (paint.type === "shader") return shaderFallbackColor(paint);
   if (isGradientPaint(paint)) return paint.from;
   return "#3B82F6";
 }
@@ -148,6 +150,8 @@ export function paintStackLayers(
       if (uri) layers.push({ background: `url("${uri}") center / cover no-repeat`, opacity: explicitAlpha ?? 1 });
     } else if (p.type === "pattern") {
       layers.push({ background: patternCssBackground(p, box), opacity: explicitAlpha ?? 1 });
+    } else if (p.type === "shader") {
+      layers.push({ background: shaderFallbackColor(p), opacity: explicitAlpha ?? 1 });
     }
   }
   return layers;
