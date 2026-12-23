@@ -215,7 +215,7 @@ function readStatementHeader(text: string, pos: number): {
         if (headSoFar.toLowerCase() === "@ops") {
           const nextPos = skipWhitespace(text, i + 1);
           if (text[nextPos] === "[") {
-            i = nextPos - 1;
+            i = nextPos;
             continue;
           }
         }
