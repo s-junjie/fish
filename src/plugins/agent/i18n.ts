@@ -197,7 +197,7 @@ const en: AgentStrings = {
   apiKeyLockedPlaceholder: "Saved key is locked. Unlock to replace.",
   apiKeyEndpointChangedPlaceholder: "Provider or endpoint changed. Enter the key again.",
   clearKey: "Clear Key",
-  vaultDeviceOn: "Keys are saved encrypted in this browser. Set a passphrase to lock them.",
+  vaultDeviceOn: "API keys are encrypted locally. Set a passphrase to prevent others using this browser from accessing them.",
   vaultUnavailable: "This environment cannot encrypt saved keys; keys stay for this session only",
   vaultPassphraseOn: "Passphrase protection is on. Keys lock after 30 minutes idle.",
   vaultLocked: "API keys are locked",

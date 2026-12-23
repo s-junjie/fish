@@ -148,20 +148,22 @@ export function ApiVaultPanel({
           : strings.vaultPassphraseOn
         : strings.vaultDeviceOn;
 
-  const linkClass = "text-meta font-mono text-ink-muted hover:text-ink transition-colors";
-  const dangerClass = "text-meta font-mono text-ink-muted hover:text-measure-coral transition-colors";
+  const linkClass = "text-row text-ink-dim hover:text-ink transition-colors cursor-pointer";
+  const dangerClass = "text-row text-ink-muted hover:text-measure-coral transition-colors cursor-pointer";
+  const showActions = vault.mode === "passphrase" && form === null;
 
   return (
-    <div data-api-vault="true" className="flex flex-col gap-1.5 pt-2 border-t border-rule">
-      <div className="flex flex-col gap-1.5">
-        <div className="flex items-start justify-between gap-2">
-          <span className="text-meta text-ink-dim leading-snug">{statusText}</span>
-          <div className="flex items-center gap-2 shrink-0 flex-wrap justify-end">
-            {vault.mode === "passphrase" && !vault.locked && form === null && (
+    <div data-api-vault="true" className="flex flex-col gap-2 pt-2.5 border-t border-rule">
+      <div className="flex flex-col gap-2">
+        <span className="text-row text-ink-dim leading-snug">{statusText}</span>
+
+        {showActions && (
+          <div className="flex items-center gap-x-3 gap-y-1.5 flex-wrap">
+            {!vault.locked && (
               <>
-                <button type="button" className={linkClass} onClick={() => void handleLock()}>
+                <Button variant="boxed" size="text" onClick={() => void handleLock()}>
                   {strings.vaultLockNow}
-                </button>
+                </Button>
                 <button type="button" className={linkClass} onClick={() => openForm("change")}>
                   {strings.vaultChangePassphrase}
                 </button>
@@ -170,13 +172,12 @@ export function ApiVaultPanel({
                 </button>
               </>
             )}
-            {vault.mode === "passphrase" && form === null && (
-              <button type="button" className={dangerClass} onClick={() => openForm("reset")}>
-                {strings.vaultReset}
-              </button>
-            )}
+            <button type="button" className={`${dangerClass} ml-auto`} onClick={() => openForm("reset")}>
+              {strings.vaultReset}
+            </button>
           </div>
-        </div>
+        )}
+
         {vault.mode === "device" && form === null && (
           <div>
             <Button variant="boxed" size="text" onClick={() => openForm("enable")}>
