@@ -2,7 +2,7 @@
 name: fish-design
 description: Create, edit, and verify FISH vector designs (*.fish.html) in real time via the FISH MCP Server (fish-mcp-bridge). Use for Figma-style layouts, posters, decks, icons, and component systems in the self-contained FISH document format.
 metadata:
-  version: "0.3.0"
+  version: "0.3.1"
 ---
 
 # FISH Vector Design (MCP Server)
