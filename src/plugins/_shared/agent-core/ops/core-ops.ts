@@ -187,25 +187,48 @@ function resolveDerivedBySlotName(
   const suffix = targetId.slice(inst.id.length + 1).trim();
   const suffixLower = suffix.toLowerCase();
   const resolved = resolveInstanceChildren(inst, master);
-  const allClones: Array<{ cloneId: string; slotId: string; name: string }> = [];
-  const collect = (list: readonly DesignElement[], prefixPath: string) => {
+  const allClones: Array<{ cloneId: string; slotId: string; name: string; namePath: string }> = [];
+  const collect = (list: readonly DesignElement[], prefixPath: string, parentNames: readonly string[]) => {
     for (const child of list) {
       const masterNodeId = (child as { __masterNodeId?: string }).__masterNodeId ?? child.id;
       const slotId = prefixPath ? `${prefixPath}/${masterNodeId}` : masterNodeId;
-      allClones.push({ cloneId: child.id, slotId, name: (child.name ?? "").trim() });
+      const name = (child.name ?? "").trim();
+      const nextNames = name ? [...parentNames, name] : [...parentNames];
+      allClones.push({ cloneId: child.id, slotId, name, namePath: nextNames.join("/") });
       if (child.type === "instance") {
         const subMaster = findMasterComponent(doc, (child as InstanceElement).componentId);
-        if (subMaster) collect(resolveInstanceChildren(child as InstanceElement, subMaster), slotId);
+        if (subMaster) collect(resolveInstanceChildren(child as InstanceElement, subMaster), slotId, nextNames);
       } else if (isContainer(child) && child.children) {
-        collect(child.children, prefixPath);
+        collect(child.children, prefixPath, nextNames);
       }
     }
   };
-  collect(resolved, "");
-  const exactMatches = allClones.filter((c) => c.name && c.name === suffix);
-  const matches = exactMatches.length === 1
-    ? exactMatches
-    : allClones.filter((c) => c.name && c.name.toLowerCase() === suffixLower);
+  collect(resolved, "", []);
+  const pathSegments = suffix.includes("/")
+    ? suffix.split("/").map((s) => s.trim()).filter(Boolean)
+    : null;
+  const normalizedPath = pathSegments ? pathSegments.join("/") : "";
+  const normalizedPathLower = normalizedPath.toLowerCase();
+  let matches = allClones.filter((c) => c.name && c.name === suffix);
+  if (matches.length !== 1 && pathSegments && pathSegments.length > 1) {
+    const exactPath = allClones.filter((c) => c.namePath === normalizedPath || c.slotId === normalizedPath);
+    if (exactPath.length === 1) {
+      matches = exactPath;
+    } else {
+      const ciPath = allClones.filter(
+        (c) => c.namePath.toLowerCase() === normalizedPathLower || c.slotId.toLowerCase() === normalizedPathLower
+      );
+      if (ciPath.length === 1) {
+        matches = ciPath;
+      } else {
+        const suffixPath = allClones.filter((c) => c.namePath.toLowerCase().endsWith(`/${normalizedPathLower}`));
+        if (suffixPath.length === 1) matches = suffixPath;
+      }
+    }
+  }
+  if (matches.length !== 1 && !pathSegments) {
+    matches = allClones.filter((c) => c.name && c.name.toLowerCase() === suffixLower);
+  }
   if (matches.length === 1) {
     const sel = resolveInstanceSelection(doc, matches[0].cloneId);
     if (sel) return { selection: sel };
@@ -267,6 +290,21 @@ export function applyPatchOp(
   }
   const unreadable = target ? unknownAuthoredKey(props, target.type) : null;
   if (unreadable) return { doc, outcome: { op: "patch", ok: false, detail: unreadable, id: targetId } };
+  const propCanon = new Set(Object.keys(props).map(canonicalKey));
+  if (
+    propCanon.has("fills") &&
+    (propCanon.has("fill") || propCanon.has("background") || propCanon.has("background-color"))
+  ) {
+    return {
+      doc,
+      outcome: {
+        op: "patch",
+        ok: false,
+        detail: 'patch sets both "fills" and a colour alias ("background"/"fill") — keep one: "fills" replaces the whole stack',
+        id: targetId
+      }
+    };
+  }
   const parent = findParentById(els, targetId);
   const parentLayout = parent ? (layoutOf(parent) ?? null) : null;
   const vars = collectVariables(doc.variables);
@@ -469,7 +507,7 @@ function applyOne(doc: DesignDocument, raw: unknown, extra?: OpHandler): OpStepR
       if (blockingInsert.length > 0) return fail(blockingInsert[0].message, id);
       const resolved = resolveValueTokens(withTokens, vars, createTokenVarResolver(doc.tokens, doc));
       if (resolved.unresolved.length > 0) {
-        return fail(`"${resolved.unresolved[0].text}": no custom property (define it in "variables" or add a fallback)`, id);
+        return fail(`"${resolved.unresolved[0].text}": no custom property (define it in :root as a token or in "variables", or write var(--name, fallback))`, id);
       }
       const resolvedEl = resolved.value as Record<string, unknown>;
       const rawPlaced = placeElement(els, resolvedEl as unknown as DesignElement, raw.position, parentId);

@@ -158,7 +158,7 @@ await page.evaluate((bg) => {
   const bridge = window.__FISH_BRIDGE__;
   const base = bridge.getDoc();
   const pages = base.pages.map((p) =>
-    p.id === base.activePageId ? { ...p, canvas: { ...p.canvas, background: { type: "solid", color: bg } } } : p
+    p.id === base.activePageId ? { ...p, background: { type: "solid", color: bg } } : p
   );
   bridge.setElements([], { pages });
 }, "#FFFFFF");

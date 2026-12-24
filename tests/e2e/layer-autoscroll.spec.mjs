@@ -1,6 +1,7 @@
 import { chromium } from "playwright";
 import { pathToFileURL } from "url";
 import path from "path";
+import { openLeftPanel } from "./_support/open-left-panel.mjs";
 
 // Selecting a layer on the canvas reveals it in the Layers panel. The reveal is a
 // JUMP, not a scroll: a selection moving through the canvas re-arms it every step,
@@ -22,6 +23,7 @@ page.on("console", (m) => {
 
 await page.goto(pathToFileURL(html).href);
 await page.waitForFunction(() => !!window.__FISH_BRIDGE__);
+await openLeftPanel(page);
 await page.waitForSelector('[data-toggle-right-inspector="true"]', { timeout: 5000 }).catch(() => {});
 await page.evaluate(() => {
   const btn = document.querySelector('[data-toggle-right-inspector="true"]');

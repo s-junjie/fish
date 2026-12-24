@@ -1,74 +1,93 @@
-import type { DesignDocument, DesignElement, DesignToken, Effect, GradientStop, Paint } from "../../../../core/dsl/types";
+import type { DesignDocument, DesignElement, DesignToken, Effect, ElementStateStyle, InstanceElement } from "../../../../core/dsl/types";
 import { toCssElementView } from "../../../../core/dsl/css-view";
+import { formatLiquidGlassCss, formatTearCss } from "./effect-shorthands";
 import { formatSelectorId, type PrintFlatDslOptions } from "./types";
 
-const SKIP_KEYS = new Set(["id", "type", "name", "children", "tokenBindings", "visible"]);
+const SKIP_KEYS = new Set(["id", "type", "name", "children", "tokenBindings", "visible", "hover", "pressed"]);
 
-function formatStopColor(color: string, tokenId: string | undefined, doc?: DesignDocument): string {
-  if (tokenId && doc?.tokens) {
-    const tok = doc.tokens.find((t) => t.id === tokenId);
-    if (tok) return `var(--${tok.name})`;
-  }
-  return color;
-}
+function extractCssEffects(effects: readonly Effect[]): {
+  backdropFilter: string | null;
+  tear: string | null;
+  boxShadow: string | null;
+  rest: Effect[];
+} {
+  const backdropParts: string[] = [];
+  const tearParts: string[] = [];
+  const shadowParts: string[] = [];
+  const rest: Effect[] = [];
 
-function formatGradientStops(
-  stops: readonly GradientStop[] | undefined,
-  from: string,
-  to: string,
-  fromOffset: number | undefined,
-  toOffset: number | undefined,
-  doc?: DesignDocument
-): string {
-  if (stops && stops.length >= 2) {
-    return stops
-      .map((s) => `${formatStopColor(s.color, s.tokenId, doc)} ${Math.round(s.offset * 1000) / 10}%`)
-      .join(", ");
-  }
-  const fOff = Math.round((fromOffset ?? 0) * 1000) / 10;
-  const tOff = Math.round((toOffset ?? 1) * 1000) / 10;
-  return `${from} ${fOff}%, ${to} ${tOff}%`;
-}
-
-function projectSingleGradientFill(fills: readonly Paint[], doc?: DesignDocument): string | null {
-  if (fills.length !== 1) return null;
-  const f = fills[0];
-  if (f.enabled === false) return null;
-  if (f.opacity !== undefined && f.opacity < 1) return null;
-  if (f.blendMode) return null;
-  if (f.type === "linear-gradient") {
-    const angle = Number.isFinite(f.angle) ? Math.round(f.angle * 10) / 10 : 90;
-    const stops = formatGradientStops(f.stops, f.from, f.to, f.fromOffset, f.toOffset, doc);
-    return `linear-gradient(${angle}deg, ${stops})`;
-  }
-  if (f.type === "radial-gradient") {
-    const stops = formatGradientStops(f.stops, f.from, f.to, f.fromOffset, f.toOffset, doc);
-    const pct = (n: number) => `${Math.round(n * 1000) / 10}%`;
-    const headParts: string[] = [];
-    if (f.rx !== undefined || f.ry !== undefined || f.radius !== undefined) {
-      const rx = f.rx ?? f.radius ?? 0.5;
-      const ry = f.ry ?? f.radius ?? 0.5;
-      headParts.push(`${pct(rx)} ${pct(ry)}`);
+  for (const e of effects) {
+    if (e.enabled === false) {
+      rest.push(e);
+      continue;
     }
-    if (f.center && (f.center.x !== 0.5 || f.center.y !== 0.5 || headParts.length > 0)) {
-      headParts.push(`at ${pct(f.center.x)} ${pct(f.center.y)}`);
+    if (e.type === "backdrop-blur" && e.blur > 0) {
+      const cssBlur = Math.round((e.blur / 2) * 100) / 100;
+      backdropParts.push(`blur(${cssBlur}px)`);
+      continue;
     }
-    return headParts.length > 0 ? `radial-gradient(${headParts.join(" ")}, ${stops})` : `radial-gradient(${stops})`;
+    if (e.type === "liquid-glass") {
+      backdropParts.push(formatLiquidGlassCss(e));
+      continue;
+    }
+    if (e.type === "tear") {
+      tearParts.push(formatTearCss(e));
+      continue;
+    }
+    if ((e.type === "drop-shadow" || e.type === "inner-shadow") && !e.blendMode && !e.tokenId) {
+      const inset = e.type === "inner-shadow" ? "inset " : "";
+      const x = e.offset?.x ?? 0;
+      const y = e.offset?.y ?? 0;
+      const blur = e.blur ?? 0;
+      const spread = e.spread ? ` ${e.spread}px` : "";
+      shadowParts.unshift(`${inset}${x}px ${y}px ${blur}px${spread} ${e.color}`);
+      continue;
+    }
+    rest.push(e);
   }
-  return null;
+
+  return {
+    backdropFilter: backdropParts.length > 0 ? backdropParts.join(" ") : null,
+    tear: tearParts.length > 0 ? tearParts.join(", ") : null,
+    boxShadow: shadowParts.length > 0 ? shadowParts.join(", ") : null,
+    rest
+  };
 }
 
-function extractBackdropBlur(effects: readonly Effect[]): { css: string | null; rest: Effect[] } {
-  const activeBlurs = effects.filter(
-    (e): e is Extract<Effect, { type: "backdrop-blur" }> => e.type === "backdrop-blur" && e.enabled !== false && e.blur > 0
-  );
-  if (activeBlurs.length === 0) return { css: null, rest: [...effects] };
-  const blur = Math.round((activeBlurs[activeBlurs.length - 1].blur / 2) * 100) / 100;
-  const rest = effects.filter((e) => !(e.type === "backdrop-blur" && e.enabled !== false && e.blur > 0));
-  return { css: `blur(${blur}px)`, rest };
+function sanitizeTokenIdsForExport(value: unknown, tokenIdToName: ReadonlyMap<string, string>): unknown {
+  if (tokenIdToName.size === 0 || value === null || value === undefined || typeof value !== "object") {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => sanitizeTokenIdsForExport(item, tokenIdToName));
+  }
+  const obj = value as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(obj)) {
+    if (k === "tokenId" && typeof v === "string") {
+      out[k] = tokenIdToName.get(v) ?? v;
+    } else if (k === "tokenBindings" && v && typeof v === "object" && !Array.isArray(v)) {
+      const nextBindings: Record<string, unknown> = {};
+      for (const [bk, bv] of Object.entries(v as Record<string, unknown>)) {
+        nextBindings[bk] = typeof bv === "string" ? (tokenIdToName.get(bv) ?? bv) : bv;
+      }
+      out[k] = nextBindings;
+    } else {
+      out[k] = sanitizeTokenIdsForExport(v, tokenIdToName);
+    }
+  }
+  return out;
 }
 
-function formatValue(key: string, value: unknown): string | null {
+function buildTokenIdToNameMap(doc?: DesignDocument): Map<string, string> {
+  const map = new Map<string, string>();
+  for (const t of doc?.tokens ?? []) {
+    if (t.id && t.name) map.set(t.id, t.name);
+  }
+  return map;
+}
+
+function formatValue(key: string, value: unknown, tokenIdToName?: ReadonlyMap<string, string>): string | null {
   if (value === undefined || value === null) return null;
   if (typeof value === "string") {
     if (key === "content" || key === "srcdoc" || key === "d") return JSON.stringify(value);
@@ -87,7 +106,49 @@ function formatValue(key: string, value: unknown): string | null {
   if (key === "padding" && Array.isArray(value)) {
     return value.map((v) => `${v}px`).join(" ");
   }
-  return JSON.stringify(value);
+  const sanitized = tokenIdToName && tokenIdToName.size > 0 ? sanitizeTokenIdsForExport(value, tokenIdToName) : value;
+  return JSON.stringify(sanitized);
+}
+
+function printStateBlock(
+  el: DesignElement,
+  pseudo: ":hover" | ":active",
+  state: ElementStateStyle,
+  doc?: DesignDocument,
+  tokenIdToName?: ReadonlyMap<string, string>
+): string | null {
+  const synthetic = {
+    id: el.id,
+    type: el.type,
+    x: 0,
+    y: 0,
+    width: el.width,
+    height: el.height,
+    ...state
+  } as unknown as DesignElement;
+  const view = { ...toCssElementView(synthetic, doc, { tokenFormat: "var" }) };
+  delete view.x;
+  delete view.y;
+  delete view.width;
+  delete view.height;
+  if (Array.isArray(view.effects)) {
+    const extracted = extractCssEffects(view.effects as Effect[]);
+    if (extracted.backdropFilter && view["backdrop-filter"] === undefined) view["backdrop-filter"] = extracted.backdropFilter;
+    if (extracted.tear && view.tear === undefined) view.tear = extracted.tear;
+    if (extracted.boxShadow && view["box-shadow"] === undefined && view["text-shadow"] === undefined) {
+      view["box-shadow"] = extracted.boxShadow;
+    }
+    if (extracted.rest.length === 0) delete view.effects;
+    else view.effects = extracted.rest;
+  }
+  const lines: string[] = [];
+  for (const [key, val] of Object.entries(view)) {
+    if (SKIP_KEYS.has(key) || key === "sizing" || key === "style") continue;
+    const formatted = formatValue(key, val, tokenIdToName);
+    if (formatted !== null) lines.push(`  ${key}: ${formatted};`);
+  }
+  if (lines.length === 0) return null;
+  return [`${formatSelectorId(el.id)}${pseudo} {`, ...lines, "}"].join("\n");
 }
 
 function printTokens(tokens: readonly DesignToken[]): string[] {
@@ -99,21 +160,35 @@ function printTokens(tokens: readonly DesignToken[]): string[] {
   });
   blocks.push([":root {", ...baseLines, "}"].join("\n"));
 
-  const modeNames = new Set<string>();
+  const colorModes = new Set<string>();
+  const numberModes = new Set<string>();
   for (const t of tokens) {
-    if (t.modes) for (const m of Object.keys(t.modes)) modeNames.add(m);
+    if (!t.modes) continue;
+    for (const m of Object.keys(t.modes)) {
+      if (t.type === "number") numberModes.add(m);
+      else colorModes.add(m);
+    }
   }
-  for (const mode of modeNames) {
+  for (const mode of colorModes) {
     const modeLines: string[] = [];
     for (const t of tokens) {
+      if (t.type === "number") continue;
       const mv = t.modes?.[mode];
-      if (mv !== undefined) {
-        const val = t.type === "number" ? `${mv}px` : String(mv);
-        modeLines.push(`  --${t.name}: ${val};`);
-      }
+      if (mv !== undefined) modeLines.push(`  --${t.name}: ${String(mv)};`);
     }
     if (modeLines.length > 0) {
       blocks.push([`:root[theme="${mode}"] {`, ...modeLines, "}"].join("\n"));
+    }
+  }
+  for (const mode of numberModes) {
+    const modeLines: string[] = [];
+    for (const t of tokens) {
+      if (t.type !== "number") continue;
+      const mv = t.modes?.[mode];
+      if (mv !== undefined) modeLines.push(`  --${t.name}: ${mv}px;`);
+    }
+    if (modeLines.length > 0) {
+      blocks.push([`:root[number-mode="${mode}"] {`, ...modeLines, "}"].join("\n"));
     }
   }
   return blocks;
@@ -126,6 +201,7 @@ export function printElementsToFlatDsl(
 ): string {
   const maxNodes = opts?.maxNodes ?? 200;
   const maxDepth = opts?.maxDepth ?? Infinity;
+  const tokenIdToName = buildTokenIdToNameMap(doc);
   const chunks: string[] = [];
 
   if (opts?.page) {
@@ -144,22 +220,21 @@ export function printElementsToFlatDsl(
       return;
     }
     count += 1;
-    const view = { ...toCssElementView(el, doc) };
+    const view = { ...toCssElementView(el, doc, { tokenFormat: "var" }) };
 
-    if (Array.isArray(view.fills) && view.background === undefined) {
-      const grad = projectSingleGradientFill(view.fills as Paint[], doc);
-      if (grad) {
-        view.background = grad;
-        delete view.fills;
+    if (Array.isArray(view.effects)) {
+      const extracted = extractCssEffects(view.effects as Effect[]);
+      if (extracted.backdropFilter && view["backdrop-filter"] === undefined) {
+        view["backdrop-filter"] = extracted.backdropFilter;
       }
-    }
-    if (Array.isArray(view.effects) && view["backdrop-filter"] === undefined) {
-      const extracted = extractBackdropBlur(view.effects as Effect[]);
-      if (extracted.css) {
-        view["backdrop-filter"] = extracted.css;
-        if (extracted.rest.length === 0) delete view.effects;
-        else view.effects = extracted.rest;
+      if (extracted.tear && view.tear === undefined) {
+        view.tear = extracted.tear;
       }
+      if (extracted.boxShadow && view["box-shadow"] === undefined && view["text-shadow"] === undefined) {
+        view[el.type === "text" ? "text-shadow" : "box-shadow"] = extracted.boxShadow;
+      }
+      if (extracted.rest.length === 0) delete view.effects;
+      else view.effects = extracted.rest;
     }
 
     const sizing =
@@ -171,13 +246,20 @@ export function printElementsToFlatDsl(
 
     const children = (el as { children?: DesignElement[] }).children;
     const printableChildren = Array.isArray(children) && depth < maxDepth ? children : [];
+    const isInstanceBlock = el.type === "instance" && typeof (el as InstanceElement).componentId === "string";
     const lines: string[] = [];
-    const namePart = el.name ? ` ${JSON.stringify(el.name)}` : "";
-    lines.push(`${formatSelectorId(el.id)} ${el.type}${namePart} {`);
+    if (isInstanceBlock) {
+      const compId = (el as InstanceElement).componentId;
+      lines.push(`@instance ${formatSelectorId(el.id)} of ${formatSelectorId(compId)} {`);
+    } else {
+      const namePart = el.name ? ` ${JSON.stringify(el.name)}` : "";
+      lines.push(`${formatSelectorId(el.id)} ${el.type}${namePart} {`);
+    }
 
     if (el.visible === false) lines.push(`  display: none;`);
     for (const [key, val] of Object.entries(view)) {
       if (SKIP_KEYS.has(key)) continue;
+      if (isInstanceBlock && (key === "componentId" || key === "overrides")) continue;
       if (key === "style" && typeof val === "object" && val !== null) continue;
       if (key === "width" && sizingManagedW) continue;
       if (key === "height" && sizingManagedH) continue;
@@ -187,8 +269,31 @@ export function printElementsToFlatDsl(
         if (typeof s.height === "string") lines.push(`  height: ${s.height};`);
         continue;
       }
-      const formatted = formatValue(key, val);
+      const formatted = formatValue(key, val, tokenIdToName);
       if (formatted !== null) lines.push(`  ${key}: ${formatted};`);
+    }
+    if (isInstanceBlock) {
+      const overrides = (el as InstanceElement).overrides ?? [];
+      if (overrides.length > 0) {
+        const grouped = new Map<string, Array<{ property: string; value: unknown }>>();
+        for (const ov of overrides) {
+          const list = grouped.get(ov.targetId) ?? [];
+          list.push({ property: ov.property, value: ov.value });
+          grouped.set(ov.targetId, list);
+        }
+        for (const [targetId, props] of grouped.entries()) {
+          const ovLines: string[] = [];
+          for (const { property, value } of props) {
+            const formatted = formatValue(property, value, tokenIdToName);
+            if (formatted !== null) ovLines.push(`    ${property}: ${formatted};`);
+          }
+          if (ovLines.length > 0) {
+            lines.push(`  override ${JSON.stringify(targetId)} {`);
+            lines.push(...ovLines);
+            lines.push(`  }`);
+          }
+        }
+      }
     }
     if (printableChildren.length > 0) {
       lines.push(`  children: ${printableChildren.map((c) => formatSelectorId(c.id)).join(", ")};`);
@@ -197,6 +302,15 @@ export function printElementsToFlatDsl(
     }
     lines.push("}");
     chunks.push(lines.join("\n"));
+
+    if (el.hover) {
+      const hoverBlock = printStateBlock(el, ":hover", el.hover, doc, tokenIdToName);
+      if (hoverBlock) chunks.push(hoverBlock);
+    }
+    if (el.pressed) {
+      const activeBlock = printStateBlock(el, ":active", el.pressed, doc, tokenIdToName);
+      if (activeBlock) chunks.push(activeBlock);
+    }
 
     for (const child of printableChildren) {
       visit(child, depth + 1);

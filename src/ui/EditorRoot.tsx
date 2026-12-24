@@ -262,7 +262,6 @@ export function EditorRoot({ readOnly }: EditorRootProps) {
     insertVideoUrl: handleInsertVideoUrl,
     insertHtmlUrl: handleInsertHtmlUrl,
     insertHtmlFile: handleInsertHtmlFile,
-    insertHtmlCode: handleInsertHtmlCode,
     insertAsset: handleAssetInsert,
     dropAssetJson: handleAssetDropJson,
     embedAsset: handleEmbedAsset
@@ -910,7 +909,6 @@ export function EditorRoot({ readOnly }: EditorRootProps) {
         handleInsertVideoUrl,
         handleInsertHtmlUrl,
         handleInsertHtmlFile,
-        handleInsertHtmlCode,
         handleOnPathTextBounds,
         handleCreateFramePreset
       }}

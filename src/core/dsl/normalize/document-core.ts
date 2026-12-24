@@ -318,7 +318,18 @@ export const KNOWN_TOP_LEVEL_KEYS = new Set([
   "thumbnailNodeId"
 ]);
 
-const KNOWN_PAGE_KEYS = new Set(["id", "name", "canvas", "startFrameId", "children", "metadata"]);
+const KNOWN_PAGE_KEYS = new Set([
+  "id",
+  "name",
+  "background",
+  "backgroundColor",
+  "presentBackground",
+  "presentBackdrop",
+  "canvas",
+  "startFrameId",
+  "children",
+  "metadata"
+]);
 
 function collectRawComponentBoxes(source: Record<string, unknown>): RawComponentBoxes {
   const out = new Map<string, { width?: unknown; height?: unknown }>();
@@ -360,16 +371,6 @@ export function normalizeDocumentCore(
   }
 
   const rawCanvas = isPlainObject(source.canvas) ? source.canvas : undefined;
-  if (!rawCanvas) {
-    repairs.push({
-      kind: "canvas",
-      path: "/canvas",
-      severity: "info",
-      message: context?.canvas
-        ? "canvas was missing; built from context"
-        : "canvas was missing; defaulted to infinite canvas"
-    });
-  }
   const hasRootW = context?.canvas?.width !== undefined || rawCanvas?.width !== undefined;
   const hasRootH = context?.canvas?.height !== undefined || rawCanvas?.height !== undefined;
   const rootW = context?.canvas?.width ?? asNumber(rawCanvas?.width);
@@ -388,16 +389,13 @@ export function normalizeDocumentCore(
       message: "incomplete or non-positive canvas dimensions ignored; using infinite canvas"
     });
   }
-  const canvasBackdrop = normalizePaint(rawCanvas?.presentBackdrop, "/canvas/presentBackdrop", repairs, authoredHooks);
-  const canvas: CanvasSpec = {
-    ...(validRootSize ? { width: rootW, height: rootH } : {}),
-    unit: "px",
-    background:
-      normalizePaint(rawCanvas?.background, "/canvas/background", repairs, authoredHooks) ??
-      normalizePaint(rawCanvas?.backgroundColor, "/canvas/backgroundColor", repairs, authoredHooks) ?? { type: "solid", color: "#FFFFFF" },
-    ...(typeof rawCanvas?.presentBackground === "boolean" ? { presentBackground: rawCanvas.presentBackground } : {}),
-    ...(canvasBackdrop ? { presentBackdrop: canvasBackdrop } : {})
-  };
+  const rootSize = validRootSize ? { width: rootW!, height: rootH! } : undefined;
+  const rootBackground =
+    normalizePaint(rawCanvas?.background, "/canvas/background", repairs, authoredHooks) ??
+    normalizePaint(rawCanvas?.backgroundColor, "/canvas/backgroundColor", repairs, authoredHooks) ?? { type: "solid", color: "#FFFFFF" };
+  const rootPresentBackground =
+    typeof rawCanvas?.presentBackground === "boolean" ? rawCanvas.presentBackground : undefined;
+  const rootPresentBackdrop = normalizePaint(rawCanvas?.presentBackdrop, "/canvas/presentBackdrop", repairs, authoredHooks);
 
   const rawComponentBoxes = collectRawComponentBoxes(source);
 
@@ -411,10 +409,7 @@ export function normalizeDocumentCore(
       const rawPageCanvas = isPlainObject(rawPage.canvas) ? rawPage.canvas : undefined;
       const hasPageW = rawPageCanvas?.width !== undefined;
       const hasPageH = rawPageCanvas?.height !== undefined;
-      let pageSize: { width: number; height: number } | undefined =
-        canvas.width !== undefined && canvas.height !== undefined
-          ? { width: canvas.width, height: canvas.height }
-          : undefined;
+      let pageSize: { width: number; height: number } | undefined = rootSize ? { ...rootSize } : undefined;
       if (hasPageW || hasPageH) {
         const parsedPageW = asNumber(rawPageCanvas?.width);
         const parsedPageH = asNumber(rawPageCanvas?.height);
@@ -437,30 +432,24 @@ export function normalizeDocumentCore(
           });
         }
       }
-      const pageBackdrop = normalizePaint(
-        rawPageCanvas?.presentBackdrop,
-        `/pages/${pIndex}/canvas/presentBackdrop`,
-        repairs,
-        authoredHooks
-      );
-      const pCanvas: CanvasSpec = {
-        ...(pageSize ?? {}),
-        unit: "px",
-        background:
-          normalizePaint(rawPageCanvas?.background, `/pages/${pIndex}/canvas/background`, repairs, authoredHooks) ??
-          normalizePaint(rawPageCanvas?.backgroundColor, `/pages/${pIndex}/canvas/backgroundColor`, repairs, authoredHooks) ??
-          canvas.background,
-        ...(typeof rawPageCanvas?.presentBackground === "boolean"
-          ? { presentBackground: rawPageCanvas.presentBackground }
-          : canvas.presentBackground === true
-            ? { presentBackground: true }
-            : {}),
-        ...(pageBackdrop
-          ? { presentBackdrop: pageBackdrop }
-          : canvas.presentBackdrop
-            ? { presentBackdrop: canvas.presentBackdrop }
-            : {})
-      };
+      const pageBackground =
+        normalizePaint(rawPage.background, `/pages/${pIndex}/background`, repairs, authoredHooks) ??
+        normalizePaint(rawPage.backgroundColor, `/pages/${pIndex}/backgroundColor`, repairs, authoredHooks) ??
+        normalizePaint(rawPageCanvas?.background, `/pages/${pIndex}/canvas/background`, repairs, authoredHooks) ??
+        normalizePaint(rawPageCanvas?.backgroundColor, `/pages/${pIndex}/canvas/backgroundColor`, repairs, authoredHooks) ??
+        rootBackground;
+      const pagePresentBackground =
+        typeof rawPage.presentBackground === "boolean"
+          ? rawPage.presentBackground
+          : typeof rawPageCanvas?.presentBackground === "boolean"
+            ? rawPageCanvas.presentBackground
+            : rootPresentBackground === true
+              ? true
+              : undefined;
+      const pagePresentBackdrop =
+        normalizePaint(rawPage.presentBackdrop, `/pages/${pIndex}/presentBackdrop`, repairs, authoredHooks) ??
+        normalizePaint(rawPageCanvas?.presentBackdrop, `/pages/${pIndex}/canvas/presentBackdrop`, repairs, authoredHooks) ??
+        rootPresentBackdrop;
       const rawPageEls = Array.isArray(rawPage.children) ? rawPage.children : [];
       const pElements: DesignElement[] = [];
       rawPageEls.forEach((el, index) => {
@@ -504,7 +493,10 @@ export function normalizeDocumentCore(
       pages.push({
         id: pId,
         name: pName,
-        canvas: pCanvas,
+        background: pageBackground,
+        ...(pagePresentBackground !== undefined ? { presentBackground: pagePresentBackground } : {}),
+        ...(pagePresentBackdrop ? { presentBackdrop: pagePresentBackdrop } : {}),
+        ...(pageSize ? { canvas: pageSize } : {}),
         ...(startFrameId ? { startFrameId } : {}),
         children: pElements,
         ...(pMetadata ? { metadata: pMetadata } : {})
@@ -516,7 +508,10 @@ export function normalizeDocumentCore(
     pages.push({
       id: "page_1",
       name: "Page 1",
-      canvas: { ...canvas },
+      background: rootBackground,
+      ...(rootPresentBackground !== undefined ? { presentBackground: rootPresentBackground } : {}),
+      ...(rootPresentBackdrop ? { presentBackdrop: rootPresentBackdrop } : {}),
+      ...(rootSize ? { canvas: { ...rootSize } } : {}),
       children: []
     });
   }
@@ -539,7 +534,6 @@ export function normalizeDocumentCore(
     name: (typeof source.name === "string" && source.name) || "Untitled",
     createdAt: (typeof source.createdAt === "string" && source.createdAt) || now,
     updatedAt: (typeof source.updatedAt === "string" && source.updatedAt) || now,
-    canvas,
     pages,
     activePageId,
     assets: normalizeAssetRefs(source.assets)

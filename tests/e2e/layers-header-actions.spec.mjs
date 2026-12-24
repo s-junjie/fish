@@ -1,6 +1,7 @@
 import { chromium } from "playwright";
 import { pathToFileURL } from "url";
 import path from "path";
+import { openLeftPanel } from "./_support/open-left-panel.mjs";
 
 // The LAYERS band carries two actions beside the collapse-all control: select the
 // current layer's parent, and bring the current row back into view after the list
@@ -21,6 +22,7 @@ page.on("console", (m) => {
 
 await page.goto(pathToFileURL(html).href);
 await page.waitForFunction(() => !!window.__FISH_BRIDGE__);
+await openLeftPanel(page);
 await page.waitForSelector('[data-toggle-right-inspector="true"]', { timeout: 5000 }).catch(() => {});
 await page.evaluate(() => {
   const btn = document.querySelector('[data-toggle-right-inspector="true"]');

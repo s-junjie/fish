@@ -54,12 +54,13 @@ const ENUM_MAP: Record<string, readonly string[]> = {
 
 const SNIPPETS: Record<string, string> = {
   patch: `#card { background: #1E1E20; padding: 16px; gap: 12px; } // bare #id patches existing node`,
-  "batch-patch": `#title, #subtitle { color: var(--ink-dim); } // or @ops [{"op":"batch-patch","query":{"type":"text","parentId":"card1"},"props":{"color":"$ink-dim"}}];`,
+  "batch-patch": `#title, #subtitle { color: var(--ink-dim); } // multi-selector patches all listed ids with the same declarations`,
+  recolor: `@recolor #home #FFFFFF -> var(--ink), #8B94F5 -> var(--brand-strong); // or block form: @recolor #home { #FFFFFF: var(--ink); } (omit #home for active page; add include-bound to rewrite token-bound colours)`,
+  style: `@style text 'type/heading' { font: 700 48px/1.05 Inter, sans-serif; letter-spacing: -0.02em; }\n#h1, #h2 { text-style: 'type/heading'; } // paint/stroke/effect styles use @style paint|stroke|effect; bind via text-style/fill-style/stroke-style/effect-style ('none' unbinds); @remove-style 'type/heading';`,
   html: `#embed_1 html 'Embed' side-by-side { width: 390px; height: 844px; alwaysLive: true; srcdoc: "<div style='...'>...</div>"; } // canonical JSON: { "type": "html", "srcdoc": "...", "alwaysLive": true }`,
-  "insert-html": `@ops [{ "op": "insert-html", "parentId": "root", "html": "<div style='width:390px;display:flex;gap:12px;padding:16px'>...</div>" }]; // converts HTML into editable native layers`,
   paint: `fills: ["#E8A33D"] | [{ "type": "linear-gradient", "angle": 135, "stops": [...] }] | background: radial-gradient(circle closest-side at 50% 50%, #fff, transparent) | radial-gradient(circle 120px at 50% 50%, #fff, transparent) | [{ "type": "radial-gradient", "rx": 0.5, "ry": 0.25, "stops": [...] }] | conic-gradient(...) | [{ "type": "diamond-gradient", "stops": [...] }] // rx/ry are fractions of box width/height (circle on a non-square box: rx = ry * height / width)`,
   pattern: `fills: [{ "type": "pattern", "motif": "diagonal-stripes", "tile": { "width": 16, "height": 16 }, "spacing": { "x": 8, "y": 8 }, "weight": 1, "foreground": "#FFFFFF", "opacity": 0.2 }] // motifs: dots | grid | diagonal-stripes | crosshatch | checker`,
-  shader: `@ops [{ "op": "upsert-shader", "id": "custom-sun", "name": "Sunlight", "source": "vec4 shade(vec2 uv) { ... }", "inputs": [{ "name": "colorA", "label": "Core", "kind": "color", "default": "#FFF7D6" }] }];\n#el { fills: [{ "type": "shader", "shader": "custom-sun", "params": { "colorA": "#FFF7D6" }, "seed": 1, "time": 0, "speed": 0.5 }]; } // built-ins: fish:mesh-gradient | fish:grain | fish:warp | fish:dither | fish:halftone | fish:liquid-metal; uniforms: u_resolution, u_time, u_seed, u_<input>`,
+  shader: `@shader 'custom-sun' 'Sunlight' { source: "vec4 shade(vec2 uv) { ... }"; inputs: [{ "name": "colorA", "label": "Core", "kind": "color", "default": "#FFF7D6" }]; }\n#el { fills: [{ "type": "shader", "shader": "custom-sun", "params": { "colorA": "#FFF7D6" }, "seed": 1, "time": 0, "speed": 0.5 }]; } // built-ins: fish:mesh-gradient | fish:grain | fish:warp | fish:dither | fish:halftone | fish:liquid-metal; uniforms: u_resolution, u_time, u_seed, u_<input>`,
   arc: `#seg ellipse 'Arc' { width: 200px; height: 200px; sweep: 60; start-angle: 270; inner-radius: 0.55; gap: 2; background: #3C3D44; } // pie slice, donut, ring-segment, gauge; startAngle 0 = top (12 o'clock), increases clockwise`,
   transform: `#card { perspective: 800; transform: "rotateX(12deg) rotateY(-18deg) skewX(4deg)"; scale: "-1 1"; } // 3D tilt, shear, flip (baked to bitmap on export)`,
   stroke: `strokes: [{ "width": 1, "color": "#333338", "align": "inside", "side": "all", "cap": "round", "join": "round", "dashArray": [4, 4] }] // gradient stroke: strokes: [{ "width": 2, "paint": { "type": "linear-gradient", "angle": 90, "stops": [{ "position": 0, "color": "#FF6A00" }, { "position": 1, "color": "#FFD27A" }] } }]`,
@@ -76,8 +77,9 @@ const SNIPPETS: Record<string, string> = {
 const SNIPPET_TAGS: Record<string, string[]> = {
   patch: ["patch", "props", "fills", "padding", "gap", "targetid", "edit"],
   "batch-patch": ["batch-patch", "batch", "patch", "query", "parentid", "type", "props", "color"],
+  recolor: ["recolor", "retheme", "theme", "replace", "bulk", "colour", "color", "map", "token", "swap", "fills", "strokes"],
+  style: ["style", "styles", "text style", "typography", "font", "fontfamily", "fontsize", "heading", "body", "upsert-style", "apply-style", "textstyleid", "fillstyleid", "shared", "doc.styles"],
   html: ["html", "embed", "iframe", "srcdoc", "alwayslive", "position", "side-by-side", "asset"],
-  "insert-html": ["insert-html", "html", "insert", "compile", "import", "layout", "flex", "gap", "padding"],
   paint: ["fills", "fill", "background", "paint", "solid", "gradient", "radial", "conic", "angular", "diamond", "color", "token"],
   pattern: ["pattern", "hatch", "stripe", "stripes", "crosshatch", "checker", "dots", "grid", "texture", "tile"],
   shader: ["shader", "shaders", "glsl", "webgl", "uniform", "uniforms", "mesh-gradient", "grain", "warp", "dither", "halftone", "liquid-metal", "upsert-shader"],

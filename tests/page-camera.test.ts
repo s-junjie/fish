@@ -82,7 +82,8 @@ describe("appendPage", () => {
     const doc = makeDoc([makePage("page_1")]);
     const { page: created } = appendPage(doc, camera);
 
-    expect(created.canvas).toEqual(doc.canvas);
+    expect(created.canvas).toEqual({ width: 100, height: 100 });
+    expect(created.background).toEqual({ type: "solid", color: "#000" });
     expect(created.children).toEqual([]);
   });
 

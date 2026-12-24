@@ -3,14 +3,6 @@ import type { PluginHostContext, PluginTransactionHandle } from "../../../core/p
 import { flattenElements, measureElement, resolvePageExportBounds } from "../../_host";
 import { buildSceneBrief } from "../../_shared/agent-core/brief";
 import { inspectElement, type Inspection } from "../../_shared/agent-core/inspect";
-import {
-  projectQueryHits,
-  queryNodes,
-  queryNodesGrouped,
-  type NodeQueryFilter,
-  type QueryField,
-  type QueryGroupBy
-} from "../../_shared/agent-core/query";
 import { lookupSchema } from "../../_shared/agent-core/schema-lookup";
 import { formatJsonErrorContext, parseLenientToolJson } from "../transport/tool-json";
 import { resolveHtmlAssetsInOps } from "./asset-resolver";
@@ -23,9 +15,9 @@ import {
 import { findElementById, getActivePage } from "../../_host";
 import { runCheckDesignTool } from "./check-design-tool";
 import { executeCommentsTool } from "./comment-tool";
+import { runQueryNodesTool } from "./query-nodes-tool";
 import { runFlatDslBatches } from "./dsl-exec";
 import { DSL_GUIDE_TOPICS, readDslGuideSection } from "./dsl-guide";
-import { applyBrowserInsertHtmlOp, hasRealDomLayout } from "./html-import-bridge";
 import { buildLayoutWarnings } from "./layout-receipt";
 import { resolvePageScope } from "./page-scope";
 import { rememberedToolPageId, rememberToolPage } from "./page-memory";
@@ -34,7 +26,6 @@ import {
   collectTouchedIds,
   resolveDslPageId,
   sandboxApplyOps,
-  sandboxValidateCandidate,
   type SandboxApplyResult,
   type SandboxFailure
 } from "./sandbox-commit";
@@ -144,7 +135,7 @@ function sanitizeInlinePayload(value: unknown, key = ""): unknown {
   return value;
 }
 
-function compactChildForAgent(c: Record<string, unknown>, depth: number): Record<string, unknown> {
+function compactChildForAgent(c: Record<string, unknown>, depth: number, full = false): Record<string, unknown> {
   if (depth <= 1) {
     return {
       id: c.id,
@@ -157,8 +148,9 @@ function compactChildForAgent(c: Record<string, unknown>, depth: number): Record
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(c)) {
     if (k === "children" && Array.isArray(v)) {
-      out.children = (v as Array<Record<string, unknown>>).slice(0, 24).map((child) => compactChildForAgent(child, depth - 1));
-      if (v.length > 24) out.childrenTruncated = v.length - 24;
+      const list = v as Array<Record<string, unknown>>;
+      out.children = (full ? list : list.slice(0, 24)).map((child) => compactChildForAgent(child, depth - 1, full));
+      if (!full && v.length > 24) out.childrenTruncated = v.length - 24;
       continue;
     }
     out[k] = sanitizeInlinePayload(v, k);
@@ -166,16 +158,16 @@ function compactChildForAgent(c: Record<string, unknown>, depth: number): Record
   return out;
 }
 
-function compactInspectionForAgent(found: Inspection, depth = 1): Inspection {
+function compactInspectionForAgent(found: Inspection, depth = 1, full = false): Inspection {
   if (!found.css) return found;
-  const maxChildren = depth > 1 ? 24 : 32;
+  const maxChildren = full ? Number.POSITIVE_INFINITY : depth > 1 ? 24 : 32;
   const cssCopy: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(found.css)) {
     if (k === "children" && Array.isArray(v)) {
       cssCopy.children = (v as Array<Record<string, unknown>>)
-        .slice(0, maxChildren)
-        .map((c) => compactChildForAgent(c, depth));
-      if (v.length > maxChildren) cssCopy.childrenTruncated = v.length - maxChildren;
+        .slice(0, full ? v.length : maxChildren)
+        .map((c) => compactChildForAgent(c, depth, full));
+      if (!full && v.length > maxChildren) cssCopy.childrenTruncated = v.length - maxChildren;
       continue;
     }
     cssCopy[k] = sanitizeInlinePayload(v, k);
@@ -247,18 +239,23 @@ async function runAgentTool(
     }
 
     case "inspect_node": {
-      const rawIds = Array.isArray(args.ids)
-        ? args.ids.filter((x): x is string => typeof x === "string" && Boolean(x.trim())).map((x) => x.trim()).slice(0, 6)
+      const allRawIds = Array.isArray(args.ids)
+        ? args.ids.filter((x): x is string => typeof x === "string" && Boolean(x.trim())).map((x) => x.trim())
         : [];
+      const rawIds = allRawIds.slice(0, 6);
+      const truncatedIds = allRawIds.length > 6 ? allRawIds.slice(6) : [];
       const singleId = typeof args.id === "string" ? args.id.trim() : "";
       if (!singleId && rawIds.length === 0) {
         return { ok: false, output: toolError("inspect_node requires `id` or `ids`", "Pass one element `id` or up to 6 `ids`; use query_nodes to find ids first.") };
       }
       const scope = resolvePageScope(doc, pageParam);
       if (!scope.ok) return { ok: false, output: toolError(scope.error, scope.hint, { pages: scope.pages }) };
-      const depth = typeof args.depth === "number" && Number.isFinite(args.depth)
-        ? Math.max(1, Math.min(4, Math.floor(args.depth)))
-        : 1;
+      const full = args.full === true;
+      const depth = full
+        ? 64
+        : typeof args.depth === "number" && Number.isFinite(args.depth)
+          ? Math.max(1, Math.min(8, Math.floor(args.depth)))
+          : 1;
       const includeInk = Boolean(args.includeInk);
       const formatOne = async (targetId: string) => {
         const found = inspectElement(doc, targetId, {
@@ -281,7 +278,7 @@ async function runAgentTool(
           }
         }
         if (args.format === "json") {
-          return { ...compactInspectionForAgent(found, depth), ...inkField };
+          return { ...compactInspectionForAgent(found, depth, full), ...inkField };
         }
         let targetEl = findElementById(getActivePage(scope.scoped).children, targetId);
         if (!targetEl && !pageParam) {
@@ -327,7 +324,17 @@ async function runAgentTool(
         }
         return {
           ok: true,
-          output: JSON.stringify({ count: nodes.length, nodes, ...(missing.length > 0 ? { missing } : {}) })
+          output: JSON.stringify({
+            count: nodes.length,
+            nodes,
+            ...(missing.length > 0 ? { missing } : {}),
+            ...(truncatedIds.length > 0
+              ? {
+                  truncatedIds,
+                  hint: `inspect_node caps batch size at 6; call inspect_node again for the remaining ${truncatedIds.length} id(s)`
+                }
+              : {})
+          })
         };
       }
       const item = await formatOne(singleId);
@@ -346,35 +353,7 @@ async function runAgentTool(
     }
 
     case "query_nodes": {
-      const scope = resolvePageScope(doc, pageParam ?? rememberedToolPageId(exec.host, doc));
-      if (!scope.ok) return { ok: false, output: toolError(scope.error, scope.hint, { pages: scope.pages }) };
-      const rawGroupBy = typeof args.groupBy === "string" && args.groupBy.trim() ? args.groupBy.trim() : undefined;
-      const VALID_GROUPS: ReadonlySet<string> = new Set(["type", "fill", "stroke", "fontSize", "parentId"]);
-      if (rawGroupBy && !VALID_GROUPS.has(rawGroupBy)) {
-        return {
-          ok: false,
-          output: toolError(
-            `Unknown groupBy "${rawGroupBy}"`,
-            "Pass groupBy as one of: type, fill, stroke, fontSize, parentId."
-          )
-        };
-      }
-      const VALID_FIELDS: ReadonlySet<string> = new Set(["id", "name", "type", "parentId", "box", "text", "fill", "stroke"]);
-      const fields = Array.isArray(args.fields)
-        ? args.fields.filter((f): f is QueryField => typeof f === "string" && VALID_FIELDS.has(f))
-        : undefined;
-      const filter: NodeQueryFilter = {
-        ...(args as NodeQueryFilter),
-        pageId: scope.page.id,
-        ...(fields && fields.length > 0 ? { fields } : {})
-      };
-      if (rawGroupBy) {
-        const grouped = queryNodesGrouped(doc, { ...filter, groupBy: rawGroupBy as QueryGroupBy });
-        return { ok: true, output: JSON.stringify(grouped) };
-      }
-      const hits = queryNodes(doc, filter);
-      const nodes = fields && fields.length > 0 ? projectQueryHits(hits, fields) : hits;
-      return { ok: true, output: JSON.stringify({ count: hits.length, nodes }) };
+      return runQueryNodesTool(args, exec, doc, pageParam);
     }
 
     case "edit_canvas": {
@@ -443,8 +422,20 @@ async function runAgentTool(
         fenced.length > 0
           ? fenced.map((f) => ({ code: f.code, page: f.page ?? effectivePageParam }))
           : [{ code: rawDsl, page: effectivePageParam }];
-      const run = await runFlatDslBatches(doc, batches, { pendingParents: exec.pendingParents });
-      if (run.appliedCount > 0) {
+      const dryRun = args.dryRun === true;
+      const atomic = args.atomic === true;
+      const pendingParents = exec.pendingParents;
+      const pendingSnapshot =
+        (dryRun || atomic) && pendingParents
+          ? new Map([...pendingParents].map(([k, v]) => [k, new Map(v)] as const))
+          : undefined;
+      const run = await runFlatDslBatches(doc, batches, { pendingParents });
+      const rolledBack = dryRun || (atomic && run.hadFailures);
+      if (rolledBack && pendingParents && pendingSnapshot) {
+        pendingParents.clear();
+        for (const [key, value] of pendingSnapshot) pendingParents.set(key, new Map(value));
+      }
+      if (!rolledBack && run.appliedCount > 0) {
         exec.setDoc(run.doc);
         exec.tx.preview(run.doc);
         exec.markDirty();
@@ -453,7 +444,7 @@ async function runAgentTool(
       const finalPageId =
         run.pageId ?? (effectivePageParam ? resolveDslPageId(run.doc, effectivePageParam) : undefined);
       const finalPage = finalPageId ? (run.doc.pages ?? []).find((page) => page.id === finalPageId) : undefined;
-      if (finalPage) rememberToolPage(exec.host, finalPage.id, run.doc);
+      if (finalPage && !rolledBack) rememberToolPage(exec.host, finalPage.id, run.doc);
       const pageInfo = finalPage
         ? { page: { id: finalPage.id, name: finalPage.name ?? finalPage.id } }
         : {};
@@ -463,17 +454,19 @@ async function runAgentTool(
       const layoutWarnings = run.appliedCount > 0 ? buildLayoutWarnings(run.doc, run.appliedIds) : [];
       const warnings = run.warnings.slice(0, 8);
       const adapted = run.adapted;
+      const dryInfo = dryRun
+        ? { dryRun: true, wouldApplyCount: run.appliedCount, wouldApplyIds: [...run.appliedIds] }
+        : {};
       if (!run.hadFailures) {
         return {
           ok: true,
-          mutating: true,
+          mutating: !dryRun,
           output: JSON.stringify({
             ok: true,
-            appliedCount: run.appliedCount,
+            ...(dryRun ? dryInfo : { appliedCount: run.appliedCount, appliedIds: [...run.appliedIds] }),
             failedCount: 0,
             skippedCount: 0,
-            appliedIds: [...run.appliedIds],
-            visualChanged: run.visualChanged,
+            visualChanged: dryRun ? false : run.visualChanged,
             ...pageInfo,
             ...(adapted.length > 0 ? { adapted } : {}),
             ...(warnings.length > 0 ? { warnings } : {}),
@@ -490,32 +483,36 @@ async function runAgentTool(
         run.keptLines && (run.appliedCount > 8 || run.keptLines.length > 60)
           ? `${run.appliedCount} blocks`
           : `${run.keptLines ?? ""}${idPreview}`;
-      const baseHint = run.keptLines
-        ? `Fix and send only ${run.failedLines ?? "the failed lines"} in the next edit_canvas call. Already committed and kept (do NOT re-emit): ${keptSummary}.`
-        : `Nothing was applied. Fix ${run.failedLines ?? "the errors below"} and retry edit_canvas.`;
-      const errorMsg =
-        run.appliedCount > 0
+      const baseHint = rolledBack
+        ? `${dryRun ? "Dry run — nothing was applied." : "Atomic batch rolled back — nothing was applied."} Fix ${run.failedLines ?? "the errors below"} and retry edit_canvas.`
+        : run.keptLines
+          ? `Fix and send only ${run.failedLines ?? "the failed lines"} in the next edit_canvas call. Already committed and kept (do NOT re-emit): ${keptSummary}.`
+          : `Nothing was applied. Fix ${run.failedLines ?? "the errors below"} and retry edit_canvas.`;
+      const errorMsg = rolledBack
+        ? `Flat DSL ${dryRun ? "dry run" : "atomic batch"} failed: ${run.failedCount} failed, ${run.skippedCount} skipped; nothing was applied.`
+        : run.appliedCount > 0
           ? `Flat DSL partially applied: ${run.appliedCount} applied, ${run.failedCount} failed, ${run.skippedCount} skipped.`
           : `Flat DSL failed: ${run.failedCount} failed, ${run.skippedCount} skipped.`;
       return {
         ok: false,
-        mutating: true,
+        mutating: !rolledBack,
         output: JSON.stringify({
           ok: false,
           error: errorMsg,
           hint: truncHint ? `${baseHint} ${truncHint}` : baseHint,
-          appliedCount: run.appliedCount,
+          ...(rolledBack ? { rolledBack: true } : {}),
+          ...(dryRun ? dryInfo : rolledBack ? { appliedCount: 0, wouldApplyCount: run.appliedCount } : { appliedCount: run.appliedCount }),
           failedCount: run.failedCount,
           skippedCount: run.skippedCount,
-          visualChanged: run.visualChanged,
+          visualChanged: rolledBack ? false : run.visualChanged,
           ...pageInfo,
-          ...(run.appliedIds.size > 0 ? { appliedIds: [...run.appliedIds] } : {}),
+          ...(!rolledBack && run.appliedIds.size > 0 ? { appliedIds: [...run.appliedIds] } : {}),
           ...(adapted.length > 0 ? { adapted } : {}),
           ...(warnings.length > 0 ? { warnings } : {}),
           ...(layoutWarnings.length > 0 ? { layoutWarnings } : {}),
-          ...(run.keptLines ? { keptLines: run.keptLines } : {}),
+          ...(!rolledBack && run.keptLines ? { keptLines: run.keptLines } : {}),
           ...(run.failedLines ? { failedLines: run.failedLines } : {}),
-          ...(truncated ? { truncated: true } : {}),
+          ...(truncated && !dryRun && !atomic ? { truncated: true } : {}),
           failed: run.failed
         })
       };
@@ -561,97 +558,6 @@ async function runAgentTool(
       const baseDoc = pageScope.scoped;
       const renamedOps = applyKnownRenames(parsedOps.ops);
       const assetResolved = await resolveHtmlAssetsInOps(baseDoc, renamedOps.ops);
-      const hasHtmlOp = assetResolved.ops.some(
-        (op) => Boolean(op) && typeof op === "object" && (op as Record<string, unknown>).op === "insert-html"
-      );
-
-      if (hasHtmlOp && hasRealDomLayout()) {
-        let workingDoc = assetResolved.doc;
-        const allOutcomes: OpOutcome[] = [];
-        let pendingBatch: unknown[] = [];
-
-        const flushBatch = (): { ok: true } | { ok: false; output: string } => {
-          if (pendingBatch.length === 0) return { ok: true };
-          const batchRes = sandboxApplyOps(workingDoc, pendingBatch);
-          pendingBatch = [];
-          allOutcomes.push(...batchRes.outcomes);
-          if (!batchRes.ok) {
-            return {
-              ok: false,
-              output: rejectedBatchOutput(batchRes, { outcomes: allOutcomes })
-            };
-          }
-          workingDoc = batchRes.doc;
-          return { ok: true };
-        };
-
-        for (let idx = 0; idx < assetResolved.ops.length; idx += 1) {
-          const op = assetResolved.ops[idx];
-          if (op && typeof op === "object" && (op as Record<string, unknown>).op === "insert-html") {
-            const flushed = flushBatch();
-            if (!flushed.ok) return { ok: false, mutating: true, output: flushed.output };
-            const htmlRes = await applyBrowserInsertHtmlOp(workingDoc, op as Record<string, unknown>, idx, exec.signal);
-            allOutcomes.push(htmlRes.outcome);
-            if (!htmlRes.ok) {
-              return {
-                ok: false,
-                mutating: true,
-                output: toolError(htmlRes.outcome.detail || "insert-html failed", "Simplify the HTML or split it into smaller sections and retry.", {
-                  sandboxRejected: true,
-                  outcomes: allOutcomes,
-                  errors: [{ ...(htmlRes.outcome.id ? { elementId: htmlRes.outcome.id } : {}), message: htmlRes.outcome.detail }]
-                })
-              };
-            }
-            const htmlTouched = new Set<string>(htmlRes.outcome.id ? [htmlRes.outcome.id] : []);
-            const validatedHtml = sandboxValidateCandidate(workingDoc, htmlRes.doc, htmlTouched);
-            if (!validatedHtml.ok) {
-              return {
-                ok: false,
-                mutating: true,
-                output: rejectedBatchOutput(validatedHtml, { outcomes: allOutcomes }, "Sandbox rejected the HTML result")
-              };
-            }
-            workingDoc = validatedHtml.doc;
-          } else {
-            pendingBatch.push(op);
-          }
-        }
-
-        const tail = flushBatch();
-        if (!tail.ok) return { ok: false, mutating: true, output: tail.output };
-
-        const restored = pageScope.restore(workingDoc);
-        exec.setDoc(restored);
-        exec.tx.preview(restored);
-        exec.markDirty();
-        rememberToolPage(exec.host, pageScope.page.id, restored);
-        const batchTouched = collectTouchedIds(assetResolved.ops, allOutcomes);
-        exec.recordTouchedIds?.(batchTouched);
-        return {
-          ok: true,
-          mutating: true,
-          output: JSON.stringify({
-            ok: true,
-            applied: allOutcomes.length,
-            outcomes: compactOutcomes(allOutcomes),
-            ...(renamedOps.renamed.length > 0 ? { renamed: renamedOps.renamed } : {}),
-            ...(assetResolved.resolvedIcons > 0 || assetResolved.resolvedPhotos > 0 || (assetResolved.resolvedVideos ?? 0) > 0
-              ? {
-                  assetsResolved: {
-                    icons: assetResolved.resolvedIcons,
-                    photos: assetResolved.resolvedPhotos,
-                    ...(assetResolved.embeddedPhotos > 0 ? { embeddedPhotos: assetResolved.embeddedPhotos } : {}),
-                    ...(assetResolved.remotePhotos > 0 ? { remotePhotos: assetResolved.remotePhotos } : {}),
-                    ...(assetResolved.resolvedVideos ? { videos: assetResolved.resolvedVideos } : {})
-                  }
-                }
-              : {}),
-            ...(assetResolved.unresolved.length > 0 ? { unresolvedAssets: assetResolved.unresolved } : {})
-          })
-        };
-      }
-
       const res = sandboxApplyOps(assetResolved.doc, assetResolved.ops);
       if (!res.ok) {
         return {

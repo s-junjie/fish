@@ -96,6 +96,7 @@ export interface AgentStrings {
   traceOutput: string;
   retryAction: string;
   queuedNotice: string;
+  queuedSendNow: string;
   continuePrompt: string;
   imageOnlyPrompt: string;
   modelSearchPlaceholder: string;
@@ -162,6 +163,31 @@ export interface AgentStrings {
   mcpAgentIdle: string;
   mcpBadgeLive: string;
   mcpBadgeActive: string;
+  acpPresetLabel: string;
+  acpCommandLabel: string;
+  acpCommandPlaceholder: string;
+  acpArgsLabel: string;
+  acpArgsPlaceholder: string;
+  acpCwdLabel: string;
+  acpCwdPlaceholder: string;
+  acpLocalHint: string;
+  acpTestAction: string;
+  acpTesting: string;
+  acpConnected: (agent: string) => string;
+  acpCommandRequired: string;
+  acpBridgeRequired: string;
+  acpBridgeOutdated: string;
+  acpStartFailed: string;
+  acpPromptFailed: string;
+  acpPermissionHeading: string;
+  acpPermissionFallback: string;
+  acpPresets: {
+    antigravity: string;
+    codex: string;
+    deepseek: string;
+    opencode: string;
+    custom: string;
+  };
   providers: {
     openai: string;
     anthropic: string;
@@ -169,6 +195,7 @@ export interface AgentStrings {
     gemini: string;
     openrouter: string;
     custom: string;
+    acp: string;
   };
 }
 
@@ -278,6 +305,7 @@ const en: AgentStrings = {
   traceOutput: "Output",
   retryAction: "Retry",
   queuedNotice: "Queued for next turn",
+  queuedSendNow: "Send now",
   continuePrompt: "continue",
   imageOnlyPrompt: "Recreate or refine based on this reference image.",
   modelSearchPlaceholder: "Filter models…",
@@ -367,13 +395,39 @@ const en: AgentStrings = {
   mcpAgentIdle: "Waiting for an external agent",
   mcpBadgeLive: "MCP · Live",
   mcpBadgeActive: "MCP · Active",
+  acpPresetLabel: "Agent Framework",
+  acpCommandLabel: "CLI Command",
+  acpCommandPlaceholder: "agy / codex-acp / dsh / opencode",
+  acpArgsLabel: "Arguments",
+  acpArgsPlaceholder: "acp",
+  acpCwdLabel: "Working Directory (optional)",
+  acpCwdPlaceholder: "Defaults to document folder",
+  acpLocalHint: "Runs locally via fish-mcp-bridge over ACP and auto-injects the FISH MCP server. Uses your local CLI sign-in without storing API keys.",
+  acpTestAction: "Test Local Agent",
+  acpTesting: "Testing…",
+  acpConnected: (agent) => `Connected · ${agent}`,
+  acpCommandRequired: "Enter a local ACP CLI command in Settings first.",
+  acpBridgeRequired: "Local bridge not running. Start `node packages/fish-mcp-bridge/dist/index.js serve` first.",
+  acpBridgeOutdated: "Running fish-mcp-bridge is outdated and lacks ACP support. Restart it with the latest build.",
+  acpStartFailed: "Failed to start local ACP agent session.",
+  acpPromptFailed: "ACP agent turn failed.",
+  acpPermissionHeading: "Permission Required",
+  acpPermissionFallback: "Tool call approval",
+  acpPresets: {
+    antigravity: "Antigravity (agy)",
+    codex: "Codex (codex-acp)",
+    deepseek: "DeepSeek Harness (dsh)",
+    opencode: "OpenCode",
+    custom: "Custom ACP CLI"
+  },
   providers: {
     openai: "OpenAI",
     anthropic: "Anthropic",
     deepseek: "DeepSeek",
     gemini: "Gemini",
     openrouter: "OpenRouter",
-    custom: "Custom"
+    custom: "Custom",
+    acp: "Local Agent (ACP)"
   }
 };
 

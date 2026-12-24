@@ -12,9 +12,10 @@ export function summarizeStepDetail(tool: string, rawOutput: string, ok: boolean
       if (applied > 0 || failed > 0 || skipped > 0) return strings.dslPartialSummary(applied, failed, skipped);
       return typeof parsed.error === "string" && parsed.error ? parsed.error.slice(0, 96) : strings.sandboxRejected;
     }
-    if (tool === "apply_ops") {
-      if (ok && typeof parsed.applied === "number") return strings.stepOpsApplied(parsed.applied);
-      if (ok && Array.isArray(parsed.outcomes)) return strings.stepOpsApplied(parsed.outcomes.length);
+    if (tool === "check_design" && typeof parsed.errorCount === "number") {
+      return strings.stepCheckCounts(parsed.errorCount, typeof parsed.warningCount === "number" ? parsed.warningCount : 0);
+    }
+    if (!ok) {
       const repairs = Array.isArray(parsed.lossyRepairs)
         ? (parsed.lossyRepairs as Array<{ message?: unknown }>)
         : [];
@@ -29,12 +30,8 @@ export function summarizeStepDetail(tool: string, rawOutput: string, ok: boolean
         (typeof firstFailedOutcome?.detail === "string" && firstFailedOutcome.detail) ||
         (typeof parsed.error === "string" && parsed.error) ||
         "";
-      return reason ? reason.slice(0, 96) : strings.sandboxRejected;
+      if (reason) return reason.slice(0, 96);
     }
-    if (tool === "check_design" && typeof parsed.errorCount === "number") {
-      return strings.stepCheckCounts(parsed.errorCount, typeof parsed.warningCount === "number" ? parsed.warningCount : 0);
-    }
-    if (!ok && typeof parsed.error === "string") return parsed.error.slice(0, 96);
   } catch {
   }
   return ok ? strings.stepOk : strings.stepError;

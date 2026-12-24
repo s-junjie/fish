@@ -54,8 +54,35 @@ export function normalizeElementStateStyle(
     else if (Array.isArray(el.strokes) && el.strokes.length === 0) out.strokes = [];
   }
 
-  if (el.effects !== undefined) {
-    out.effects = normalizeEffects(el.effects, `${path}/effects`, repairs);
+  const effects = el.effects !== undefined ? normalizeEffects(el.effects, `${path}/effects`, repairs) : [];
+
+  const backdropFilterRaw = el["backdrop-filter"] ?? el.backdropFilter;
+  if (
+    authoredHooks &&
+    typeof backdropFilterRaw === "string" &&
+    backdropFilterRaw.trim() &&
+    backdropFilterRaw.trim() !== "none"
+  ) {
+    const parsed = authoredHooks.parseFilterValue(backdropFilterRaw);
+    if (parsed.blur !== undefined && parsed.blur > 0) {
+      effects.push({ type: "backdrop-blur", blur: parsed.blur, enabled: true });
+    }
+  }
+
+  const boxShadowRaw = el.boxShadow ?? el["box-shadow"];
+  if (authoredHooks && typeof boxShadowRaw === "string" && boxShadowRaw.trim() && boxShadowRaw.trim() !== "none") {
+    const bsEffects = authoredHooks.normalizeBoxShadow(boxShadowRaw);
+    if (bsEffects && bsEffects.length) effects.push(...bsEffects);
+  }
+
+  const textShadowRaw = el.textShadow ?? el["text-shadow"];
+  if (authoredHooks && typeof textShadowRaw === "string" && textShadowRaw.trim() && textShadowRaw.trim() !== "none") {
+    const tsEffects = authoredHooks.normalizeBoxShadow(textShadowRaw);
+    if (tsEffects && tsEffects.length) effects.push(...tsEffects);
+  }
+
+  if (effects.length > 0 || el.effects !== undefined) {
+    out.effects = effects;
   }
 
   const opacity = opacityValue(el.opacity);
@@ -65,7 +92,7 @@ export function normalizeElementStateStyle(
   if (blend.mode) out.blendMode = blend.mode;
   else reportRefusedBlendMode(blend, "element", `${path}/blendMode`, repairs);
 
-  if (el.borderRadius !== undefined) {
+  if (el.borderRadius !== undefined || el["border-radius"] !== undefined) {
     applyNormalizedBorderRadius(el, out, path, repairs, box ?? { width: 0, height: 0 });
   }
 

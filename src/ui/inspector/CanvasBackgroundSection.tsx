@@ -1,5 +1,5 @@
-import { DesignDocument, CanvasSpec } from "../../core/dsl/types";
-import { getActivePage, updateActivePage } from "../../core/dsl/document-ops";
+import { DesignDocument, Paint } from "../../core/dsl/types";
+import { getActivePage, pageBackgroundOf, updatePageCanvas } from "../../core/dsl/document-ops";
 import { DEFAULT_CANVAS_BACKGROUND } from "../../core/dsl/defaults";
 import { colorTokenColor } from "../../core/interactions/token-ops";
 import { ColorField } from "../ColorField";
@@ -26,7 +26,7 @@ export function CanvasBackgroundSection({
 }: CanvasBackgroundSectionProps) {
   const theme = useSignalValue(uiTheme);
   const activePage = getActivePage(doc);
-  const activeBg = activePage.canvas?.background || doc.canvas.background;
+  const activeBg = pageBackgroundOf(activePage, doc);
   const usesDefault =
     !activeBg ||
     (activeBg.type === "solid" &&
@@ -51,22 +51,19 @@ export function CanvasBackgroundSection({
           onDragStart?.();
           ensureDocToken(docRef, token);
           const color = colorTokenColor(token, docRef.current.activeTheme, docRef.current.tokens);
-          const newBg: CanvasSpec["background"] = { type: "solid", color, tokenId: token.id };
-          const next = updateActivePage(docRef.current, (p) => ({
-            canvas: { ...p.canvas, background: newBg }
-          }));
+          const newBg: Paint = { type: "solid", color, tokenId: token.id };
+          const curPage = getActivePage(docRef.current);
+          const next = updatePageCanvas(docRef.current, curPage.id, { background: newBg });
           setDoc(() => next);
           onDragEnd?.();
         }}
         onDetachToken={() => {
           const curPage = getActivePage(docRef.current);
-          const curBg = curPage.canvas?.background || docRef.current.canvas.background;
+          const curBg = pageBackgroundOf(curPage, docRef.current);
           if (!curBg || curBg.type !== "solid" || !curBg.tokenId) return;
           onDragStart?.();
           const { tokenId: _tokenId, ...rest } = curBg;
-          const next = updateActivePage(docRef.current, (p) => ({
-            canvas: { ...p.canvas, background: rest }
-          }));
+          const next = updatePageCanvas(docRef.current, curPage.id, { background: rest });
           setDoc(() => next);
           onDragEnd?.();
         }}
@@ -74,10 +71,9 @@ export function CanvasBackgroundSection({
         onGestureEnd={onDragEnd}
         onChange={(col) => {
           onDragStart?.();
-          const newBg: CanvasSpec["background"] = { type: "solid", color: col };
-          const next = updateActivePage(docRef.current, (p) => ({
-            canvas: { ...p.canvas, background: newBg }
-          }));
+          const newBg: Paint = { type: "solid", color: col };
+          const curPage = getActivePage(docRef.current);
+          const next = updatePageCanvas(docRef.current, curPage.id, { background: newBg });
           setDoc(() => next);
         }}
         onCommit={() => {

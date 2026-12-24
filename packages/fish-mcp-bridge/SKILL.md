@@ -33,17 +33,15 @@ If the `fish` MCP tools are not available yet, configure `fish-mcp-bridge`:
    - Run `npx -y fish-mcp-bridge open ./design.fish.html` to host the file and open it in the browser (if the file does not exist yet, it automatically creates a blank one from the latest release).
    - Wait for the user to click **Allow** in the FISH top banner.
    - Call `list_open_documents` again until `connected: true`; use `attach_document` to pick a document when several are open.
-3. When connected, start with `get_brief`.
+3. When connected, `attach_document` returns the scene brief.
 
 ## Workflow
 
-1. For a new design, ask a short 3-question intake: goal, layout/size, and existing assets. Do not re-ask anything already in `get_brief`.
-2. Inspect first with `get_brief` / `query_nodes` / `inspect_node`. Before guessing unfamiliar DSL syntax, properties, enums, or ops, use `schema_lookup` (batch queries in one call).
-3. Draw and edit with `edit_canvas` in 1–4 KB batches. Follow the returned `appliedIds` / `failed`; never resend already-committed blocks.
-4. Import local or remote images with `import_asset` and use the returned `assetId` for `photo` / image fills. Never draw `<path>` shapes pretending to be real photos or third-party logos.
-5. After every batch, run `check_design`; inspect the result visually with `capture_preview` (add `annotations: true` to see `#id` badges).
-6. Deliver files with `export_artifact`: pass `outputPath` for an atomic disk write, or receive PNG/SVG directly.
-7. Finish with 1–2 plain sentences and never claim checks you did not run.
+Once attached, the connected FISH instance supplies your instructions and tool schemas; follow them. This file only covers what is needed before that point.
+
+- Use the shared tools (`get_brief`, `query_nodes`, `inspect_node`, `schema_lookup`, `edit_canvas`, `check_design`, `capture_preview`, `manage_comments`) as their descriptions direct.
+- Import local or remote images with `import_asset` and pass the returned `assetId` to `photo` or image fills. Never draw `<path>` shapes pretending to be real photos or third-party logos.
+- Deliver files with `export_artifact`: pass `outputPath` for an atomic disk write, or receive PNG/SVG directly.
 
 ## Tools
 

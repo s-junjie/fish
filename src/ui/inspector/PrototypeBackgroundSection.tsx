@@ -1,5 +1,11 @@
 import type { CanvasSpec, DesignDocument } from "../../core/dsl/types";
-import { getActivePage, updatePageCanvas } from "../../core/dsl/document-ops";
+import {
+  getActivePage,
+  pageBackgroundOf,
+  pagePresentBackdropOf,
+  pagePresentBackgroundOf,
+  updatePageCanvas
+} from "../../core/dsl/document-ops";
 import { DEFAULT_CANVAS_BACKGROUND } from "../../core/dsl/defaults";
 import { t } from "../../i18n";
 import { CheckRow } from "../CheckRow";
@@ -20,10 +26,10 @@ export function PrototypeBackgroundSection({
   onDragEnd
 }: PrototypeBackgroundSectionProps) {
   const page = getActivePage(doc);
-  const canvas = page.canvas ?? doc.canvas;
-  const bound = canvas.presentBackground === true;
-  const canvasColor = canvas.background?.type === "solid" ? canvas.background.color : DEFAULT_CANVAS_BACKGROUND;
-  const backdrop = canvas.presentBackdrop;
+  const bound = pagePresentBackgroundOf(page, doc) === true;
+  const bg = pageBackgroundOf(page, doc);
+  const canvasColor = bg?.type === "solid" ? bg.color : DEFAULT_CANVAS_BACKGROUND;
+  const backdrop = pagePresentBackdropOf(page, doc);
   const value = bound
     ? canvasColor
     : backdrop?.type === "solid"

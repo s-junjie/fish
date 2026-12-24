@@ -12,6 +12,7 @@ import type {
 import { compileRenderScene, diffSceneDirtyRects } from "../src/core/engine/scene-graph";
 import { colorFilterToCss, paintDropShadows, paintInnerShadows, releaseEffectScratchSurfaces } from "../src/core/engine/canvas2d-effects";
 import { paintNodeList, releaseGroupScratchSurfaces } from "../src/core/engine/canvas2d-group";
+import { applyDeviceTransform } from "../src/core/engine/canvas2d-painter";
 import { isEllipticalRadialGradient, paintDiamondGradient, createPatternStyle } from "../src/core/engine/canvas2d-patterns";
 import { invalidateTextLayoutCache, paintTextNode } from "../src/core/engine/canvas2d-text";
 import { BitmapCache } from "../src/core/engine/bitmap-cache";
@@ -1287,5 +1288,127 @@ describe("Canvas 2D rendering parity", () => {
       { knockOutInterior: false, opaqueBaseFill: true, width: 120, height: 80 }
     );
     expect(fillsUsed).toEqual(["#000000"]);
+  });
+  it("snaps axis-aligned box nodes to the device pixel grid and leaves rotated or sub-pixel boxes on their exact matrix", () => {
+    let last: number[] = [];
+    const ctx: any = {
+      setTransform: (...args: number[]) => {
+        last = args;
+      }
+    };
+    const scale = 1.8461538;
+    const originY = -20.923 / scale;
+    const straight = { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 };
+    applyDeviceTransform(ctx, straight, 390, 261, scale, 0, originY, true);
+    expect(last[0]).toBeCloseTo(720 / 390, 6);
+    expect(last[1]).toBe(0);
+    expect(last[2]).toBe(0);
+    expect(last[3]).toBeCloseTo(482 / 261, 6);
+    expect(last[4]).toBe(0);
+    expect(last[5]).toBe(21);
+    expect(last[4] + last[0] * 390).toBe(720);
+    expect(last[5] + last[3] * 261).toBe(503);
+
+    applyDeviceTransform(ctx, straight, 390, 261, scale, 0, originY, false);
+    expect(last[0]).toBe(scale);
+    expect(last[3]).toBe(scale);
+    expect(last[5]).toBeCloseTo(20.923, 6);
+
+    const rotated = { a: 0.866, b: 0.5, c: -0.5, d: 0.866, e: 12.3, f: 45.6 };
+    applyDeviceTransform(ctx, rotated, 100, 100, 1.5, 0, 0, true);
+    expect(last[0]).toBeCloseTo(1.299, 6);
+    expect(last[1]).toBeCloseTo(0.75, 6);
+    expect(last[4]).toBeCloseTo(18.45, 6);
+    expect(last[5]).toBeCloseTo(68.4, 6);
+
+    applyDeviceTransform(ctx, straight, 390, 0.1, scale, 0, originY, true);
+    expect(last[3]).toBe(scale);
+    expect(last[5]).toBeCloseTo(20.923, 6);
+  });
+
+  it("paints abutting axis-aligned rects with one shared snapped device edge so fractional-scale renders leave no seam", () => {
+    const phone: FrameElement = {
+      id: "phone",
+      type: "frame",
+      x: 100,
+      y: 100,
+      width: 390,
+      height: 844,
+      fills: [{ type: "solid", color: "#DCE4EA" }],
+      children: [
+        { id: "header", type: "rect", x: 0, y: 0, width: 390, height: 261, fills: [{ type: "solid", color: "#DCE4EA" }] },
+        { id: "photo", type: "rect", x: 0, y: 261, width: 390, height: 583, fills: [{ type: "solid", color: "#1A1A1A" }] }
+      ]
+    };
+    const doc = makeDoc([phone]);
+    const scene = compileRenderScene(doc, doc.pages[0].children);
+
+    const prevPath = (globalThis as any).Path2D;
+    (globalThis as any).Path2D = class {
+      constructor(_d?: string) {}
+    };
+    try {
+      const fills: number[][] = [];
+      const stack: number[][] = [];
+      let cur = [1, 0, 0, 1, 0, 0];
+      const ctx: any = {
+        canvas: { width: 720, height: 1600 },
+        globalAlpha: 1,
+        globalCompositeOperation: "source-over",
+        fillStyle: "#000",
+        strokeStyle: "#000",
+        lineWidth: 1,
+        filter: "none",
+        imageSmoothingEnabled: true,
+        imageSmoothingQuality: "medium",
+        save: () => {
+          stack.push([...cur]);
+        },
+        restore: () => {
+          const prev = stack.pop();
+          if (prev) cur = prev;
+        },
+        setTransform: (a: number, b: number, c: number, d: number, e: number, f: number) => {
+          cur = [a, b, c, d, e, f];
+        },
+        getTransform: () => ({ a: cur[0], b: cur[1], c: cur[2], d: cur[3], e: cur[4], f: cur[5] }),
+        clip: () => {},
+        fill: () => {
+          fills.push([...cur]);
+        },
+        stroke: () => {},
+        drawImage: () => {},
+        setLineDash: () => {},
+        clearRect: () => {},
+        fillRect: () => {},
+        createLinearGradient: () => ({ addColorStop: () => {} }),
+        createRadialGradient: () => ({ addColorStop: () => {} })
+      };
+      const zoom = 360 / 390;
+      const originY = 100 - 10.461538461538453 / zoom;
+      paintNodeList(ctx, scene.nodes.map((n) => n.index), {
+        scene,
+        bitmaps: new BitmapCache(),
+        targetCanvas: ctx.canvas,
+        tileOriginX: 100,
+        tileOriginY: originY,
+        worldScale: zoom * 2
+      });
+
+      expect(fills.length).toBe(3);
+      for (const t of fills) {
+        expect(Number.isInteger(t[4])).toBe(true);
+        expect(Number.isInteger(t[5])).toBe(true);
+        expect(Number.isInteger(t[4] + t[0] * 390)).toBe(true);
+      }
+      const frameBottom = fills[0][5] + fills[0][3] * 844;
+      expect(Number.isInteger(frameBottom)).toBe(true);
+      const headerBottom = fills[1][5] + fills[1][3] * 261;
+      expect(Number.isInteger(headerBottom)).toBe(true);
+      expect(fills[2][5]).toBe(headerBottom);
+      expect(Number.isInteger(fills[2][5] + fills[2][3] * 583)).toBe(true);
+    } finally {
+      (globalThis as any).Path2D = prevPath;
+    }
   });
 });

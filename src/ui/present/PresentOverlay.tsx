@@ -3,6 +3,7 @@ import { DesignDocument, DesignElement, Interaction, Page, SlideSpec } from "../
 import { presentationBackdrop } from "../../core/presentation/backdrop";
 import { mergeStageAllElements, PresentationFrame } from "../../core/presentation/frames";
 import { interactionTriggerOf } from "../../core/dsl/interactions";
+import { BitmapCache } from "../../core/engine/bitmap-cache";
 import type { RenderScene } from "../../core/engine/scene-graph";
 import { runInteractions } from "../../core/prototype/engine";
 import { ActiveOverlay } from "../../core/prototype/session";
@@ -73,6 +74,15 @@ const CLICK_DRAG_THRESHOLD_PX = 6;
 
 const BACK_ZONE = 0.3;
 
+function hasMediaElement(elements: readonly DesignElement[]): boolean {
+  for (let i = 0; i < elements.length; i++) {
+    const el = elements[i];
+    if (el.type === "html" || el.type === "video") return true;
+    if ("children" in el && Array.isArray(el.children) && hasMediaElement(el.children)) return true;
+  }
+  return false;
+}
+
 export function PresentOverlay({
   frame,
   index,
@@ -100,7 +110,16 @@ export function PresentOverlay({
   onSelectPage
 }: PresentOverlayProps) {
   const screenRef = useRef<HTMLDivElement>(null);
+  const sharedBitmapsRef = useRef<BitmapCache | null>(null);
+  if (!sharedBitmapsRef.current) sharedBitmapsRef.current = new BitmapCache();
+  const sharedBitmaps = sharedBitmapsRef.current;
   const mainStageContainerRef = useRef<HTMLDivElement | null>(null);
+  const outStageElRef = useRef<HTMLDivElement | null>(null);
+  const outSnapshotHostRef = useRef<HTMLDivElement | null>(null);
+  const outSnapshotCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const prevOutgoingRef = useRef<PresentationFrame | null>(null);
+  const useOutSnapshotRef = useRef(false);
+  const inStageElRef = useRef<HTMLDivElement | null>(null);
   const mainStageSceneRef = useRef<RenderScene | null>(null);
   const overlayStagesRef = useRef<Map<string, OverlayStageRegistration>>(new Map());
   const scaleButtonRef = useRef<HTMLButtonElement>(null);
@@ -140,7 +159,10 @@ export function PresentOverlay({
   const fullscreenHost = useRefEffect<HTMLDivElement>(() => {
     const sync = () => setIsFullscreen(Boolean(document.fullscreenElement));
     document.addEventListener("fullscreenchange", sync);
-    return () => document.removeEventListener("fullscreenchange", sync);
+    return () => {
+      document.removeEventListener("fullscreenchange", sync);
+      sharedBitmaps.clear();
+    };
   });
 
   const resetAutoHide = useCallback(() => {
@@ -309,12 +331,60 @@ export function PresentOverlay({
     [onJumpToFrame, onOpenOverlay, onSwapOverlay, onCloseOverlay, onChangeTo, onBack, scrollTo]
   );
 
-  const mainPan = fit ? { x: fit.pan.x + paint.inShift.x, y: fit.pan.y - scrollY + paint.inShift.y } : { x: 0, y: 0 };
+  const baseMainPan = useMemo(
+    () => (fit ? { x: fit.pan.x, y: fit.pan.y - scrollY } : { x: 0, y: 0 }),
+    [fit?.pan.x, fit?.pan.y, scrollY]
+  );
+  const baseOutPan = useMemo(
+    () => (fitOut ? { x: fitOut.pan.x, y: fitOut.pan.y } : { x: 0, y: 0 }),
+    [fitOut?.pan.x, fitOut?.pan.y]
+  );
+  const mainPan = { x: baseMainPan.x + paint.inShift.x, y: baseMainPan.y + paint.inShift.y };
   const mainZoom = fit?.zoom ?? 1;
   const mainPanRef = useRef(mainPan);
   mainPanRef.current = mainPan;
   const mainZoomRef = useRef(mainZoom);
   mainZoomRef.current = mainZoom;
+  const animConfigRef = useRef({ motion: resolved, travel, baseMainPan });
+  animConfigRef.current = { motion: resolved, travel, baseMainPan };
+
+  const transitionAnimHost = useRefEffect<HTMLDivElement>(() => {
+    if (!transition.onProgress || !transition.outgoing || !resolved || resolved.transition === "morph") return;
+    return transition.onProgress((p) => {
+      const cfg = animConfigRef.current;
+      if (!cfg.motion) return;
+      const nextPaint = slidePaint(
+        cfg.motion.transition,
+        cfg.motion.direction,
+        p,
+        cfg.travel.width,
+        cfg.travel.height,
+        cfg.motion.reversed
+      );
+      const outEl = useOutSnapshotRef.current ? outSnapshotHostRef.current : outStageElRef.current;
+      if (outEl) {
+        outEl.style.transform = `translate3d(${nextPaint.outShift.x}px, ${nextPaint.outShift.y}px, 0)`;
+        outEl.style.opacity = String(nextPaint.outOpacity);
+      }
+      const inEl = inStageElRef.current;
+      if (inEl) {
+        inEl.style.transform = `translate3d(${nextPaint.inShift.x}px, ${nextPaint.inShift.y}px, 0)`;
+        inEl.style.opacity = String(nextPaint.inOpacity);
+      }
+      mainPanRef.current = {
+        x: cfg.baseMainPan.x + nextPaint.inShift.x,
+        y: cfg.baseMainPan.y + nextPaint.inShift.y
+      };
+    });
+  }, [transition.onProgress, transition.outgoing, resolved]);
+
+  const mainStageHost = useMemo(
+    () =>
+      mergeRefs(stageVideoHost, (el: HTMLDivElement | null) => {
+        inStageElRef.current = el;
+      }),
+    [stageVideoHost]
+  );
 
   const handleOverlayStageUpdate = useCallback((reg: OverlayStageRegistration) => {
     const prev = overlayStagesRef.current.get(reg.id);
@@ -382,12 +452,65 @@ export function PresentOverlay({
       }),
     [triggers.stageHost, statesHost, sizeHost]
   );
+  const gestureStageHost = useMemo(
+    () => mergeRefs(triggers.gestureHost, transitionAnimHost),
+    [triggers.gestureHost, transitionAnimHost]
+  );
 
   const renderedElements = useMemo(() => applyStates(scrolledElements), [applyStates, scrolledElements]);
   const renderedAllElements = useMemo(() => applyStates(stageAllElements), [applyStates, stageAllElements]);
+  if (transition.outgoing !== prevOutgoingRef.current) {
+    prevOutgoingRef.current = transition.outgoing;
+    if (transition.outgoing && !hasMediaElement(transition.outgoing.elements)) {
+      const mainCanvas = mainStageContainerRef.current?.querySelector<HTMLCanvasElement>(
+        'canvas[data-canvas-stage="true"]'
+      );
+      const snapCanvas = outSnapshotCanvasRef.current;
+      if (mainCanvas && snapCanvas && mainCanvas.width > 0 && mainCanvas.height > 0) {
+        if (snapCanvas.width !== mainCanvas.width) snapCanvas.width = mainCanvas.width;
+        if (snapCanvas.height !== mainCanvas.height) snapCanvas.height = mainCanvas.height;
+        const sctx = snapCanvas.getContext("2d");
+        if (sctx) {
+          sctx.setTransform(1, 0, 0, 1, 0, 0);
+          sctx.clearRect(0, 0, snapCanvas.width, snapCanvas.height);
+          sctx.drawImage(mainCanvas, 0, 0);
+          useOutSnapshotRef.current = true;
+        } else {
+          useOutSnapshotRef.current = false;
+        }
+      } else {
+        useOutSnapshotRef.current = false;
+      }
+    } else {
+      useOutSnapshotRef.current = false;
+    }
+  }
+  const useOutSnapshot = useOutSnapshotRef.current && Boolean(transition.outgoing) && paint.drawOutgoing;
 
-  const pageCanvas = page.canvas ?? docRef.current.canvas;
-  const presentationBg = presentationBackdrop(pageCanvas);
+  const outgoingElements = useMemo(
+    () =>
+      transition.outgoing && !useOutSnapshot
+        ? applyStates(
+            applyInstanceVariants(
+              transition.outgoing.elements,
+              instanceVariants,
+              docRef.current,
+              variantTransitions
+            )
+          )
+        : null,
+    [transition.outgoing, useOutSnapshot, applyStates, instanceVariants, docRef, variantTransitions]
+  );
+  const outStageStyle = {
+    transform: `translate3d(${paint.outShift.x}px, ${paint.outShift.y}px, 0)`,
+    willChange: "transform, opacity"
+  };
+  const inStageStyle = {
+    transform: `translate3d(${paint.inShift.x}px, ${paint.inShift.y}px, 0)`,
+    willChange: "transform, opacity"
+  };
+
+  const presentationBg = presentationBackdrop(page, docRef.current);
 
   return (
     <div
@@ -490,25 +613,39 @@ export function PresentOverlay({
       }}
     >
       <div ref={screenHost} className="absolute inset-0">
-        <div ref={triggers.gestureHost} className="absolute inset-0" style={stageClip}>
-          {transition.outgoing && fitOut && paint.drawOutgoing && (
+        <div ref={gestureStageHost} className="absolute inset-0" style={stageClip}>
+          <div
+            ref={outSnapshotHostRef}
+            data-present-outgoing={useOutSnapshot ? "active" : "idle"}
+            className="absolute inset-0 h-full w-full pointer-events-none overflow-hidden"
+            style={
+              useOutSnapshot
+                ? {
+                    opacity: paint.outOpacity,
+                    zIndex: paint.outAbove ? 2 : 0,
+                    ...outStageStyle
+                  }
+                : { visibility: "hidden", zIndex: -1 }
+            }
+          >
+            <canvas ref={outSnapshotCanvasRef} className="absolute inset-0 w-full h-full block" />
+          </div>
+          {!useOutSnapshot && outgoingElements && fitOut && paint.drawOutgoing && (
             <PresentCanvasStage
-              elements={applyStates(
-                applyInstanceVariants(
-                  transition.outgoing.elements,
-                  instanceVariants,
-                  docRef.current,
-                  variantTransitions
-                )
-              )}
+              elements={outgoingElements}
               doc={docRef.current}
               docRef={docRef}
-              pan={{ x: fitOut.pan.x + paint.outShift.x, y: fitOut.pan.y + paint.outShift.y }}
+              pan={baseOutPan}
               zoom={fitOut.zoom}
               opacity={paint.outOpacity}
               zIndex={paint.outAbove ? 2 : 0}
               stageAttr="outgoing"
+              style={outStageStyle}
+              sharedBitmaps={sharedBitmaps}
               applyNodeState={applyNodeState}
+              onStageRef={(el) => {
+                outStageElRef.current = el;
+              }}
             />
           )}
 
@@ -517,13 +654,16 @@ export function PresentOverlay({
               elements={renderedElements}
               doc={docRef.current}
               docRef={docRef}
-              pan={mainPan}
+              pan={baseMainPan}
               zoom={mainZoom}
               opacity={paint.inOpacity}
               zIndex={1}
               stageAttr="true"
+              style={inStageStyle}
+              isGesturing={Boolean(morphPair)}
+              sharedBitmaps={sharedBitmaps}
               applyNodeState={applyNodeState}
-              onStageRef={stageVideoHost}
+              onStageRef={mainStageHost}
               onSceneReady={(scene) => {
                 mainStageSceneRef.current = scene;
               }}
@@ -543,6 +683,7 @@ export function PresentOverlay({
           pageElements={renderedAllElements}
           instanceVariants={instanceVariants}
           variantTransitions={variantTransitions}
+          sharedBitmaps={sharedBitmaps}
           applyStates={applyStates}
           applyNodeState={applyNodeState}
           onOverlayStageUpdate={handleOverlayStageUpdate}

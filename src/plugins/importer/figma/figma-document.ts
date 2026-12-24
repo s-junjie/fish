@@ -7,8 +7,6 @@ import { figmaColor } from "./figma-paint";
 import { FIGMA_PAGE_MARGIN, type FigmaFileResponse, type FigmaNode } from "./figma-types";
 import { layoutOf, withLayout } from "../../_host";
 
-const CANVAS_MIN_WIDTH = 1440;
-const CANVAS_MIN_HEIGHT = 1024;
 
 export function extractFigmaRoot(json: FigmaFileResponse | FigmaNode): FigmaNode {
   const file = json as FigmaFileResponse;
@@ -64,13 +62,10 @@ export function shiftTree(elements: DesignElement[], dx: number, dy: number): De
 
 const round2 = (n: number): number => Math.round(n * 100) / 100;
 
-function canvasFor(width: number, height: number, background: string, presentBackdrop?: Paint): Page["canvas"] {
+function pageBackgroundFields(background: string, presentBackdrop?: Paint): Pick<Page, "background" | "presentBackdrop"> {
   return {
-    width: Math.max(CANVAS_MIN_WIDTH, Math.ceil((width + FIGMA_PAGE_MARGIN) / 8) * 8),
-    height: Math.max(CANVAS_MIN_HEIGHT, Math.ceil((height + FIGMA_PAGE_MARGIN) / 8) * 8),
     background: { type: "solid", color: background },
-    ...(presentBackdrop ? { presentBackdrop } : {}),
-    unit: "px"
+    ...(presentBackdrop ? { presentBackdrop } : {})
   };
 }
 
@@ -131,7 +126,7 @@ export function buildFigmaPages(
       pages.push({
         id: sanitizeElementId(canvas.id || `figma-page-${i + 1}`),
         name: canvas.name || `Page ${i + 1}`,
-        canvas: canvasFor(0, 0, canvasBackground(canvas), backdrop),
+        ...pageBackgroundFields(canvasBackground(canvas), backdrop),
         children: []
       });
       continue;
@@ -149,7 +144,7 @@ export function buildFigmaPages(
     pages.push({
       id: sanitizeElementId(canvas.id || `figma-page-${i + 1}`),
       name: canvas.name || `Page ${i + 1}`,
-      canvas: canvasFor(bounds.maxX + dx, bounds.maxY + dy, canvasBackground(canvas), backdrop),
+      ...pageBackgroundFields(canvasBackground(canvas), backdrop),
       ...(startFrameId ? { startFrameId } : {}),
       children: shifted
     });
@@ -474,19 +469,12 @@ export function promoteFigmaInstances(pages: Page[]): Page[] {
 
   if (masters.length === 0) return pages;
 
-  let maxX = 0;
-  let maxY = 0;
-  for (const master of masters) {
-    maxX = Math.max(maxX, master.x + master.width);
-    maxY = Math.max(maxY, master.y + master.height);
-  }
-
   return [
     ...pages,
     {
       id: `figma-components-${pages.length}`,
       name: "❖ Components (imported)",
-      canvas: canvasFor(maxX, maxY, DEFAULT_CANVAS_BACKGROUND),
+      ...pageBackgroundFields(DEFAULT_CANVAS_BACKGROUND),
       children: masters
     }
   ];

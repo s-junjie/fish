@@ -34,36 +34,33 @@ function captureConsoleLog(fn: () => number): { code: number; output: string } {
 }
 
 describe("infinite canvas defaults & normalization", () => {
-  it("createEmptyDocument omits canvas width and height", () => {
+  it("createEmptyDocument omits doc.canvas and page.canvas and uses flat page.background", () => {
     const doc = createEmptyDocument();
-    expect(doc.canvas.width).toBeUndefined();
-    expect(doc.canvas.height).toBeUndefined();
-    expect(doc.canvas.unit).toBe("px");
-    expect(doc.pages[0].canvas.width).toBeUndefined();
-    expect(doc.pages[0].canvas.height).toBeUndefined();
+    expect(doc.canvas).toBeUndefined();
+    expect(doc.pages[0].canvas).toBeUndefined();
+    expect(doc.pages[0].background).toEqual({ type: "solid", color: "#101010" });
     expect(hasExplicitCanvasSize(doc.canvas)).toBe(false);
+    expect(hasExplicitCanvasSize(doc.pages[0].canvas)).toBe(false);
   });
 
-  it("normalizeDesignDocument omits width/height when canvas is missing or unbounded", () => {
+  it("normalizeDesignDocument omits doc.canvas and page.canvas when missing or unbounded", () => {
     const missing = normalizeDesignDocument({
       version: "0.1",
       pages: [{ id: "p1", name: "Page 1", children: [] }]
     });
-    expect(missing.document.canvas.width).toBeUndefined();
-    expect(missing.document.canvas.height).toBeUndefined();
-    expect(missing.document.pages[0].canvas.width).toBeUndefined();
-    expect(missing.document.pages[0].canvas.height).toBeUndefined();
-    expect(
-      missing.repairs.some((r) => r.kind === "canvas" && r.severity === "info" && r.path === "/canvas")
-    ).toBe(true);
+    expect(missing.document.canvas).toBeUndefined();
+    expect(missing.document.pages[0].canvas).toBeUndefined();
+    expect(missing.document.pages[0].background).toEqual({ type: "solid", color: "#FFFFFF" });
+    expect(missing.repairs.filter((r) => r.kind === "canvas")).toEqual([]);
 
     const unbounded = normalizeDesignDocument({
       version: "0.1",
       canvas: { unit: "px", background: { type: "solid", color: "#FFFFFF" } },
       pages: [{ id: "p1", name: "Page 1", children: [] }]
     });
-    expect(unbounded.document.canvas.width).toBeUndefined();
-    expect(unbounded.document.canvas.height).toBeUndefined();
+    expect(unbounded.document.canvas).toBeUndefined();
+    expect(unbounded.document.pages[0].canvas).toBeUndefined();
+    expect(unbounded.document.pages[0].background).toEqual({ type: "solid", color: "#FFFFFF" });
     expect(unbounded.repairs.filter((r) => r.kind === "canvas")).toEqual([]);
   });
 
@@ -73,8 +70,8 @@ describe("infinite canvas defaults & normalization", () => {
       canvas: { width: 1440, unit: "px", background: { type: "solid", color: "#FFFFFF" } },
       pages: [{ id: "p1", name: "Page 1", children: [] }]
     });
-    expect(singleSide.document.canvas.width).toBeUndefined();
-    expect(singleSide.document.canvas.height).toBeUndefined();
+    expect(singleSide.document.canvas).toBeUndefined();
+    expect(singleSide.document.pages[0].canvas).toBeUndefined();
     expect(singleSide.repairs.some((r) => r.kind === "canvas" && r.path === "/canvas")).toBe(true);
 
     const nonPositive = normalizeDesignDocument({
@@ -82,8 +79,8 @@ describe("infinite canvas defaults & normalization", () => {
       canvas: { width: 0, height: -10, unit: "px", background: { type: "solid", color: "#FFFFFF" } },
       pages: [{ id: "p1", name: "Page 1", children: [] }]
     });
-    expect(nonPositive.document.canvas.width).toBeUndefined();
-    expect(nonPositive.document.canvas.height).toBeUndefined();
+    expect(nonPositive.document.canvas).toBeUndefined();
+    expect(nonPositive.document.pages[0].canvas).toBeUndefined();
     expect(nonPositive.repairs.some((r) => r.kind === "canvas" && r.path === "/canvas")).toBe(true);
 
     const badPage = normalizeDesignDocument({
@@ -98,12 +95,12 @@ describe("infinite canvas defaults & normalization", () => {
         }
       ]
     });
-    expect(badPage.document.pages[0].canvas.width).toBe(1920);
-    expect(badPage.document.pages[0].canvas.height).toBe(1080);
+    expect(badPage.document.pages[0].canvas?.width).toBe(1920);
+    expect(badPage.document.pages[0].canvas?.height).toBe(1080);
     expect(badPage.repairs.some((r) => r.kind === "canvas" && r.path === "/pages/0/canvas")).toBe(true);
   });
 
-  it("preserves explicit positive canvas dimensions for bounded documents", () => {
+  it("preserves explicit positive canvas dimensions on page.canvas for legacy bounded documents", () => {
     const { document, repairs } = normalizeDesignDocument({
       version: "0.1",
       canvas: { width: 1920, height: 1080, unit: "px", background: { type: "solid", color: "#111111" } },
@@ -116,10 +113,9 @@ describe("infinite canvas defaults & normalization", () => {
       ]
     });
     expect(repairs.filter((r) => r.kind === "canvas")).toEqual([]);
-    expect(document.canvas.width).toBe(1920);
-    expect(document.canvas.height).toBe(1080);
-    expect(document.pages[0].canvas.width).toBe(1920);
-    expect(document.pages[0].canvas.height).toBe(1080);
+    expect(document.canvas).toBeUndefined();
+    expect(document.pages[0].background).toEqual({ type: "solid", color: "#111111" });
+    expect(document.pages[0].canvas).toEqual({ width: 1920, height: 1080 });
     expect(resolvePageExportBounds(document, getActivePage(document))).toEqual({
       x: 0,
       y: 0,
@@ -186,8 +182,8 @@ describe("unbounded bounds resolution across export, viewer, and agent", () => {
       width: EMPTY_CANVAS_FALLBACK.width,
       height: EMPTY_CANVAS_FALLBACK.height
     });
-    expect(empty.canvas.width).toBeUndefined();
-    expect(empty.canvas.height).toBeUndefined();
+    expect(empty.canvas).toBeUndefined();
+    expect(empty.pages[0].canvas).toBeUndefined();
   });
 
   it("boardBounds frames unbounded content tightly and uses 1280x720 when empty", () => {
@@ -205,12 +201,11 @@ describe("unbounded bounds resolution across export, viewer, and agent", () => {
     });
   });
 
-  it("scene brief omits width/height on unbounded canvas without adding extra fields", () => {
+  it("scene brief exposes flat background and omits canvas on unbounded documents", () => {
     const doc = createEmptyDocument();
     const scene = buildSceneBrief(doc);
-    expect(scene.canvas.width).toBeUndefined();
-    expect(scene.canvas.height).toBeUndefined();
-    expect("unbounded" in scene.canvas).toBe(false);
+    expect(scene.canvas).toBeUndefined();
+    expect(scene.background).toEqual({ type: "solid", color: "#101010" });
   });
 
   it("capture_preview uses content bounds, dynamic scale down to 0.1, and errors on missing elementId", async () => {

@@ -126,19 +126,22 @@ function TraceStepRow({ step, strings }: { step: ToolTraceStep; strings: AgentSt
   };
 
   return (
-    <div className="flex flex-col">
+    <div className="flex flex-col min-w-0">
       <button
         type="button"
         onClick={() => {
           if (hasDetail) setOpen((v) => !v);
         }}
-        className={`group w-full min-h-[24px] py-0.5 flex items-center gap-1.5 text-left select-none ${
+        className={`group w-full min-w-0 min-h-[24px] py-0.5 flex items-center gap-1.5 text-left select-none overflow-hidden ${
           hasDetail ? "cursor-pointer" : "cursor-default"
         }`}
       >
         <span className="w-4 flex items-center justify-center shrink-0 text-ink-muted">{toolIconFor(step)}</span>
         <span
-          className={`text-row shrink-0 transition-colors ${
+          title={step.tool}
+          className={`text-row truncate min-w-0 transition-colors ${
+            step.detail ? "shrink max-w-[60%]" : "flex-1"
+          } ${
             step.status === "error"
               ? "text-measure-coral"
               : "text-ink-dim group-hover:text-ink"
@@ -146,10 +149,11 @@ function TraceStepRow({ step, strings }: { step: ToolTraceStep; strings: AgentSt
         >
           {step.tool}
         </span>
-        {step.detail ? (
+        {step.detail && (
           <>
             <span className="text-meta text-ink-muted shrink-0">·</span>
             <span
+              title={step.detail}
               className={`text-code font-mono truncate min-w-0 flex-1 ${
                 step.status === "error" ? "text-measure-coral" : "text-ink-muted"
               }`}
@@ -157,8 +161,6 @@ function TraceStepRow({ step, strings }: { step: ToolTraceStep; strings: AgentSt
               {step.detail}
             </span>
           </>
-        ) : (
-          <span className="flex-1" />
         )}
         {step.durationMs !== undefined && (
           <span className="text-meta font-mono text-ink-muted shrink-0 tabular-nums">{step.durationMs}ms</span>
@@ -173,15 +175,15 @@ function TraceStepRow({ step, strings }: { step: ToolTraceStep; strings: AgentSt
         )}
       </button>
       {open && hasDetail && (
-        <div className="ml-5 my-1 rounded-popover bg-inset border border-rule overflow-hidden select-text">
-          <div className="px-2 py-1 border-b border-rule flex items-center justify-between gap-2 text-meta font-mono text-ink-muted select-none">
-            <span>{step.tool}</span>
+        <div className="ml-5 my-1 rounded-popover bg-inset border border-rule overflow-hidden select-text min-w-0">
+          <div className="px-2 py-1 border-b border-rule flex items-center justify-between gap-2 text-meta font-mono text-ink-muted select-none min-w-0">
+            <span className="truncate min-w-0" title={step.tool}>{step.tool}</span>
             <button
               type="button"
               onClick={handleCopyDetail}
               title={copied ? strings.copiedAction : strings.copyAction}
               aria-label={copied ? strings.copiedAction : strings.copyAction}
-              className="inline-flex items-center gap-1 hover:text-ink transition-colors"
+              className="inline-flex items-center gap-1 hover:text-ink transition-colors shrink-0"
             >
               {copied ? <CheckGlyph size={10} className="text-brand-strong" /> : <CopyGlyph size={10} />}
             </button>
@@ -300,7 +302,7 @@ export function ActivityTimeline({
   const hasTraceError =
     failed ||
     (toolSteps.some((t) => t.status === "error") && toolSteps[toolSteps.length - 1]?.status === "error");
-  const running = Boolean(active) || toolSteps.some((t) => t.status === "running");
+  const running = Boolean(active) && !failed;
   const [open, setOpen] = useState(hasTraceError);
   const [liveElapsedMs, setLiveElapsedMs] = useState(() =>
     running && startedAt ? Math.max(0, Date.now() - startedAt) : 0
@@ -362,7 +364,11 @@ export function ActivityTimeline({
               );
             }
             if (item.kind === "tool") {
-              return <TraceStepRow key={item.id} step={item.step} strings={strings} />;
+              const step =
+                !running && item.step.status === "running"
+                  ? { ...item.step, status: failed ? ("error" as const) : ("done" as const) }
+                  : item.step;
+              return <TraceStepRow key={item.id} step={step} strings={strings} />;
             }
             return (
               <div key={item.id} className="ml-2 pl-3 py-1 my-0.5 border-l border-rule select-text">
@@ -437,7 +443,7 @@ export function TraceAccordion({
   const hasTraceError =
     failed || (traces.some((t) => t.status === "error") && traces[traces.length - 1]?.status === "error");
   const [open, setOpen] = useState(hasTraceError);
-  const running = traces.some((t) => t.status === "running");
+  const running = !failed && traces.some((t) => t.status === "running");
 
   return (
     <div className="flex flex-col">
@@ -462,7 +468,11 @@ export function TraceAccordion({
       {open && (
         <div className="pt-1 flex flex-col gap-0.5">
           {traces.map((step) => (
-            <TraceStepRow key={step.id} step={step} strings={strings} />
+            <TraceStepRow
+              key={step.id}
+              step={!running && step.status === "running" ? { ...step, status: "error" } : step}
+              strings={strings}
+            />
           ))}
         </div>
       )}

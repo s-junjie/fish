@@ -423,7 +423,7 @@ export function ShaderPaintBody({
                   : existingCustomIds.length > 0
                     ? ` Pick a descriptive id not in [${existingCustomIds.join(", ")}] and not starting with "fish:".`
                     : ` Pick a descriptive id (e.g. "custom-liquid-chrome", cannot start with "fish:").`;
-                const editHint = `Use edit_canvas with @ops [{"op":"upsert-shader","id":"${idPlaceholder}","name":"...","source":"vec4 shade(vec2 uv) { ... }","inputs":[...]}]; and apply fills: [{"type":"shader","shader":"${idPlaceholder}","params":{...},"speed":${paint.speed ?? 1}}] to ${targetElement ? `#${targetElement.id}` : "the layer"}.${idRule}`;
+                const editHint = `Use edit_canvas with @shader "${idPlaceholder}" { source: "vec4 shade(vec2 uv) { ... }"; inputs: [...]; } and apply fills: [{"type":"shader","shader":"${idPlaceholder}","params":{...},"speed":${paint.speed ?? 1}}] to ${targetElement ? `#${targetElement.id}` : "the layer"}.${idRule}`;
                 const prompt = compileError
                   ? `Fix the GLSL compile error in shader "${activeDef.id}" (${activeDef.name}) on ${targetRef}:\nError: ${compileError}\n${editHint}\n\nCurrent GLSL:\n\`\`\`glsl\n${currentSource}\n\`\`\``
                   : `Edit the fill shader "${activeDef.id}" (${activeDef.name}) on ${targetRef} (describe what visual effect you want): \n\n${editHint}\nCurrent inputs: ${inputsJson}\nCurrent params: ${paramsJson}\nCurrent GLSL:\n\`\`\`glsl\n${currentSource}\n\`\`\``;

@@ -1,6 +1,7 @@
 import { chromium } from "playwright";
 import { pathToFileURL } from "url";
 import path from "path";
+import { openLeftPanel } from "./_support/open-left-panel.mjs";
 
 // A page row is a layer row in another list, so its rename has to be armed and
 // finished exactly like a layer's: double-click opens the field, Enter and a
@@ -21,6 +22,7 @@ page.on("console", (m) => {
 
 await page.goto(pathToFileURL(html).href);
 await page.waitForFunction(() => !!window.__FISH_BRIDGE__);
+await openLeftPanel(page);
 await page.waitForSelector('[data-toggle-right-inspector="true"]', { timeout: 5000 }).catch(() => {});
 await page.evaluate(() => {
   const btn = document.querySelector('[data-toggle-right-inspector="true"]');

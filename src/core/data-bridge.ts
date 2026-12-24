@@ -20,10 +20,6 @@ export * from "./persistence/container";
 export * from "./persistence/save-in-place";
 
 export function createEmptyDocument(): DesignDocument {
-  const canvas: DesignDocument["canvas"] = {
-    unit: "px",
-    background: { type: "solid", color: DEFAULT_CANVAS_BACKGROUND }
-  };
   const now = new Date().toISOString();
   return {
     docId: mintDocId(),
@@ -32,8 +28,14 @@ export function createEmptyDocument(): DesignDocument {
     name: "Untitled",
     createdAt: now,
     updatedAt: now,
-    canvas,
-    pages: [{ id: "page_1", name: "Page 1", canvas, children: [] }],
+    pages: [
+      {
+        id: "page_1",
+        name: "Page 1",
+        background: { type: "solid", color: DEFAULT_CANVAS_BACKGROUND },
+        children: []
+      }
+    ],
     activePageId: "page_1"
   };
 }

@@ -1,5 +1,11 @@
 import type { DesignDocument, DesignElement, InstanceElement, Page } from "../dsl/types";
-import { getActivePage, updateActivePage } from "../dsl/document-ops";
+import {
+  getActivePage,
+  pageBackgroundOf,
+  pagePresentBackdropOf,
+  pagePresentBackgroundOf,
+  updateActivePage
+} from "../dsl/document-ops";
 import { createId } from "../id";
 import { isContainer } from "../geometry/tree-ops";
 import { normalizePageViewport, type PageViewport } from "../geometry/viewport";
@@ -76,10 +82,25 @@ export interface PageInsertion {
 export function appendPage(doc: DesignDocument, camera: PageViewport): PageInsertion {
   const base = withActivePageViewport(doc, camera);
   const viewport = normalizePageViewport(camera);
+  const active = getActivePage(base);
+  const bg = pageBackgroundOf(active, base);
+  const presentBackground = pagePresentBackgroundOf(active, base);
+  const presentBackdrop = pagePresentBackdropOf(active, base);
+  const sourceCanvas = active.canvas ?? base.canvas;
+  const boundedCanvas =
+    sourceCanvas && (sourceCanvas.width !== undefined || sourceCanvas.height !== undefined)
+      ? {
+          ...(sourceCanvas.width !== undefined ? { width: sourceCanvas.width } : {}),
+          ...(sourceCanvas.height !== undefined ? { height: sourceCanvas.height } : {})
+        }
+      : undefined;
   const page: Page = {
     id: createId("page"),
     name: `Page ${base.pages.length + 1}`,
-    canvas: { ...(getActivePage(base).canvas || base.canvas) },
+    ...(bg ? { background: structuredCopy(bg) } : {}),
+    ...(presentBackground ? { presentBackground } : {}),
+    ...(presentBackdrop ? { presentBackdrop: structuredCopy(presentBackdrop) } : {}),
+    ...(boundedCanvas ? { canvas: boundedCanvas } : {}),
     children: [],
     ...(viewport ? { metadata: { viewport } } : {})
   };
@@ -135,7 +156,10 @@ export function duplicatePage(page: Page): Page {
   return {
     id: createId("page"),
     name: `${page.name} Copy`,
-    canvas: { ...page.canvas },
+    ...(page.background ? { background: structuredCopy(page.background) } : {}),
+    ...(page.presentBackground !== undefined ? { presentBackground: page.presentBackground } : {}),
+    ...(page.presentBackdrop ? { presentBackdrop: structuredCopy(page.presentBackdrop) } : {}),
+    ...(page.canvas ? { canvas: { ...page.canvas } } : {}),
     children: duplicatePageElements(page.children),
     ...(page.metadata ? { metadata: { ...page.metadata } } : {})
   };

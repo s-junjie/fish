@@ -2,6 +2,7 @@ import { chromium } from "playwright";
 import { pathToFileURL } from "url";
 import path from "path";
 import nodeFs from "node:fs";
+import { openLeftPanel } from "./_support/open-left-panel.mjs";
 
 // Six claims about the zoom range and the keys that drive it, none of which a core
 // unit test can make — they are all about what the shell actually does with the
@@ -85,6 +86,7 @@ page.on("console", (m) => {
 
 await page.goto(pathToFileURL(docPath).href);
 await page.waitForFunction(() => !!window.__FISH_BRIDGE__);
+await openLeftPanel(page);
 await page.waitForSelector('[data-toggle-right-inspector="true"]', { timeout: 5000 }).catch(() => {});
 await page.evaluate(() => {
   const btn = document.querySelector('[data-toggle-right-inspector="true"]');

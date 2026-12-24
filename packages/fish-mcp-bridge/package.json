@@ -1,10 +1,30 @@
 {
   "name": "fish-mcp-bridge",
-  "version": "0.1.0",
+  "version": "0.2.0",
+  "license": "Apache-2.0",
+  "homepage": "https://fish.themindstudio.cc",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/s-junjie/fish.git",
+    "directory": "packages/fish-mcp-bridge"
+  },
+  "bugs": {
+    "url": "https://github.com/s-junjie/fish/issues"
+  },
+  "keywords": [
+    "fish",
+    "mcp",
+    "model-context-protocol",
+    "design",
+    "vector",
+    "svg",
+    "figma"
+  ],
   "type": "module",
   "files": [
     "dist",
-    "SKILL.md"
+    "SKILL.md",
+    "README.md"
   ],
   "engines": {
     "node": ">=20"

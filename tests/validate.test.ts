@@ -4,13 +4,13 @@ import { describe, it, expect } from "vitest";
 import { validateDocument } from "../src/core/validate";
 import { normalizeDesignDocument } from "../src/core/dsl/normalize";
 import { resolveDynamicLineHeight } from "../src/core/layout/text-sizing";
-import type { AutoLayout, DesignDocument, FrameElement, PathElement, TextElement } from "../src/core/dsl/types";
+import type { AutoLayout, DesignDocument, FrameElement, Paint, PathElement, TextElement } from "../src/core/dsl/types";
 
 function frame(id: string, x: number, y: number, w: number, h: number, children: DesignElement[] = []): FrameElement {
   return { id, type: "frame", name: id, x, y, width: w, height: h, children };
 }
 
-function doc(elements: DesignElement[], background: DesignDocument["canvas"]["background"] = { type: "solid", color: "#FFFFFF" }): DesignDocument {
+function doc(elements: DesignElement[], background: Paint = { type: "solid", color: "#FFFFFF" }): DesignDocument {
   const canvas = { width: 1000, height: 1000, unit: "px" as const, background };
   return {
     version: "0.1",
@@ -256,7 +256,7 @@ describe("validateDocument", () => {
   it("flags unsupported canvas backgrounds", () => {
     const diags = validateDocument(doc([], { type: "radial-gradient", from: "#111", to: "#222" }));
     expect(diags).toHaveLength(1);
-    expect(diags[0].message).toContain("canvas.background");
+    expect(diags[0].message).toContain("background");
   });
 
   it("reports children entirely outside their parent frame as warning", () => {

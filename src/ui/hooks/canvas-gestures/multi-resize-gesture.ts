@@ -140,8 +140,8 @@ export function createMultiResizeGesture(ctx: MultiResizeGestureContext) {
           handle,
           boxFromAnchor(anchor, start, width, height),
           zoom,
-          pageCanvas.width,
-          pageCanvas.height,
+          pageCanvas?.width,
+          pageCanvas?.height,
           siblings
         );
         setActiveGuides(snap.guides);

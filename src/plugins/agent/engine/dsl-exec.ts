@@ -236,10 +236,22 @@ export async function runFlatDslBatches(
     const beforeBatch = workingDoc;
     const res = sandboxApplyDslBlocks(workingDoc, resolvedBlocks);
     const batchDiff = diffDocuments(beforeBatch, res.doc);
+    const docMetaChanged =
+      beforeBatch.tokens !== res.doc.tokens ||
+      beforeBatch.styles !== res.doc.styles ||
+      beforeBatch.shaders !== res.doc.shaders ||
+      beforeBatch.activeTheme !== res.doc.activeTheme ||
+      beforeBatch.activeNumberMode !== res.doc.activeNumberMode ||
+      (beforeBatch.pages?.length ?? 0) !== (res.doc.pages?.length ?? 0) ||
+      (beforeBatch.pages ?? []).some((p, i) => {
+        const nextP = res.doc.pages?.[i];
+        return !nextP || p.id !== nextP.id || p.name !== nextP.name || p.background !== nextP.background;
+      });
     if (
       batchDiff.elements.added.length > 0 ||
       batchDiff.elements.removed.length > 0 ||
-      batchDiff.elements.modified.length > 0
+      batchDiff.elements.modified.length > 0 ||
+      docMetaChanged
     ) {
       visualChanged = true;
     }

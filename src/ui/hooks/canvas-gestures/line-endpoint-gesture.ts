@@ -159,8 +159,8 @@ export function createLineEndpointGesture(ctx: LineEndpointGestureContext) {
           const snap = calculatePointSnapping(
             targetCanvas,
             zoom,
-            pageCanvas.width,
-            pageCanvas.height,
+            pageCanvas?.width,
+            pageCanvas?.height,
             siblings,
             snapCache?.lines
           );

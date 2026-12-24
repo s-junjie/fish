@@ -77,7 +77,8 @@ export function ImageUrlPopover({
 
   const onFieldKeyDown = (e: KeyboardEvent) => {
     if (e.isComposing || (e as unknown as { keyCode: number }).keyCode === 229) return;
-    const commit = multiline ? (e.metaKey || e.ctrlKey) && e.key === "Enter" : e.key === "Enter";
+    const commit =
+      e.key === "Enter" && (multiline ? (e.metaKey || e.ctrlKey) || !value.includes("<") : true);
     if (commit) {
       e.preventDefault();
       void handleSubmit();

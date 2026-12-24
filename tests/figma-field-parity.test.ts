@@ -628,7 +628,7 @@ describe("the fields the two APIs spell differently", () => {
     });
 
     expect(plugin.pages[0].startFrameId).toBe("5_1");
-    expect(plugin.pages[0].canvas.presentBackdrop).toEqual({ type: "solid", color: "#0d0d14" });
+    expect(plugin.pages[0].presentBackdrop).toEqual({ type: "solid", color: "#0d0d14" });
     expect(plugin.pages[0]).toEqual(rest.pages[0]);
     expect(plugin.report.unmapped).toEqual(rest.report.unmapped);
 

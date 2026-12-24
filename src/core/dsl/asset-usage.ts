@@ -38,6 +38,8 @@ function pageCounts(page: Page): Map<string, number> {
   const counts = new Map<string, number>();
   const seen = new WeakSet<object>();
   countInto(page.children, counts, seen);
+  countInto(page.background, counts, seen);
+  countInto(page.presentBackdrop, counts, seen);
   countInto(page.canvas, counts, seen);
   pageCountCache.set(page, counts);
   return counts;
@@ -128,6 +130,8 @@ export function danglingAssetRefs(doc: DesignDocument): DanglingAssetRef[] {
     }
   };
   for (const page of doc.pages ?? []) {
+    visit(page.background, page.id);
+    visit(page.presentBackdrop, page.id);
     visit(page.canvas, page.id);
     visit(page.children, undefined);
   }

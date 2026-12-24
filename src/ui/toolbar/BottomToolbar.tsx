@@ -77,7 +77,6 @@ interface BottomToolbarProps {
   onVideoUrlSelect?: (url: string, signal?: AbortSignal) => Promise<void> | void;
   onHtmlFileSelect?: (file: File) => void;
   onHtmlUrlSelect?: (url: string, signal?: AbortSignal) => Promise<void> | void;
-  onHtmlCodeSelect?: (code: string) => Promise<void> | void;
   onSetScaleTool?: () => void;
   onOpenPlugin?: (pluginId: string) => void;
   onExitPathEdit?: () => void;
@@ -99,7 +98,6 @@ export const BottomToolbar = memo(function BottomToolbar({
   onVideoUrlSelect,
   onHtmlFileSelect,
   onHtmlUrlSelect,
-  onHtmlCodeSelect,
   onSetScaleTool,
   onOpenPlugin,
   onExitPathEdit
@@ -153,8 +151,7 @@ export const BottomToolbar = memo(function BottomToolbar({
   const mediaUrlSinks: Record<MediaUrlKey, (value: string, signal?: AbortSignal) => Promise<void> | void> = {
     image: (url, signal) => onImageUrlSelect?.(url, signal),
     video: (url, signal) => onVideoUrlSelect?.(url, signal),
-    html: (url, signal) => onHtmlUrlSelect?.(url, signal),
-    "html-code": (code) => onHtmlCodeSelect?.(code)
+    html: (url, signal) => onHtmlUrlSelect?.(url, signal)
   };
 
   const mediaPopoverProps: Record<MediaUrlKey, { title: string; placeholder: string; errorMessage: string; multiline?: boolean }> = {
@@ -170,13 +167,8 @@ export const BottomToolbar = memo(function BottomToolbar({
     },
     html: {
       title: t("toolbar.insertHtmlUrl"),
-      placeholder: t("toolbar.htmlUrlPlaceholder"),
-      errorMessage: t("toolbar.htmlUrlError")
-    },
-    "html-code": {
-      title: t("toolbar.insertHtmlCode"),
-      placeholder: t("toolbar.htmlCodePlaceholder"),
-      errorMessage: t("toolbar.htmlCodeError"),
+      placeholder: t("toolbar.htmlUrlOrCodePlaceholder"),
+      errorMessage: t("toolbar.htmlUrlOrCodeError"),
       multiline: true
     }
   };

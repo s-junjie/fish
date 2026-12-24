@@ -2,18 +2,25 @@ import type { PluginHostContext } from "../../../core/plugins/plugin-contract";
 import { useState } from "../../_host";
 import { CheckGlyph, ChevronDownGlyph, PencilGlyph, PlusGlyph, SpinnerGlyph, TrashGlyph } from "../../_shared/glyphs";
 import type { AgentStrings } from "../i18n";
+import { probeAcpAgent } from "../engine/acp-runner";
 import {
+  ACP_PRESETS,
   DEFAULT_ENDPOINTS,
+  formatAcpCommandLine,
+  isAcpProfile,
+  isProfileConfigured,
   isProfileEnabled,
   listProfiles,
   removeProfileFromConfig,
   setProfileEnabled,
   upsertProfileInConfig,
+  type AcpPresetId,
   type ByokConfig,
   type ProviderId,
   type ProviderProfile,
   type VaultStatus
 } from "../storage";
+import { AcpProfileFields } from "./AcpProfileFields";
 import { ApiVaultPanel } from "./ApiVaultPanel";
 import { formatNetworkError } from "../transport/cors-guard";
 import {
@@ -32,7 +39,7 @@ interface ByokSettingsDrawerProps {
   onClose: () => void;
 }
 
-const PROVIDERS: ProviderId[] = ["openai", "anthropic", "deepseek", "gemini", "openrouter", "custom"];
+const PROVIDERS: ProviderId[] = ["openai", "anthropic", "deepseek", "gemini", "openrouter", "custom", "acp"];
 
 function makeNewProfile(): ProviderProfile {
   return {
@@ -68,17 +75,20 @@ export function ByokSettingsDrawer({
   const [draft, setDraft] = useState<ProviderProfile>(() => initialDraftFor(config));
   const [fetching, setFetching] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [probeSuccess, setProbeSuccess] = useState<string | null>(null);
 
   const startAdd = () => {
     setDraft(makeNewProfile());
     setEditingId("__new__");
     setErrorMsg(null);
+    setProbeSuccess(null);
   };
 
   const startEdit = (profile: ProviderProfile) => {
     setDraft({ ...profile, apiKey: "", apiKeyCleared: false });
     setEditingId(profile.profileId);
     setErrorMsg(null);
+    setProbeSuccess(null);
   };
 
   const existingProfileFor = (profile: ProviderProfile) =>
@@ -101,16 +111,92 @@ export function ByokSettingsDrawer({
   };
 
   const handleProviderChange = (provider: ProviderId) => {
-    setDraft((prev) => ({
-      ...prev,
-      provider,
-      baseUrl: DEFAULT_ENDPOINTS[provider],
-      modelsCache: [],
-      modelsFetchedAt: 0,
-      model: "",
-      apiKey: ""
-    }));
+    if (provider === "acp") {
+      const preset = ACP_PRESETS.antigravity;
+      setDraft((prev) => ({
+        ...prev,
+        provider,
+        label: prev.label.trim() ? prev.label : preset.defaultLabel,
+        baseUrl: "",
+        apiKey: "",
+        model: "acp",
+        modelsCache: [],
+        modelsFetchedAt: 0,
+        acpPreset: preset.id,
+        acpCommand: preset.command,
+        acpArgs: [...preset.args]
+      }));
+    } else {
+      setDraft((prev) => ({
+        ...prev,
+        provider,
+        baseUrl: DEFAULT_ENDPOINTS[provider],
+        modelsCache: [],
+        modelsFetchedAt: 0,
+        model: "",
+        apiKey: "",
+        acpPreset: undefined,
+        acpCommand: undefined,
+        acpArgs: undefined,
+        acpCwd: undefined
+      }));
+    }
     setErrorMsg(null);
+    setProbeSuccess(null);
+  };
+
+  const handleAcpPresetChange = (presetId: AcpPresetId) => {
+    const nextPreset = ACP_PRESETS[presetId];
+    setDraft((prev) => {
+      const prevPreset = prev.acpPreset ? ACP_PRESETS[prev.acpPreset] : undefined;
+      const shouldReplaceLabel = !prev.label.trim() || prev.label.trim() === prevPreset?.defaultLabel;
+      return {
+        ...prev,
+        acpPreset: presetId,
+        acpCommand: nextPreset.command,
+        acpArgs: [...nextPreset.args],
+        label: shouldReplaceLabel ? nextPreset.defaultLabel : prev.label
+      };
+    });
+    setErrorMsg(null);
+    setProbeSuccess(null);
+  };
+
+  const handleProbeAcp = async () => {
+    const cmd = draft.acpCommand?.trim() ?? "";
+    if (!cmd) return;
+    setFetching(true);
+    setErrorMsg(null);
+    setProbeSuccess(null);
+    try {
+      const res = await probeAcpAgent(context, cmd, draft.acpArgs ?? [], strings);
+      if (res.ok) {
+        const fetched = res.models ?? [];
+        if (fetched.length > 0) {
+          const hasCurrent = fetched.some((m) => m.id === draft.model);
+          const nextModel = hasCurrent
+            ? draft.model
+            : res.currentModelId && fetched.some((m) => m.id === res.currentModelId)
+              ? res.currentModelId
+              : fetched[0].id;
+          setDraft((prev) => ({
+            ...prev,
+            modelsCache: fetched,
+            modelsFetchedAt: Date.now(),
+            model: nextModel
+          }));
+        }
+        setProbeSuccess(
+          fetched.length > 0
+            ? `${strings.acpConnected(res.agentLabel ?? cmd)} · ${strings.connectedModels(fetched.length)}`
+            : strings.acpConnected(res.agentLabel ?? cmd)
+        );
+      } else {
+        setErrorMsg(res.error ?? strings.acpStartFailed);
+      }
+    } finally {
+      setFetching(false);
+    }
   };
 
   const handleFetchModels = async (nextDraft = draft) => {
@@ -154,6 +240,21 @@ export function ByokSettingsDrawer({
   };
 
   const handleSave = () => {
+    if (isAcpProfile(draft)) {
+      const saved: ProviderProfile = {
+        ...draft,
+        model: draft.model?.trim() || "acp",
+        apiKey: "",
+        baseUrl: "",
+        acpCommand: draft.acpCommand?.trim() ?? "",
+        acpArgs: (draft.acpArgs ?? []).filter(Boolean),
+        acpCwd: draft.acpCwd?.trim() || undefined
+      };
+      onChangeConfig(upsertProfileInConfig(config, saved, true));
+      context.notify(strings.savedConfig);
+      onClose();
+      return;
+    }
     const effectiveKey = effectiveKeyFor(draft);
     const cleared = !effectiveKey && (Boolean(draft.apiKeyCleared) || endpointChangedFor(draft));
     const saved: ProviderProfile = {
@@ -212,13 +313,20 @@ export function ByokSettingsDrawer({
         <div className="flex flex-col gap-1.5" data-provider-list="true">
           {profiles.map((p) => {
             const isEnabled = isProfileEnabled(p);
-            const isConfigured = Boolean(p.apiKey.trim() || p.apiKeyStored) && p.modelsCache.length > 0;
+            const isAcp = isAcpProfile(p);
+            const isConfigured = isAcp
+              ? isProfileConfigured(p)
+              : Boolean(p.apiKey.trim() || p.apiKeyStored) && p.modelsCache.length > 0;
             const defaultProviderName = strings.providers[p.provider];
             const name = p.label.trim() || defaultProviderName;
             const detail = !isEnabled
               ? strings.providerDisabledTag
               : isConfigured
-                ? p.model || strings.connectedModels(p.modelsCache.length)
+                ? isAcp
+                  ? p.model && p.model !== "acp"
+                    ? `${formatAcpCommandLine(p)} · ${p.model}`
+                    : formatAcpCommandLine(p)
+                  : p.model || strings.connectedModels(p.modelsCache.length)
                 : strings.providerUnconfigured;
             return (
               <div
@@ -361,92 +469,111 @@ export function ByokSettingsDrawer({
         </span>
       </label>
 
-      <label className="flex flex-col gap-1">
-        <span className="text-meta text-ink-dim">{strings.baseUrlLabel}</span>
-        <input
-          type="text"
-          value={draft.baseUrl}
-          onInput={(e) => invalidateCache({ baseUrl: (e.target as HTMLInputElement).value })}
-          onKeyDown={(e) => {
-            if (e.isComposing || (e as unknown as { keyCode?: number }).keyCode === 229) return;
-          }}
-          className="h-7 px-2 rounded-ctl bg-inset border border-rule text-code font-mono text-ink focus:outline-none focus:border-rule-strong"
-        />
-      </label>
-
-      <div className="flex flex-col gap-1">
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-meta text-ink-dim">{strings.apiKeyLabel}</span>
-          {(draft.apiKey || showsStoredKey) && (
-            <button
-              type="button"
-              onClick={handleClearKey}
-              className="text-meta font-mono text-ink-muted hover:text-measure-coral transition-colors"
-            >
-              {strings.clearKey}
-            </button>
-          )}
-        </div>
-        <input
-          type="password"
-          value={draft.apiKey}
-          disabled={vault.mode === "passphrase" && vault.locked}
-          placeholder={keyPlaceholder}
-          onInput={(e) => invalidateCache({ apiKey: (e.target as HTMLInputElement).value })}
-          onBlur={() => {
-            if (effectiveKeyFor(draft) && draft.modelsCache.length === 0) {
-              void handleFetchModels(draft);
-            }
-          }}
-          onKeyDown={(e) => {
-            if (e.isComposing || (e as unknown as { keyCode?: number }).keyCode === 229) return;
-          }}
-          className="h-7 px-2 rounded-ctl bg-inset border border-rule text-code font-mono text-ink placeholder:text-ink-muted focus:outline-none focus:border-rule-strong disabled:opacity-60"
-        />
-        <span className="text-meta text-ink-dim leading-snug">
-          {vault.mode === "unavailable" ? strings.vaultUnavailable : strings.apiKeyLocalHint}
-        </span>
-      </div>
-
-      <Button
-        variant="boxed"
-        size="field"
-        block
-        disabled={fetching || !draft.apiKey.trim()}
-        onClick={() => void handleFetchModels(draft)}
-        className="flex items-center justify-center gap-1.5"
-      >
-        {fetching ? <SpinnerGlyph size={12} className="animate-spin" /> : <CheckGlyph size={12} />}
-        <span>{fetching ? strings.testing : strings.testAndFetch}</span>
-      </Button>
-
-      {errorMsg && (
-        <div role="alert" className="p-2 rounded-ctl bg-inset border border-rule text-row leading-snug text-measure-coral break-words">
-          {errorMsg}
-        </div>
-      )}
-
-      <div className="flex flex-col gap-1">
-        <span className="text-meta text-ink-dim">{strings.modelLabel}</span>
-        <ModelPicker
-          models={draft.modelsCache}
-          value={draft.model}
+      {isAcpProfile(draft) ? (
+        <AcpProfileFields
+          context={context}
           strings={strings}
-          onChange={(modelId) => {
-            const next: ProviderProfile = { ...draft, model: modelId };
-            setDraft(next);
-            if (profiles.some((p) => p.profileId === next.profileId)) {
-              onChangeConfig(upsertProfileInConfig(config, next, true));
-            }
+          draft={draft}
+          fetching={fetching}
+          probeSuccess={probeSuccess}
+          errorMsg={errorMsg}
+          onChangeDraft={(patch) => {
+            setDraft((prev) => ({ ...prev, ...patch }));
+            setErrorMsg(null);
+            setProbeSuccess(null);
           }}
+          onPresetChange={handleAcpPresetChange}
+          onProbe={() => void handleProbeAcp()}
+          onSave={handleSave}
         />
-      </div>
+      ) : (
+        <>
+          <label className="flex flex-col gap-1">
+            <span className="text-meta text-ink-dim">{strings.baseUrlLabel}</span>
+            <input
+              type="text"
+              value={draft.baseUrl}
+              onInput={(e) => invalidateCache({ baseUrl: (e.target as HTMLInputElement).value })}
+              onKeyDown={(e) => {
+                if (e.isComposing || (e as unknown as { keyCode?: number }).keyCode === 229) return;
+              }}
+              className="h-7 px-2 rounded-ctl bg-inset border border-rule text-code font-mono text-ink focus:outline-none focus:border-rule-strong"
+            />
+          </label>
 
-      <Button variant="primary" size="field" block disabled={!hasModels || fetching} onClick={handleSave}>
-        {strings.saveConfig}
-      </Button>
+          <div className="flex flex-col gap-1">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-meta text-ink-dim">{strings.apiKeyLabel}</span>
+              {(draft.apiKey || showsStoredKey) && (
+                <button
+                  type="button"
+                  onClick={handleClearKey}
+                  className="text-meta font-mono text-ink-muted hover:text-measure-coral transition-colors"
+                >
+                  {strings.clearKey}
+                </button>
+              )}
+            </div>
+            <input
+              type="password"
+              value={draft.apiKey}
+              disabled={vault.mode === "passphrase" && vault.locked}
+              placeholder={keyPlaceholder}
+              onInput={(e) => invalidateCache({ apiKey: (e.target as HTMLInputElement).value })}
+              onBlur={() => {
+                if (effectiveKeyFor(draft) && draft.modelsCache.length === 0) {
+                  void handleFetchModels(draft);
+                }
+              }}
+              onKeyDown={(e) => {
+                if (e.isComposing || (e as unknown as { keyCode?: number }).keyCode === 229) return;
+              }}
+              className="h-7 px-2 rounded-ctl bg-inset border border-rule text-code font-mono text-ink placeholder:text-ink-muted focus:outline-none focus:border-rule-strong disabled:opacity-60"
+            />
+            <span className="text-meta text-ink-dim leading-snug">
+              {vault.mode === "unavailable" ? strings.vaultUnavailable : strings.apiKeyLocalHint}
+            </span>
+          </div>
 
-      <ApiVaultPanel context={context} strings={strings} vault={vault} onRefresh={onRefreshVault} />
+          <Button
+            variant="boxed"
+            size="field"
+            block
+            disabled={fetching || !draft.apiKey.trim()}
+            onClick={() => void handleFetchModels(draft)}
+            className="flex items-center justify-center gap-1.5"
+          >
+            {fetching ? <SpinnerGlyph size={12} className="animate-spin" /> : <CheckGlyph size={12} />}
+            <span>{fetching ? strings.testing : strings.testAndFetch}</span>
+          </Button>
+
+          {errorMsg && (
+            <div role="alert" className="p-2 rounded-ctl bg-inset border border-rule text-row leading-snug text-measure-coral break-words">
+              {errorMsg}
+            </div>
+          )}
+
+          <div className="flex flex-col gap-1">
+            <span className="text-meta text-ink-dim">{strings.modelLabel}</span>
+            <ModelPicker
+              models={draft.modelsCache}
+              value={draft.model}
+              strings={strings}
+              onChange={(modelId) => {
+                const next: ProviderProfile = { ...draft, model: modelId };
+                setDraft(next);
+                if (profiles.some((p) => p.profileId === next.profileId)) {
+                  onChangeConfig(upsertProfileInConfig(config, next, true));
+                }
+              }}
+            />
+          </div>
+
+          <Button variant="primary" size="field" block disabled={!hasModels || fetching} onClick={handleSave}>
+            {strings.saveConfig}
+          </Button>
+        </>
+      )}
     </div>
   );
 }

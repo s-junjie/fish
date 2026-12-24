@@ -295,8 +295,8 @@ export function useStructuralCommands({
       }
       const aligned = alignElements(selected, type, {
         allElements: all,
-        canvasWidth: cur.canvas.width,
-        canvasHeight: cur.canvas.height
+        canvasWidth: cur.canvas?.width,
+        canvasHeight: cur.canvas?.height
       });
       const alignedById = new Map(aligned.map((el) => [el.id, el]));
       commitSnapshot(

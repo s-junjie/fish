@@ -40,7 +40,7 @@ const BRIDGE_TOOLS: BridgeToolDef[] = [
   {
     name: "attach_document",
     description:
-      "Bind this MCP session to one open FISH document so subsequent tool calls target it. Pass a document id, fileId, file path, or filename substring from list_open_documents.",
+      "Bind this MCP session to one open FISH document so subsequent tool calls target it. Pass a document id, fileId, file path, or filename substring from list_open_documents. Returns the document summary and its scene brief.",
     inputSchema: {
       type: "object",
       properties: {
@@ -178,7 +178,7 @@ export function createMcpSession(options: McpStdioOptions) {
     fetch(`http://127.0.0.1:${options.port}/api/health`).catch(() => {});
   }, 5 * 60 * 1000);
   keepAlive.unref();
-  let attachedDocId: string | undefined;
+  let attachedDocId: string | undefined = process.env.FISH_MCP_DEFAULT_DOC_ID?.trim() || undefined;
   let clientName: string | undefined;
 
   const getInfo = async () => {
@@ -271,8 +271,23 @@ export function createMcpSession(options: McpStdioOptions) {
           };
         }
         attachedDocId = doc.id;
+        let brief: unknown;
+        try {
+          const hub = await hubPromise;
+          const res = await hubCall(hub.port, hub.token, attachedDocId, "get_brief", {}, clientName);
+          if (res.ok) {
+            try {
+              brief = JSON.parse(res.output);
+            } catch {}
+          }
+        } catch {}
         return {
-          content: [{ type: "text", text: JSON.stringify({ ok: true, attachedDocId, attached: doc }) }]
+          content: [
+            {
+              type: "text",
+              text: JSON.stringify({ ok: true, attachedDocId, attached: doc, ...(brief !== undefined ? { brief } : {}) })
+            }
+          ]
         };
       }
       const hub = await hubPromise;

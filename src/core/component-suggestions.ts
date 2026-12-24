@@ -123,20 +123,36 @@ function flattenSubtree(el: DesignElement, out: DesignElement[] = []): DesignEle
   return out;
 }
 
+function isResponsiveAxis(el: DesignElement, axis: "width" | "height"): boolean {
+  if (el.type === "text") return true;
+  const mode = el.sizing?.[axis];
+  return mode === "fill" || mode === "fit-content" || mode === "max-content";
+}
+
 function collectOverrideCaveats(occurrences: readonly DesignElement[]): string[] {
   if (occurrences.length < 2) return [];
   const trees = occurrences.map((occ) => flattenSubtree(occ));
   const caveats: string[] = [];
-  let hasSizeDiff = false;
+  let hasFixedChildSizeDiff = false;
+  let hasRootSizeDiff = false;
   let hasPathDiff = false;
   const base = trees[0];
+  const baseDisplay = (base[0] as unknown as { display?: string }).display;
+  const isAutoLayoutRoot = baseDisplay === "flex" || baseDisplay === "grid";
+
   for (let i = 1; i < trees.length; i += 1) {
     const cur = trees[i];
     for (let j = 0; j < Math.min(base.length, cur.length); j += 1) {
       const a = base[j];
       const b = cur[j];
-      if (Math.abs((a.width ?? 0) - (b.width ?? 0)) > 1 || Math.abs((a.height ?? 0) - (b.height ?? 0)) > 1) {
-        hasSizeDiff = true;
+      const widthDiff = Math.abs((a.width ?? 0) - (b.width ?? 0)) > 1;
+      const heightDiff = Math.abs((a.height ?? 0) - (b.height ?? 0)) > 1;
+      if (j === 0) {
+        if (widthDiff || heightDiff) hasRootSizeDiff = true;
+      } else {
+        const fixedWidthDiff = widthDiff && !isResponsiveAxis(a, "width") && !isResponsiveAxis(b, "width");
+        const fixedHeightDiff = heightDiff && !isResponsiveAxis(a, "height") && !isResponsiveAxis(b, "height");
+        if (fixedWidthDiff || fixedHeightDiff) hasFixedChildSizeDiff = true;
       }
       if (a.type === "path" && b.type === "path") {
         const ad = (a as { d?: string }).d;
@@ -145,7 +161,11 @@ function collectOverrideCaveats(occurrences: readonly DesignElement[]): string[]
       }
     }
   }
-  if (hasSizeDiff) caveats.push("child width/height differ and cannot be overridden on instances");
+  if (hasFixedChildSizeDiff) {
+    caveats.push("fixed child sizes differ; make the master display: flex with fill/fit-content children and set sizeOverride: true on instances");
+  } else if (hasRootSizeDiff && !isAutoLayoutRoot) {
+    caveats.push("instance sizes differ; use display: flex with fill/fit-content children on the master and sizeOverride: true on instances");
+  }
   if (hasPathDiff) caveats.push("vector path glyphs differ; wrap icons as component instances to swap via componentId");
   return caveats;
 }

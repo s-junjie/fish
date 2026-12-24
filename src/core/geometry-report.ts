@@ -203,8 +203,31 @@ export function geometryReport(doc: DesignDocument): GeometryFinding[] {
             });
           }
         }
+      } else if (el.type !== "boolean" && (w > EPS || h > EPS) && !clipsContent(any as OverflowFields)) {
+        for (const child of children) {
+          const c = fields(child);
+          if (c.visible === false || isBleedDecor(child)) continue;
+          const box = elementRotatedAABB(child);
+          if (box.width <= EPS && box.height <= EPS) continue;
+          const edges: Array<[number, string]> = [
+            [box.x + box.width - w, "right"],
+            [box.y + box.height - h, "bottom"],
+            [-box.x, "left"],
+            [-box.y, "top"]
+          ];
+          const worst = edges.reduce((a, b) => (b[0] > a[0] ? b : a));
+          if (worst[0] > EPS) {
+            out.push({
+              level: "info",
+              kind: "overflow",
+              elementId: String(c.id ?? ""),
+              message: `${Math.round(box.width)}×${Math.round(box.height)} extends ${Math.round(worst[0])}px past the ${worst[1]} edge of its free-frame parent "${String(any.name ?? any.id)}" (${Math.round(w)}×${Math.round(h)}); a text without a width gets a 200px minimum box — set width, sizing.width "max-content", or use auto-layout`,
+              hint: `set width / sizing.width on "${String(c.name ?? c.id)}" or let the parent hug with display: "flex"`,
+              ...(estimatedTextWidths && subtreeHasText(child) ? { estimated: true } : {})
+            });
+          }
+        }
       }
-
       if (clipsContent(any as OverflowFields)) {
         const scroll = scrollOf(any as OverflowFields);
         for (const child of children) {

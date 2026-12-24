@@ -117,7 +117,10 @@ const pageState = () =>
   page.evaluate(() => {
     const doc = window.__FISH_BRIDGE__.getDoc();
     const active = doc.pages.find((p) => p.id === doc.activePageId);
-    return { startFrameId: active?.startFrameId ?? null, canvas: active?.canvas ?? doc.canvas };
+    return {
+      startFrameId: active?.startFrameId ?? null,
+      presentBackground: active?.presentBackground ?? active?.canvas?.presentBackground ?? doc.canvas?.presentBackground ?? false
+    };
   });
 const toggle = async (id) => {
   await page.locator(`label:has([data-check-row="${id}"])`).first().click();
@@ -191,11 +194,11 @@ await page.waitForTimeout(350);
 check("and choosing automatic clears it", (await pageState()).startFrameId, null);
 
 check("the prototype tab carries the background section", await page.locator('[data-inspector-section="prototype-background"]').count(), 1);
-check("unbound from the canvas by default", (await pageState()).canvas.presentBackground ?? false, false);
+check("unbound from the canvas by default", (await pageState()).presentBackground ?? false, false);
 await toggle("prototype-canvas-background");
-check("binding it to the canvas background is one switch", (await pageState()).canvas.presentBackground, true);
+check("binding it to the canvas background is one switch", (await pageState()).presentBackground, true);
 await toggle("prototype-canvas-background");
-check("and one switch back", (await pageState()).canvas.presentBackground, false);
+check("and one switch back", (await pageState()).presentBackground, false);
 
 const failed = results.filter((r) => !r.ok);
 console.log(`\n${results.length - failed.length}/${results.length} passed`);

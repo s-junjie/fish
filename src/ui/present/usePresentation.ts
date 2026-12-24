@@ -31,6 +31,7 @@ export interface PresentTransition {
   outgoing: PresentationFrame | null;
   progress: number;
   motion: ResolvedSlide | null;
+  onProgress?: (listener: (p: number) => void) => () => void;
 }
 
 export interface OverlayTransition {
@@ -148,6 +149,13 @@ export function usePresentation(
   const clock = useMemo(() => createSlideClock(), []);
   const frameRef = useRef(0);
   const busy = useRef(false);
+  const progressListenersRef = useRef(new Set<(p: number) => void>());
+  const onProgress = useCallback((listener: (p: number) => void) => {
+    progressListenersRef.current.add(listener);
+    return () => {
+      progressListenersRef.current.delete(listener);
+    };
+  }, []);
 
   const indexRef = useRef(0);
   indexRef.current = index;
@@ -223,11 +231,21 @@ export function usePresentation(
       setProgress(0);
       setMotion(resolved);
       setIndex(target);
-      clock.begin(performance.now(), resolved.durationMs, resolved.easing);
+      const needsReactTick = resolved.transition === "morph";
+      const clickTime = performance.now();
+      let started = false;
 
       const tick = (now: number) => {
+        if (!started) {
+          started = true;
+          clock.begin(Math.max(clickTime, now - 16.67), resolved.durationMs, resolved.easing);
+        }
         const p = clock.advance(now);
-        setProgress(p);
+        if (needsReactTick) {
+          setProgress(p);
+        } else {
+          for (const listener of progressListenersRef.current) listener(p);
+        }
         if (!clock.active) settle();
         else frameRef.current = requestAnimationFrame(tick);
       };
@@ -618,8 +636,8 @@ export function usePresentation(
   );
 
   const transition = useMemo<PresentTransition>(
-    () => ({ outgoing, progress, motion }),
-    [outgoing, progress, motion]
+    () => ({ outgoing, progress, motion, onProgress }),
+    [outgoing, progress, motion, onProgress]
   );
 
   return {

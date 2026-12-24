@@ -478,7 +478,7 @@ describe("2x DPR engine performance optimizations", () => {
       const clearCalls = shadowCanvas.ctx.clearRect.mock.calls;
       expect(clearCalls.length).toBeGreaterThan(0);
       const lastClear = clearCalls[clearCalls.length - 1];
-      const smallW = 100 + Math.ceil(16 * 3 + 8 + 12) * 2;
+      const smallW = 100 + Math.ceil(16 * 2.5 + 8 + 12) * 2;
       expect(lastClear[2]).toBe(smallW + 2);
       expect(lastClear[3]).toBe(smallW + 2);
     } finally {

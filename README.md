@@ -38,19 +38,30 @@ FISH requires no installation, accounts, or cloud setup:
 
 ### 2. Design with AI Agents
 
-FISH supports AI-assisted design both **inside the editor** via the built-in AI Agent plugin and **outside the editor** via the local **MCP Server** (`fish-mcp-bridge`).
+FISH supports AI-assisted design in three ways: **in-app BYOK API**, **in-app local agent frameworks (ACP)**, and **external coding agents (MCP Server)** via `fish-mcp-bridge`.
 
-#### Option A: In-App AI Agent (BYOK)
+#### Option A: In-App AI Agent (BYOK API)
 
 Design and iterate directly on the canvas using your own model API key:
 
 1. **Install & Open**: Click the **AI Agent** button in the bottom toolbar and install the plugin from the catalog *(or load a local build via `npm run plugin:build`)*.
-2. **Configure Provider (BYOK)**: Open the plugin settings to connect **OpenRouter**, **Gemini**, **Anthropic**, **OpenAI**, local **Ollama** (no key required), or a **Custom** endpoint. Your API key stays local in your browser.
+2. **Configure Provider (BYOK)**: Open the plugin settings to connect **OpenRouter**, **Gemini**, **Anthropic**, **OpenAI**, **DeepSeek**, local **Ollama** (no key required), or a **Custom** endpoint. API keys are encrypted locally in your browser.
 3. **Edit on Canvas**: Chat in the Agent panel (dockable in the right Inspector or floating). Use `@` layer mentions, the element picker, and image attachments to give context, then review or undo edits with the diff bar.
 
-#### Option B: External Coding Agents (MCP Server)
+#### Option B: In-App Local Agent Frameworks (ACP)
 
-Connect Claude Code, Cursor, Codex, or any MCP-compatible client directly to a live FISH canvas:
+Run your existing local coding agent directly inside the FISH Agent panel using your local CLI login — no API keys stored in the browser:
+
+1. **Start the Local Bridge**: Run the bridge daemon once in your terminal:
+   ```bash
+   npx -y fish-mcp-bridge serve
+   ```
+2. **Add a Local Agent (ACP)**: In the Agent plugin settings, choose **Local Agent (ACP)** and pick a preset: **Antigravity (`agy`)**, **Codex (`codex-acp`)**, **DeepSeek Harness (`dsh`)**, **OpenCode**, or **Custom ACP CLI**.
+3. **Test & Design**: Click **Test Local Agent** to verify the connection and load available models. FISH automatically injects its MCP tools into the local agent session and streams thoughts, tool calls, permission prompts, and token usage inside the panel.
+
+#### Option C: External Coding Agents (MCP Server)
+
+Connect Claude Code, Cursor, Codex, OpenCode, DeepSeek Harness, or any MCP-compatible client directly to a live FISH canvas:
 
 ```json
 {

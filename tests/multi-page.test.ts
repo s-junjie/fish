@@ -159,8 +159,8 @@ describe("Multi-Page Document Engine", () => {
     const inactiveId = doc.pages[1].id;
     const updated = updatePageCanvas(doc, inactiveId, { presentBackground: true });
 
-    expect(updated.pages[1].canvas?.presentBackground).toBe(true);
-    expect(updated.pages[0].canvas?.presentBackground).toBeUndefined();
+    expect(updated.pages[1].presentBackground).toBe(true);
+    expect(updated.pages[0].presentBackground).toBeUndefined();
     expect(updated.activePageId).toBe(doc.activePageId);
   });
 
@@ -168,11 +168,11 @@ describe("Multi-Page Document Engine", () => {
     const doc = createTestDoc();
     doc.pages[1] = {
       ...doc.pages[1],
-      canvas: { ...doc.canvas, background: { type: "solid", color: "#123456" } }
+      background: { type: "solid", color: "#123456" }
     };
     const updated = updatePageCanvas(doc, doc.pages[1].id, { presentBackground: true });
 
-    expect(updated.pages[1].canvas?.background).toEqual({ type: "solid", color: "#123456" });
-    expect(updated.pages[1].canvas?.presentBackground).toBe(true);
+    expect(updated.pages[1].background).toEqual({ type: "solid", color: "#123456" });
+    expect(updated.pages[1].presentBackground).toBe(true);
   });
 });

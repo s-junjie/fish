@@ -56,9 +56,9 @@ describe("Takeaway 1: Compact Flat DSL Delta Reference in AGENT_SYSTEM_PROMPT", 
     for (const rule of FLAT_DSL_AT_RULES) {
       expect(AGENT_SYSTEM_PROMPT, `at-rule @${rule}`).toContain(`@${rule}`);
     }
-    const cssLine = AGENT_SYSTEM_PROMPT.split("\n").find((l) => l.startsWith("- CSS keys:")) ?? "";
+    const cssLine = AGENT_SYSTEM_PROMPT.split("\n").find((l) => l.startsWith("- CSS:")) ?? "";
+    expect(cssLine.length).toBeGreaterThan(0);
     expect(cssLine).not.toContain("flex-shrink");
-    expect(AGENT_SYSTEM_PROMPT).toContain("`flex-shrink`");
   });
 });
 

@@ -1,7 +1,6 @@
 import { Fragment } from "preact";
 import type { ComponentType } from "preact";
 import {
-  Code,
   ClipboardPaste,
   Frame,
   Hand,
@@ -81,8 +80,7 @@ export const MEDIA_GROUPS: Array<
   ],
   [
     { Icon: ClipboardPaste, labelKey: "toolbar.placeHtml", kind: "file", key: "html" },
-    { Icon: Link2, labelKey: "toolbar.placeHtmlUrl", kind: "url", key: "html" },
-    { Icon: Code, labelKey: "toolbar.embedHtmlCode", kind: "url", key: "html-code" }
+    { Icon: Link2, labelKey: "toolbar.placeHtmlUrl", kind: "url", key: "html" }
   ]
 ];
 

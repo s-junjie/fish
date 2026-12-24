@@ -4,8 +4,7 @@
   "description": "Canonical schema for FISH single-file vector design documents. Keys use the CSS name where CSS has one, the DSL name where it does not.",
   "type": "object",
   "required": [
-    "version",
-    "canvas"
+    "version"
   ],
   "properties": {
     "$schema": {
@@ -37,10 +36,7 @@
     },
     "canvas": {
       "type": "object",
-      "required": [
-        "background",
-        "unit"
-      ],
+      "description": "Legacy document-level canvas defaults. Canonical documents omit this and store `background` directly on each page.",
       "properties": {
         "width": {
           "type": "number",
@@ -381,6 +377,18 @@
         },
         "name": {
           "type": "string"
+        },
+        "background": {
+          "$ref": "#/definitions/Paint",
+          "description": "Canvas background paint for this page. Defaults to solid #FFFFFF."
+        },
+        "presentBackground": {
+          "type": "boolean",
+          "description": "Binds the deck's backdrop to `background`: presenting paints the page background behind every slide."
+        },
+        "presentBackdrop": {
+          "$ref": "#/definitions/Paint",
+          "description": "The colour painted behind every slide while `presentBackground` is not set. Absent means the editor's paper surface."
         },
         "startFrameId": {
           "type": "string",

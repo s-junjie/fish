@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { createEmptyDocument } from "../src/core/data-bridge";
 import { getActivePage } from "../src/core/dsl/document-ops";
-import type { FrameElement, TextElement } from "../src/core/dsl/types";
+import { validateTokenRefs } from "../src/core/validate-tokens";
+import type { FrameElement, InstanceElement, TextElement } from "../src/core/dsl/types";
 import { applyOps } from "../src/plugins/_shared/agent-core/ops/apply-ops";
 import { compileFlatDsl } from "../src/plugins/_shared/agent-core/flat-dsl";
 
@@ -175,5 +176,103 @@ describe("Flat DSL compiler", () => {
     expect(children[0]).toMatchObject({ id: "arc", sweep: 270, startAngle: 270, innerRadius: 0.85 });
     expect(children[1]).toMatchObject({ id: "squircle", cornerSmoothing: 0.6 });
     expect(children[2]).toMatchObject({ id: "glyph", fillEnabled: false });
+  });
+
+  it("compiles :hover/:active visual overrides including box-shadow/backdrop-filter and rejects layout keys", () => {
+    const src = `
+      #btn frame "Button" { width: 120px; height: 40px; background: #2563EB; }
+      #btn:hover {
+        background: #1D4ED8;
+        box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+        backdrop-filter: blur(8px);
+        opacity: 0.95;
+      }
+      #btn:active { background: #1E40AF; border-radius: 10px; }
+    `;
+    const compiled = compileFlatDsl(src);
+    expect(compiled.diagnostics).toEqual([]);
+    const res = applyOps(createEmptyDocument(), compiled.blocks.flatMap((b) => b.ops));
+    expect(res.outcomes.every((o) => o.ok)).toBe(true);
+    const btn = getActivePage(res.doc).children[0] as FrameElement;
+    expect(btn.hover?.fills?.[0]).toMatchObject({ type: "solid", color: "#1D4ED8" });
+    expect(btn.hover?.opacity).toBe(0.95);
+    expect(btn.hover?.effects?.some((e) => e.type === "drop-shadow")).toBe(true);
+    expect(btn.hover?.effects?.some((e) => e.type === "backdrop-blur")).toBe(true);
+    expect(btn.pressed?.fills?.[0]).toMatchObject({ type: "solid", color: "#1E40AF" });
+    expect(btn.pressed?.borderRadius).toBe(10);
+
+    const invalid = compileFlatDsl(`#btn:hover { width: 200px; gap: 8px; }`);
+    expect(invalid.diagnostics).toHaveLength(1);
+    expect(invalid.diagnostics[0].message).toContain("width");
+  });
+
+  it("compiles liquid-glass() and tear shorthands into effects[]", () => {
+    const src = `
+      #glass rect "Glass" {
+        width: 240px; height: 140px;
+        backdrop-filter: liquid-glass(frost 12, refraction 75, depth 14, light-angle -30);
+        tear: edge(bottom, scale 120, roughness 0.5, seed 3);
+      }
+    `;
+    const compiled = compileFlatDsl(src);
+    expect(compiled.diagnostics).toEqual([]);
+    const res = applyOps(createEmptyDocument(), compiled.blocks.flatMap((b) => b.ops));
+    expect(res.outcomes.every((o) => o.ok)).toBe(true);
+    const glass = getActivePage(res.doc).children[0] as unknown as { effects?: Array<Record<string, unknown>> };
+    expect(glass.effects?.some((e) => e.type === "liquid-glass" && e.frost === 12 && e.refraction === 75 && e.depth === 14 && e.lightAngle === -30)).toBe(true);
+    expect(glass.effects?.some((e) => e.type === "tear" && e.side === "bottom" && e.scale === 120 && e.seed === 3)).toBe(true);
+  });
+
+  it("compiles block-level override { ... } on @instance and patch blocks", () => {
+    const src = `
+      #btn frame "Button" {
+        width: 120px; height: 40px; display: flex;
+        children: #label;
+      }
+      #label text "Label" { content: "Default"; color: #FFFFFF; }
+      @component #btn;
+      @instance #btn_ok of #btn {
+        override "label" {
+          content: "Confirm";
+          opacity: 0.9;
+        }
+      }
+    `;
+    const compiled = compileFlatDsl(src);
+    expect(compiled.diagnostics).toEqual([]);
+    const res = applyOps(createEmptyDocument(), compiled.blocks.flatMap((b) => b.ops));
+    expect(res.outcomes.filter((o) => !o.ok)).toEqual([]);
+    const inst = getActivePage(res.doc).children.find((e) => e.id === "btn_ok") as InstanceElement;
+    expect(inst.overrides?.some((o) => o.targetId === "label" && o.property === "content" && o.value === "Confirm")).toBe(true);
+    expect(inst.overrides?.some((o) => o.targetId === "label" && o.property === "opacity" && o.value === 0.9)).toBe(true);
+  });
+
+  it("auto-registers color/number modes with zero validateTokenRefs warnings and enforces two-tier axis diagnostics", () => {
+    const src = `
+      :root { --bg: #FFFFFF; --gap: 16px; }
+      :root[theme="dark"] { --bg: #0E0F14; }
+      :root[number-mode="compact"] { --gap: 8px; }
+      :root[density="mobile"] { --gap: 6px; }
+    `;
+    const compiled = compileFlatDsl(src);
+    expect(compiled.diagnostics).toEqual([]);
+    const res = applyOps(createEmptyDocument(), compiled.blocks.flatMap((b) => b.ops));
+    expect(res.outcomes.every((o) => o.ok)).toBe(true);
+    expect(res.doc.modes?.some((m) => m.id === "dark")).toBe(true);
+    expect(res.doc.numberModes?.some((m) => m.id === "compact")).toBe(true);
+    expect(res.doc.numberModes?.some((m) => m.id === "mobile")).toBe(true);
+    expect(validateTokenRefs(res.doc)).toEqual([]);
+
+    const tier1 = compileFlatDsl(`
+      :root { --bg: #FFFFFF; }
+      :root[theme="dark"] { --gap: 8px; }
+      :root[number-mode="compact"] { --bg: #000000; }
+    `);
+    expect(tier1.diagnostics).toHaveLength(2);
+
+    const tier2 = applyOps(res.doc, [
+      { op: "create-token", name: "bg", type: "number", value: 12, mode: "compact", axis: "number-mode" }
+    ]);
+    expect(tier2.outcomes[0].ok).toBe(false);
   });
 });

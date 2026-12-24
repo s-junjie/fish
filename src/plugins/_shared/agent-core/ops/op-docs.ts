@@ -22,10 +22,53 @@ export const OP_DOCS: Record<DocumentedOpName, OpDoc> = {
       `refuses non-empty pages or pages owning masters referenced by other pages unless "force": true`
     ]
   },
+  "update-page": {
+    shape: `{"op":"update-page","page":"Page 1"|"id":"page_1","name":"Home","background":"#0B0D12"|null,"presentBackground":true,"index":0}`,
+    example: `{"op":"update-page","page":"Page 1","name":"Home","background":"#0B0D12"}`,
+    notes: [`updates page name, background, presentation backdrop, or page order index`]
+  },
+  "switch-mode": {
+    shape: `{"op":"switch-mode","axis":"theme"|"number-mode","mode":"dark","targetId":"<id?>"}`,
+    example: `{"op":"switch-mode","axis":"theme","mode":"dark"}`,
+    notes: [`switches document activeTheme/activeNumberMode (or a subtree's themeMode/numberMode when targetId is given) and resyncs bound layers`]
+  },
   "create-token": {
     shape: `{"op":"create-token","name":"bg","value":"#0F172A"}`,
     example: `{"op":"create-token","name":"ink","value":"#F5F5F7"}`,
-    notes: [`reference later as "$bg"`]
+    notes: [`reference later as "$bg" or "var(--bg)"; updating an existing token resyncs bound layers`]
+  },
+  "remove-token": {
+    shape: `{"op":"remove-token","name":"old-bg"|"id":"tok_1"}`,
+    example: `{"op":"remove-token","name":"old-bg"}`,
+    notes: [`removes a token and strips its bindings from layers`]
+  },
+  "upsert-style": {
+    shape: `{"op":"upsert-style","styleType":"text"|"paint"|"stroke"|"effect","name":"type/heading","id":"<id?>","style"?:{...},"paints"?:[...],"strokes"?:[...],"effects"?:[...]}`,
+    example: `{"op":"upsert-style","styleType":"text","name":"type/heading","style":{"fontFamily":"Inter, sans-serif","fontSize":48,"fontWeight":700,"lineHeight":1.05,"letterSpacing":"-0.02em"}}`,
+    notes: [
+      `paint takes "paints": Paint[] (or fills), stroke takes "strokes" (or CSS "border"), effect takes "effects", text takes "style" with type-only keys (fontFamily, fontSize, fontWeight, fontStyle, lineHeight, letterSpacing, textDecoration, textTransform, tokenBindings)`,
+      `text styles declare type only — colour (ink) stays on the layer's fills, and align/verticalAlign/maxLines belong to the layer; token refs like "$ink" / "$size-body" are materialized into the style`,
+      `matches an existing style by "id" or case-insensitive "name"; updating resyncs every layer bound to it`
+    ]
+  },
+  "apply-style": {
+    shape: `{"op":"apply-style","style":"<style id or name>","targetIds"?["id"],"query"?:{...},"targetId"?:"id"}`,
+    example: `{"op":"apply-style","style":"type/heading","query":{"type":"text","parentId":"hero"}}`,
+    notes: [
+      `binds the style to the target elements: paint -> fillStyleId, text -> textStyleId (text nodes only), stroke -> strokeStyleId, effect -> effectStyleId; the layer copies the style's values in`,
+      `updating the style later with upsert-style resyncs its bound layers (one edit changes every layer)`,
+      `use a single colour token instead when the thing you are naming is just one colour`
+    ]
+  },
+  "remove-style": {
+    shape: `{"op":"remove-style","name":"type/heading"|"id":"style_1"}`,
+    example: `{"op":"remove-style","name":"type/heading"}`,
+    notes: [`removes a style from the document and unbinds any layers referencing it`]
+  },
+  "unbind-style": {
+    shape: `{"op":"unbind-style","targetId":"<id>"|"targetIds":["..."]|"query":{...},"styleType":"all"|"paint"|"text"|"stroke"|"effect"}`,
+    example: `{"op":"unbind-style","targetId":"title","styleType":"text"}`,
+    notes: [`detaches style bindings from target layers while preserving their current materialized values`]
   },
   "upsert-shader": {
     shape: `{"op":"upsert-shader","id":"custom-sunlight","name":"Sunlight","source":"vec4 shade(vec2 uv) { ... }","inputs":[{"name":"colorA","label":"Core","kind":"color","default":"#FFF7D6"}]}`,
@@ -83,12 +126,22 @@ export const OP_DOCS: Record<DocumentedOpName, OpDoc> = {
     example: `{"op":"remove","targetIds":["old_badge","old_note"]}`
   },
   move: {
-    shape: `{"op":"move","targetId":"<id>","parentId":"<id?>","index":0}`,
-    example: `{"op":"move","targetId":"title","parentId":"card","index":0}`
+    shape: `{"op":"move","targetId":"<id>","toPage":"<page name or id?>","parentId":"<id?>","index":0}`,
+    example: `{"op":"move","targetId":"title","toPage":"Page 1","parentId":"card","index":0}`,
+    notes: [`"toPage" (or "page") moves the element to another page by id or name; fails if any moved id already exists on the destination page`]
   },
   duplicate: {
-    shape: `{"op":"duplicate","targetId":"<id>","count":1,"parentId":"<id?>","index":0}`,
-    example: `{"op":"duplicate","targetId":"row","count":3,"parentId":"list"}`
+    shape: `{"op":"duplicate","targetId":"<id>","count":1,"toPage":"<page name or id?>","parentId":"<id?>","index":0}`,
+    example: `{"op":"duplicate","targetId":"row","count":3,"parentId":"list"}`,
+    notes: [`"toPage" (or "page") duplicates the element onto another page with fresh ids`]
+  },
+  recolor: {
+    shape: `{"op":"recolor","targetId":"<id?>","map":{"#RRGGBB":"#RRGGBB"|"$token"},"includeBound":false}`,
+    example: `{"op":"recolor","targetId":"home","map":{"#FFFFFF":"$ink","#8B94F5":"$brand-strong"}}`,
+    notes: [
+      `bulk-replaces colours in fills, gradient stops, strokes, shadow effects and span colours across targetId + descendants (omit targetId for the whole active page)`,
+      `mapping is simultaneous (a→b and b→a swaps cleanly); a "$token" target also binds tokenId; token/style-bound colours are skipped unless "includeBound": true`
+    ]
   },
   repeat: {
     shape: `{"op":"repeat","parentId":"<id?>","template":{...},"over":[...]|"count":N,"as":"item"}`,

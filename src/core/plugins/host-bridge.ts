@@ -94,13 +94,18 @@ import { getDocumentModes, getDocumentNumberModes } from "../interactions/mode-o
 import { createNumberToken } from "../interactions/number-token-ops";
 import { overridableFor, overrideProblem } from "../interactions/override-audit";
 import {
+  addStyleToDoc,
+  bindCompositeStrokeStyle,
   bindEffectStyle,
   bindFillStyle,
+  bindTextStyle,
   createEffectStyle,
   createLayoutGuideStyle,
   createPaintStyle,
   createTextStyle,
-  syncDocumentBindings
+  normalizeStyleDraft,
+  syncDocumentBindings,
+  updateStyleInDoc
 } from "../interactions/style-ops";
 import { colorTokenColor, createColorToken } from "../interactions/token-ops";
 import { parseVariantName, variantName } from "../interactions/variant-naming";
@@ -209,6 +214,11 @@ export interface FishHostBridge {
     DEFAULT_THEME: typeof DEFAULT_THEME;
     bindFillStyle: typeof bindFillStyle;
     bindEffectStyle: typeof bindEffectStyle;
+    bindTextStyle: typeof bindTextStyle;
+    bindCompositeStrokeStyle: typeof bindCompositeStrokeStyle;
+    addStyleToDoc: typeof addStyleToDoc;
+    updateStyleInDoc: typeof updateStyleInDoc;
+    normalizeStyleDraft: typeof normalizeStyleDraft;
     createPaintStyle: typeof createPaintStyle;
     createTextStyle: typeof createTextStyle;
     createEffectStyle: typeof createEffectStyle;
@@ -388,6 +398,11 @@ export function installHostBridge(): FishHostBridge {
       DEFAULT_THEME,
       bindFillStyle,
       bindEffectStyle,
+      bindTextStyle,
+      bindCompositeStrokeStyle,
+      addStyleToDoc,
+      updateStyleInDoc,
+      normalizeStyleDraft,
       createPaintStyle,
       createTextStyle,
       createEffectStyle,

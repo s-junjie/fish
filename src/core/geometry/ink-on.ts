@@ -1,6 +1,6 @@
 
 import { DesignDocument, DesignElement } from "../dsl/types";
-import { getActivePage } from "../dsl/document-ops";
+import { getActivePage, pageBackgroundOf } from "../dsl/document-ops";
 import {
   DEFAULT_CANVAS_BACKGROUND,
   DEFAULT_SECTION_FILL_ON_DARK,
@@ -55,18 +55,16 @@ function backgroundAt(elements: DesignElement[], point: { x: number; y: number }
 
 export function newTextInkAt(doc: DesignDocument, point: { x: number; y: number }): string {
   const page = getActivePage(doc);
-  const canvas = page?.canvas ?? doc.canvas;
-  const pageBackground =
-    canvas?.background?.type === "solid" ? canvas.background.color : DEFAULT_CANVAS_BACKGROUND;
+  const bg = pageBackgroundOf(page, doc);
+  const pageBackground = bg?.type === "solid" ? bg.color : DEFAULT_CANVAS_BACKGROUND;
   return inkForBackground(backgroundAt(page?.children ?? [], point) ?? pageBackground);
 }
 
 export const newStrokeInkAt = newTextInkAt;
 
 export function newSectionFill(doc: DesignDocument): string {
-  const canvas = getActivePage(doc)?.canvas ?? doc.canvas;
-  const background =
-    canvas?.background?.type === "solid" ? canvas.background.color : DEFAULT_CANVAS_BACKGROUND;
+  const bg = pageBackgroundOf(getActivePage(doc), doc);
+  const background = bg?.type === "solid" ? bg.color : DEFAULT_CANVAS_BACKGROUND;
   return inkForBackground(background) === DEFAULT_TEXT_INK_ON_DARK
     ? DEFAULT_SECTION_FILL_ON_DARK
     : DEFAULT_SECTION_FILL_ON_LIGHT;

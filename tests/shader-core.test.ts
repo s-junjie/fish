@@ -291,7 +291,7 @@ describe("shader DSL normalize, validate, interpolate & SVG export", () => {
     expect(created.doc.shaders?.[0].id).toBe("custom-sun");
 
     const lookup = lookupSchema("shader glsl");
-    expect(lookup.snippets.shader).toContain("upsert-shader");
+    expect(lookup.snippets.shader).toContain("@shader");
     expect(lookup.ops?.some((o) => o.name === "upsert-shader")).toBe(true);
 
     const inspected = inspectElement(doc, "r1");

@@ -35,7 +35,8 @@ export function parseVarCall(value: unknown): { rawName: string; varName: string
   return { rawName, varName, fallback };
 }
 
-const slugOf = (name: string): string => name.trim().toLowerCase().replace(/[\s/]+/g, "-");
+export const tokenSlugOf = (name: string): string => name.trim().toLowerCase().replace(/[\s/]+/g, "-");
+const slugOf = tokenSlugOf;
 
 export interface TokenRefTable {
   byId: Map<string, DesignToken>;

@@ -703,7 +703,7 @@ export function EmbeddedMediaOverlay({
             style={{
               width: "100%",
               height: "100%",
-              backgroundColor: "white",
+              backgroundColor: "transparent",
               overflow: "hidden",
               borderRadius: radiusStyle,
               pointerEvents: pe

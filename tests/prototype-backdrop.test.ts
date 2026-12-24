@@ -12,12 +12,10 @@ const canvasOf = (raw: Record<string, unknown>): DesignDocument =>
     pages: [{ id: "page_1", children: [] }]
   }).document;
 
-const pageCanvas = (doc: DesignDocument, index = 0): CanvasSpec => doc.pages[index].canvas!;
-
 describe("the prototype backdrop", () => {
-  it("reads the stage colour off the page's canvas", () => {
+  it("reads the stage colour off the page", () => {
     const doc = canvasOf({ presentBackdrop: { type: "solid", color: "#123456" } });
-    expect(pageCanvas(doc).presentBackdrop).toEqual({ type: "solid", color: "#123456" });
+    expect(doc.pages[0].presentBackdrop).toEqual({ type: "solid", color: "#123456" });
   });
 
   it("lets a page answer for itself, in both directions", () => {
@@ -38,9 +36,9 @@ describe("the prototype backdrop", () => {
         }
       ]
     }).document;
-    expect(pageCanvas(doc, 0).presentBackground).toBe(true);
-    expect(pageCanvas(doc, 1).presentBackdrop).toEqual({ type: "solid", color: "#000000" });
-    expect(pageCanvas(doc, 1).presentBackground).toBe(false);
+    expect(doc.pages[0].presentBackground).toBe(true);
+    expect(doc.pages[1].presentBackdrop).toEqual({ type: "solid", color: "#000000" });
+    expect(doc.pages[1].presentBackground).toBe(false);
   });
 
   it("paints the canvas colour when bound, and the backdrop when not", () => {
@@ -64,6 +62,6 @@ describe("the prototype backdrop", () => {
       presentBackdrop: { type: "solid", color: "#123456" },
       presentBackground: false
     });
-    expect(presentationBackdrop(next.pages[0].canvas)).toBe("#123456");
+    expect(presentationBackdrop(next.pages[0])).toBe("#123456");
   });
 });

@@ -407,7 +407,7 @@ describe("agent transcript and cache behavior", () => {
   it("compacts a persisted transcript across turns and re-emits the snapshot afterwards", async () => {
     const doc = makeDoc();
     const { host } = makeHost(doc);
-    const cfg = config({ contextWindowOverride: 16384 });
+    const cfg = config({ contextWindowOverride: 20_000 });
     const contextKey = buildTurnContext(host, new Set());
     const big = (ch: string): AdapterMessage => ({ role: "user", content: ch.repeat(16000) });
     const transcript: TranscriptState = {

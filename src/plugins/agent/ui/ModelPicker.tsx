@@ -249,7 +249,15 @@ export function ModelPicker({
             <SearchGlyph size={12} className="text-ink-dim shrink-0" />
             <input
               ref={searchHost}
-              type="text"
+              type="search"
+              role="searchbox"
+              name="model-search"
+              autoComplete="off"
+              autoCorrect="off"
+              autoCapitalize="off"
+              spellcheck={false}
+              data-1p-ignore="true"
+              data-lpignore="true"
               value={query}
               placeholder={strings.modelSearchPlaceholder}
               onInput={(e) => {
@@ -262,7 +270,7 @@ export function ModelPicker({
               }}
               onKeyDown={handleKeyDown}
               onPointerDown={(e) => e.stopPropagation()}
-              className="w-full bg-transparent outline-none text-ui text-ink placeholder:text-ink-muted"
+              className="w-full appearance-none bg-transparent outline-none text-ui text-ink placeholder:text-ink-muted [&::-webkit-search-cancel-button]:hidden"
             />
           </div>
           <div ref={listRef} className="overflow-y-auto pb-1" style={{ maxHeight: `${MAX_LIST_HEIGHT}px` }}>

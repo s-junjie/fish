@@ -1,6 +1,6 @@
 import { ColorToken, DesignDocument, DesignElement, InstanceElement, Paint, PaintStyle, Stroke } from "../dsl/types";
 import { getActivePage } from "../dsl/document-ops";
-import { effectiveStrokes, topLayer, topPaint } from "../dsl/paint-stack";
+import { effectiveStrokes, stackRows, topLayer, topPaint } from "../dsl/paint-stack";
 import { parseColorAlpha } from "../geometry/color-utils";
 import { buildCssGradient, isGradientPaint } from "../geometry/gradient-utils";
 import { patternCssBackground } from "../geometry/pattern-tile";
@@ -20,6 +20,7 @@ export interface SelectedColor {
   kind: "solid" | "gradient" | "pattern" | "shader";
   paint: Paint;
   tokenId?: string;
+  paintIndex?: number;
 }
 
 const norm = (hex: string) => hex.toLowerCase();
@@ -48,6 +49,43 @@ function strokePaintOf(stroke: Stroke): Paint {
   return { type: "solid", color: stroke.color || "#000000", tokenId: stroke.tokenId };
 }
 
+function colorEntryForPaint(
+  doc: DesignDocument,
+  paint: Paint,
+  channel: PaintChannel
+): { key: string; seed: SelectedColor } | null {
+  if (paint.type === "solid") {
+    const { hex6, alphaPct } = parseColorAlpha(paint.color);
+    const tokenId = paint.tokenId;
+    return {
+      key: tokenId ? `token:${tokenId}` : `solid:${norm(hex6)}`,
+      seed: { hex: norm(hex6), alpha: alphaPct, count: 1, elementIds: [], channel, kind: "solid", paint, tokenId }
+    };
+  }
+  if (isGradientPaint(paint)) {
+    const css = buildCssGradient(paint);
+    return {
+      key: `gradient:${css}`,
+      seed: { hex: css, alpha: 100, count: 1, elementIds: [], channel, kind: "gradient", paint }
+    };
+  }
+  if (paint.type === "pattern") {
+    const css = patternCssBackground(paint);
+    return {
+      key: `pattern:${paint.alignment ?? "start"}|${paint.tileType ?? "rectangular"}|${css}`,
+      seed: { hex: css, alpha: 100, count: 1, elementIds: [], channel, kind: "pattern", paint }
+    };
+  }
+  if (paint.type === "shader") {
+    const sig = `${paint.shader}|${paint.seed ?? 0}|${JSON.stringify(paint.params ?? {})}`;
+    return {
+      key: `shader:${sig}`,
+      seed: { hex: shaderFallbackColor(paint, doc.shaders), alpha: 100, count: 1, elementIds: [], channel, kind: "shader", paint }
+    };
+  }
+  return null;
+}
+
 export function collectSelectedColors(
   doc: DesignDocument,
   elements: DesignElement[]
@@ -72,37 +110,8 @@ export function collectSelectedColors(
         const paint =
           channel === "fill" ? topPaint(fillsOf(doc, el)) : topPaint(strokesOf(el)?.map(strokePaintOf));
         if (!paint) continue;
-        if (paint.type === "solid") {
-          const { hex6, alphaPct } = parseColorAlpha(paint.color);
-          const tokenId = paint.tokenId;
-          const key = tokenId ? `token:${tokenId}` : `solid:${norm(hex6)}`;
-          record(
-            key,
-            { hex: norm(hex6), alpha: alphaPct, count: 1, elementIds: [], channel, kind: "solid", paint, tokenId },
-            el.id
-          );
-        } else if (isGradientPaint(paint)) {
-          const css = buildCssGradient(paint);
-          record(
-            `gradient:${css}`,
-            { hex: css, alpha: 100, count: 1, elementIds: [], channel, kind: "gradient", paint },
-            el.id
-          );
-        } else if (paint.type === "pattern") {
-          const css = patternCssBackground(paint);
-          record(
-            `pattern:${paint.alignment ?? "start"}|${paint.tileType ?? "rectangular"}|${css}`,
-            { hex: css, alpha: 100, count: 1, elementIds: [], channel, kind: "pattern", paint },
-            el.id
-          );
-        } else if (paint.type === "shader") {
-          const sig = `${paint.shader}|${paint.seed ?? 0}|${JSON.stringify(paint.params ?? {})}`;
-          record(
-            `shader:${sig}`,
-            { hex: shaderFallbackColor(paint, doc.shaders), alpha: 100, count: 1, elementIds: [], channel, kind: "shader", paint },
-            el.id
-          );
-        }
+        const entry = colorEntryForPaint(doc, paint, channel);
+        if (entry) record(entry.key, entry.seed, el.id);
       }
     }
     for (const child of childrenOf(el)) visit(child);
@@ -116,6 +125,18 @@ export function collectSelectedColors(
   for (const el of elements) visit(el);
 
   return [...byKey.values()].sort((a, b) => b.count - a.count || a.hex.localeCompare(b.hex));
+}
+
+export function collectFillLayers(doc: DesignDocument, el: DesignElement): SelectedColor[] {
+  if (el.visible === false) return [];
+  const rows = stackRows(fillsOf(doc, el));
+  const out: SelectedColor[] = [];
+  for (const { item, index } of rows) {
+    if (item.type === "image") continue;
+    const entry = colorEntryForPaint(doc, item, "fill");
+    if (entry) out.push({ ...entry.seed, elementIds: [el.id], paintIndex: index });
+  }
+  return out;
 }
 
 const LAYER_FLAGS = ["blendMode", "opacity", "enabled"] as const;
@@ -214,6 +235,29 @@ function replaceTopFill(
   const nextFills = fills.slice();
   nextFills[index] = withLayerFlags(nextPaint, current);
   return { ...el, fills: nextFills };
+}
+
+export function applyPaintToFillIndex(
+  doc: DesignDocument,
+  elements: DesignElement[],
+  target: SelectedColor,
+  nextPaint: Paint,
+  opts?: { allowKindChange?: boolean }
+): DesignElement[] {
+  if (nextPaint.type === "image" || target.paintIndex === undefined) return elements;
+  const id = target.elementIds[0];
+  const index = target.paintIndex;
+  if (!id) return elements;
+  return mapElements(elements, (el) => {
+    if (el.id !== id) return el;
+    const fills = fillsOf(doc, el);
+    const current = fills?.[index];
+    if (!fills || !current || current.type === "image") return el;
+    if (current.type !== nextPaint.type && !opts?.allowKindChange) return el;
+    const nextFills = fills.slice();
+    nextFills[index] = withLayerFlags(nextPaint, current);
+    return { ...el, fills: nextFills };
+  });
 }
 
 export function applyColorToSelection(

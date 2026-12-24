@@ -3,7 +3,7 @@ import { findElementById, getActivePage, useRef, useState } from "../../_host";
 import { useRefEffect } from "../../_host/ref-effect";
 import { ArrowUpGlyph, CrosshairGlyph, ImageGlyph } from "../../_shared/glyphs";
 import type { AgentStrings } from "../i18n";
-import { isProfileEnabled, listProfiles, type ByokConfig } from "../storage";
+import { formatAcpCommandLine, isAcpProfile, isProfileEnabled, listProfiles, type ByokConfig } from "../storage";
 import { InlineMentionEditor, type InlineMentionEditorHandle } from "./InlineMentionEditor";
 import { ModelPicker } from "./ModelPicker";
 import type { EditorStateSnapshot } from "./mention-utils";
@@ -73,7 +73,7 @@ interface PromptComposerProps {
   visionCapable: boolean;
   selectionActive: boolean;
   queuedText?: string;
-  draftPrefill?: { id: number; text: string } | null;
+  draftPrefill?: { id: number; text: string; images?: string[] } | null;
   contextPct: number;
   contextUsageTitle: string;
   contextOpen: boolean;
@@ -83,6 +83,9 @@ interface PromptComposerProps {
   onDetachSelection: () => void;
   onSend: (text: string, images?: string[], extraSelectedIds?: string[], excludedIds?: string[]) => boolean | void;
   onQueue: (text: string, images?: string[], extraSelectedIds?: string[], excludedIds?: string[]) => void;
+  onEditQueued?: () => void;
+  onSendQueuedNow?: () => void;
+  onDiscardQueued?: () => void;
   onStop: () => void;
 }
 
@@ -105,6 +108,9 @@ export function PromptComposer({
   onDetachSelection,
   onSend,
   onQueue,
+  onEditQueued,
+  onSendQueuedNow,
+  onDiscardQueued,
   onStop
 }: PromptComposerProps) {
   const [hasTypedText, setHasTypedText] = useState(false);
@@ -117,6 +123,9 @@ export function PromptComposer({
   const prefillHost = useRefEffect<HTMLDivElement>(() => {
     if (!draftPrefill || draftPrefill.id === lastPrefillIdRef.current) return;
     lastPrefillIdRef.current = draftPrefill.id;
+    if (draftPrefill.images && draftPrefill.images.length > 0) {
+      setImages([...draftPrefill.images].slice(0, MAX_ATTACHED_IMAGES));
+    }
     queueMicrotask(() => {
       editorRef.current?.setText(draftPrefill.text);
     });
@@ -226,25 +235,51 @@ export function PromptComposer({
   const canSend = hasModel && (hasTypedText || images.length > 0);
   const enabledProfiles = listProfiles(config).filter(isProfileEnabled);
   const pickerGroups = enabledProfiles
-    .map((p) => ({
-      profileId: p.profileId,
-      label: p.label.trim() || strings.providers[p.provider],
-      models:
-        p.modelsCache.length > 0
-          ? p.modelsCache
-          : p.model
-            ? [{ id: p.model, label: p.model, vision: true }]
-            : []
-    }))
+    .map((p) => {
+      const label = p.label.trim() || strings.providers[p.provider];
+      if (isAcpProfile(p)) {
+        const cmd = formatAcpCommandLine(p);
+        return {
+          profileId: p.profileId,
+          label,
+          models:
+            p.modelsCache.length > 0
+              ? p.modelsCache
+              : cmd
+                ? [{ id: "acp", label: `${label} (${cmd})`, vision: true }]
+                : []
+        };
+      }
+      return {
+        profileId: p.profileId,
+        label,
+        models:
+          p.modelsCache.length > 0
+            ? p.modelsCache
+            : p.model
+              ? [{ id: p.model, label: p.model, vision: true }]
+              : []
+      };
+    })
     .filter((g) => g.models.length > 0);
   const activeProfileId = config.activeProfileId ?? enabledProfiles[0]?.profileId;
   const activeProfile = enabledProfiles.find((p) => p.profileId === activeProfileId);
   const activeProfileName = activeProfile ? activeProfile.label.trim() || strings.providers[activeProfile.provider] : "";
+  const isActiveAcp = isAcpProfile(config);
   const selectedModelObj = config.modelsCache.find((m) => m.id === config.model);
-  const modelBaseLabel =
-    pickerGroups.length > 1 && activeProfileName ? `${activeProfileName} · ${config.model}` : config.model;
+  const activeAcpModelLabel =
+    config.model && config.model !== "acp" ? selectedModelObj?.label || config.model : "";
+  const modelBaseLabel = isActiveAcp
+    ? activeAcpModelLabel
+      ? activeProfileName
+        ? `${activeProfileName} · ${activeAcpModelLabel}`
+        : activeAcpModelLabel
+      : activeProfileName || formatAcpCommandLine(config) || strings.providers.acp
+    : pickerGroups.length > 1 && activeProfileName
+      ? `${activeProfileName} · ${config.model}`
+      : config.model;
   const modelButtonText = hasModel
-    ? `${modelBaseLabel}${selectedModelObj && !selectedModelObj.vision ? ` · ${strings.textOnlyTag}` : ""}`
+    ? `${modelBaseLabel}${!isActiveAcp && selectedModelObj && !selectedModelObj.vision ? ` · ${strings.textOnlyTag}` : ""}`
     : pickerGroups.length > 0
       ? pickerGroups[0].label
       : strings.modelUnconfigured;
@@ -268,9 +303,47 @@ export function PromptComposer({
     >
       <div ref={prefillHost} className="hidden" aria-hidden="true" />
       {queuedText && (
-        <div className="px-1 flex items-center gap-1.5 text-meta font-mono text-ink-muted min-w-0">
+        <div
+          data-agent-queued-bar="true"
+          className="px-2 py-1 rounded-ctl bg-inset border border-rule flex items-center gap-1.5 text-meta font-mono text-ink-muted min-w-0"
+        >
           <span className="text-ink-dim shrink-0">{strings.queuedNotice}</span>
-          <span className="truncate">{queuedText}</span>
+          <span className="truncate flex-1 min-w-0 text-ink">{queuedText}</span>
+          <div className="flex items-center gap-1 shrink-0">
+            {onEditQueued && (
+              <button
+                type="button"
+                data-agent-queued-edit="true"
+                onClick={onEditQueued}
+                className="px-1.5 py-0.5 rounded-ctl text-ink-muted hover:text-ink hover:bg-surface transition-colors"
+              >
+                {strings.editAction}
+              </button>
+            )}
+            {onSendQueuedNow && (
+              <button
+                type="button"
+                data-agent-queued-send="true"
+                onClick={onSendQueuedNow}
+                className="px-1.5 py-0.5 rounded-ctl bg-ink text-panel font-medium hover:opacity-90 transition-opacity inline-flex items-center gap-0.5"
+              >
+                <span>{strings.queuedSendNow}</span>
+                <ArrowUpGlyph size={10} />
+              </button>
+            )}
+            {onDiscardQueued && (
+              <button
+                type="button"
+                data-agent-queued-discard="true"
+                onClick={onDiscardQueued}
+                title={strings.closeAction}
+                aria-label={strings.closeAction}
+                className="w-4 h-4 rounded-ctl inline-flex items-center justify-center text-ink-dim hover:text-ink hover:bg-surface transition-colors"
+              >
+                ×
+              </button>
+            )}
+          </div>
         </div>
       )}
 

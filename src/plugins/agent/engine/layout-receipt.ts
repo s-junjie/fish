@@ -117,18 +117,34 @@ function findRootFillWarnings(
   return { warnings, flaggedIds };
 }
 
-function geometryFixHint(doc: DesignDocument, kind: string, elementId: string): string {
-  const el = findElementById(getActivePage(doc).children ?? [], elementId);
+function geometryFixHint(doc: DesignDocument, kind: string, elementId: string, message: string): string {
+  const pageChildren = getActivePage(doc).children ?? [];
+  const el = findElementById(pageChildren, elementId);
   if (kind === "zero-size") {
     return " — add display: flex (so fit-content computes) or explicit width/height";
   }
-  if (kind === "overflow" || kind === "clipped") {
-    if (el?.type === "text") {
-      return " — set width: fill (to wrap) or width: max-content, or widen parent";
-    }
-    return " — use height: fit-content, grow/widen container, or add flex-wrap: wrap";
+  if (kind !== "overflow" && kind !== "clipped") return "";
+  const parent = findParentById(pageChildren, elementId);
+  const vertical = /\b(bottom|top)\b|taller than/.test(message)
+    ? true
+    : /\b(left|right)\b/.test(message)
+      ? false
+      : parent
+        ? (layoutOf(parent as never)?.direction ?? "row") === "column"
+        : false;
+  const tail =
+    kind === "clipped"
+      ? " or set overflow: visible on the parent"
+      : " or use position: absolute if it should overlay";
+  if (vertical) {
+    return ` — content exceeds fixed height: raise the height or use height: fit-content on the container${tail}`;
   }
-  return "";
+  if (el?.type === "text") {
+    return el.sizing?.width === "max-content"
+      ? " — max-content does not wrap; set width: fill on the text so it wraps, or widen the parent"
+      : ` — set width: fill on the text so it wraps, or widen the parent${tail}`;
+  }
+  return ` — set width: fill on children to share flex space or reduce fixed widths${tail}`;
 }
 
 function collectWarningsForScopedDoc(
@@ -152,8 +168,9 @@ function collectWarningsForScopedDoc(
   for (const f of geometryReport(scopedDoc)) {
     if (!f.elementId || !relevant.has(f.elementId) || !HARD_KINDS.has(f.kind)) continue;
     if (f.kind === "zero-size" && rootFill.flaggedIds.has(f.elementId)) continue;
-    const hint = geometryFixHint(scopedDoc, f.kind, f.elementId);
-    push(`${f.kind}: #${f.elementId} ${f.message.slice(0, 140)}${hint}`);
+    const hint = geometryFixHint(scopedDoc, f.kind, f.elementId, f.message);
+    const msg = f.message.length > 220 ? `${f.message.slice(0, 217).replace(/\s+\S*$/, "")}…` : f.message;
+    push(`${f.kind}: #${f.elementId} ${msg}${hint}`);
   }
 
   for (const line of findSiblingOverlaps(scopedDoc, relevant)) push(line);

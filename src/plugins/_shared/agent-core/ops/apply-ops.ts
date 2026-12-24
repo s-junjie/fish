@@ -11,6 +11,7 @@ import {
   createNumberToken,
   detachInstance,
   findElementById,
+  findPage,
   findParentById,
   getActivePage,
   insertElementIntoContainer,
@@ -22,6 +23,7 @@ import {
   removeElementFromTree,
   resetInstance,
   resolveInstanceSelection,
+  syncDocumentBindings,
   updateActivePageElements
 } from "../../../_host";
 import { mergeProps } from "./patch-props";
@@ -34,6 +36,8 @@ import { queryNodes, type NodeQueryFilter } from "../query";
 import { applyPatchOp, refuseDerived, runOps, type ApplyOpsResult, type OpOutcome, type OpStepResult } from "./core-ops";
 import { applyDuplicateOp, applyMoveOp } from "./tree-ops";
 import { applyExtractComponentOp, applySwapInstanceOp } from "./extract-ops";
+import { applyRecolorOp } from "./recolor";
+import { applyApplyStyleOp, applyRemoveStyleOp, applyUnbindStyleOp, applyUpsertStyleOp } from "./style";
 
 export type { ApplyOpsResult, OpOutcome };
 
@@ -67,11 +71,24 @@ export function applyOps(doc: DesignDocument, input: unknown, options?: ApplyOps
           if (!requestedId) id = createId("page");
           else return fail(`page id "${id}" already exists`);
         }
-        const canvas = activePage.canvas ?? cur.canvas;
+        const bg = activePage.background ?? activePage.canvas?.background ?? cur.canvas?.background;
+        const presentBg = activePage.presentBackground ?? activePage.canvas?.presentBackground ?? cur.canvas?.presentBackground;
+        const presentBackdrop = activePage.presentBackdrop ?? activePage.canvas?.presentBackdrop ?? cur.canvas?.presentBackdrop;
+        const sourceCanvas = activePage.canvas ?? cur.canvas;
+        const boundedCanvas =
+          sourceCanvas && (sourceCanvas.width !== undefined || sourceCanvas.height !== undefined)
+            ? {
+                ...(sourceCanvas.width !== undefined ? { width: sourceCanvas.width } : {}),
+                ...(sourceCanvas.height !== undefined ? { height: sourceCanvas.height } : {})
+              }
+            : undefined;
         const page = {
           id,
           name,
-          canvas: canvas ? { ...canvas } : undefined,
+          ...(bg ? { background: structuredClone(bg) } : {}),
+          ...(presentBg ? { presentBackground: presentBg } : {}),
+          ...(presentBackdrop ? { presentBackdrop: structuredClone(presentBackdrop) } : {}),
+          ...(boundedCanvas ? { canvas: boundedCanvas } : {}),
           children: []
         } as (typeof existingPages)[number];
         return {
@@ -149,6 +166,14 @@ export function applyOps(doc: DesignDocument, input: unknown, options?: ApplyOps
         const name = str(raw.name);
         if (!name) return fail("create-token needs `name`");
         const isNum = raw.type === "number" || typeof raw.value === "number";
+        const rawAxis = str(raw.axis)?.toLowerCase();
+        const axis = rawAxis === "mode" ? "theme" : rawAxis;
+        if (axis === "theme" && isNum) {
+          return fail(`token "${name}" in theme axis must be a color token; use number-mode or density for number tokens`);
+        }
+        if ((axis === "number-mode" || axis === "density") && !isNum) {
+          return fail(`token "${name}" in ${axis} axis must be a number token; use theme for color tokens`);
+        }
         let colorVal = typeof raw.value === "string" && raw.value.trim() ? raw.value.trim() : "#000000";
         if (!isNum && !colorVal.startsWith("#") && colorVal.toLowerCase() !== "transparent") {
           const parsed = parseCssColor(colorVal);
@@ -166,6 +191,20 @@ export function applyOps(doc: DesignDocument, input: unknown, options?: ApplyOps
         const mode = str(raw.mode);
         const prev = cur.tokens ?? [];
         const idx = prev.findIndex((t) => t.id === tok.id || t.name.toLowerCase() === name.toLowerCase());
+        if (mode && idx >= 0) {
+          const existing = prev[idx];
+          if (existing.type !== tok.type) {
+            return fail(
+              `token "${name}" is a ${existing.type} token and cannot take a ${tok.type} override for mode "${mode}"`
+            );
+          }
+          if (axis === "theme" && existing.type !== "color") {
+            return fail(`token "${name}" is a number token and cannot be overridden on the theme axis`);
+          }
+          if ((axis === "number-mode" || axis === "density") && existing.type !== "number") {
+            return fail(`token "${name}" is a color token and cannot be overridden on the ${axis} axis`);
+          }
+        }
         let tokens;
         if (mode) {
           if (idx >= 0) {
@@ -195,11 +234,198 @@ export function applyOps(doc: DesignDocument, input: unknown, options?: ApplyOps
         } else {
           tokens = [...prev, tok];
         }
+        let nextDoc: DesignDocument = { ...cur, tokens };
+        if (mode) {
+          const label = mode.charAt(0).toUpperCase() + mode.slice(1);
+          const effectiveIsNum = idx >= 0 ? prev[idx].type === "number" : isNum;
+          if (effectiveIsNum) {
+            const existingModes = cur.numberModes ?? [];
+            if (!existingModes.some((m) => m.id === mode)) {
+              const seeded = existingModes.length === 0 && mode !== "default"
+                ? [{ id: "default", name: "Default" }]
+                : existingModes;
+              nextDoc = { ...nextDoc, numberModes: [...seeded, { id: mode, name: label }] };
+            }
+          } else {
+            const existingModes = cur.modes ?? [];
+            if (!existingModes.some((m) => m.id === mode)) {
+              const seeded = existingModes.length === 0 && mode !== "default"
+                ? [{ id: "default", name: "Default" }]
+                : existingModes;
+              nextDoc = { ...nextDoc, modes: [...seeded, { id: mode, name: label }] };
+            }
+          }
+        }
+        if (idx >= 0) {
+          nextDoc = syncDocumentBindings(nextDoc);
+        }
         return {
-          doc: { ...cur, tokens },
+          doc: nextDoc,
           outcome: { op, ok: true, detail: mode ? `token ${name} [${mode}]` : `token ${name}`, id: idx >= 0 ? prev[idx].id : tok.id }
         };
       }
+
+      case "update-page": {
+        const activePage = getActivePage(cur);
+        const existingPages = Array.isArray(cur.pages) && cur.pages.length > 0 ? cur.pages : [activePage];
+        const ref = str(raw.id)?.trim() ?? str(raw.page)?.trim();
+        const targetPage = ref ? findPage(cur, ref) : activePage;
+        if (!targetPage) {
+          const available = existingPages.map((p) => `${p.name} (${p.id})`).join(", ");
+          return fail(`no page matching "${ref}" (available: ${available})`);
+        }
+        const nextName = str(raw.name)?.trim();
+        if (nextName && nextName !== targetPage.name) {
+          const dup = existingPages.find((p) => p.id !== targetPage.id && p.name === nextName);
+          if (dup) return fail(`a page named "${nextName}" already exists (#${dup.id})`);
+        }
+        const updatedPage: Record<string, unknown> = { ...(targetPage as unknown as Record<string, unknown>) };
+        if (nextName) updatedPage.name = nextName;
+        const hasExplicitBg = "background" in raw || (Array.isArray(raw.fills) && raw.fills.length === 0);
+        if (hasExplicitBg) {
+          const rawBg = "background" in raw ? raw.background : null;
+          if (rawBg === null || rawBg === "none" || rawBg === "transparent" || rawBg === "") {
+            delete updatedPage.background;
+          } else if (typeof rawBg === "string") {
+            const parsed = parseCssColor(rawBg.trim());
+            const color = parsed
+              ? parsed.opacity !== undefined
+                ? composeColorAlpha(parsed.color, Math.round(parsed.opacity * 100))
+                : parsed.color
+              : rawBg.trim();
+            updatedPage.background = { type: "solid", color };
+          } else if (isObj(rawBg)) {
+            updatedPage.background = structuredClone(rawBg);
+          } else {
+            return fail("update-page `background` must be a CSS color string, Paint object, or null");
+          }
+          if (isObj(updatedPage.canvas) && "background" in updatedPage.canvas) {
+            const nextCanvas = { ...(updatedPage.canvas as Record<string, unknown>) };
+            delete nextCanvas.background;
+            if (Object.keys(nextCanvas).length === 0) delete updatedPage.canvas;
+            else updatedPage.canvas = nextCanvas;
+          }
+        }
+        if ("presentBackground" in raw) {
+          if (typeof raw.presentBackground === "boolean") updatedPage.presentBackground = raw.presentBackground;
+          else if (raw.presentBackground === null) delete updatedPage.presentBackground;
+          else return fail("update-page `presentBackground` must be a boolean or null");
+        }
+        if ("presentBackdrop" in raw) {
+          if (raw.presentBackdrop === null) delete updatedPage.presentBackdrop;
+          else if (isObj(raw.presentBackdrop)) updatedPage.presentBackdrop = structuredClone(raw.presentBackdrop);
+          else return fail("update-page `presentBackdrop` must be an object or null");
+        }
+        let nextPages = existingPages.map((p) =>
+          p.id === targetPage.id ? (updatedPage as unknown as (typeof existingPages)[number]) : p
+        );
+        const requestedIndex = num(raw.index);
+        if (requestedIndex !== undefined) {
+          const clamped = Math.max(0, Math.min(nextPages.length - 1, Math.floor(requestedIndex)));
+          const without = nextPages.filter((p) => p.id !== targetPage.id);
+          const moved = nextPages.find((p) => p.id === targetPage.id)!;
+          without.splice(clamped, 0, moved);
+          nextPages = without;
+        }
+        return {
+          doc: { ...cur, pages: nextPages, updatedAt: new Date().toISOString() },
+          outcome: { op, ok: true, detail: `updated page "${String(updatedPage.name ?? targetPage.id)}" (${targetPage.id})`, id: targetPage.id }
+        };
+      }
+
+      case "switch-mode": {
+        const rawAxis = (str(raw.axis) ?? "theme").toLowerCase();
+        const isNumAxis = rawAxis === "number-mode" || rawAxis === "density" || rawAxis === "number";
+        if (!isNumAxis && rawAxis !== "theme" && rawAxis !== "mode") {
+          return fail(`unsupported switch-mode axis "${rawAxis}" — use theme | number-mode | density`);
+        }
+        const rawMode = raw.mode === null ? null : str(raw.mode)?.trim();
+        if (rawMode === undefined) return fail("switch-mode needs `mode` (mode id, 'default', or null to clear)");
+        const field = isNumAxis ? "numberMode" : "themeMode";
+        if (targetId) {
+          if (!target) {
+            const derived = resolveInstanceSelection(cur, targetId);
+            return derived ? refuseDerived(cur, op, derived) : fail(`no element with id "${targetId}"`, targetId);
+          }
+          const clear = rawMode === null || rawMode === "" || rawMode === "inherit" || rawMode === "reset";
+          const nextEls = mapElements(els, (el) => {
+            if (el.id !== targetId) return el;
+            const copy = { ...(el as unknown as Record<string, unknown>) };
+            if (clear) delete copy[field];
+            else copy[field] = rawMode;
+            return copy as unknown as DesignElement;
+          });
+          const nextDoc = syncDocumentBindings(commit(nextEls));
+          return {
+            doc: nextDoc,
+            outcome: {
+              op,
+              ok: true,
+              detail: clear ? `cleared ${field} on #${targetId}` : `set ${field}="${rawMode}" on #${targetId}`,
+              id: targetId
+            }
+          };
+        }
+        const docField = isNumAxis ? "activeNumberMode" : "activeTheme";
+        const modeVal = rawMode === null || rawMode === "" || rawMode === "reset" ? "default" : rawMode;
+        const nextDoc = syncDocumentBindings({ ...cur, [docField]: modeVal, updatedAt: new Date().toISOString() });
+        return {
+          doc: nextDoc,
+          outcome: { op, ok: true, detail: `switched ${docField} to "${modeVal}"` }
+        };
+      }
+
+      case "remove-token": {
+        const ref = str(raw.id)?.trim() ?? str(raw.name)?.trim();
+        if (!ref) return fail("remove-token needs `id` or `name`");
+        const prev = cur.tokens ?? [];
+        const targetTok =
+          prev.find((t) => t.id === ref) ??
+          prev.find((t) => t.name.toLowerCase() === ref.toLowerCase());
+        if (!targetTok) {
+          return fail(`no token matching "${ref}"`);
+        }
+        const stripTok = (obj: unknown): unknown => {
+          if (Array.isArray(obj)) return obj.map(stripTok);
+          if (!obj || typeof obj !== "object") return obj;
+          const rec = obj as Record<string, unknown>;
+          const out: Record<string, unknown> = {};
+          for (const [k, v] of Object.entries(rec)) {
+            if (k === "tokenId" && v === targetTok.id) continue;
+            if (k === "tokenBindings" && isObj(v)) {
+              const filtered: Record<string, unknown> = {};
+              for (const [bk, bv] of Object.entries(v)) {
+                if (bv !== targetTok.id) filtered[bk] = bv;
+              }
+              if (Object.keys(filtered).length > 0) out[k] = filtered;
+              continue;
+            }
+            out[k] = stripTok(v);
+          }
+          return out;
+        };
+        const remaining = prev.filter((t) => t.id !== targetTok.id);
+        const nextPages = (cur.pages ?? []).map((p) => ({
+          ...p,
+          children: mapElements(p.children ?? [], (el) => stripTok(el) as DesignElement)
+        }));
+        return {
+          doc: { ...cur, tokens: remaining, pages: nextPages, updatedAt: new Date().toISOString() },
+          outcome: { op, ok: true, detail: `removed token "${targetTok.name}" (${targetTok.id})`, id: targetTok.id }
+        };
+      }
+
+      case "upsert-style":
+        return applyUpsertStyleOp({ doc: cur, raw, fail });
+
+      case "apply-style":
+        return applyApplyStyleOp({ doc: cur, els, targetId, raw, commit, fail });
+
+      case "remove-style":
+        return applyRemoveStyleOp({ doc: cur, raw, fail });
+
+      case "unbind-style":
+        return applyUnbindStyleOp({ doc: cur, els, targetId, raw, commit, fail });
 
       case "upsert-shader": {
         const id = str(raw.id)?.trim();
@@ -572,6 +798,9 @@ export function applyOps(doc: DesignDocument, input: unknown, options?: ApplyOps
 
       case "duplicate":
         return applyDuplicateOp({ doc: cur, els, targetId, target, derived: null, raw, commit, fail });
+
+      case "recolor":
+        return applyRecolorOp({ doc: cur, els, targetId, raw, commit, fail });
 
       case "extract-component":
         return applyExtractComponentOp({ doc: cur, els, targetId, target, raw, fail });

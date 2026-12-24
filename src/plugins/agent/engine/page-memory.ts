@@ -19,6 +19,12 @@ export function rememberToolPage(
   pageMemoryByDocRef.set(ref, { pageId, activePageId: doc.activePageId });
 }
 
+export function clearRememberedToolPage(host: PluginHostContext | undefined): void {
+  const ref = host?.docRef;
+  if (!ref) return;
+  pageMemoryByDocRef.delete(ref);
+}
+
 export function rememberedToolPageId(host: PluginHostContext | undefined, doc: DesignDocument): string | undefined {
   const ref = host?.docRef;
   if (!ref) return undefined;

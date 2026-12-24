@@ -30,8 +30,8 @@ import {
   unbindNumberTokenFromElement
 } from "../../core/interactions/number-token-ops";
 import {
-  applyPaintToSelection,
-  collectSelectedColors,
+  applyPaintToFillIndex,
+  collectFillLayers,
   selectedColorCss,
   type SelectedColor
 } from "../../core/interactions/selected-colors";
@@ -67,6 +67,8 @@ import {
   setContextualCardOpen,
   setRightPanelOpen
 } from "../workspace-state";
+import { ancestorChain } from "../../core/interactions/component-swap";
+import { ContextualLayersSection } from "./ContextualLayersSection";
 import { CTX_CARD_WIDTH, placeContextualCard, selectionScreenBox } from "./placement";
 
 interface ContextualHudProps {
@@ -80,6 +82,9 @@ interface ContextualHudProps {
   zoom: number;
   pan: { x: number; y: number };
   activeTextSelection?: ActiveTextRange | null;
+  onSelect: (ids: Set<string>) => void;
+  onToggleVisibility: (id: string, nextVisible: boolean) => void;
+  onToggleLock: (id: string, nextLocked: boolean) => void;
   onMutate: (updater: (el: DesignElement) => DesignElement, commitImmediately?: boolean) => void;
   onCommitSnapshot?: (newDoc: DesignDocument) => void;
   onDragStart: () => void;
@@ -90,6 +95,7 @@ interface ContextualHudProps {
 type TokenProp = "width" | "height" | "gap" | "borderRadius" | "fontSize" | "lineHeight" | "letterSpacing";
 
 const PATTERN_EDIT_TABS: PaintTab[] = [...COLOR_TABS, "pattern"];
+const SHADER_EDIT_TABS: PaintTab[] = [...COLOR_TABS, "shader"];
 
 export function ContextualHud({
   visible,
@@ -102,6 +108,9 @@ export function ContextualHud({
   zoom,
   pan,
   activeTextSelection,
+  onSelect,
+  onToggleVisibility,
+  onToggleLock,
   onMutate,
   onCommitSnapshot,
   onDragStart,
@@ -124,14 +133,21 @@ export function ContextualHud({
     anchor: HTMLElement;
   } | null>(null);
   const [editingColor, setEditingColor] = useState<{
-    elementId: string;
-    channel: string;
+    paintIndex: number;
     anchor: HTMLElement;
   } | null>(null);
   const ownerIdRef = useRef<string | null>(null);
-  if (ownerIdRef.current !== (primarySelected?.id ?? null)) {
-    ownerIdRef.current = primarySelected?.id ?? null;
-    if (customPos !== null) contextualCardPos.value = null;
+  const keepCardPosRef = useRef<string | null>(null);
+  const layerRootIdRef = useRef<string | null>(null);
+  const nextOwnerId = primarySelected?.id ?? null;
+  if (ownerIdRef.current !== nextOwnerId) {
+    ownerIdRef.current = nextOwnerId;
+    if (keepCardPosRef.current && keepCardPosRef.current === nextOwnerId) {
+      keepCardPosRef.current = null;
+    } else {
+      if (customPos !== null) contextualCardPos.value = null;
+      layerRootIdRef.current = nextOwnerId;
+    }
     if (tokenPicker) setTokenPicker(null);
     if (editingColor) setEditingColor(null);
   }
@@ -223,11 +239,18 @@ export function ContextualHud({
   const openTokenPicker = (prop: TokenProp, category: NumberTokenCategory, value: number) =>
     (anchor: HTMLElement) => setTokenPicker({ prop, category, value, anchor });
 
-  const rawColors = collectSelectedColors(doc, [single]);
+  const rawColors = collectFillLayers(doc, single);
   const runColor = runStyle?.color;
+  const topSolidIndex = rawColors.reduce(
+    (top, color) =>
+      color.kind === "solid" && color.paint.enabled !== false && (color.paintIndex ?? -1) > top
+        ? (color.paintIndex ?? -1)
+        : top,
+    -1
+  );
   const colors = runColor
     ? rawColors.map((color) =>
-        (color.channel ?? "fill") === "fill" && color.kind === "solid"
+        color.paintIndex === topSolidIndex
           ? {
               ...color,
               hex: runColor,
@@ -237,13 +260,9 @@ export function ContextualHud({
           : color
       )
     : rawColors;
-  const colorKey = (color: SelectedColor) => `${color.channel ?? "fill"}:${color.elementIds[0]}`;
+  const colorKey = (color: SelectedColor) => `fill:${color.paintIndex ?? 0}`;
   const editingColorData = editingColor
-    ? colors.find(
-        (color) =>
-          (color.channel ?? "fill") === editingColor.channel &&
-          color.elementIds.includes(editingColor.elementId)
-      ) ?? null
+    ? colors.find((color) => color.paintIndex === editingColor.paintIndex) ?? null
     : null;
   const colorTitle = (color: SelectedColor): string => {
     if (color.tokenId) {
@@ -292,6 +311,27 @@ export function ContextualHud({
       return;
     }
     updateTextStyle(patch, commit);
+  };
+
+  const currentRootId = layerRootIdRef.current ?? single.id;
+  const treeRootChain = currentRootId === single.id ? null : ancestorChain(doc, currentRootId);
+  const treeRoot = currentRootId === single.id
+    ? single
+    : treeRootChain?.[treeRootChain.length - 1] ?? single;
+  if (layerRootIdRef.current !== treeRoot.id) {
+    layerRootIdRef.current = treeRoot.id;
+  }
+
+  const handleSelectLayer = (ids: Set<string>) => {
+    const nextId = ids.size === 1 ? [...ids][0] : null;
+    if (nextId && nextId !== single.id) {
+      const nextChain = ancestorChain(doc, nextId);
+      const staysInRoot = nextChain.some((el) => el.id === treeRoot.id);
+      layerRootIdRef.current = staysInRoot ? treeRoot.id : nextId;
+      keepCardPosRef.current = nextId;
+      contextualCardPos.value = cardPos;
+    }
+    onSelect(ids);
   };
 
   return (
@@ -517,28 +557,58 @@ export function ContextualHud({
               data-selected-color-swatch={colorKey(color)}
               onClick={(e) =>
                 setEditingColor({
-                  elementId: color.elementIds[0],
-                  channel: color.channel ?? "fill",
+                  paintIndex: color.paintIndex ?? 0,
                   anchor: e.currentTarget
                 })
               }
               title={colorTitle(color)}
               aria-label={colorTitle(color)}
-              className={`${PAINT_SWATCH_CLASS} fish-checker cursor-pointer hover:ring-rule-strong transition-shadow`}
+              className={`${PAINT_SWATCH_CLASS} fish-checker cursor-pointer hover:ring-rule-strong transition-shadow ${
+                color.paint.enabled === false ? "opacity-50" : ""
+              }`}
             >
               <span className="absolute inset-0" style={{ background: selectedColorCss(color) }} />
             </button>
           ))}
         </div>
       )}
+      <ContextualLayersSection
+        doc={doc}
+        root={treeRoot}
+        selectedId={single.id}
+        selectedIds={selectedIds}
+        onSelect={handleSelectLayer}
+        onToggleVisibility={onToggleVisibility}
+        onToggleLock={onToggleLock}
+      />
+
       {editingColor && editingColorData && (
         <ColorPanel
-          title={editingColorData.channel === "stroke" ? t("paint.stroke") : t("paint.fill")}
+          title={t("paint.fill")}
           paint={editingColorData.paint}
           anchor={editingColor.anchor}
           doc={doc}
           docRef={docRef}
-          tabs={editingColorData.kind === "pattern" ? PATTERN_EDIT_TABS : COLOR_TABS}
+          tabs={
+            editingColorData.kind === "pattern"
+              ? PATTERN_EDIT_TABS
+              : editingColorData.kind === "shader"
+                ? SHADER_EDIT_TABS
+                : COLOR_TABS
+          }
+          shaderTarget={{ id: single.id }}
+          onUpdateShaders={(nextShaders, nextPaint) => {
+            const nextDoc = { ...docRef.current, shaders: nextShaders };
+            if (nextPaint) {
+              const page = getActivePage(nextDoc);
+              const updated = applyPaintToFillIndex(nextDoc, page.children, editingColorData, nextPaint, {
+                allowKindChange: false
+              });
+              onWriteDoc(updateActivePageElements(nextDoc, updated), true);
+            } else {
+              onWriteDoc(nextDoc, true);
+            }
+          }}
           tokenBindable
           assets={doc.assets}
           onGestureStart={onDragStart}
@@ -547,7 +617,7 @@ export function ContextualHud({
             if (
               textEl &&
               rangeSelection &&
-              (editingColorData.channel ?? "fill") === "fill" &&
+              editingColorData.paintIndex === topSolidIndex &&
               paint.type === "solid"
             ) {
               onMutate(
@@ -560,7 +630,7 @@ export function ContextualHud({
               return;
             }
             const page = getActivePage(docRef.current);
-            const nextElements = applyPaintToSelection(
+            const nextElements = applyPaintToFillIndex(
               docRef.current,
               page.children,
               editingColorData,

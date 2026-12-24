@@ -2,7 +2,7 @@ import { useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { useRefEffect } from "../hooks/lifecycle";
 import { useSettledValue } from "../hooks/useSettledValue";
 import { DesignDocument, DesignElement, FrameElement, TextElement, PathElement, VectorNetwork, VectorPt } from "../../core/dsl/types";
-import { getActivePage } from "../../core/dsl/document-ops";
+import { getActivePage, pageBackgroundOf } from "../../core/dsl/document-ops";
 import { GuideLine } from "../../core/geometry/snap-guides";
 import type { TextEditRange } from "../../core/interactions/text-spans";
 import { CanvasStage } from "./CanvasStage";
@@ -478,13 +478,13 @@ const reach = tidyBadgeReach(smartSelection?.unevenAxes.length ?? 0) / zoom;
     evaluateSmartHover(e.clientX, e.clientY);
   };
 
-  const pageCanvas = activePage.canvas || doc.canvas;
+  const pageBg = pageBackgroundOf(activePage, doc);
   const usesDefaultBg =
-    !pageCanvas.background ||
-    (pageCanvas.background.type === "solid" &&
-      !pageCanvas.background.tokenId &&
-      pageCanvas.background.color.toLowerCase() === DEFAULT_CANVAS_BACKGROUND.toLowerCase());
-  const canvasBgColor = pageCanvas.background?.type === "solid" ? pageCanvas.background.color : DEFAULT_CANVAS_BACKGROUND;
+    !pageBg ||
+    (pageBg.type === "solid" &&
+      !pageBg.tokenId &&
+      pageBg.color.toLowerCase() === DEFAULT_CANVAS_BACKGROUND.toLowerCase());
+  const canvasBgColor = pageBg?.type === "solid" ? pageBg.color : DEFAULT_CANVAS_BACKGROUND;
   const editorBgColor = usesDefaultBg ? "rgb(var(--fish-paper))" : canvasBgColor;
   const canvasOnlyBounds = useMemo(
     () => (isCanvasOnlyView ? resolvePageExportBounds(doc, activePage) : null),
@@ -761,6 +761,7 @@ useLayoutEffect(() => {
           doc={doc}
           docRef={docRef}
           scene={renderScene}
+          pageId={activePage.id}
           zoom={isCanvasOnlyView ? 1 : zoom}
           pan={isCanvasOnlyView ? (effectiveOrigin ? { x: -effectiveOrigin.x, y: -effectiveOrigin.y } : { x: 0, y: 0 }) : pan}
           isGesturing={isViewportGesturing}
@@ -822,6 +823,7 @@ useLayoutEffect(() => {
           doc={doc}
           docRef={docRef}
           scene={renderScene}
+          pageId={activePage.id}
           zoom={isCanvasOnlyView ? 1 : zoom}
           pan={isCanvasOnlyView ? (effectiveOrigin ? { x: -effectiveOrigin.x, y: -effectiveOrigin.y } : { x: 0, y: 0 }) : pan}
           isGesturing={isViewportGesturing}

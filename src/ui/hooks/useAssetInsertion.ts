@@ -4,6 +4,7 @@ import { getActivePage, updateActivePageElements } from "../../core/dsl/document
 import { loadImageFromFile, loadImageFromUrl, embedExternalAsset, isSvg } from "../../core/interactions/image-loader";
 import { loadVideoFromFile, loadVideoFromUrl, embedExternalVideoAsset, createVideoElement, isVideoAsset, isVideoFile } from "../../core/interactions/video-loader";
 import { loadHtmlFromEmbedCode, loadHtmlFromFile, loadHtmlFromUrl, registerHtmlSource } from "../../core/interactions/html-embed-loader";
+import { isFrameableUrl } from "../../core/dsl/html-source";
 import { dedupeAssetForInsert } from "../../core/interactions/asset-dedupe";
 import { captureHeadlessSnapshot } from "../../core/interactions/html-embed-snapshot";
 import { createId } from "../../core/id";
@@ -93,7 +94,11 @@ export function useAssetInsertion({
   };
 
   const insertHtmlUrl = async (url: string, worldX?: number, worldY?: number) => {
-    placeMediaElement(loadHtmlFromUrl(url, 0, 0), worldX, worldY);
+    const clean = url.trim();
+    const el = isFrameableUrl(clean)
+      ? loadHtmlFromUrl(clean, 0, 0)
+      : loadHtmlFromEmbedCode(clean, 0, 0);
+    placeMediaElement(el, worldX, worldY);
     showHint?.(t("htmlEmbed.framingNote"));
   };
 
@@ -130,10 +135,6 @@ export function useAssetInsertion({
       console.error("Failed to insert HTML file:", err);
       showHint?.(err instanceof Error ? err.message : t("htmlEmbed.loadFailed"));
     }
-  };
-
-  const insertHtmlCode = async (code: string, worldX?: number, worldY?: number) => {
-    placeMediaElement(loadHtmlFromEmbedCode(code, 0, 0), worldX, worldY);
   };
 
   const insertAsset = useCallback(
@@ -263,7 +264,6 @@ export function useAssetInsertion({
     insertVideoUrl,
     insertHtmlUrl,
     insertHtmlFile,
-    insertHtmlCode,
     insertAsset,
     dropAssetJson,
     embedAsset

@@ -118,7 +118,7 @@ describe("Phase 4 CLI Flat DSL support", () => {
     expect(logs.join("\n")).toContain('#p2_hero frame "P2 Hero"');
   });
 
-  it("auto-detects new at-rules such as @ops from raw stdin text without --dsl", async () => {
+  it("auto-detects new at-rules such as @add-page from raw stdin text without --dsl", async () => {
     const dir = makeTempDir();
     const docPath = path.join(dir, "doc.json");
     fs.writeFileSync(docPath, JSON.stringify(createEmptyDocument(), null, 2));
@@ -126,11 +126,11 @@ describe("Phase 4 CLI Flat DSL support", () => {
     vi.spyOn(console, "log").mockImplementation((msg: unknown) => {
       logs.push(String(msg));
     });
-    const raw = '@ops [{"op":"insert","element":{"id":"auto_rect","type":"rect","width":10,"height":10}}];';
+    const raw = '@add-page "Auto Page";';
     const code = await applyAsync(raw, docPath, { json: true });
     expect(code).toBe(0);
     const saved = JSON.parse(fs.readFileSync(docPath, "utf8"));
-    expect(saved.pages[0].children.map((e: { id: string }) => e.id)).toEqual(["auto_rect"]);
+    expect(saved.pages.some((p: { name: string }) => p.name === "Auto Page")).toBe(true);
   });
 
   it("documents --partial and Flat DSL defaults in the command spec", () => {

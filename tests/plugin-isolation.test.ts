@@ -2,6 +2,8 @@ import { describe, it, expect } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { inflateRawSync } from "node:zlib";
+import { decode as decodeB86 } from "../scripts/lib/b86.mjs";
 
 /**
  * Two invariants that keep a plugin external, checked against the tree rather
@@ -141,11 +143,13 @@ describe("plugins stay outside the shell", () => {
       const source = fs.readFileSync(file, "utf8");
       // The proof a shell needs to accept a plugin it has never heard of.
       expect(source).toContain("\n//#fish-plugin:");
+      const packed = source.match(/const P="([^"]+)",B=\[\];/);
+      const unpacked = packed ? inflateRawSync(decodeB86(packed[1])).toString("utf8") : source;
       // A blob: module has no base URL: any unresolved specifier is a runtime
       // "Failed to resolve module specifier" at panel open, i.e. long after CI.
-      expect(source).not.toMatch(/\bfrom\s*["'](?:preact|react)/);
-      expect(source).not.toMatch(/\bimport\s*\(\s*["']\.\//);
-      expect(source).toContain("__FISH_HOST__");
+      expect(unpacked).not.toMatch(/\bfrom\s*["'](?:preact|react)/);
+      expect(unpacked).not.toMatch(/\bimport\s*\(\s*["']\.\//);
+      expect(unpacked).toContain("__FISH_HOST__");
     }
   });
 });

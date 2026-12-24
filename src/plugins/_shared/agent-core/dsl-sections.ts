@@ -8,6 +8,7 @@ export type DslGuideTopic =
   | "paint"
   | "effects"
   | "text"
+  | "traps"
   | "components"
   | "assets";
 
@@ -21,6 +22,7 @@ const TOPIC_HEADINGS: Record<DslGuideTopic, RegExp> = {
   paint: /^## Paints, Strokes & Fills/i,
   effects: /^## Effects, Filters & Blending/i,
   text: /^## Typography, Spans & Text-on-Path/i,
+  traps: /^## Silent Traps/i,
   components: /^## Components & Instances/i,
   assets: /^## Fonts, Assets, Links & Slides/i
 };

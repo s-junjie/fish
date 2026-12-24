@@ -3,6 +3,7 @@ import { deepEqual, findElementById, getActivePage } from "../../_host";
 import type { CompiledBlock } from "../../_shared/agent-core/flat-dsl";
 import { applyOps } from "../../_shared/agent-core/ops/apply-ops";
 import { collectTouchedIds, sandboxValidateCandidate } from "./sandbox-commit";
+import { applyKnownRenames } from "./op-renames";
 
 export interface DslBlockResult {
   blockId: string;
@@ -97,7 +98,17 @@ export function sandboxApplyDslBlocks(
     }
 
     const beforeBlock = withActivePage(workingDoc, scopedPageId);
-    const applied = applyOps(beforeBlock, block.ops);
+    const renamedOps = applyKnownRenames(block.ops);
+    const renameNotes = [
+      ...new Set(
+        renamedOps.renamed.map((r) =>
+          r.from === "align" || r.from === "justify"
+            ? `"${r.from}" folded into "${r.to}"`
+            : `renamed "${r.from}" to "${r.to}"`
+        )
+      )
+    ];
+    const applied = applyOps(beforeBlock, renamedOps.ops);
     const failedOutcome = applied.outcomes.find((o) => !o.ok);
     if (failedOutcome) {
       for (const cid of block.createsIds) failedCreatedIds.add(cid);
@@ -158,7 +169,7 @@ export function sandboxApplyDslBlocks(
     }
 
     const blockWarnings: string[] = [];
-    const blockNotes: string[] = [];
+    const blockNotes: string[] = [...renameNotes];
     for (const o of applied.outcomes) {
       if (
         /matched master default|cannot take children|could not move|already match \(unchanged\)/i.test(o.detail)

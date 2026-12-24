@@ -54,7 +54,7 @@ export async function runCheckDesignTool(
     inkSkipped = "inactive-page";
   }
   const pageIds = new Set(flattenElements(targetPage.children ?? []).map((el) => el.id));
-  let scopedReport = pageParam ? filterReportToPageIds(report, pageIds) : report;
+  let scopedReport = pageParam || !isActivePage ? filterReportToPageIds(report, pageIds) : report;
   if (inkSkipped && args.ink !== false) {
     const pageLabel = targetPage.name ?? targetPage.id;
     scopedReport = {

@@ -16,6 +16,7 @@ function projectSectionForInAppAgent(content: string): string {
       "use `schema_lookup` to search property/enum spellings, and `check_design` to validate"
     )
     .replace(/`\.\/tools\/fish schema <key>` inspects it and resolves element aliases\./g, "`schema_lookup` inspects it and resolves element aliases.")
+    .replace(/`\.\/tools\/fish schema(?:\s+[^`]+)?`/g, "`schema_lookup`")
     .replace(/`fish assets import\/search`/g, "`photo` / `icon` blocks in `edit_canvas`")
     .replace(
       /\(or generate via `\.\/tools\/fish assets icon <file\.svg> --size N` \/ `--source lucide --size N`\)/g,

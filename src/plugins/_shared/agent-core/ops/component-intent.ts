@@ -1,6 +1,15 @@
 import type { DesignDocument } from "../../../../core/dsl/types";
 import type { VariantLabels } from "../../../../core/interactions/component-variants";
-import { addVariant, addVariantProperty, addVariantPropertyToSet, setVariantValue } from "../../../_host";
+import {
+  addVariant,
+  addVariantProperty,
+  addVariantPropertyToSet,
+  findElementById,
+  getActivePage,
+  mapElements,
+  setVariantValue,
+  updateActivePageElements
+} from "../../../_host";
 import { str, type OpOutcome } from "./op-primitives";
 
 export function applyComponentIntent(
@@ -15,7 +24,8 @@ export function applyComponentIntent(
   }
 
   if (op === "add-variant") {
-    const added = addVariant(doc, targetId, SCRIPT_VARIANT_LABELS, str(raw.property));
+    const property = str(raw.property);
+    const added = addVariant(doc, targetId, SCRIPT_VARIANT_LABELS, property);
     if (!added.variant) {
       return {
         doc,
@@ -27,13 +37,41 @@ export function applyComponentIntent(
         }
       };
     }
+    let nextDoc = added.doc;
+    let variantId = added.variant.id;
+    let variantDisplayName = added.variant.name;
+    const desiredId = str(raw.id)?.trim();
+    if (desiredId && desiredId !== variantId) {
+      if (findElementById(getActivePage(nextDoc).children, desiredId)) {
+        return { doc, outcome: { op, ok: false, detail: `variant id "${desiredId}" already exists`, id: desiredId } };
+      }
+      nextDoc = updateActivePageElements(
+        nextDoc,
+        mapElements(getActivePage(nextDoc).children, (el) => (el.id === variantId ? { ...el, id: desiredId } : el))
+      );
+      variantId = desiredId;
+    }
+    const desiredValue = str(raw.value)?.trim();
+    if (property && desiredValue) {
+      const setEl = getActivePage(nextDoc).children.find(
+        (el) => el.type === "componentSet" && (el.children ?? []).some((c) => c.id === variantId)
+      );
+      if (setEl) {
+        const updated = setVariantValue(nextDoc, setEl.id, variantId, property, desiredValue);
+        if (updated) {
+          nextDoc = updated;
+          const renamed = findElementById(getActivePage(nextDoc).children, variantId);
+          if (renamed?.name) variantDisplayName = renamed.name;
+        }
+      }
+    }
     return {
-      doc: added.doc,
+      doc: nextDoc,
       outcome: {
         op,
         ok: true,
-        detail: `added variant ${added.variant.name}`,
-        id: added.variant.id
+        detail: `added variant ${variantDisplayName} (${variantId})`,
+        id: variantId
       }
     };
   }

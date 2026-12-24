@@ -33,9 +33,25 @@ import {
   type TranscriptState
 } from "./engine/transcript";
 
-export type ProviderId = "openai" | "anthropic" | "deepseek" | "gemini" | "openrouter" | "custom";
+export type ProviderId = "openai" | "anthropic" | "deepseek" | "gemini" | "openrouter" | "custom" | "acp";
+export type AcpPresetId = "antigravity" | "codex" | "deepseek" | "opencode" | "custom";
 export type PromptCacheKeyMode = "auto" | "always" | "never";
 export type ReasoningReplayMode = "auto" | "always" | "never";
+
+export interface AcpPresetSpec {
+  id: AcpPresetId;
+  command: string;
+  args: string[];
+  defaultLabel: string;
+}
+
+export const ACP_PRESETS: Record<AcpPresetId, AcpPresetSpec> = {
+  antigravity: { id: "antigravity", command: "agy", args: ["acp"], defaultLabel: "Antigravity" },
+  codex: { id: "codex", command: "codex-acp", args: [], defaultLabel: "Codex" },
+  deepseek: { id: "deepseek", command: "dsh", args: ["--profile", "acp"], defaultLabel: "DeepSeek Harness" },
+  opencode: { id: "opencode", command: "opencode", args: ["acp"], defaultLabel: "OpenCode" },
+  custom: { id: "custom", command: "", args: [], defaultLabel: "Custom ACP" }
+};
 
 export interface FetchedModel {
   id: string;
@@ -61,6 +77,10 @@ export interface ProviderProfile {
   extendedThinking?: boolean;
   apiKeyStored?: boolean;
   apiKeyCleared?: boolean;
+  acpPreset?: AcpPresetId;
+  acpCommand?: string;
+  acpArgs?: string[];
+  acpCwd?: string;
 }
 
 export interface ByokConfig {
@@ -78,6 +98,10 @@ export interface ByokConfig {
   promptCacheKeyMode?: PromptCacheKeyMode;
   reasoningReplay?: ReasoningReplayMode;
   extendedThinking?: boolean;
+  acpPreset?: AcpPresetId;
+  acpCommand?: string;
+  acpArgs?: string[];
+  acpCwd?: string;
 }
 
 export interface ToolTraceStep {
@@ -98,6 +122,7 @@ export interface TurnUsage {
   cachedTokens?: number;
   cacheWriteTokens?: number;
   lastInputTokens?: number;
+  contextLimit?: number;
 }
 
 export type TurnTimelineItem =
@@ -152,8 +177,28 @@ export const DEFAULT_ENDPOINTS: Record<ProviderId, string> = {
   deepseek: "https://api.deepseek.com/v1",
   gemini: "https://generativelanguage.googleapis.com/v1beta",
   openrouter: "https://openrouter.ai/api/v1",
-  custom: ""
+  custom: "",
+  acp: ""
 };
+
+export function isAcpProfile(profile: Pick<ProviderProfile, "provider">): boolean {
+  return profile.provider === "acp";
+}
+
+export function isProfileConfigured(
+  profile: Pick<ProviderProfile, "provider" | "model" | "modelsCache" | "acpCommand">
+): boolean {
+  if (profile.provider === "acp") return Boolean(profile.acpCommand?.trim());
+  return profile.modelsCache.length > 0 && Boolean(profile.model);
+}
+
+export function formatAcpCommandLine(
+  profile: Pick<ProviderProfile, "acpCommand" | "acpArgs">
+): string {
+  const cmd = profile.acpCommand?.trim() ?? "";
+  const args = Array.isArray(profile.acpArgs) ? profile.acpArgs.filter(Boolean) : [];
+  return [cmd, ...args].filter(Boolean).join(" ");
+}
 
 export function defaultByokConfig(): ByokConfig {
   return {
@@ -193,23 +238,31 @@ function normalizeProviderId(raw: unknown): { provider: ProviderId; legacyBaseUr
     raw === "deepseek" ||
     raw === "gemini" ||
     raw === "openrouter" ||
-    raw === "custom"
+    raw === "custom" ||
+    raw === "acp"
   ) {
     return { provider: raw };
   }
   return { provider: defaultByokConfig().provider };
 }
 
+function normalizeAcpPreset(raw: unknown): AcpPresetId | undefined {
+  if (raw === "antigravity" || raw === "codex" || raw === "deepseek" || raw === "opencode" || raw === "custom") return raw;
+  return undefined;
+}
+
 function hydrateProfile(raw: Partial<ProviderProfile> & { primaryModel?: string }, fallbackId: string): ProviderProfile {
   const base = defaultByokConfig();
   const { provider, legacyBaseUrl } = normalizeProviderId(raw.provider);
+  const acpPreset = normalizeAcpPreset(raw.acpPreset);
+  const acpArgs = Array.isArray(raw.acpArgs) ? raw.acpArgs.filter((a): a is string => typeof a === "string") : undefined;
   return {
     profileId: typeof raw.profileId === "string" && raw.profileId ? raw.profileId : fallbackId,
     label: typeof raw.label === "string" ? raw.label : "",
     provider,
     baseUrl: raw.baseUrl ?? legacyBaseUrl ?? DEFAULT_ENDPOINTS[provider] ?? base.baseUrl,
     apiKey: raw.apiKey ?? "",
-    model: raw.model || raw.primaryModel || "",
+    model: raw.model || raw.primaryModel || (provider === "acp" ? "acp" : ""),
     ...(typeof raw.contextWindowOverride === "number" && raw.contextWindowOverride > 0
       ? { contextWindowOverride: raw.contextWindowOverride }
       : {}),
@@ -225,7 +278,11 @@ function hydrateProfile(raw: Partial<ProviderProfile> & { primaryModel?: string 
       : {}),
     ...(raw.extendedThinking === true ? { extendedThinking: true } : {}),
     ...(raw.apiKeyStored === true ? { apiKeyStored: true } : {}),
-    ...(raw.apiKeyCleared === true ? { apiKeyCleared: true } : {})
+    ...(raw.apiKeyCleared === true ? { apiKeyCleared: true } : {}),
+    ...(acpPreset ? { acpPreset } : {}),
+    ...(typeof raw.acpCommand === "string" && raw.acpCommand.trim() ? { acpCommand: raw.acpCommand.trim() } : {}),
+    ...(acpArgs && acpArgs.length > 0 ? { acpArgs } : {}),
+    ...(typeof raw.acpCwd === "string" && raw.acpCwd.trim() ? { acpCwd: raw.acpCwd.trim() } : {})
   };
 }
 
@@ -233,11 +290,14 @@ export function isProfileEnabled(profile: Pick<ProviderProfile, "enabled">): boo
   return profile.enabled !== false;
 }
 
-function hasConfiguredData(raw: Pick<ByokConfig, "provider" | "baseUrl" | "apiKey" | "model" | "modelsCache">): boolean {
+function hasConfiguredData(
+  raw: Pick<ByokConfig, "provider" | "baseUrl" | "apiKey" | "model" | "modelsCache" | "acpCommand">
+): boolean {
   return Boolean(
     raw.apiKey.trim() ||
     raw.modelsCache.length > 0 ||
     raw.model ||
+    raw.acpCommand?.trim() ||
     raw.provider !== "openrouter" ||
     raw.baseUrl !== DEFAULT_ENDPOINTS.openrouter
   );
@@ -291,7 +351,11 @@ function applyProfileToTop(cfg: ByokConfig, active: ProviderProfile | undefined,
     ...(active.longCacheRetention ? { longCacheRetention: true } : {}),
     ...(active.promptCacheKeyMode ? { promptCacheKeyMode: active.promptCacheKeyMode } : {}),
     ...(active.reasoningReplay ? { reasoningReplay: active.reasoningReplay } : {}),
-    ...(active.extendedThinking ? { extendedThinking: true } : {})
+    ...(active.extendedThinking ? { extendedThinking: true } : {}),
+    ...(active.acpPreset ? { acpPreset: active.acpPreset } : {}),
+    ...(active.acpCommand ? { acpCommand: active.acpCommand } : {}),
+    ...(active.acpArgs ? { acpArgs: active.acpArgs } : {}),
+    ...(active.acpCwd ? { acpCwd: active.acpCwd } : {})
   };
 }
 

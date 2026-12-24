@@ -2,11 +2,12 @@ import type { ComponentElement, DesignDocument, DesignElement, InstanceElement, 
 import { findElementById, findMasterComponent, findPage, getActivePage, resolveInstanceChildren, textSpec } from "../../_host";
 
 export type QueryGroupBy = "type" | "fill" | "stroke" | "fontSize" | "parentId";
-export type QueryField = "id" | "name" | "type" | "parentId" | "box" | "text" | "fill" | "stroke";
+export type QueryField = "id" | "name" | "type" | "parentId" | "path" | "box" | "text" | "fill" | "stroke";
 
 export interface NodeQueryFilter {
   type?: string | string[];
   name?: string;
+  nameExact?: boolean;
   parentId?: string;
   pageId?: string;
   directChildren?: boolean;
@@ -28,6 +29,7 @@ export interface QueryNodeHit {
   name: string;
   type: string;
   parentId: string | null;
+  path: string[];
   box: { x: number; y: number; width: number; height: number };
   text?: string;
   fill?: string;
@@ -47,7 +49,7 @@ export interface QueryNodesGroupedResult {
   groupsTruncated?: number;
 }
 
-function compileNameMatcher(pattern: string): (name: string) => boolean {
+function compileNameMatcher(pattern: string, exact = false): (name: string) => boolean {
   const regexMatch = /^\/(.+)\/([gimsuy]*)$/.exec(pattern);
   if (regexMatch) {
     try {
@@ -59,6 +61,7 @@ function compileNameMatcher(pattern: string): (name: string) => boolean {
     }
   }
   const needle = pattern.toLowerCase();
+  if (exact) return (name) => name.toLowerCase() === needle;
   return (name) => name.toLowerCase().includes(needle);
 }
 
@@ -227,13 +230,14 @@ function walkMatchingNodes(
   doc: DesignDocument,
   filter: NodeQueryFilter,
   maxHits: number,
-  onMatch: (el: DesignElement, parentId: string | null) => void
+  onMatch: (el: DesignElement, parentId: string | null, path: string[]) => void
 ): void {
   const scoped = filter.pageId ? findPage(doc, filter.pageId) : getActivePage(doc);
   if (!scoped) return;
   const top = scoped.children ?? [];
   let roots: DesignElement[] = top;
   let rootParentId: string | null = null;
+  let rootPath: string[] = [];
 
   if (filter.parentId) {
     let parent = findElementById(top, filter.parentId);
@@ -253,12 +257,26 @@ function walkMatchingNodes(
       roots = ownChildren;
     }
     rootParentId = parent.id;
+    const chain: DesignElement[] = [];
+    const trail = (els: DesignElement[], trailEls: DesignElement[]): boolean => {
+      for (const el of els) {
+        if (el.id === parent.id) {
+          chain.push(...trailEls);
+          return true;
+        }
+        const kids = (el as { children?: DesignElement[] }).children;
+        if (kids?.length && trail([...kids], [...trailEls, el])) return true;
+      }
+      return false;
+    };
+    trail(top, []);
+    rootPath = [...chain.map((el) => String(el.name ?? "") || el.id), String(parent.name ?? "") || parent.id];
   }
 
   const types = filter.type
     ? new Set(Array.isArray(filter.type) ? filter.type : [filter.type])
     : null;
-  const nameMatches = filter.name ? compileNameMatcher(filter.name) : null;
+  const nameMatches = filter.name ? compileNameMatcher(filter.name, Boolean(filter.nameExact)) : null;
   const fillTokens = filter.fill ? resolveTokenIds(doc, filter.fill) : null;
   const tokenSet = filter.tokenId ? resolveTokenIds(doc, filter.tokenId) : null;
   const textNeedle = filter.textContains ? filter.textContains.toLowerCase() : null;
@@ -273,7 +291,7 @@ function walkMatchingNodes(
         : undefined;
   let count = 0;
 
-  const walk = (els: DesignElement[], parentId: string | null) => {
+  const walk = (els: DesignElement[], parentId: string | null, ancestors: string[]) => {
     for (const el of els) {
       if (count >= maxHits) return;
       let ok = true;
@@ -290,16 +308,16 @@ function walkMatchingNodes(
       }
       if (ok) {
         count += 1;
-        onMatch(el, parentId);
+        onMatch(el, parentId, ancestors);
       }
       if (!filter.directChildren) {
         const children = (el as { children?: DesignElement[] }).children;
-        if (children?.length) walk(children, el.id);
+        if (children?.length) walk(children, el.id, [...ancestors, String(el.name ?? "") || el.id]);
       }
     }
   };
 
-  walk(roots, rootParentId);
+  walk(roots, rootParentId, rootPath);
 }
 
 export function queryNodes(doc: DesignDocument, filter: NodeQueryFilter = {}): QueryNodeHit[] {
@@ -307,12 +325,13 @@ export function queryNodes(doc: DesignDocument, filter: NodeQueryFilter = {}): Q
   const includeFill = Boolean(filter.unlinkedFills || filter.fields?.includes("fill"));
   const includeStroke = Boolean(filter.unlinkedStrokes || filter.fields?.includes("stroke"));
   const hits: QueryNodeHit[] = [];
-  walkMatchingNodes(doc, filter, limit, (el, parentId) => {
+  walkMatchingNodes(doc, filter, limit, (el, parentId, path) => {
     const hit: QueryNodeHit = {
       id: el.id,
       name: String(el.name ?? ""),
       type: el.type,
       parentId,
+      path,
       box: {
         x: Math.round(el.x * 100) / 100,
         y: Math.round(el.y * 100) / 100,
@@ -346,6 +365,7 @@ export function projectQueryHits(
     if (keep.has("name")) row.name = hit.name;
     if (keep.has("type")) row.type = hit.type;
     if (keep.has("parentId")) row.parentId = hit.parentId;
+    if (keep.has("path")) row.path = hit.path;
     if (keep.has("box")) row.box = hit.box;
     if (keep.has("text") && hit.text !== undefined) row.text = hit.text;
     if (keep.has("fill") && hit.fill !== undefined) row.fill = hit.fill;

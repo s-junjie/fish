@@ -1,6 +1,7 @@
 import { useMemo, useRef } from "preact/hooks";
 import type { DesignDocument, DesignElement } from "../../core/dsl/types";
 import { registerPresentStage, unregisterPresentStage } from "../../core/engine/active-scene";
+import type { BitmapCache } from "../../core/engine/bitmap-cache";
 import { compileRenderScene, type RenderScene } from "../../core/engine/scene-graph";
 import { CanvasStage } from "../canvas/CanvasStage";
 import {
@@ -24,6 +25,8 @@ export interface PresentCanvasStageProps {
   stageAttr?: string;
   className?: string;
   style?: Record<string, string | number | undefined>;
+  isGesturing?: boolean;
+  sharedBitmaps?: BitmapCache | null;
   applyNodeState?: (el: DesignElement) => DesignElement;
   onStageRef?: (el: HTMLDivElement | null) => void;
   onSceneReady?: (scene: RenderScene) => void;
@@ -46,6 +49,8 @@ export function PresentCanvasStage({
   stageAttr,
   className = "absolute inset-0 h-full w-full",
   style,
+  isGesturing = false,
+  sharedBitmaps,
   applyNodeState,
   onStageRef,
   onSceneReady
@@ -61,6 +66,7 @@ export function PresentCanvasStage({
   );
 
   const mediaSplit = useMemo(() => {
+    if (!scene.hasMediaNodes) return null;
     const mounted = collectMountedMediaIds(elements, doc, {
       presentMode: true,
       zoom
@@ -118,28 +124,31 @@ export function PresentCanvasStage({
         scene={scene}
         pan={pan}
         zoom={zoom}
-        isGesturing={false}
+        isGesturing={isGesturing}
         directRender={true}
         presentMode={true}
+        sharedBitmaps={sharedBitmaps}
         backgroundColor={backgroundColor}
         hiddenIds={mediaSplit?.aboveMediaIds ?? null}
         applyNodeState={applyNodeState}
         onElementMouseDown={noop}
         onSceneReady={handleSceneReady}
       />
-      <EmbeddedMediaOverlay
-        elements={elements}
-        doc={doc}
-        docRef={docRef}
-        pan={pan}
-        zoom={zoom}
-        viewportBox={null}
-        selectedIds={EMPTY_SET}
-        setSelectedIds={noop}
-        activeTool="select"
-        presentMode={true}
-        onElementMouseDown={noop}
-      />
+      {scene.hasMediaNodes && (
+        <EmbeddedMediaOverlay
+          elements={elements}
+          doc={doc}
+          docRef={docRef}
+          pan={pan}
+          zoom={zoom}
+          viewportBox={null}
+          selectedIds={EMPTY_SET}
+          setSelectedIds={noop}
+          activeTool="select"
+          presentMode={true}
+          onElementMouseDown={noop}
+        />
+      )}
       {mediaSplit && (
         <CanvasStage
           doc={doc}
@@ -148,9 +157,10 @@ export function PresentCanvasStage({
           scene={scene}
           pan={pan}
           zoom={zoom}
-          isGesturing={false}
+          isGesturing={isGesturing}
           directRender={true}
           presentMode={true}
+          sharedBitmaps={sharedBitmaps}
           backgroundColor="transparent"
           hiddenIds={mediaSplit.belowAndMediaIds}
           isOverlayLayer={true}

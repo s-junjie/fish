@@ -1,5 +1,5 @@
 import type { DesignDocument, DesignElement, HtmlEmbedElement } from "../dsl/types";
-import { getActivePage, updateActivePageElements } from "../dsl/document-ops";
+import { getActivePage, pageBackgroundOf, updateActivePageElements } from "../dsl/document-ops";
 import { resolvePageExportBounds } from "../geometry/page-bounds";
 import { embedRasterUri } from "../export-html-embed";
 import { BitmapCache } from "./bitmap-cache";
@@ -145,7 +145,7 @@ export async function bakeBackdropsForSvgExport(
     await preloadSceneAssets(scene, bitmaps, scale);
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, width, height);
-    const pageBg = (activePage.canvas || doc.canvas)?.background;
+    const pageBg = pageBackgroundOf(activePage, doc);
     if (pageBg?.type === "solid" && pageBg.color) {
       ctx.fillStyle = pageBg.color;
       ctx.fillRect(0, 0, width, height);

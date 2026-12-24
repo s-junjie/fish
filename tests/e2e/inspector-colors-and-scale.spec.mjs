@@ -1,6 +1,8 @@
 import { chromium } from "playwright";
 import { pathToFileURL } from "url";
 import path from "path";
+import { openLeftPanel } from "./_support/open-left-panel.mjs";
+import { clickLayerAction } from "./_support/click-layer-action.mjs";
 
 /**
  * The Scale tool and the Selection-colors strip.
@@ -24,6 +26,7 @@ page.on("console", (m) => {
 });
 await page.goto(pathToFileURL(html).href);
 await page.waitForFunction(() => !!window.__FISH_BRIDGE__);
+await openLeftPanel(page);
 await page.waitForSelector('[data-toggle-right-inspector="true"]', { timeout: 5000 }).catch(() => {});
 await page.evaluate(() => {
   const btn = document.querySelector('[data-toggle-right-inspector="true"]');
@@ -667,7 +670,7 @@ await settle();
 await page.evaluate(() => window.__FISH_BRIDGE__.selectElement("locked"));
 await settle();
 check("the scale parameters are up", await page.locator("[data-scale-section]").count(), 1);
-await page.click('[data-layer-lock="locked"]');
+await clickLayerAction(page, '[data-layer-lock="locked"]');
 await settle();
 const beforeRefusal = await page.evaluate(() => {
   const el = window.__FISH_BRIDGE__.getElements().find((e) => e.id === "locked");

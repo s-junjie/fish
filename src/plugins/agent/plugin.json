@@ -4,7 +4,7 @@
   "description": "AI Agent for creating and refining canvas designs",
   "category": "plugin",
   "icon": "sparkles",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "hostApi": "1",
   "slot": "agent",
   "placement": "floating",

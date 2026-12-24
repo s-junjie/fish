@@ -28,7 +28,7 @@ import {
 import { buildTurnContext } from "./context-builder";
 import { buildTurnSystemPrompt } from "./prompts";
 import type { AgentRoundLog } from "./run-log";
-import { collectTouchedIds, validatePreviewDoc } from "./sandbox-commit";
+import { validatePreviewDoc } from "./sandbox-commit";
 import {
   ANNOTATED_PREVIEW_LABEL,
   CAPTURED_PREVIEW_LABEL,
@@ -39,7 +39,8 @@ import {
 import { runToolCallBatches } from "./tool-batch";
 export { isParallelReadOnlyToolCall } from "./tool-batch";
 import { createTurnCommentsBridge } from "./comment-tool";
-import { AGENT_TOOLS, parseOpsArray, toolError, type ToolExecContext } from "./tools";
+import { clearRememberedToolPage } from "./page-memory";
+import { AGENT_TOOLS, toolError, type ToolExecContext } from "./tools";
 import { runPostTurnAutoCheck } from "./auto-check";
 import { executeFishDslFences } from "./dsl-turn";
 import { executeRoundStream } from "./round-stream";
@@ -129,6 +130,7 @@ export async function runAgentTurn(params: {
   let nextPressureAllowedAt = 0;
   const startedAt = Date.now();
   const runId = `run_${startedAt}_${Math.random().toString(36).slice(2, 7)}`;
+  clearRememberedToolPage(host);
   const beforeDoc = host.docRef.current;
   let currentDoc = beforeDoc;
   let lastStreamDoc: DesignDocument | null = null;
@@ -677,7 +679,7 @@ export async function runAgentTurn(params: {
           if (annotated) capturedAnnotated = true;
         },
         guardToolCall: (toolName, toolArgs) => {
-          if (toolName === "edit_canvas" || toolName === "apply_ops") return null;
+          if (toolName === "edit_canvas") return null;
           const key = `${toolName}:${stableArgs(toolArgs)}`;
           if (seenToolCalls.get(key) !== currentDoc) return null;
           if (toolName === "capture_preview") {
@@ -692,7 +694,7 @@ export async function runAgentTurn(params: {
           );
         },
         recordToolCall: (toolName, toolArgs) => {
-          if (toolName === "edit_canvas" || toolName === "apply_ops") return;
+          if (toolName === "edit_canvas") return;
           const key = `${toolName}:${stableArgs(toolArgs)}`;
           if (seenToolCalls.get(key) !== currentDoc) roundUseful = true;
           seenToolCalls.set(key, currentDoc);
@@ -736,12 +738,7 @@ export async function runAgentTurn(params: {
             } catch {
             }
           }
-          if (tc.name === "apply_ops" && res.ok) {
-            const parsedOps = parseOpsArray(tc.arguments.ops);
-            if (parsedOps.ok) {
-              for (const id of collectTouchedIds(parsedOps.ops)) touchedIds.add(id);
-            }
-          }
+
           if (res.ok || madeProgress) {
             consecutiveErrors = 0;
             repeatErrorCount = 0;

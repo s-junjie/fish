@@ -45,7 +45,7 @@ export const TOGGLE_RIGHT_PANEL: KeyRule = {
 
 export const TOGGLE_QUICK_PROPERTIES: KeyRule = {
   when: (e, ctx) =>
-    !isInputTarget(e) && !ctx.presentation && isUnchorded(e) && letterOf(e) === "e",
+    !isInputTarget(e) && !ctx.presentation && isUnchorded(e) && letterOf(e) === "i",
   run: (e, ctx) => {
     swallow(e);
     ctx.onToggleQuickProperties?.();

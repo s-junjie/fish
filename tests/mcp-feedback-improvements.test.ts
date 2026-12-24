@@ -258,7 +258,7 @@ describe("MCP feedback improvements", () => {
     expect(formatInspection(masterInfo)).toContain("1 in master");
 
     const suggestions = reuseSuggestions(doc);
-    expect(suggestions[0].message).toContain("width/height differ");
+    expect(suggestions[0].message).toContain("fixed child sizes differ");
     expect(suggestions[0].message).toContain("componentId");
 
     const state = makeExec(doc);

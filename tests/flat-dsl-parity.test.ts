@@ -9,6 +9,8 @@ import { applyOps } from "../src/plugins/_shared/agent-core/ops/apply-ops";
 const SYNTAX_BY_OP: Record<string, string> = {
   "add-page": '@add-page "Components";',
   "remove-page": '@remove-page "Scratch";',
+  "update-page": '@update-page "Page 1" { background: #111111; }',
+  "switch-mode": "@theme dark;",
   "create-token": ":root { --bg: #0F172A; }",
   insert: '#box rect "Box" { width: 10px; height: 10px; }',
   "insert-icon": '#ico icon "Icon" { icon: lucide:sun; }',
@@ -30,7 +32,14 @@ const SYNTAX_BY_OP: Record<string, string> = {
   "detach-instance": "@detach #inst;",
   replace: '@replace #box rect "Box" { width: 12px; height: 12px; }',
   repeat: '@repeat count=2 as=item in #list { #item_$i frame "Item $i" { width: 10px; height: 10px; } }',
-  intent: "@wrap flex #a, #b;"
+  intent: "@wrap flex #a, #b;",
+  "upsert-style": '@style text "type/heading" { font: 700 24px/1.2 Inter, sans-serif; }',
+  "apply-style": '#box { text-style: "type/heading"; }',
+  "unbind-style": "#box { text-style: none; }",
+  "remove-style": '@remove-style "type/heading";',
+  "remove-token": "@remove-token --bg;",
+  recolor: "@recolor #box #FFFFFF -> #000000;",
+  "upsert-shader": '@shader "custom-sun" "Sun" { source: "vec4 shade(vec2 uv) { return vec4(1.0); }"; }'
 };
 
 function applyDsl(doc: DesignDocument, source: string) {
@@ -51,7 +60,7 @@ describe("Flat DSL op parity", () => {
     const flatCovered = Object.keys(SYNTAX_BY_OP);
     const covered = new Set<string>([...flatCovered, ...FLAT_DSL_ESCAPE_ONLY_OPS]);
     expect([...covered].sort()).toEqual([...PUBLISHED_OPS].sort());
-    expect(FLAT_DSL_ESCAPE_ONLY_OPS).toEqual(["insert-html", "upsert-shader"]);
+    expect(FLAT_DSL_ESCAPE_ONLY_OPS).toEqual(["insert-html"]);
     for (const [op, source] of Object.entries(SYNTAX_BY_OP)) {
       const compiled = compileFlatDsl(source);
       expect(compiled.diagnostics, source).toEqual([]);
@@ -59,19 +68,16 @@ describe("Flat DSL op parity", () => {
     }
   });
 
-  it("applies @ops escape arrays and compiles escape-only ops through it", () => {
-    const compiled = compileFlatDsl('@ops [{"op":"insert","element":{"id":"ops_rect","type":"rect","width":10,"height":10}}];');
-    expect(compiled.diagnostics).toEqual([]);
-    const { doc } = applyDsl(createEmptyDocument(), '@ops [{"op":"insert","element":{"id":"ops_rect","type":"rect","width":10,"height":10}}];');
-    expect(doc.pages[0].children.map((e) => e.id)).toEqual(["ops_rect"]);
-
-    const html = compileFlatDsl('@ops [{"op":"insert-html","parentId":"root","html":"<div style=\\"width:20px;height:20px\\"></div>"}];');
-    expect(html.diagnostics).toEqual([]);
-    expect(html.blocks[0].ops[0].op).toBe("insert-html");
-
-    const shader = compileFlatDsl('@ops [{"op":"upsert-shader","id":"custom-sun","name":"Sun","source":"vec4 shade(vec2 uv) { return vec4(1.0); }"}];');
-    expect(shader.diagnostics).toEqual([]);
-    expect(shader.blocks[0].ops[0].op).toBe("upsert-shader");
+  it("rejects the removed @ops escape at-rule", () => {
+    for (const source of [
+      '@ops [{"op":"insert","element":{"id":"ops_rect","type":"rect","width":10,"height":10}}];',
+      "@ops [];",
+      '@ops\n[{"op":"insert-html","parentId":"root","html":"<div></div>"}];'
+    ]) {
+      const compiled = compileFlatDsl(source);
+      expect(compiled.blocks).toEqual([]);
+      expect(compiled.diagnostics.some((d) => d.severity === "error" && d.message.includes('unknown at-rule "@ops"'))).toBe(true);
+    }
   });
 
   it("replaces an element with @replace", () => {
@@ -140,9 +146,7 @@ describe("Flat DSL op parity", () => {
     });
   });
 
-  it("rejects empty @ops arrays and children in @replace", () => {
-    const empty = compileFlatDsl("@ops [];");
-    expect(empty.diagnostics.some((d) => d.message.includes("non-empty JSON array"))).toBe(true);
+  it("rejects children in @replace", () => {
     const replace = compileFlatDsl('@replace #card frame "Card" { children: #a; }');
     expect(replace.diagnostics.some((d) => d.message.includes("@replace cannot declare children"))).toBe(true);
   });

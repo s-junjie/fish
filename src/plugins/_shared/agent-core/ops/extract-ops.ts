@@ -146,10 +146,19 @@ export function applyExtractComponentOp(ctx: {
 
   if (requestedPage && !targetPage) {
     const newPageId = createId("page");
+    const bg = activePage.background ?? activePage.canvas?.background ?? doc.canvas?.background;
+    const boundedCanvas =
+      activePage.canvas && (activePage.canvas.width !== undefined || activePage.canvas.height !== undefined)
+        ? {
+            ...(activePage.canvas.width !== undefined ? { width: activePage.canvas.width } : {}),
+            ...(activePage.canvas.height !== undefined ? { height: activePage.canvas.height } : {})
+          }
+        : undefined;
     targetPage = {
       id: newPageId,
       name: requestedPage,
-      canvas: activePage.canvas ? { ...activePage.canvas } : undefined,
+      ...(bg ? { background: structuredClone(bg) } : {}),
+      ...(boundedCanvas ? { canvas: boundedCanvas } : {}),
       children: []
     } as (typeof nextPages)[number];
     nextPages.push(targetPage);
@@ -208,6 +217,19 @@ export function applyExtractComponentOp(ctx: {
   }
 
   const where = destPage.id === activePage.id ? "" : ` on page "${destPage.name}"${createdPage ? " (created)" : ""}`;
+  const slotPreviews: string[] = [];
+  const collectSlots = (nodes: readonly DesignElement[] | undefined) => {
+    for (const node of nodes ?? []) {
+      if (slotPreviews.length >= 8) return;
+      if (node.type === "text" || node.type === "instance" || node.type === "rect" || node.type === "path") {
+        slotPreviews.push(`#${node.id}${node.name ? ` (${node.name})` : ""}`);
+      }
+      const kids = (node as { children?: DesignElement[] }).children;
+      if (Array.isArray(kids) && kids.length > 0) collectSlots(kids);
+    }
+  };
+  collectSlots(master.children);
+  const notes = slotPreviews.length > 0 ? [`master #${master.id} slots: ${slotPreviews.join(", ")}`] : undefined;
   return {
     doc: { ...nextDoc, activePageId: doc.activePageId, updatedAt: new Date().toISOString() },
     outcome: {
@@ -215,7 +237,8 @@ export function applyExtractComponentOp(ctx: {
       ok: true,
       id: master.id,
       ids: [master.id, replacement.id],
-      detail: `extracted #${target.id} as #${master.id}${where} and replaced in place`
+      detail: `extracted #${target.id} as #${master.id}${where} and replaced in place`,
+      ...(notes ? { notes } : {})
     }
   };
 }

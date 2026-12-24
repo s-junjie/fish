@@ -1,6 +1,8 @@
 import { chromium } from "playwright";
 import { pathToFileURL } from "url";
 import path from "node:path";
+import { openLeftPanel } from "./_support/open-left-panel.mjs";
+import { clickLayerAction } from "./_support/click-layer-action.mjs";
 
 // Hiding a child of a stack re-lays the stack out immediately — the siblings
 // close the gap, a hugging frame shrinks, the hidden layer keeps the box it had,
@@ -52,6 +54,7 @@ page.on("console", (m) => {
 
 await page.goto(pathToFileURL(html).href);
 await page.waitForFunction(() => !!window.__FISH_BRIDGE__);
+await openLeftPanel(page);
 await page.waitForSelector('[data-toggle-right-inspector="true"]', { timeout: 5000 }).catch(() => {});
 await page.evaluate(() => {
   const btn = document.querySelector('[data-toggle-right-inspector="true"]');
@@ -131,7 +134,7 @@ check(
 check("three children render", seeded.length === 1 && (await page.evaluate(() => window.__FISH_BRIDGE__.getPaintedIds().length)) === 4);
 
 // ---- 1. hide the middle child ---------------------------------------------
-await page.click('[data-layer-eye="h_b"]');
+await clickLayerAction(page, '[data-layer-eye="h_b"]');
 await idle();
 
 const hiddenRow = await page.evaluate(() => !window.__FISH_BRIDGE__.getPaintedIds().includes("h_b"));
@@ -163,7 +166,7 @@ check(
 );
 
 // ---- 2. show it again ------------------------------------------------------
-await page.click('[data-layer-eye="h_b"]');
+await clickLayerAction(page, '[data-layer-eye="h_b"]');
 await idle();
 const reshowed = await inDoc("hide_stack");
 check(
@@ -174,7 +177,7 @@ check(
 check("and it is painted again", (await boxOf("h_b")) !== null);
 
 // ---- 3. hide the first child instead --------------------------------------
-await page.click('[data-layer-eye="h_a"]');
+await clickLayerAction(page, '[data-layer-eye="h_a"]');
 await idle();
 const firstHidden = await inDoc("hide_stack");
 check(
@@ -183,7 +186,7 @@ check(
   JSON.stringify([firstHidden.children[1].y, firstHidden.children[2].y])
 );
 check("the stack is the two rows that are left", firstHidden.height === 90, `height=${firstHidden.height}`);
-await page.click('[data-layer-eye="h_a"]');
+await clickLayerAction(page, '[data-layer-eye="h_a"]');
 await idle();
 
 // ---- 4. the inspector's grid readout counts what the pass places -----------

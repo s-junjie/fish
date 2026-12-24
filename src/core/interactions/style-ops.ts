@@ -10,11 +10,13 @@ import {
   cascadeTokensIntoStyles,
   resolvePaintStylePaints,
   syncCanvasBackground,
-  syncDualStorage
+  syncDualStorage,
+  syncPaintTokens
 } from "./style-sync";
 import { getActiveNumberMode, getActiveTheme, getDocumentModes, getDocumentNumberModes } from "./mode-ops";
 import { isTokenAliasRef, toTokenMap, tryColorTokenValue, tryNumberTokenValue } from "../dsl/token-value";
 import { withLayoutGuides } from "../layout/layout-guides";
+import { normalizeDesignDocument } from "../dsl/normalize";
 
 export { syncDualStorage };
 
@@ -111,6 +113,22 @@ export function addStyleToDoc(doc: DesignDocument, style: DesignStyle): DesignDo
   };
 }
 
+export function normalizeStyleDraft(
+  doc: DesignDocument,
+  rawStyle: Record<string, unknown>
+): { style?: DesignStyle; errors: string[]; notes: string[] } {
+  const tempDoc = { ...doc, styles: [rawStyle], pages: [] };
+  const normalized = normalizeDesignDocument(tempDoc);
+  const styleRepairs = normalized.repairs.filter((r) => (r.path ?? "").includes("/styles"));
+  const blocking = styleRepairs.filter((r) => r.severity !== "info");
+  const style = normalized.document.styles?.[0];
+  return {
+    ...(style ? { style } : {}),
+    errors: blocking.map((r) => r.message),
+    notes: styleRepairs.filter((r) => r.severity === "info").map((r) => r.message)
+  };
+}
+
 export function addTokenToDoc(doc: DesignDocument, token: DesignToken): DesignDocument {
   const tokens = doc.tokens ? [...doc.tokens, token] : [token];
   return { ...doc, tokens };
@@ -129,6 +147,8 @@ function syncDocument(
   const nextCanvas = syncCanvasBackground(doc.canvas, tokens, activeTheme);
   const updatePages = (doc.pages || []).map((page) => {
     const nextPageCanvas = syncCanvasBackground(page.canvas, tokens, activeTheme);
+    const nextBg = syncPaintTokens(page.background, tokens, activeTheme);
+    const nextBackdrop = syncPaintTokens(page.presentBackdrop, tokens, activeTheme);
     const children = page.children || [];
     let pageChanged = false;
     const updatedElements = children.map((el) => {
@@ -136,10 +156,19 @@ function syncDocument(
       if (next !== el) pageChanged = true;
       return next;
     });
-    if (!pageChanged && nextPageCanvas === page.canvas) return page;
+    if (
+      !pageChanged &&
+      nextPageCanvas === page.canvas &&
+      nextBg === page.background &&
+      nextBackdrop === page.presentBackdrop
+    ) {
+      return page;
+    }
     const finalElements = pageChanged && needsRelayout ? relayoutDocumentTree(updatedElements) : updatedElements;
     return {
       ...page,
+      ...(nextBg !== undefined ? { background: nextBg } : {}),
+      ...(nextBackdrop !== undefined ? { presentBackdrop: nextBackdrop } : {}),
       ...(nextPageCanvas !== undefined ? { canvas: nextPageCanvas } : {}),
       children: pageChanged ? finalElements : children
     };
@@ -147,7 +176,7 @@ function syncDocument(
 
   return {
     ...doc,
-    canvas: nextCanvas,
+    ...(nextCanvas !== undefined ? { canvas: nextCanvas } : {}),
     ...(doc.styles || styles.length ? { styles } : {}),
     ...(doc.tokens || tokens.length ? { tokens: tokens as DesignToken[] } : {}),
     pages: updatePages
@@ -443,10 +472,21 @@ export function removeTokenFromDoc(doc: DesignDocument, tokenId: string): Design
   const nextCanvas = unbindCanvasBg(doc.canvas) ?? doc.canvas;
   const updatePages = (doc.pages || []).map((page) => {
     const nextPageCanvas = unbindCanvasBg(page.canvas);
+    const nextBg = page.background ? paintWithoutTokenId(page.background) : page.background;
+    const nextBackdrop = page.presentBackdrop ? paintWithoutTokenId(page.presentBackdrop) : page.presentBackdrop;
     const updatedElements = mapElements(page.children || [], unbindMatching);
-    if (updatedElements === page.children && nextPageCanvas === page.canvas) return page;
+    if (
+      updatedElements === page.children &&
+      nextPageCanvas === page.canvas &&
+      nextBg === page.background &&
+      nextBackdrop === page.presentBackdrop
+    ) {
+      return page;
+    }
     return {
       ...page,
+      ...(nextBg !== undefined ? { background: nextBg } : {}),
+      ...(nextBackdrop !== undefined ? { presentBackdrop: nextBackdrop } : {}),
       ...(nextPageCanvas !== undefined ? { canvas: nextPageCanvas } : {}),
       children: updatedElements
     };
@@ -454,7 +494,7 @@ export function removeTokenFromDoc(doc: DesignDocument, tokenId: string): Design
 
   return {
     ...doc,
-    canvas: nextCanvas,
+    ...(nextCanvas !== undefined ? { canvas: nextCanvas } : {}),
     tokens,
     styles,
     pages: updatePages

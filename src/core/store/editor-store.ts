@@ -262,11 +262,14 @@ updateActivePage(
     this.commit(nextDoc, { skipHistory: options?.recordHistory === false });
   }
 
-setPageBackground(background: Paint, options?: { recordHistory?: boolean }) {
+  setPageBackground(background: Paint, options?: { recordHistory?: boolean }) {
     this.updateActivePage(
-      (p) => ({
-        canvas: { ...p.canvas, background }
-      }),
+      (p) => {
+        if (!p.canvas) return { background };
+        const { background: _legacyBg, ...restCanvas } = p.canvas;
+        const hasBounds = restCanvas.width !== undefined || restCanvas.height !== undefined;
+        return { background, canvas: hasBounds ? restCanvas : undefined };
+      },
       options
     );
   }

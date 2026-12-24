@@ -1,8 +1,8 @@
 import { t } from "../../i18n";
 
-export type MediaKey = "image" | "video" | "html" | "html-code";
-export type MediaFileKey = Exclude<MediaKey, "html-code">;
-export type MediaUrlKey = "image" | "video" | "html" | "html-code";
+export type MediaKey = "image" | "video" | "html";
+export type MediaFileKey = MediaKey;
+export type MediaUrlKey = MediaKey;
 
 export interface MediaPickerConfig {
   id: string;

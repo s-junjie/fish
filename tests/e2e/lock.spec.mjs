@@ -3,6 +3,8 @@ import { pathToFileURL } from "url";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { openLeftPanel } from "./_support/open-left-panel.mjs";
+import { clickLayerAction } from "./_support/click-layer-action.mjs";
 
 // Layer lock, measured in the real editor rather than asserted on markup:
 //
@@ -157,6 +159,7 @@ page.on("console", (m) => {
 
 await page.goto(pathToFileURL(html).href);
 await page.waitForFunction(() => !!window.__FISH_BRIDGE__);
+await openLeftPanel(page);
 await page.waitForSelector('[data-toggle-right-inspector="true"]', { timeout: 5000 }).catch(() => {});
 await page.evaluate(() => {
   const btn = document.querySelector('[data-toggle-right-inspector="true"]');
@@ -318,7 +321,7 @@ const padlockTitle = (id) =>
 check("every row exposes a padlock button", (await padlockTitle("f_locked")) === "Lock layer", `title="${await padlockTitle("f_locked")}"`);
 check("a locked row reads as unlockable", (await padlockTitle("r_locked")) === "Unlock layer", `title="${await padlockTitle("r_locked")}"`);
 
-await page.click('[data-layer-lock="f_locked"]');
+await clickLayerAction(page, '[data-layer-lock="f_locked"]');
 await page.waitForTimeout(300);
 const frameLocked = await inDoc("f_locked");
 const childLocked = await inDoc("c_child");
@@ -350,7 +353,7 @@ check(
   JSON.stringify(await selectedIds())
 );
 
-await page.click('[data-layer-lock="f_locked"]');
+await clickLayerAction(page, '[data-layer-lock="f_locked"]');
 await page.waitForTimeout(300);
 const frameUnlocked = await inDoc("f_locked");
 const childUnlocked = await inDoc("c_child");

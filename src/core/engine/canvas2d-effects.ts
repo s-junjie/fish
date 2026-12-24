@@ -270,17 +270,24 @@ export function paintDropShadows(
     );
     const bm = mapShadowBlendMode(sh.blendMode);
     const needsKnockout = knockOutBase || Boolean(bm);
+    const isLargeBlur = blur > 20;
     const needsOffscreen =
-      needsKnockout || Math.abs(spread) > 0.25 || options?.opaqueBaseFill === false || hasRotationOrFlip;
+      isLargeBlur || needsKnockout || Math.abs(spread) > 0.25 || options?.opaqueBaseFill === false || hasRotationOrFlip;
     const color = sh.color || "rgba(0,0,0,0.25)";
 
     if (needsOffscreen && w > 0 && h > 0 && typeof ctx.getTransform === "function") {
-      const padWorld = Math.ceil((Math.min(MAX_SHADOW_BLUR_PX, blur) * 3) / Math.max(0.1, worldScale) + Math.max(Math.abs(Number(sh.offset?.x) || 0), Math.abs(Number(sh.offset?.y) || 0)) + Math.abs(spread) + 12);
-      const pw = Math.ceil((w + padWorld * 2) * worldScale);
-      const ph = Math.ceil((h + padWorld * 2) * worldScale);
-      const bw = Math.min(2048, pw);
-      const bh = Math.min(2048, ph);
-      const fitScale = Math.min(worldScale, bw / (w + padWorld * 2), bh / (h + padWorld * 2));
+      const cappedBlur = Math.min(MAX_SHADOW_BLUR_PX, blur);
+      const padWorld = Math.ceil((cappedBlur * 2.5) / Math.max(0.1, worldScale) + Math.max(Math.abs(Number(sh.offset?.x) || 0), Math.abs(Number(sh.offset?.y) || 0)) + Math.abs(spread) + 12);
+      const totalW = w + padWorld * 2;
+      const totalH = h + padWorld * 2;
+      const maxDim = isLargeBlur ? 512 : 2048;
+      const desiredBlurScale = isLargeBlur ? (20 / Math.max(1, blur)) * worldScale : worldScale;
+      const fitScale = Math.max(
+        1 / Math.max(1, totalW, totalH),
+        Math.min(worldScale, desiredBlurScale, maxDim / Math.max(1, totalW, totalH))
+      );
+      const bw = Math.max(1, Math.min(maxDim, Math.ceil(totalW * fitScale)));
+      const bh = Math.max(1, Math.min(maxDim, Math.ceil(totalH * fitScale)));
       const baseAlpha = !needsKnockout && options?.baseFillAlpha !== undefined && options.baseFillAlpha < 0.999 ? Math.max(0, options.baseFillAlpha) : 1;
       const cacheKey = options?.cacheKey
         ? `d|${w}x${h}|${fitScale.toFixed(2)}|${fillRule}|${needsKnockout ? 1 : 0}|${baseAlpha.toFixed(2)}|${color}|${blur.toFixed(1)}|${spread.toFixed(1)}|${ox.toFixed(1)}|${oy.toFixed(1)}|${options.cacheKey}`
@@ -290,12 +297,14 @@ export function paintDropShadows(
         if (hit) {
           ctx.save();
           if (bm) ctx.globalCompositeOperation = bm;
+          ctx.imageSmoothingEnabled = true;
+          ctx.imageSmoothingQuality = "high";
           ctx.drawImage(hit.canvas as CanvasImageSource, 0, 0, hit.bw, hit.bh, -hit.pad, -hit.pad, hit.bw / hit.fitScale, hit.bh / hit.fitScale);
           ctx.restore();
           continue;
         }
       }
-      const buf = ensureScratch(0, pw, ph);
+      const buf = ensureScratch(0, bw, bh);
       if (buf) {
         const sctx = buf.ctx;
         sctx.save();
@@ -352,6 +361,8 @@ export function paintDropShadows(
 
           ctx.save();
           if (bm) ctx.globalCompositeOperation = bm;
+          ctx.imageSmoothingEnabled = true;
+          ctx.imageSmoothingQuality = "high";
           ctx.drawImage(
             shadowBuf.canvas as CanvasImageSource,
             0,

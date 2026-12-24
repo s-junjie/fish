@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { boundColorTokenFor, boundFillStyleFor, collectSelectedColors, applyColorToSelection, applyPaintToSelection, selectedColorCss, SelectedColor } from "../src/core/interactions/selected-colors";
+import { applyPaintToFillIndex, boundColorTokenFor, boundFillStyleFor, collectFillLayers, collectSelectedColors, applyColorToSelection, applyPaintToSelection, selectedColorCss, SelectedColor } from "../src/core/interactions/selected-colors";
 import { ColorToken, ComponentElement, DesignDocument, DesignElement, InstanceElement, Page, Paint, PaintStyle, RectElement } from "../src/core/dsl/types";
 import { getActivePage } from "../src/core/dsl/document-ops";
 
@@ -626,6 +626,111 @@ describe("an instance's colours", () => {
       paint: solid("#ff0000") as unknown as Paint
     };
     expect(applyColorToSelection(doc, elements, target, "#00aaff")).toBe(elements);
+  });
+});
+
+describe("collectFillLayers — the selected layer's own fill stack", () => {
+  const ownFills = (el: DesignElement) => collectFillLayers(docOf([el]), el);
+
+  it("skips children's fills and the layer's own stroke", () => {
+    const frame = {
+      id: "card",
+      type: "frame",
+      x: 0,
+      y: 0,
+      width: 300,
+      height: 200,
+      fills: [solid("#ff0000")],
+      strokes: [{ width: 1, color: "#0000ff" }],
+      children: [rect({ id: "hd", fills: [solid("#00ff00")] })]
+    } as any;
+    expect(ownFills(frame).map((c) => c.hex)).toEqual(["#ff0000"]);
+  });
+
+  it("returns nothing for a frame with no fill of its own", () => {
+    const frame = {
+      id: "card",
+      type: "frame",
+      x: 0,
+      y: 0,
+      width: 300,
+      height: 200,
+      children: [rect({ id: "hd", fills: [solid("#00ff00")] })]
+    } as any;
+    expect(ownFills(frame)).toEqual([]);
+  });
+
+  it("keeps gradient, pattern and shader fills, and skips images", () => {
+    const paints: Paint[] = [
+      { type: "linear-gradient", from: "#ff0000", to: "#0000ff", angle: 90 } as any,
+      { type: "pattern", motif: "dots", tile: { width: 8, height: 8 }, foreground: "#ff0000" } as any,
+      { type: "shader", shader: "fish:grain" } as any,
+      { type: "image", assetId: "a1" } as any
+    ];
+    const kinds = paints.flatMap((paint, i) => ownFills(rect({ id: `p${i}`, fills: [paint] })).map((c) => c.kind));
+    expect(kinds).toEqual(["gradient", "pattern", "shader"]);
+  });
+
+  it("lists every fill top-most first, matching the inspector's row order", () => {
+    const layers = ownFills(rect({ id: "a", fills: [solid("#111111"), solid("#222222"), solid("#333333")] }));
+    expect(layers.map((c) => [c.hex, c.paintIndex])).toEqual([
+      ["#333333", 2],
+      ["#222222", 1],
+      ["#111111", 0]
+    ]);
+  });
+
+  it("reads an instance's inherited fills without descending into its children", () => {
+    const card: ComponentElement = {
+      id: "card",
+      type: "component",
+      name: "CARD",
+      x: 0,
+      y: 0,
+      width: 200,
+      height: 80,
+      fills: [solid("#112233")],
+      children: [rect({ id: "head", fills: [solid("#ff0000")] })]
+    };
+    const inst: InstanceElement = {
+      id: "cardInst",
+      type: "instance",
+      name: "CARD",
+      componentId: "card",
+      x: 400,
+      y: 0,
+      width: 200,
+      height: 80
+    };
+    const doc = docOf([card, inst]);
+    expect(collectFillLayers(doc, inst).map((c) => c.hex)).toEqual(["#112233"]);
+  });
+});
+
+describe("applyPaintToFillIndex", () => {
+  it("rewrites only the addressed fill layer and keeps the rest", () => {
+    const el = rect({ id: "a", fills: [solid("#111111"), solid("#222222")] });
+    const doc = docOf([el]);
+    doc.pages[0].children = [el];
+    const lower = collectFillLayers(doc, el)[1];
+    const next = applyPaintToFillIndex(doc, [el], lower, solid("#00aaff"));
+    const fills = next[0].fills as any[];
+    expect(fills[0].color).toBe("#00aaff");
+    expect(fills[1].color).toBe("#222222");
+  });
+
+  it("refuses a kind change unless allowed and never writes over an image layer", () => {
+    const el = rect({ id: "a", fills: [solid("#111111"), { type: "image", assetId: "x" } as any] });
+    const doc = docOf([el]);
+    const solidLayer = collectFillLayers(doc, el)[0];
+    const gradient = { type: "linear-gradient", from: "#ff0000", to: "#0000ff", angle: 0 } as any;
+    expect((applyPaintToFillIndex(doc, [el], solidLayer, gradient)[0].fills as any[])[0].type).toBe("solid");
+    expect(
+      (applyPaintToFillIndex(doc, [el], solidLayer, gradient, { allowKindChange: true })[0].fills as any[])[0].type
+    ).toBe("linear-gradient");
+    const imageTarget: SelectedColor = { ...solidLayer, paintIndex: 1 };
+    const rewritten = applyPaintToFillIndex(doc, [el], imageTarget, solid("#00aaff"));
+    expect((rewritten[0].fills as any[])[1].type).toBe("image");
   });
 });
 

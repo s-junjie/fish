@@ -94,7 +94,7 @@ describe("agent harness tuning", () => {
     expect(AGENT_SYSTEM_PROMPT).not.toContain("apply_ops");
     expect(lookupSchema("repeat").ops?.[0]).toMatchObject({ name: "repeat", shape: expect.stringContaining("repeat") });
     expect(lookupSchema("batch-patch").ops?.[0]?.name).toBe("batch-patch");
-    expect(lookupSchema("batch-patch").snippets["batch-patch"]).toContain("batch-patch");
+    expect(lookupSchema("batch-patch").snippets["batch-patch"]).toContain("#title, #subtitle");
   });
 
   it("rewrites unambiguous property aliases before apply_ops and reports them", async () => {

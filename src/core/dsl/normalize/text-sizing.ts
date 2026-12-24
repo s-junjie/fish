@@ -369,8 +369,8 @@ export function normalizeElementSizing(
         path: `${path}/sizing`,
         message:
           typeof rawInput === "string"
-            ? `sizing ${JSON.stringify(rawInput)} is not a sizing mode; expected "fill", "hug", "max-content", "fixed", a two-token shorthand such as "fill hug", or an object with width/height`
-            : `sizing ${JSON.stringify(rawInput)} is not a mode string or an object; expected e.g. "max-content hug" or { width, height }`
+            ? `sizing ${JSON.stringify(rawInput)} is not a sizing mode; expected an object like {"width":"max-content","height":"fit-content"} (string modes are not accepted here — set width / height directly instead)`
+            : `sizing ${JSON.stringify(rawInput)} is not a sizing mode; expected an object of width/height modes such as {"width":"max-content","height":"fit-content"}`
       });
     }
     return undefined;

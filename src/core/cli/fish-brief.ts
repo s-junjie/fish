@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { readDocument } from "./doc-source";
 import { normalizeDesignDocument } from "../dsl/normalize";
+import { getActivePage } from "../dsl/document-ops";
 import { formatCanvasSizeLabel } from "../geometry/page-bounds";
 import { buildSceneBrief, reconDocument, type BriefOutlineNode, type Recon } from "../../plugins/_shared/agent-core/brief";
 
@@ -142,7 +143,7 @@ export function brief(file: string | null, opts: { json: boolean; outline?: bool
     return 0;
   }
 
-  console.log(`${src.file}\n  v${document.version} · ${formatCanvasSizeLabel(document.canvas)} · ${r.elements} elements · ${r.pages} page(s)`);
+  console.log(`${src.file}\n  v${document.version} · ${formatCanvasSizeLabel(getActivePage(document).canvas ?? document.canvas)} · ${r.elements} elements · ${r.pages} page(s)`);
   console.log("\n  already here — reuse before rebuilding");
   const line = (label: string, body: string) =>
     console.log(`    ${label.padEnd(15)}${body}`);

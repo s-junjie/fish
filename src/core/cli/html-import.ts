@@ -136,16 +136,6 @@ async function runImport(html: string, opts: ImportOptions): Promise<HarnessResu
   }
 }
 
-function canvasOf(root: { width?: unknown; height?: unknown } | undefined, width: number, height: number) {
-  const num = (v: unknown, fallback: number): number =>
-    typeof v === "number" && Number.isFinite(v) && v > 0 ? v : fallback;
-  return {
-    width: num(root?.width, width),
-    height: num(root?.height, height),
-    background: { type: "solid" as const, color: "#FFFFFF" }
-  };
-}
-
 export async function importHtmlPage(htmlFile: string, opts: ImportOptions): Promise<number> {
   if (!fs.existsSync(htmlFile)) {
     console.error(`no such file: ${htmlFile}`);
@@ -165,17 +155,13 @@ export async function importHtmlPage(htmlFile: string, opts: ImportOptions): Pro
     return 1;
   }
 
-  const width = opts.viewport && opts.viewport > 0 ? opts.viewport : DEFAULT_VIEWPORT_WIDTH;
-  const height = opts.viewportHeight && opts.viewportHeight > 0 ? opts.viewportHeight : DEFAULT_VIEWPORT_HEIGHT;
-  const root = result.elements[0] as unknown as { width?: number; height?: number } | undefined;
-  const canvas = canvasOf(root, width, height);
+  const background = { type: "solid" as const, color: "#FFFFFF" };
   const name = opts.name ?? path.basename(htmlFile, path.extname(htmlFile));
 
   const doc = {
     version: LATEST_DOCUMENT_VERSION,
     name,
-    canvas,
-    pages: [{ id: "page-1", name, canvas, children: result.elements }],
+    pages: [{ id: "page-1", name, background, children: result.elements }],
     activePageId: "page-1",
     ...(result.assets && result.assets.length > 0 ? { assets: result.assets } : {}),
     ...(result.tokens?.tokens?.length ? { tokens: result.tokens.tokens } : {}),

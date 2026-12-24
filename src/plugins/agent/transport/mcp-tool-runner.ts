@@ -9,6 +9,17 @@ import {
   resolvePageExportBounds
 } from "../../_host";
 import { executeAgentTool, type ToolExecContext } from "../engine/tools";
+import { clearRememberedToolPage } from "../engine/page-memory";
+
+const pageMemoryAgentByDocRef = new WeakMap<object, string | undefined>();
+
+function resetPageMemoryOnAgentSwitch(ctx: PluginHostContext, agent: string | undefined): void {
+  const ref = ctx.docRef;
+  if (pageMemoryAgentByDocRef.has(ref) && pageMemoryAgentByDocRef.get(ref) !== agent) {
+    clearRememberedToolPage(ctx);
+  }
+  pageMemoryAgentByDocRef.set(ref, agent);
+}
 
 export interface ToolCallResult {
   ok: boolean;
@@ -263,6 +274,7 @@ export async function runMcpToolCall(
   hooks: ToolRunHooks = {}
 ): Promise<ToolCallResult> {
   hooks.onActiveTool?.(tool, agent);
+  resetPageMemoryOnAgentSwitch(ctx, agent);
   try {
     if (tool === "import_asset") return await runImportAsset(ctx, args);
     if (tool === "export_artifact") return await runExportArtifact(ctx, args);
@@ -272,7 +284,7 @@ export async function runMcpToolCall(
         output: JSON.stringify({ ok: false, error: `Tool "${tool}" is handled by the bridge` })
       };
     }
-    const mutating = tool === "edit_canvas" || tool === "apply_ops";
+    const mutating = tool === "edit_canvas";
     const result = await executeStandardTool(ctx, tool, args, mutating);
     if (result.mutating) hooks.onMutated?.(ctx);
     return result;

@@ -1,5 +1,5 @@
 import type { FishCommentsDocument } from "../../../core/comments/types";
-import type { ComponentOverride, DesignDocument, DesignElement, TextElement } from "../../../core/dsl/types";
+import type { ComponentOverride, DesignDocument, DesignElement, Paint, TextElement } from "../../../core/dsl/types";
 import { countElements, declaresFallback, findPage, flattenElements, getActivePage, splitFontStack } from "../../_host";
 
 export type ReconComponentSlot = {
@@ -29,6 +29,14 @@ export type Recon = {
   styleGaps: { paint: number; text: number; stroke: number; effect: number };
   tokenBound: { paint: number; text: number; stroke: number; effect: number };
   tokens: { color: string[]; number: string[] };
+  tokenValues?: Record<string, string | number>;
+  modes?: {
+    activeTheme?: string;
+    themes?: string[];
+    activeNumberMode?: string;
+    numberModes?: string[];
+  };
+  shaders?: { id: string; name: string }[];
   assets: { id: string; name: string; width?: number; height?: number }[];
   fonts: { family: string; weight?: number | string; src: boolean; fallback: boolean }[];
   pages: number;
@@ -53,7 +61,8 @@ export interface SceneBrief {
   activePage: { id: string; name: string };
   scopedPage?: { id: string; name: string };
   pages: Array<{ id: string; name: string; elementCount: number; active?: boolean }>;
-  canvas: DesignDocument["canvas"];
+  background?: Paint;
+  canvas?: DesignDocument["canvas"];
   recon: Recon;
   outline: BriefOutlineNode[];
   outlineTruncated?: number;
@@ -214,7 +223,35 @@ export function reconDocument(doc: DesignDocument): Recon {
     bound: styleUse.get(s.id) ?? 0
   }));
   const tokens: Recon["tokens"] = { color: [], number: [] };
-  for (const t of doc.tokens ?? []) (t.type === "color" ? tokens.color : tokens.number).push(t.name);
+  const tokenValues: Record<string, string | number> = {};
+  for (const t of doc.tokens ?? []) {
+    (t.type === "color" ? tokens.color : tokens.number).push(t.name);
+    if (Object.keys(tokenValues).length < 40) {
+      const val = t.value;
+      tokenValues[t.name] =
+        typeof val === "string" || typeof val === "number"
+          ? val
+          : `$${val.ref}`;
+    }
+  }
+
+  const themes = (doc.modes ?? []).map((m) => m.id);
+  const numberModes = (doc.numberModes ?? []).map((m) => m.id);
+  const hasModes = Boolean(
+    themes.length > 0 || numberModes.length > 0 || doc.activeTheme || doc.activeNumberMode
+  );
+  const modes = hasModes
+    ? {
+        ...(doc.activeTheme ? { activeTheme: doc.activeTheme } : {}),
+        ...(themes.length > 0 ? { themes } : {}),
+        ...(doc.activeNumberMode ? { activeNumberMode: doc.activeNumberMode } : {}),
+        ...(numberModes.length > 0 ? { numberModes } : {})
+      }
+    : undefined;
+  const shaders =
+    doc.shaders && doc.shaders.length > 0
+      ? doc.shaders.map((s) => ({ id: s.id, name: s.name }))
+      : undefined;
 
   const fallbackFamilies = familiesWithFallback(doc);
 
@@ -225,6 +262,9 @@ export function reconDocument(doc: DesignDocument): Recon {
     styleGaps,
     tokenBound,
     tokens,
+    ...(Object.keys(tokenValues).length > 0 ? { tokenValues } : {}),
+    ...(modes ? { modes } : {}),
+    ...(shaders ? { shaders } : {}),
     assets: (doc.assets ?? []).map((a) => ({
       id: a.id,
       name: a.name,
@@ -327,12 +367,23 @@ export function buildSceneBrief(
     ...(p.id === docActive.id ? { active: true } : {})
   }));
 
+  const bg = page.background ?? page.canvas?.background ?? doc.canvas?.background;
+  const rawCanvas = page.canvas ?? doc.canvas;
+  const boundedCanvas =
+    rawCanvas && (rawCanvas.width !== undefined || rawCanvas.height !== undefined)
+      ? {
+          ...(rawCanvas.width !== undefined ? { width: rawCanvas.width } : {}),
+          ...(rawCanvas.height !== undefined ? { height: rawCanvas.height } : {})
+        }
+      : undefined;
+
   return {
     version: doc.version,
     activePage: { id: docActive.id, name: docActive.name ?? docActive.id },
     ...(page.id !== docActive.id ? { scopedPage: { id: page.id, name: page.name ?? page.id } } : {}),
     pages,
-    canvas: page.canvas ?? doc.canvas,
+    ...(bg ? { background: bg } : {}),
+    ...(boundedCanvas ? { canvas: boundedCanvas } : {}),
     recon: reconDocument(doc),
     outline,
     ...(outlineTruncated ? { outlineTruncated } : {}),

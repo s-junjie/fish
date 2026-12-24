@@ -2,6 +2,7 @@ import { activeElements } from "./_support/doc.mjs";
 import { chromium } from "playwright";
 import { pathToFileURL } from "url";
 import path from "path";
+import { openLeftPanel } from "./_support/open-left-panel.mjs";
 
 // Two inspector actions around the main-component button:
 //   1. a selected component no longer offers "Create Instance" — the assets panel
@@ -27,6 +28,7 @@ page.on("console", (m) => {
 
 await page.goto(pathToFileURL(html).href);
 await page.waitForFunction(() => !!window.__FISH_BRIDGE__);
+await openLeftPanel(page);
 await page.waitForSelector('[data-toggle-right-inspector="true"]', { timeout: 5000 }).catch(() => {});
 await page.evaluate(() => {
   const btn = document.querySelector('[data-toggle-right-inspector="true"]');

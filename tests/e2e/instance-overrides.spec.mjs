@@ -2,6 +2,7 @@ import { activeElements } from "./_support/doc.mjs";
 import { chromium } from "playwright";
 import { pathToFileURL } from "url";
 import path from "path";
+import { openLeftPanel } from "./_support/open-left-panel.mjs";
 
 // The master↔instance contract, driven the way a user drives it:
 //   1. a master resized from the inspector reaches its instances, not only a
@@ -30,6 +31,7 @@ page.on("console", (m) => {
 });
 await page.goto(pathToFileURL(html).href);
 await page.waitForFunction(() => !!window.__FISH_BRIDGE__);
+await openLeftPanel(page);
 await page.waitForSelector('[data-toggle-right-inspector="true"]', { timeout: 5000 }).catch(() => {});
 await page.evaluate(() => {
   const btn = document.querySelector('[data-toggle-right-inspector="true"]');
@@ -192,6 +194,7 @@ if (!(await page.$(rowOf("cardInst_slot")))) {
   await page.locator(`${rowOf("cardInst")} button`).first().click();
   await page.waitForTimeout(250);
 }
+await page.hover(rowOf("cardInst_slot"));
 const eye = await page.$('[data-ui-panel="left"] [data-layer-eye="cardInst_slot"]');
 const lock = await page.$('[data-ui-panel="left"] [data-layer-lock="cardInst_slot"]');
 check("a nested instance row has both switches", !!eye && !!lock, `eye=${!!eye} lock=${!!lock}`);

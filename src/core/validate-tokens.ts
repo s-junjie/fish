@@ -309,12 +309,25 @@ export function validateTokenRefs(doc: DesignDocument): CompileDiagnostic[] {
     );
   }
 
-  const pages = doc.pages && doc.pages.length > 0 ? doc.pages : [{ name: undefined as string | undefined, id: undefined as string | undefined, canvas: undefined as DesignDocument["canvas"] | undefined, children: getActivePage(doc).children }];
+  const pages = doc.pages && doc.pages.length > 0 ? doc.pages : [getActivePage(doc)];
   for (const page of pages) {
+    const owner = page.name || page.id || "page";
+    if (page.background) {
+      resolve(
+        paintRefs(page.background, "background").map((ref) => ({ ...ref, kind: "token" as const })),
+        owner
+      );
+    }
+    if (page.presentBackdrop) {
+      resolve(
+        paintRefs(page.presentBackdrop, "presentBackdrop").map((ref) => ({ ...ref, kind: "token" as const })),
+        owner
+      );
+    }
     if (page.canvas?.background) {
       resolve(
         paintRefs(page.canvas.background, "canvas.background").map((ref) => ({ ...ref, kind: "token" as const })),
-        page.name || page.id || "page"
+        owner
       );
     }
     for (const el of flattenElements(page.children ?? [])) {

@@ -111,7 +111,7 @@ describe("Phase 0 shared agent-core", () => {
     expect(res.enums.blendModes).toContain("multiply");
     expect(res.properties.some((p) => p.key === "blendMode")).toBe(true);
     const batchRes = lookupSchema("batch-patch");
-    expect(batchRes.snippets["batch-patch"]).toContain("batch-patch");
+    expect(batchRes.snippets["batch-patch"]).toContain("#title, #subtitle");
   });
 
   it("builds compact scene brief and computes document diff", () => {

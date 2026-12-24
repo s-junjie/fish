@@ -125,13 +125,13 @@ describe("EditorStore", () => {
     store.startGesture();
 
     store.setPageBackground({ type: "solid", color: "#FF0000" }, { recordHistory: false });
-    expect(store.getActivePage().canvas.background).toEqual({ type: "solid", color: "#FF0000" });
+    expect(store.getActivePage().background).toEqual({ type: "solid", color: "#FF0000" });
 
     store.endGesture();
     expect(store.canUndo()).toBe(true);
 
     store.undo();
-    expect(store.getActivePage().canvas.background).toEqual({ type: "solid", color: "#141414" });
+    expect(store.getActivePage().canvas?.background).toEqual({ type: "solid", color: "#141414" });
   });
 });
 

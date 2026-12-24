@@ -1,5 +1,5 @@
 import type { DesignDocument, DesignElement, ContainerElement, Paint, ComponentElement, TextElement, InstanceElement } from "./dsl/types";
-import { adoptTopLevelElements, getActivePage } from "./dsl/document-ops";
+import { adoptTopLevelElements, getActivePage, pageBackgroundOf } from "./dsl/document-ops";
 import type { CompileDiagnostic } from "./compile";
 import { relayoutDocumentTree, resolveContentInsets, resolveDynamicLineHeight, gridColumnCount, gridRowCount } from "./compile";
 import { flattenElements, isContainer } from "./geometry/tree-ops";
@@ -784,11 +784,11 @@ export function validateDocument(
 
   if (doc.pages && doc.pages.length > 0) {
     for (const page of doc.pages) {
-      const pageBg = page.canvas?.background;
+      const pageBg = pageBackgroundOf(page, doc);
       if (pageBg && pageBg.type !== "solid") {
         out.push({
           level: "warning",
-          message: `canvas.background type "${pageBg.type}" is not supported by the runtime and falls back to a dark solid; use "solid"`,
+          message: `page.background type "${pageBg.type}" is not supported by the runtime and falls back to a dark solid; use "solid"`,
           elementId: undefined
         });
       }
@@ -797,7 +797,7 @@ export function validateDocument(
         children,
         null,
         out,
-        canvasBackdropColor(page.canvas?.background) ?? null,
+        canvasBackdropColor(pageBg) ?? null,
         layoutBoxes(children),
         false,
         !skipVisual.has(page.id),

@@ -100,7 +100,7 @@ function WorkingStatusRow({
   const activeStep = traces?.find((t) => t.status === "running");
   const baseLabel = activeStep
     ? strings.workingTool(activeStep.tool)
-    : live?.streamingTool === "apply_ops" || live?.streamingTool === "edit_canvas"
+    : live?.streamingTool === "edit_canvas"
       ? strings.streamingOps(live.streamingOps ?? 0)
       : live?.streamingTool
         ? strings.workingTool(live.streamingTool)
@@ -257,10 +257,10 @@ export function MessageStream({
       : null;
 
   return (
-    <div className="flex-1 min-h-0 relative flex flex-col">
+    <div className="flex-1 min-h-0 min-w-0 relative flex flex-col">
       <div
         ref={scrollHost}
-        className="flex-1 min-h-0 overflow-y-auto px-3.5 py-4 flex flex-col gap-5 font-sans select-text"
+        className="flex-1 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden px-3.5 py-4 flex flex-col gap-5 font-sans select-text"
       >
         {messages.map((msg, idx) => {
           const isLast = idx === messages.length - 1;
@@ -272,7 +272,7 @@ export function MessageStream({
           const timeLabel = formatMessageTime(msg.createdAt);
 
           return (
-            <div key={msg.id} className="group flex flex-col gap-2">
+            <div key={msg.id} className="group flex flex-col gap-2 min-w-0">
               {msg.role === "user" ? (
                 <div className="flex flex-col items-end gap-1">
                   <div className="max-w-[85%] px-3 py-2 rounded-panel rounded-br-swatch fish-user-bubble text-ui leading-relaxed break-words flex flex-col gap-1.5">

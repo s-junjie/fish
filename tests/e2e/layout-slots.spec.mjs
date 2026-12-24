@@ -3,6 +3,7 @@ import { pathToFileURL } from "url";
 import fs from "fs";
 import os from "os";
 import path from "path";
+import { openLeftPanel } from "./_support/open-left-panel.mjs";
 
 // Two UI-level behaviours unit tests cannot reach:
 //   1. switching to a page that was never opened must lay it out (P1-4)
@@ -24,6 +25,7 @@ page.on("console", (m) => {
 
 await page.goto(pathToFileURL(html).href);
 await page.waitForFunction(() => !!window.__FISH_BRIDGE__);
+await openLeftPanel(page);
 await page.waitForSelector('[data-toggle-right-inspector="true"]', { timeout: 5000 }).catch(() => {});
 await page.evaluate(() => {
   const btn = document.querySelector('[data-toggle-right-inspector="true"]');

@@ -1,6 +1,6 @@
 import { numberModeOf, themeOf } from "../token-value";
 import type { Variables } from "./resolve-values";
-import type { ParsedShadow } from "./css-values";
+import { backgroundLayers, paintFromBackgroundImage, parseCssColor, type ParsedShadow } from "./css-values";
 import { canonicalKey, isPlainObject, type NormalizationRepair } from "./shared";
 import {
   buildTokenRefTable,
@@ -142,13 +142,23 @@ function applyToPaint(
   }
 
   const stops = entry.stops;
-  if (Array.isArray(stops) && stops.some((stop) => isPlainObject(stop) && resolveSlotRef(stop.color, ctx.table, ctx.vars))) {
+  if (
+    Array.isArray(stops) &&
+    stops.some((stop) => isPlainObject(stop) && (resolveSlotRef(stop.color, ctx.table, ctx.vars) || stop.tokenId))
+  ) {
     edit().stops = stops.map((stop, index) => {
       if (!isPlainObject(stop)) return stop;
       const resolved = resolveSlotRef(stop.color, ctx.table, ctx.vars);
-      if (!resolved) return stop;
-      const applied = finishColorSlot(resolved, ctx, `${path}/stops/${index}`, repairs);
-      return applied ? { ...stop, color: applied.color, tokenId: applied.token.id } : stop;
+      if (resolved) {
+        const applied = finishColorSlot(resolved, ctx, `${path}/stops/${index}`, repairs);
+        return applied ? { ...stop, color: applied.color, tokenId: applied.token.id } : stop;
+      }
+      const bound = lookupToken(stop.tokenId, ctx.table);
+      if (bound) {
+        const color = colorOf(bound, ctx);
+        return { ...stop, tokenId: bound.id, ...(color !== undefined ? { color } : {}) };
+      }
+      return stop;
     });
   }
 
@@ -261,6 +271,130 @@ function applyToStyleEntry(
   return out;
 }
 
+function splitTopCommas(raw: string): string[] {
+  const out: string[] = [];
+  let depth = 0;
+  let current = "";
+  for (const ch of raw) {
+    if (ch === "(") depth++;
+    else if (ch === ")") depth--;
+    if (ch === "," && depth === 0) {
+      out.push(current.trim());
+      current = "";
+      continue;
+    }
+    current += ch;
+  }
+  if (current.trim()) out.push(current.trim());
+  return out;
+}
+
+function parseGradientLayerWithTokens(
+  layer: string,
+  width: number,
+  height: number,
+  ctx: TokenSlotContext,
+  path: string,
+  repairs: NormalizationRepair[],
+  splitTopLevelWhitespace: (raw: string) => string[]
+): { paint: Record<string, unknown>; bound: boolean } | null {
+  const m = /^(linear-gradient|radial-gradient|conic-gradient)\(([\s\S]*)\)$/i.exec(layer.trim());
+  if (!m) return null;
+  const fnName = m[1].toLowerCase();
+  const parts = splitTopCommas(m[2]);
+  if (parts.length < 2) return null;
+
+  let bound = false;
+  const stopTokenIds: Array<string | undefined> = [];
+  const rewrittenParts: string[] = [];
+
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i];
+    const tokens = splitTopLevelWhitespace(part);
+    if (tokens.length === 0) {
+      rewrittenParts.push(part);
+      continue;
+    }
+    const first = tokens[0];
+    const resolved = resolveSlotRef(first, ctx.table, ctx.vars);
+    if (resolved) {
+      const applied = finishColorSlot(resolved, ctx, `${path}/stops/${stopTokenIds.length}`, repairs);
+      if (!applied) return null;
+      bound = true;
+      const rest = tokens.slice(1);
+      const offsetCount = Math.max(1, rest.length);
+      for (let k = 0; k < offsetCount; k++) stopTokenIds.push(applied.token.id);
+      rewrittenParts.push(rest.length > 0 ? `${applied.color} ${rest.join(" ")}` : applied.color);
+    } else {
+      const isPreamble =
+        i === 0 &&
+        ((fnName === "linear-gradient" && /^(?:-?[\d.]+deg|to\s)/i.test(part)) ||
+          (fnName === "radial-gradient" && parseCssColor(first) === null && first.toLowerCase() !== "transparent") ||
+          (fnName === "conic-gradient" && /^(?:from|at)\s/i.test(part)));
+      if (!isPreamble) {
+        const rest = tokens.slice(1);
+        const offsetCount = Math.max(1, rest.length);
+        for (let k = 0; k < offsetCount; k++) stopTokenIds.push(undefined);
+      }
+      rewrittenParts.push(part);
+    }
+  }
+
+  const parsed = paintFromBackgroundImage(`${fnName}(${rewrittenParts.join(", ")})`, width, height);
+  if (!parsed) return null;
+  const out = { ...(parsed as unknown as Record<string, unknown>) };
+  if (bound && Array.isArray(out.stops)) {
+    out.stops = (out.stops as Array<Record<string, unknown>>).map((stop, idx) =>
+      stopTokenIds[idx] ? { ...stop, tokenId: stopTokenIds[idx] } : stop
+    );
+  }
+  return { paint: out, bound };
+}
+
+function parseBackgroundWithTokens(
+  raw: string,
+  width: number,
+  height: number,
+  ctx: TokenSlotContext,
+  path: string,
+  repairs: NormalizationRepair[],
+  splitTopLevelWhitespace: (raw: string) => string[]
+): Array<Record<string, unknown>> | null {
+  const layers = backgroundLayers(raw);
+  if (layers.length === 0) return null;
+  let anyBound = false;
+  const topFirst: Array<Record<string, unknown>> = [];
+  for (let i = 0; i < layers.length; i++) {
+    const layer = layers[i];
+    const solidResolved = resolveSlotRef(layer, ctx.table, ctx.vars);
+    if (solidResolved) {
+      const applied = finishColorSlot(solidResolved, ctx, `${path}/${i}`, repairs);
+      if (!applied) return null;
+      anyBound = true;
+      topFirst.push({ type: "solid", color: applied.color, tokenId: applied.token.id });
+      continue;
+    }
+    const grad = parseGradientLayerWithTokens(layer, width, height, ctx, `${path}/${i}`, repairs, splitTopLevelWhitespace);
+    if (grad) {
+      if (grad.bound) anyBound = true;
+      topFirst.push(grad.paint);
+      continue;
+    }
+    const cssCol = parseCssColor(layer);
+    if (cssCol) {
+      topFirst.push({
+        type: "solid",
+        color: cssCol.color,
+        ...(cssCol.opacity !== undefined ? { opacity: cssCol.opacity } : {})
+      });
+      continue;
+    }
+    return null;
+  }
+  if (!anyBound) return null;
+  return topFirst.reverse();
+}
+
 function applyToCanvas(
   rawCanvas: unknown,
   ctx: TokenSlotContext,
@@ -308,26 +442,50 @@ export function createTokenShorthand(h: TokenShorthandHelpers) {
     for (const [key, target] of COLOR_ALIASES) {
       const own = byCanon.get(key);
       if (own === undefined) continue;
-      const resolved = resolveSlotRef(el[own], mode.table, mode.vars);
-      if (!resolved) continue;
-      if (el.fills !== undefined) {
-        repairs.push({
-          kind: "token",
-          path: `${path}/${own}`,
-          severity: "info",
-          message: `"${own}" ignored: fills is already set`
-        });
-        continue;
+      const rawVal = el[own];
+      const resolved = resolveSlotRef(rawVal, mode.table, mode.vars);
+      if (resolved) {
+        if (el.fills !== undefined) {
+          repairs.push({
+            kind: "token",
+            path: `${path}/${own}`,
+            severity: "info",
+            message: `"${own}" ignored: fills is already set`
+          });
+          continue;
+        }
+        const applied = finishColorSlot(resolved, mode, `${path}/${own}`, repairs);
+        if (!applied) {
+          delete edit()[own];
+          continue;
+        }
+        const draft = edit();
+        delete draft[own];
+        (draft as Record<string, unknown>)[target] = [{ type: "solid", color: applied.color, tokenId: applied.token.id }];
+        break;
       }
-      const applied = finishColorSlot(resolved, mode, `${path}/${own}`, repairs);
-      if (!applied) {
-        delete edit()[own];
-        continue;
+      if (
+        key !== "color" &&
+        el.fills === undefined &&
+        typeof rawVal === "string" &&
+        (rawVal.includes("var(") || rawVal.includes("$"))
+      ) {
+        const parsedStack = parseBackgroundWithTokens(
+          rawVal,
+          typeof el.width === "number" ? el.width : 100,
+          typeof el.height === "number" ? el.height : 100,
+          mode,
+          `${path}/${own}`,
+          repairs,
+          h.splitTopLevelWhitespace
+        );
+        if (parsedStack) {
+          const draft = edit();
+          delete draft[own];
+          (draft as Record<string, unknown>)[target] = parsedStack;
+          break;
+        }
       }
-      const draft = edit();
-      delete draft[own];
-      (draft as Record<string, unknown>)[target] = [{ type: "solid", color: applied.color, tokenId: applied.token.id }];
-      break;
     }
 
     const borderColorKey = byCanon.get("border-color");
@@ -604,6 +762,13 @@ export function createTokenShorthand(h: TokenShorthandHelpers) {
       }
     }
 
+    for (const stateKey of ["hover", "pressed"] as const) {
+      const rawState = out[stateKey];
+      if (!isPlainObject(rawState)) continue;
+      const nextState = applyToElement(rawState, mode, `${path}/${stateKey}`, repairs);
+      if (nextState !== rawState) edit()[stateKey] = nextState;
+    }
+
     if (Array.isArray(el.children)) {
       let changed = false;
       const children = el.children.map((child, index) => {
@@ -683,12 +848,23 @@ export function createTokenShorthand(h: TokenShorthandHelpers) {
       const pages = source.pages.map((page, pIndex) => {
         if (!isPlainObject(page)) return page;
         let pageChanged = false;
-        let nextCanvas = page.canvas;
-        if (isPlainObject(page.canvas)) {
-          nextCanvas = applyToCanvas(page.canvas, base, `/pages/${pIndex}/canvas`, repairs);
-          if (nextCanvas !== page.canvas) pageChanged = true;
+        let nextPage: Record<string, unknown> = page;
+        const editPage = () => {
+          if (!pageChanged) {
+            nextPage = { ...page };
+            pageChanged = true;
+          }
+          return nextPage;
+        };
+        for (const key of ["background", "backgroundColor", "presentBackdrop"] as const) {
+          if (page[key] === undefined) continue;
+          const nextVal = applyToPaint(page[key], base, `/pages/${pIndex}/${key}`, repairs);
+          if (nextVal !== page[key]) editPage()[key] = nextVal;
         }
-        let nextChildren = page.children;
+        if (isPlainObject(page.canvas)) {
+          const nextCanvas = applyToCanvas(page.canvas, base, `/pages/${pIndex}/canvas`, repairs);
+          if (nextCanvas !== page.canvas) editPage().canvas = nextCanvas;
+        }
         if (Array.isArray(page.children)) {
           let childrenChanged = false;
           const mapped = page.children.map((el, index) => {
@@ -697,14 +873,11 @@ export function createTokenShorthand(h: TokenShorthandHelpers) {
             if (next !== el) childrenChanged = true;
             return next;
           });
-          if (childrenChanged) {
-            nextChildren = mapped;
-            pageChanged = true;
-          }
+          if (childrenChanged) editPage().children = mapped;
         }
         if (!pageChanged) return page;
         changed = true;
-        return { ...page, ...(nextCanvas !== page.canvas ? { canvas: nextCanvas } : {}), children: nextChildren };
+        return nextPage;
       });
       if (changed) edit().pages = pages;
     }

@@ -73,16 +73,14 @@ export async function runToolCallBatches(params: ToolBatchParams): Promise<{ sto
           const errMsg = toolErr instanceof Error ? toolErr.message : String(toolErr);
           return {
             ok: false,
-            mutating: entry.tc.name === "apply_ops" || entry.tc.name === "edit_canvas",
+            mutating: entry.tc.name === "edit_canvas",
             output: JSON.stringify({
               ok: false,
               error: errMsg,
               hint:
-                entry.tc.name === "apply_ops"
-                  ? "Split large or deeply nested batches into smaller ops and retry."
-                  : entry.tc.name === "edit_canvas"
-                    ? "Split large edits into smaller edit_canvas calls and retry."
-                    : undefined
+                entry.tc.name === "edit_canvas"
+                  ? "Split large edits into smaller edit_canvas calls and retry."
+                  : undefined
             })
           };
         }

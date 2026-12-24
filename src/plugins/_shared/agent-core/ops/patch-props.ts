@@ -210,10 +210,14 @@ export function hasTokenRef(value: unknown): boolean {
   return false;
 }
 
-const hasTokenSyntax = (value: unknown): boolean => hasTokenRef(value) || hasVarCallInValue(value);
+function hasTokenIdOrBinding(value: unknown): boolean {
+  if (Array.isArray(value)) return value.some(hasTokenIdOrBinding);
+  if (!isObj(value)) return false;
+  if (typeof value.tokenId === "string" || isObj(value.tokenBindings)) return true;
+  return Object.values(value).some(hasTokenIdOrBinding);
+}
 
-const isConcreteSizeValue = (value: unknown): boolean =>
-  typeof value === "number" || pxLength(value) !== undefined || hasTokenSyntax(value);
+const hasTokenSyntax = (value: unknown): boolean => hasTokenRef(value) || hasVarCallInValue(value) || hasTokenIdOrBinding(value);
 
 const FIGMA_KEY_HINTS: Readonly<Record<string, string>> = {
   clipsContent: 'overflow: "hidden"',
@@ -231,13 +235,25 @@ export function unknownAuthoredKey(props: Record<string, unknown>, type: string)
     if (isPositionAlias(key)) continue;
     if (isBenignCssInertiaProp(key, props[key])) continue;
     const canon = canonicalKey(key);
+    if (canon === "in") {
+      return `"in" is a header keyword (#id type in #parent); inside { ... } use "parent" instead`;
+    }
     if (canon === "fill") continue;
     if (canon === "size" && type !== "text") continue;
+    if ((canon === "asset-id" || canon === "assetid") && type !== "video" && type !== "photo") {
+      return `"assetId" is not a top-level property on ${type} — use \`background: url(<assetId>)\` or \`fills: [{"type":"image","assetId":"...","fit":"cover"}]\` to set an image fill`;
+    }
+    if (canon === "overrides" && type !== "instance") {
+      return `"overrides" is only valid on instances — use Flat DSL override blocks inside an instance: #inst { override "<child>" { prop: value; } }`;
+    }
     if (CONTAINER_TYPES.has(type) && (canon === "align" || canon === "font-family")) continue;
     if (flatKeyHint(key, type as ElementType)) continue;
     const mapped = PATCH_KEY_FOLD[canon] ?? key;
     const problem = unknownElementKey(mapped, type as ElementType);
     if (problem) {
+      if (canon === "overrides") {
+        return `"overrides" cannot be set as a raw JSON property — use Flat DSL override blocks inside the instance: #inst { override "<child>" { prop: value; } }`;
+      }
       if (canon === "icon") {
         return `${problem} — use an icon node (\`#id icon "Name" { icon: lucide:...; }\`) or \`@replace #id icon { icon: lucide:...; }\``;
       }
@@ -300,7 +316,8 @@ export function preparePatch(
   const folded: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(foldedBase)) {
     if (isBenignCssInertiaProp(key, value)) continue;
-    if (canonicalKey(key) === "display" && typeof value === "string") {
+    const keyCanon = canonicalKey(key);
+    if (keyCanon === "display" && typeof value === "string") {
       const disp = value.trim().toLowerCase();
       if (disp === "inline-flex" || disp === "inline-grid") {
         const mapped = disp === "inline-flex" ? "flex" : "grid";
@@ -309,6 +326,14 @@ export function preparePatch(
         continue;
       }
       folded[foldPatchKey(key)] = value;
+      continue;
+    }
+    if (
+      (keyCanon === "width" || keyCanon === "height") &&
+      (value === null || (typeof value === "string" && value.trim().toLowerCase() === "unset"))
+    ) {
+      folded[foldPatchKey(key)] = "fit-content";
+      notes.push(`folded "${keyCanon}: unset" to "${keyCanon}: fit-content"`);
       continue;
     }
     folded[foldPatchKey(key)] = value;
@@ -354,6 +379,8 @@ export function preparePatch(
           : false;
     return (
       CSS_PATCH_SPELLINGS.has(canon) ||
+      canon === "hover" ||
+      canon === "pressed" ||
       shorthandArray ||
       isPositionAlias(key) ||
       hasTokenSyntax(value) ||
@@ -377,11 +404,11 @@ export function preparePatch(
     const sizing = { ...out.sizing };
     if (has("width")) {
       delete sizing.widthExpr;
-      if (!has("sizing") && isConcreteSizeValue(props.width)) delete sizing.width;
+      if (!has("sizing")) delete sizing.width;
     }
     if (has("height")) {
       delete sizing.heightExpr;
-      if (!has("sizing") && isConcreteSizeValue(props.height)) delete sizing.height;
+      if (!has("sizing")) delete sizing.height;
     }
     for (const [kebab, camel] of SIZING_BOUNDS) {
       if (!has(kebab, camel)) continue;
@@ -438,7 +465,7 @@ export function preparePatch(
     isObj(stylePatch) &&
     ["color", "fill", "text-color", "textColor"].some((key) => stylePatch[key] !== undefined);
   const inkFromTop = Object.keys(carried).some((key) => TEXT_TARGET_BY_CANON.get(canonicalKey(key)) === "color");
-  const bgFromTop = out.type !== "text" && has("background", "background-color");
+  const bgFromTop = has("background", "background-color");
   if ((inkFromTop || inkFromStyle || bgFromTop) && !has("fills")) delete out.fills;
 
   if (!has("strokes")) {
@@ -574,7 +601,7 @@ export function normalizePatchedElement(
     options.onRepair?.({
       kind: "document",
       path: hit.path || "/patch",
-      message: `"${hit.text}": no custom property (define it in "variables" or add a fallback)`
+      message: `"${hit.text}": no custom property (define it in :root as a token or in "variables", or write var(--name, fallback))`
     });
   }
 
@@ -610,6 +637,10 @@ export function patchDerivedClone(
         id
       }
     };
+  }
+  const unreadable = unknownAuthoredKey(props, sel.node.type);
+  if (unreadable && !("icon" in props)) {
+    return { doc, outcome: { op: "patch", ok: false, detail: unreadable, id } };
   }
   const prepared = preparePatch(sel.node, props);
   const keys = prepared.keys.map(overridableKeyOf);

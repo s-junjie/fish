@@ -10,10 +10,8 @@ import {
   runCompactionIfNeeded,
   type TokenAnchor
 } from "./compaction";
-import { previewStreamedOps, OpStreamScanner, shouldPreviewStreamPage } from "./stream-ops";
 import { FlatDslStreamScanner, previewStreamedDslBlocks, type StreamedDslBlock } from "./stream-dsl";
 import { extractStreamingDslArg, scanRawDslBlocks } from "./stream-dsl-arg";
-import { previewStreamedSection, SectionStreamScanner } from "./stream-sections";
 import { AGENT_TOOLS } from "./tools";
 
 export interface RoundStreamLive {
@@ -49,9 +47,7 @@ export async function executeRoundStream(opts: {
   onCompaction: (stage: "summary" | "prune" | "none", usage: TokenUsage | undefined, nextAllowedAt: number) => void;
   onImageOffload: () => void;
 }): Promise<{ turn: StreamCompletionResult; streamPreviewDoc: DesignDocument }> {
-  const opScanner = new OpStreamScanner();
   const dslScanner = new FlatDslStreamScanner();
-  const sectionScanner = new SectionStreamScanner();
   let streamPreviewDoc = opts.currentDoc;
   let lastLiveTool: string | undefined;
   let lastLiveOps: number | undefined;
@@ -175,41 +171,8 @@ export async function executeRoundStream(opts: {
                 scheduleFencePreview([...completedEditCanvasBlocks, activeEditCanvasBlock], false);
               }
             }
-          } else if (toolName === "apply_ops") {
-            const freshOps = opScanner.feed(argsBuffer);
-            if (freshOps.length > 0 && shouldPreviewStreamPage(opts.currentDoc, opScanner.pageId)) {
-              const prev = previewStreamedOps(streamPreviewDoc, freshOps, opScanner.pageId);
-              if (prev) {
-                streamPreviewDoc = prev.doc;
-                opts.onStreamDoc(streamPreviewDoc);
-                opts.tx?.preview(streamPreviewDoc);
-              }
-            }
-            if (argsBuffer.includes("insert-html")) {
-              const freshSections = sectionScanner.feed(argsBuffer, true);
-              const sectionPageId = opScanner.pageId ?? sectionScanner.pageId;
-              if (shouldPreviewStreamPage(opts.currentDoc, sectionPageId)) {
-                for (const sec of freshSections) {
-                  const prev = previewStreamedSection(
-                    streamPreviewDoc,
-                    sec,
-                    sectionScanner.lastParentId,
-                    sectionPageId
-                  );
-                  if (!prev) continue;
-                  streamPreviewDoc = prev.doc;
-                  opts.onStreamDoc(streamPreviewDoc);
-                  opts.tx?.preview(streamPreviewDoc);
-                }
-              }
-            }
           }
-          const nextOps =
-            toolName === "apply_ops"
-              ? opScanner.count
-              : toolName === "edit_canvas"
-                ? editCanvasOps
-                : undefined;
+          const nextOps = toolName === "edit_canvas" ? editCanvasOps : undefined;
           if (lastLiveTool !== toolName || lastLiveOps !== nextOps) {
             lastLiveTool = toolName;
             lastLiveOps = nextOps;

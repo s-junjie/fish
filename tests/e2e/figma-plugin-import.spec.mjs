@@ -2,6 +2,7 @@ import { chromium } from "playwright";
 import { pathToFileURL } from "url";
 import fs from "node:fs";
 import path from "node:path";
+import { openLeftPanel } from "./_support/open-left-panel.mjs";
 
 // The plugin door of the Figma import dialog, driven as a person would drive it.
 //
@@ -113,6 +114,7 @@ await page.addInitScript(() => {
 
 await page.goto(pathToFileURL(html).href);
 await page.waitForFunction(() => !!window.__FISH_BRIDGE__);
+await openLeftPanel(page);
 await page.waitForSelector('[data-toggle-right-inspector="true"]', { timeout: 5000 }).catch(() => {});
 await page.evaluate(() => {
   const btn = document.querySelector('[data-toggle-right-inspector="true"]');

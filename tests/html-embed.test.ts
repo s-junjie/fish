@@ -25,6 +25,9 @@ import { documentFromHtml, serializeSelf } from "../src/core/data-bridge";
 import { presentationFrames } from "../src/core/presentation/frames";
 import { DesignElement, HtmlEmbedElement } from "../src/core/dsl/types";
 import { HTML_EMBED_SANDBOX } from "../src/ui/canvas/SvgHtmlEmbedNode";
+import { inspectElement } from "../src/plugins/_shared/agent-core/inspect";
+import { printElementsToFlatDsl } from "../src/plugins/_shared/agent-core/flat-dsl";
+import { runFlatDslBatches } from "../src/plugins/agent/engine/dsl-exec";
 
 const docOf = (elements: unknown[]) =>
   normalizeDesignDocument({
@@ -478,6 +481,47 @@ describe("html content pool", () => {
     expect(expanded).toContain('<img src="data:image/png;base64,AAAA">');
     expect(expanded).toContain('<img src="https://cdn.example.com/t.jpg">');
     expect(expanded).toContain('<img src="other.png">');
+  });
+
+  it("resolves pooled fish-html refs in agent inspection and flat DSL after save/reopen and supports re-editing", async () => {
+    const initial = docOf([
+      { id: "embed_1", type: "html", ...box, srcdoc: PAGE },
+      {
+        id: "wrap",
+        type: "frame",
+        x: 20,
+        y: 0,
+        width: 200,
+        height: 200,
+        children: [{ id: "nested_embed", type: "html", ...box, srcdoc: PAGE }]
+      }
+    ]);
+    const savedPlain = foldHtmlSources(documentToPlainObject(initial));
+    const reopened = normalizeDesignDocument(savedPlain as never).document;
+    const reopenedEl = getActivePage(reopened).children[0] as HtmlEmbedElement;
+    expect(reopenedEl.srcdoc?.startsWith(HTML_REF_PREFIX)).toBe(true);
+
+    const inspected = inspectElement(reopened, "embed_1");
+    expect(inspected?.css?.srcdoc).toBe(PAGE);
+
+    const dsl = printElementsToFlatDsl([reopenedEl], reopened);
+    expect(dsl).toContain(JSON.stringify(PAGE));
+    expect(dsl).not.toContain(HTML_REF_PREFIX);
+
+    const inspectedWrap = inspectElement(reopened, "wrap");
+    const nestedCss = (inspectedWrap?.css?.children as Array<Record<string, unknown>>)[0];
+    expect(nestedCss.srcdoc).toBe(PAGE);
+
+    const edited = await runFlatDslBatches(reopened, [
+      { code: `#embed_1 { srcdoc: ${JSON.stringify(PAGE2)}; }` }
+    ]);
+    expect(edited.hadFailures).toBe(false);
+    const updatedEl = getActivePage(edited.doc).children[0] as HtmlEmbedElement;
+    expect(updatedEl.srcdoc).toBe(PAGE2);
+
+    const resaved = normalizeDesignDocument(foldHtmlSources(documentToPlainObject(edited.doc)) as never).document;
+    const resavedInspected = inspectElement(resaved, "embed_1");
+    expect(resavedInspected?.css?.srcdoc).toBe(PAGE2);
   });
 });
 

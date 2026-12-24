@@ -1,6 +1,7 @@
 import { chromium } from "playwright";
 import { pathToFileURL } from "url";
 import path from "node:path";
+import { openLeftPanel } from "./_support/open-left-panel.mjs";
 
 // The floating title bar overlays the canvas, which puts it in `fitBounds`'s
 // way: a fit asks `unobstructedArea`, which reads boxes off the DOM and gives up
@@ -79,6 +80,7 @@ page.on("console", (m) => {
 
 await page.goto(pathToFileURL(html).href);
 await page.waitForFunction(() => !!window.__FISH_BRIDGE__);
+await openLeftPanel(page);
 await page.waitForSelector('[data-toggle-right-inspector="true"]', { timeout: 5000 }).catch(() => {});
 await page.evaluate(() => {
   const btn = document.querySelector('[data-toggle-right-inspector="true"]');

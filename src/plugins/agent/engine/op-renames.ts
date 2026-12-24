@@ -38,12 +38,17 @@ function renameProps(
   let next: Record<string, unknown> | null = null;
   const renames: Array<{ from: string; to: string }> = [];
   for (const rule of RENAME_RULES) {
-    if (!(rule.from in record) || rule.to in record) continue;
+    if (!(rule.from in record)) continue;
+    const value = record[rule.from];
+    let to = rule.to;
+    if (rule.from === "stroke" && typeof value === "string") to = "border";
+    if (rule.from === "fill" && typeof value === "string") to = "background";
+    if (to in record) continue;
     if (rule.layout && !hasLayout(record)) continue;
     next ??= { ...record };
-    next[rule.to] = next[rule.from];
+    next[to] = value;
     delete next[rule.from];
-    renames.push({ from: rule.from, to: rule.to });
+    renames.push({ from: rule.from, to });
   }
   return { value: next ?? record, renames };
 }

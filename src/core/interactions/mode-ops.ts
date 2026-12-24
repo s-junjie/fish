@@ -19,7 +19,8 @@ import {
   resolveColorTokenHex,
   resolveNumberTokenVal,
   syncCanvasBackground,
-  syncDualStorage
+  syncDualStorage,
+  syncPaintTokens
 } from "./style-sync";
 import { styleTables, StyleTables } from "./style-tables";
 import { DEFAULT_THEME, isTokenAliasRef, numberModeOf, themeOf, TokenLookup } from "../dsl/token-value";
@@ -188,14 +189,19 @@ function cascadeDocumentForMode(doc: DesignDocument): DesignDocument {
   const syncTree = (children: DesignElement[]) =>
     children.map((el) => syncDualStorage(el, tables, activeTheme, activeNumberMode));
 
+  const nextDocCanvas = syncCanvasBackground(doc.canvas, tokens, activeTheme);
   return {
     ...doc,
-    canvas: syncCanvasBackground(doc.canvas, tokens, activeTheme),
+    ...(nextDocCanvas !== undefined ? { canvas: nextDocCanvas } : {}),
     styles,
     pages: (doc.pages || []).map((page) => {
       const nextCanvas = syncCanvasBackground(page.canvas, tokens, activeTheme);
+      const nextBg = syncPaintTokens(page.background, tokens, activeTheme);
+      const nextBackdrop = syncPaintTokens(page.presentBackdrop, tokens, activeTheme);
       return {
         ...page,
+        ...(nextBg !== undefined ? { background: nextBg } : {}),
+        ...(nextBackdrop !== undefined ? { presentBackdrop: nextBackdrop } : {}),
         ...(nextCanvas !== undefined ? { canvas: nextCanvas } : {}),
         children: relayoutDocumentTree(syncTree(page.children || []))
       };
@@ -340,6 +346,8 @@ function switchAxisMode(doc: DesignDocument, axis: ModeAxis, target: string): De
 
   const nextPages = (doc.pages || []).map((page) => {
     const nextCanvas = syncCanvasBackground(page.canvas, nextTokens, activeTheme);
+    const nextBg = syncPaintTokens(page.background, nextTokens, activeTheme);
+    const nextBackdrop = syncPaintTokens(page.presentBackdrop, nextTokens, activeTheme);
     const children = page.children || [];
     let elementsChanged = false;
     const updatedChildren = children.map((el) => {
@@ -349,14 +357,17 @@ function switchAxisMode(doc: DesignDocument, axis: ModeAxis, target: string): De
     });
     return {
       ...page,
+      ...(nextBg !== undefined ? { background: nextBg } : {}),
+      ...(nextBackdrop !== undefined ? { presentBackdrop: nextBackdrop } : {}),
       ...(nextCanvas !== undefined ? { canvas: nextCanvas } : {}),
       children: elementsChanged ? relayoutDocumentTree(updatedChildren) : updatedChildren
     };
   });
 
+  const nextDocCanvas = syncCanvasBackground(doc.canvas, nextTokens, activeTheme);
   const next: DesignDocument = {
     ...doc,
-    canvas: syncCanvasBackground(doc.canvas, nextTokens, activeTheme),
+    ...(nextDocCanvas !== undefined ? { canvas: nextDocCanvas } : {}),
     styles: nextStyles,
     pages: nextPages
   };

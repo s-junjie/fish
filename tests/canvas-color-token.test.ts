@@ -61,7 +61,7 @@ describe("canvas background color token binding", () => {
     };
 
     const next = updateTokenInDoc(doc, updatedToken);
-    expect(next.canvas.background).toEqual({
+    expect(next.canvas?.background).toEqual({
       type: "solid",
       color: "#EAEAEA",
       tokenId: "tok_surface"
@@ -78,7 +78,7 @@ describe("canvas background color token binding", () => {
     const darkDoc = switchDocumentTheme(doc, "dark");
 
     expect(darkDoc.activeTheme).toBe("dark");
-    expect(darkDoc.canvas.background).toEqual({
+    expect(darkDoc.canvas?.background).toEqual({
       type: "solid",
       color: "#181818",
       tokenId: "tok_surface"
@@ -90,7 +90,7 @@ describe("canvas background color token binding", () => {
     });
 
     const lightDoc = switchDocumentTheme(darkDoc, "light");
-    expect(lightDoc.canvas.background).toEqual({
+    expect(lightDoc.canvas?.background).toEqual({
       type: "solid",
       color: "#F5F5F5",
       tokenId: "tok_surface"
@@ -121,7 +121,7 @@ describe("canvas background color token binding", () => {
     });
 
     const synced = syncDocumentBindings(doc);
-    expect(synced.canvas.background).toEqual({
+    expect(synced.canvas?.background).toEqual({
       type: "solid",
       color: "#F5F5F5",
       tokenId: "tok_surface"
@@ -137,7 +137,7 @@ describe("canvas background color token binding", () => {
     const doc = makeDoc();
     const next = removeTokenFromDoc(doc, "tok_surface");
 
-    expect(next.canvas.background).toEqual({
+    expect(next.canvas?.background).toEqual({
       type: "solid",
       color: "#F5F5F5"
     });
@@ -186,16 +186,13 @@ describe("canvas background color token binding", () => {
       ]
     });
 
-    expect(result.document.canvas.background).toEqual({
+    expect(result.document.canvas).toBeUndefined();
+    expect(result.document.pages?.[0].background).toEqual({
       type: "solid",
       color: "#121212",
       tokenId: "tok_bg"
     });
-    expect(result.document.pages?.[0].canvas?.background).toEqual({
-      type: "solid",
-      color: "#121212",
-      tokenId: "tok_bg"
-    });
+    expect(result.document.pages?.[0].canvas).toEqual({ width: 1080, height: 1080 });
   });
 
   it("validateTokens reports dangling tokenId on canvas.background", () => {

@@ -1,4 +1,5 @@
 import type { DesignDocument } from "../core/dsl/types";
+import { getActivePage, pageBackgroundOf } from "../core/dsl/document-ops";
 import { flattenElements } from "../core/geometry/tree-ops";
 import { findThumbnailTargetFrame } from "../core/thumbnail-target";
 import { proxyInlineUri, sourceUriFor, withStoredUris } from "../core/assets/render-uri";
@@ -16,9 +17,8 @@ export interface ThumbnailArt {
 const THUMBNAIL_PROXY_EDGE = 2048;
 
 export function thumbnailBackground(doc: DesignDocument): string {
-  return typeof doc.canvas?.background === "object" && doc.canvas.background.type === "solid"
-    ? doc.canvas.background.color
-    : DEFAULT_CANVAS_BACKGROUND;
+  const bg = pageBackgroundOf(getActivePage(doc), doc);
+  return bg && typeof bg === "object" && bg.type === "solid" ? bg.color : DEFAULT_CANVAS_BACKGROUND;
 }
 
 export function buildThumbnailSvg(doc: DesignDocument): ThumbnailArt | null {

@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import path from "node:path";
+import { createAcpManager } from "./acp-manager";
 import { ensureFileHosted, readHostedHtml, writeHostedHtml } from "./file-host";
 import { localCatalogJson, localPluginFile } from "./plugins";
 import { clearState, DEFAULT_PORT, randomToken, writeState } from "./state";
@@ -62,6 +63,7 @@ interface PendingCall {
 export interface HubOptions {
   port?: number;
   openBrowser?: (url: string) => void;
+  bridgeEntryPath?: string;
 }
 
 export interface HubHandle {
@@ -132,6 +134,17 @@ export async function startHub(options: HubOptions = {}): Promise<HubHandle> {
   const docConns = new Map<string, ConnState>();
   const pending = new Map<string, PendingCall>();
   const openBrowser = options.openBrowser ?? openBrowserDefault;
+  const sendToOwner = (owner: object | undefined, msg: Record<string, unknown>) => {
+    const conn = owner as ConnState | undefined;
+    if (conn && conn.ws.isOpen()) conn.ws.send(JSON.stringify(msg));
+  };
+  const acp = createAcpManager({
+    port,
+    bridgeEntryPath: options.bridgeEntryPath,
+    onUpdate: (owner, event) => sendToOwner(owner, { type: "acp:update", ...event }),
+    onPermission: (owner, event) => sendToOwner(owner, { type: "acp:permission", ...event }),
+    onClosed: (owner, sessionId, reason) => sendToOwner(owner, { type: "acp:closed", sessionId, ...(reason ? { reason } : {}) })
+  });
   let instructions: string | undefined;
   let tools: unknown[] | undefined;
   let lastActivity = Date.now();
@@ -199,7 +212,7 @@ export async function startHub(options: HubOptions = {}): Promise<HubHandle> {
     if (Array.isArray(payload.tools) && payload.tools.length > 0) {
       tools = payload.tools;
     }
-    conn.ws.send(JSON.stringify({ type: "registered", docId }));
+    conn.ws.send(JSON.stringify({ type: "registered", docId, acp: true }));
     touch();
   };
 
@@ -237,6 +250,7 @@ export async function startHub(options: HubOptions = {}): Promise<HubHandle> {
   };
 
   const cleanupConn = (conn: ConnState) => {
+    acp.closeOwner(conn);
     conns.delete(conn.ws);
     const docId = conn.docId;
     if (!docId) return;
@@ -424,13 +438,13 @@ export async function startHub(options: HubOptions = {}): Promise<HubHandle> {
     const pathname = url.pathname;
     try {
       if (pathname === "/api/health" && req.method === "GET") {
-        sendJson(res, 200, { ok: true, port, pid: process.pid, docs: docs.size });
+        sendJson(res, 200, { ok: true, port, pid: process.pid, docs: docs.size, acp: true });
         return;
       }
       if (pathname === "/api/pair" && req.method === "POST") {
         const token = randomToken();
         validTokens.add(token);
-        sendJson(res, 200, { ok: true, endpoint: `127.0.0.1:${port}`, port, token });
+        sendJson(res, 200, { ok: true, endpoint: `127.0.0.1:${port}`, port, token, acp: true });
         return;
       }
       if (pathname === "/catalog.json" && req.method === "GET") {
@@ -592,6 +606,53 @@ export async function startHub(options: HubOptions = {}): Promise<HubHandle> {
       else if (type === "update") handleUpdate(conn, payload);
       else if (type === "result") handleResult(payload);
       else if (type === "ping") ws.send(JSON.stringify({ type: "pong" }));
+      else if (type === "acp:probe") {
+        const id = typeof payload.id === "string" ? payload.id : "";
+        const command = typeof payload.command === "string" ? payload.command : "";
+        const args = Array.isArray(payload.args) ? payload.args.filter((a): a is string => typeof a === "string") : [];
+        void acp.probe(command, args).then((result) => {
+          if (conn.ws.isOpen()) conn.ws.send(JSON.stringify({ type: "acp:probe_result", id, ...result }));
+        });
+      } else if (type === "acp:start") {
+        const id = typeof payload.id === "string" ? payload.id : "";
+        const command = typeof payload.command === "string" ? payload.command : "";
+        const args = Array.isArray(payload.args) ? payload.args.filter((a): a is string => typeof a === "string") : [];
+        const doc = conn.docId ? docs.get(conn.docId) : undefined;
+        const cwd = typeof payload.cwd === "string" && payload.cwd.trim() ? payload.cwd.trim() : doc?.filePath;
+        const label = typeof payload.label === "string" && payload.label.trim() ? payload.label.trim() : undefined;
+        const model = typeof payload.model === "string" && payload.model.trim() ? payload.model.trim() : undefined;
+        void acp.start({ command, args, cwd, docId: conn.docId, label, model, owner: conn }).then((result) => {
+          if (result.ok && label) announceAgent(label, conn.docId);
+          if (conn.ws.isOpen()) conn.ws.send(JSON.stringify({ type: "acp:started", id, ...result }));
+        });
+      } else if (type === "acp:set_model") {
+        const id = typeof payload.id === "string" ? payload.id : "";
+        const sessionId = typeof payload.sessionId === "string" ? payload.sessionId : "";
+        const modelId = typeof payload.modelId === "string" ? payload.modelId : "";
+        void acp.setModel(sessionId, modelId).then((result) => {
+          if (conn.ws.isOpen()) conn.ws.send(JSON.stringify({ type: "acp:set_model_result", id, sessionId, ...result }));
+        });
+      } else if (type === "acp:prompt") {
+        const id = typeof payload.id === "string" ? payload.id : "";
+        const sessionId = typeof payload.sessionId === "string" ? payload.sessionId : "";
+        const prompt = Array.isArray(payload.prompt) ? (payload.prompt as Array<Record<string, unknown>>) : [];
+        touch();
+        void acp.prompt(sessionId, prompt).then((result) => {
+          touch();
+          if (conn.ws.isOpen()) conn.ws.send(JSON.stringify({ type: "acp:prompt_result", id, sessionId, ...result }));
+        });
+      } else if (type === "acp:permission_reply") {
+        const sessionId = typeof payload.sessionId === "string" ? payload.sessionId : "";
+        const requestId = typeof payload.requestId === "string" ? payload.requestId : "";
+        const optionId = typeof payload.optionId === "string" ? payload.optionId : null;
+        acp.respondPermission(sessionId, requestId, optionId);
+      } else if (type === "acp:cancel") {
+        const sessionId = typeof payload.sessionId === "string" ? payload.sessionId : "";
+        acp.cancel(sessionId);
+      } else if (type === "acp:close") {
+        const sessionId = typeof payload.sessionId === "string" ? payload.sessionId : "";
+        acp.closeSession(sessionId);
+      }
     });
     ws.onClose(() => cleanupConn(conn));
   });
@@ -613,6 +674,7 @@ export async function startHub(options: HubOptions = {}): Promise<HubHandle> {
 
   const close = async () => {
     clearInterval(idleTimer);
+    acp.closeAll();
     clearState(port, hubToken);
     for (const conn of conns.keys()) {
       try {

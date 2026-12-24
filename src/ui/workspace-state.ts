@@ -76,7 +76,7 @@ function syncThemeAttribute(theme: UiTheme): void {
 }
 
 export const uiTheme = signal<UiTheme>(readTheme());
-export const leftPanelOpen = signal<boolean>(readBool(KEYS.leftOpen, true));
+export const leftPanelOpen = signal<boolean>(readBool(KEYS.leftOpen, false));
 export const leftPanelPlacement = signal<PanelPlacement>(readPlacement(KEYS.leftPlacement, "floating"));
 export const leftPanelTab = signal<LeftPanelTab>("layers");
 export const leftPanelWidth = signal<number>(DEFAULT_LEFT_WIDTH);

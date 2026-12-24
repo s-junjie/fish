@@ -152,7 +152,7 @@ describe("agent tool contracts", () => {
     expect(loopSource).toContain("strings.doneDefault");
     expect(summarySource).toContain("strings.sandboxRejected");
     expect(summarySource).toContain("strings.stepMatches");
-    expect(summarySource).toContain("strings.stepOpsApplied");
+    expect(summarySource).toContain("strings.dslAppliedSummary");
     expect(summarySource).toContain("strings.stepCheckCounts");
     expect(summarySource).toContain("strings.stepOk");
   });

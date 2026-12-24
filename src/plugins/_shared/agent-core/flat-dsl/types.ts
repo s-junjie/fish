@@ -23,6 +23,7 @@ export interface PageDirective {
 
 export interface TokenBlock {
   kind: "tokens";
+  axis?: string;
   mode?: string;
   declarations: DslDeclaration[];
   line: number;
@@ -45,9 +46,12 @@ export interface NodeBlock {
   line: number;
 }
 
+export type DslPseudoState = "hover" | "pressed";
+
 export interface PatchBlock {
   kind: "patch";
   ids: string[];
+  pseudoState?: DslPseudoState;
   page?: string;
   declarations: DslDeclaration[];
   line: number;
@@ -56,10 +60,16 @@ export interface PatchBlock {
 export type AtRuleBlock =
   | { kind: "add-page"; name: string; id?: string; line: number }
   | { kind: "remove-page"; page?: string; id?: string; force?: boolean; line: number }
-  | { kind: "ops"; ops: Array<Record<string, unknown>>; page?: string; line: number }
+  | { kind: "update-page"; page?: string; id?: string; declarations: DslDeclaration[]; line: number }
+  | { kind: "switch-mode"; axis: "theme" | "number-mode"; mode: string; targetId?: string; page?: string; line: number }
+  | { kind: "style"; styleType: "paint" | "text" | "stroke" | "effect"; name: string; id?: string; declarations: DslDeclaration[]; line: number }
+  | { kind: "remove-style"; id?: string; name?: string; line: number }
+  | { kind: "remove-token"; id?: string; name?: string; line: number }
+  | { kind: "recolor"; targetId?: string; includeBound?: boolean; map: Record<string, string>; page?: string; line: number }
+  | { kind: "shader"; id: string; name?: string; declarations: DslDeclaration[]; line: number }
   | { kind: "reset"; id: string; page?: string; line: number }
   | { kind: "detach"; id: string; page?: string; line: number }
-  | { kind: "add-variant"; id: string; property: string; page?: string; line: number }
+  | { kind: "add-variant"; id: string; newId?: string; property: string; value?: string; page?: string; line: number }
   | { kind: "replace"; id: string; type: string; name?: string; parentId?: string; index?: number; position?: DslPosition; declarations: DslDeclaration[]; page?: string; line: number }
   | { kind: "wrap"; intent: "wrap-in-stack" | "wrap-in-grid"; targetIds: string[]; params: Record<string, unknown>; page?: string; line: number }
   | {
@@ -74,8 +84,8 @@ export type AtRuleBlock =
       line: number;
     }
   | { kind: "remove"; ids: string[]; page?: string; line: number }
-  | { kind: "move"; id: string; parentId?: string; index?: number; page?: string; line: number }
-  | { kind: "duplicate"; id: string; count: number; parentId?: string; index?: number; page?: string; line: number }
+  | { kind: "move"; id: string; parentId?: string; index?: number; position?: DslPosition; toPage?: string; page?: string; line: number }
+  | { kind: "duplicate"; id: string; count: number; parentId?: string; index?: number; position?: DslPosition; toPage?: string; page?: string; line: number }
   | { kind: "component"; id: string; page?: string; line: number }
   | { kind: "extract"; sourceId: string; masterId: string; toPage?: string; page?: string; line: number }
   | { kind: "swap"; targetId: string; newId?: string; componentId: string; declarations: DslDeclaration[]; page?: string; line: number }
@@ -146,7 +156,10 @@ export const NODE_BLOCK_TYPES = new Set([
 ]);
 
 export const SAFE_ID_RE = /^[A-Za-z0-9_$:-]+$/;
+const PSEUDO_SUFFIX_RE = /:(?:hover|active)$/i;
 
 export function formatSelectorId(id: string): string {
-  return SAFE_ID_RE.test(id) ? `#${id}` : `#"${id.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
+  return SAFE_ID_RE.test(id) && !PSEUDO_SUFFIX_RE.test(id)
+    ? `#${id}`
+    : `#"${id.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
 }

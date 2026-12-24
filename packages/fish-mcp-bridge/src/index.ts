@@ -32,10 +32,11 @@ async function main(): Promise<void> {
   if (command === "--help" || command === "-h") {
     console.error(
       [
-        "fish-mcp-bridge — local MCP server for FISH",
+        "fish-mcp-bridge — local MCP & ACP bridge for FISH",
         "",
         "Usage:",
         "  fish-mcp-bridge [--port 41937]          Run MCP stdio server (default)",
+        "  fish-mcp-bridge serve [--port 41937]    Run local bridge hub for ACP & Live Link",
         "  fish-mcp-bridge open <file.fish.html>   Host a .fish.html and open in browser",
         "  fish-mcp-bridge --version"
       ].join("\n")
@@ -63,7 +64,7 @@ async function main(): Promise<void> {
     console.error("Waiting for the user to click Allow in FISH.");
     return;
   }
-  if (command === "__hub") {
+  if (command === "__hub" || command === "serve") {
     if (await probeHub(port)) {
       console.error(`bridge hub already running on 127.0.0.1:${port}`);
       return;

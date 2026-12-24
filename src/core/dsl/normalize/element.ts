@@ -44,6 +44,9 @@ const isKnownElementKey = (key: string): boolean =>
 
 export function unknownElementKey(key: string, type?: ElementType): string | null {
   if (isKnownElementKey(key)) return null;
+  if (canonicalKey(key) === "in") {
+    return `unknown property "in" inside { ... }: write "in #parent" in the block header, or use "parent" inside { ... }`;
+  }
   const hint = type ? flatKeyHint(key, type) : undefined;
   return hint
     ? `unknown property "${key}" is unsupported (did you mean ${hint}?)`

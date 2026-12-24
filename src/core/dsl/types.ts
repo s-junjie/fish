@@ -46,7 +46,10 @@ export interface FontSpec {
 export interface Page {
   id: string;
   name: string;
-  canvas: CanvasSpec;
+  background?: Paint;
+  presentBackground?: boolean;
+  presentBackdrop?: Paint;
+  canvas?: CanvasSpec;
   startFrameId?: string;
   children: DesignElement[];
   metadata?: {
@@ -65,7 +68,7 @@ export interface DesignDocument {
   name: string;
   createdAt: string;
   updatedAt: string;
-  canvas: CanvasSpec;
+  canvas?: CanvasSpec;
   pages: Page[];
   activePageId: string;
   styles?: DesignStyle[];
@@ -100,8 +103,8 @@ export interface DocumentMode {
 export interface CanvasSpec {
   width?: number;
   height?: number;
-  background: Paint;
-  unit: "px";
+  background?: Paint;
+  unit?: "px";
 
   presentBackground?: boolean;
 

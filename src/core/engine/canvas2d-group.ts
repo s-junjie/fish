@@ -12,6 +12,7 @@ import {
 } from "./canvas2d-effects";
 import {
   applyClipChain,
+  applyDeviceTransform,
   mapBlendMode,
   nodeIntersectsActiveTile,
   paintRenderNode,
@@ -279,17 +280,37 @@ function paintGroupLayer(
     return;
   }
 
+  const firstChild = childStart < childEnd ? pctx.scene.nodes[indices[childStart]] : null;
+  const selfClip =
+    firstChild &&
+    firstChild.clips.length > node.clips.length &&
+    firstChild.clips[node.clips.length].pathD === node.shapePathD
+      ? firstChild.clips[node.clips.length]
+      : null;
+  const tears = lowLod ? [] : node.effects.filter((ef): ef is TearEffect => ef.type === "tear" && ef.enabled !== false);
+  const glassEffect = lowLod ? null : findLiquidGlassEffect(node);
+  const singlePassClipMask = Boolean(
+    selfClip &&
+      node.strokes.length === 0 &&
+      node.fills.length > 0 &&
+      !glassEffect &&
+      !effects.backdropBlur &&
+      !node.el.isMask
+  );
+  const useTightBounds = Boolean(selfClip && node.strokes.length === 0 && !effects.layerBlur && tears.length === 0);
+  const boundMinX = useTightBounds ? node.minX : node.paintMinX;
+  const boundMinY = useTightBounds ? node.minY : node.paintMinY;
+  const boundMaxX = useTightBounds ? node.maxX : node.paintMaxX;
+  const boundMaxY = useTightBounds ? node.maxY : node.paintMaxY;
   const targetW = pctx.targetCanvas.width;
   const targetH = pctx.targetCanvas.height;
-  const px0 = Math.max(0, Math.floor((node.paintMinX - pctx.tileOriginX) * s) - 2);
-  const py0 = Math.max(0, Math.floor((node.paintMinY - pctx.tileOriginY) * s) - 2);
-  const px1 = Math.min(targetW, Math.ceil((node.paintMaxX - pctx.tileOriginX) * s) + 2);
-  const py1 = Math.min(targetH, Math.ceil((node.paintMaxY - pctx.tileOriginY) * s) + 2);
+  const px0 = Math.max(0, Math.floor((boundMinX - pctx.tileOriginX) * s) - 2);
+  const py0 = Math.max(0, Math.floor((boundMinY - pctx.tileOriginY) * s) - 2);
+  const px1 = Math.min(targetW, Math.ceil((boundMaxX - pctx.tileOriginX) * s) + 2);
+  const py1 = Math.min(targetH, Math.ceil((boundMaxY - pctx.tileOriginY) * s) + 2);
   const lw = px1 - px0;
   const lh = py1 - py0;
   if (lw <= 0 || lh <= 0) return;
-  const tears = lowLod ? [] : node.effects.filter((ef): ef is TearEffect => ef.type === "tear" && ef.enabled !== false);
-  const glassEffect = lowLod ? null : findLiquidGlassEffect(node);
 
   if ((glassEffect || effects.backdropBlur) && node.shapePathD && !isTilted && (nodeIntersectsActiveTile(node, pctx) || Boolean(effects.layerBlur))) {
     const path = resolvePath2D(node.shapePathD);
@@ -364,7 +385,7 @@ function paintGroupLayer(
     skipOuterClipDepth: node.clips.length,
     skipOuterMaskCount: node.masks.length
   };
-  paintRenderNode(layer.ctx, node, innerCtx, { groupContentOnly: true });
+  paintRenderNode(layer.ctx, node, innerCtx, { groupContentOnly: true, unclippedRectFill: singlePassClipMask });
   if (glassEffect && node.shapePathD) {
     const path = resolvePath2D(node.shapePathD);
     if (path) {
@@ -376,7 +397,32 @@ function paintGroupLayer(
       layer.ctx.restore();
     }
   }
-  paintNodeListRange(layer.ctx, indices, childStart, childEnd, innerCtx);
+  const childCtx = singlePassClipMask
+    ? { ...innerCtx, skipOuterClipDepth: node.clips.length + 1 }
+    : innerCtx;
+  paintNodeListRange(layer.ctx, indices, childStart, childEnd, childCtx);
+  if (singlePassClipMask && selfClip) {
+    const clipPath = resolvePath2D(selfClip.pathD);
+    if (clipPath) {
+      layer.ctx.save();
+      layer.ctx.globalCompositeOperation = "destination-in";
+      layer.ctx.globalAlpha = 1;
+      layer.ctx.filter = "none";
+      applyDeviceTransform(
+        layer.ctx,
+        selfClip.worldMatrix,
+        selfClip.width,
+        selfClip.height,
+        subCtx.worldScale,
+        innerCtx.tileOriginX,
+        innerCtx.tileOriginY,
+        true
+      );
+      layer.ctx.fillStyle = "#000000";
+      layer.ctx.fill(clipPath);
+      layer.ctx.restore();
+    }
+  }
 
   if (effects.innerShadows.length > 0) {
     const innerLayer = acquireLayer(bufW, bufH);

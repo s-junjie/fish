@@ -298,7 +298,8 @@ describe("TileCache, CameraBus & CanvasRenderer", () => {
 
     // Descendant fallback covers zoom-out from lod=0 to lod=-1 without blank flash
     const descendants = cache.findDescendantFallbacks(-1, 1, 0);
-    expect(descendants.length).toBeGreaterThan(0);
+    expect(descendants.hits.length).toBeGreaterThan(0);
+    expect(descendants.complete).toBe(false);
     cache.clear();
   });
 
@@ -1714,5 +1715,54 @@ describe("Phase 1 & Phase 2 Engine Optimizations", () => {
     } finally {
       (globalThis as any).Path2D = prevPath;
     }
+  });
+
+  it("invalidates previous page tiles on page switch instead of blitting stale old-page tiles", () => {
+    installMockOffscreenCanvas();
+    const p1Rect: RectElement = { id: "p1_r", type: "rect", x: 10, y: 10, width: 200, height: 200, fills: [{ type: "solid", color: "#ef4444" }] };
+    const p2Rect: RectElement = { id: "p2_r", type: "rect", x: 10, y: 10, width: 200, height: 200, fills: [{ type: "solid", color: "#3b82f6" }] };
+    const s1 = compileRenderScene(makeDoc([p1Rect]), [p1Rect]);
+    const s2 = compileRenderScene(makeDoc([p2Rect]), [p2Rect]);
+
+    const renderer = new CanvasRenderer();
+    renderer.attach(makeMockCanvas(1024, 768) as any);
+    renderer.resize(1024, 768, 1);
+    renderer.setScene(s1, "page-1");
+    renderer.render({ panX: 0, panY: 0, zoom: 1 }, false);
+    expect(renderer.getStats().cachedTiles).toBeGreaterThan(0);
+
+    renderer.setScene(s2, "page-2");
+    expect((renderer as any).tiles.size()).toBe(0);
+    renderer.render({ panX: 0, panY: 0, zoom: 1 }, false);
+    const stats = renderer.getStats();
+    expect(stats.tilesFallback).toBe(0);
+    expect(stats.tilesBlitted).toBeGreaterThan(0);
+    renderer.detach();
+  });
+
+  it("does not defer gesture rasterization for partial descendant coverage and paints ancestor fallback underneath", () => {
+    installMockOffscreenCanvas();
+    const r1: RectElement = { id: "z_r1", type: "rect", x: 10, y: 10, width: 400, height: 400, fills: [{ type: "solid", color: "#22c55e" }] };
+    const scene = compileRenderScene(makeDoc([r1]), [r1]);
+    const cache = new TileCache();
+    const bitmaps = new BitmapCache();
+
+    cache.rasterizeBudgeted(scene, bitmaps, [{ lod: 0, tx: 0, ty: 0, key: tileKey(0, 0, 0) }], 100, "#ffffff");
+    const partial = cache.findDescendantFallbacks(-1, 0, 0);
+    expect(partial.hits.length).toBe(1);
+    expect(partial.complete).toBe(false);
+
+    const gestureRes = cache.rasterizeBudgeted(
+      scene,
+      bitmaps,
+      [{ lod: -1, tx: 0, ty: 0, key: tileKey(-1, 0, 0) }],
+      100,
+      "#ffffff",
+      undefined,
+      true
+    );
+    expect(gestureRes.rasterized).toBe(1);
+    expect(cache.get(tileKey(-1, 0, 0), scene.revision)).not.toBeNull();
+    cache.clear();
   });
 });

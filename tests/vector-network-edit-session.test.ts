@@ -191,7 +191,7 @@ describe("WP-4 unified vector edit session & multi-curve pen", () => {
 
   it("picks light stroke ink when starting Pen over a dark background", () => {
     const doc = emptyDoc();
-    doc.pages[0].canvas.background = { type: "solid", color: "#101010" };
+    doc.pages[0].background = { type: "solid", color: "#101010" };
     const h = mountSession(doc);
     const created = h.api().startPenAt({ x: 50, y: 50 });
     expect(created.strokes?.[0]?.color).toBe("#FFFFFF");

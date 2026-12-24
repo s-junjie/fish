@@ -137,7 +137,6 @@ handleZoomFit: () => void;
   handleInsertVideoUrl: ReturnType<typeof useAssetInsertion>["insertVideoUrl"];
   handleInsertHtmlUrl: ReturnType<typeof useAssetInsertion>["insertHtmlUrl"];
   handleInsertHtmlFile: ReturnType<typeof useAssetInsertion>["insertHtmlFile"];
-  handleInsertHtmlCode: ReturnType<typeof useAssetInsertion>["insertHtmlCode"];
   handleOnPathTextBounds: (id: string, box: { x: number; y: number; width: number; height: number }) => void;
 handleCreateFramePreset: (preset: FramePreset) => void;
 }
@@ -482,7 +481,6 @@ const hit = findElementAtPoint(page.children, worldX, worldY, { includeLocked: t
     handleInsertVideoUrl,
     handleInsertHtmlUrl,
     handleInsertHtmlFile,
-    handleInsertHtmlCode,
     handleOnPathTextBounds,
     handleCreateFramePreset
   } = p.commands;
@@ -533,10 +531,6 @@ const hit = findElementAtPoint(page.children, worldX, worldY, { includeLocked: t
   const handleInsertHtmlUrlToolbar = useCallback(
     (url: string) => handleInsertHtmlUrl(url, undefined, undefined),
     [handleInsertHtmlUrl]
-  );
-  const handleInsertHtmlCodeToolbar = useCallback(
-    (code: string) => handleInsertHtmlCode(code, undefined, undefined),
-    [handleInsertHtmlCode]
   );
   const handleOpenPluginToolbar = useCallback((pluginId: string) => {
     openPluginPanel(pluginId);
@@ -906,7 +900,6 @@ onRetry={() => {
           onVideoUrlSelect={handleInsertVideoUrlToolbar}
           onHtmlFileSelect={handleInsertHtmlFile}
           onHtmlUrlSelect={handleInsertHtmlUrlToolbar}
-          onHtmlCodeSelect={handleInsertHtmlCodeToolbar}
           onSetScaleTool={tool.scaleTool.toggle}
           onOpenPlugin={handleOpenPluginToolbar}
           onExitPathEdit={inline.exitPathEdit}
@@ -932,6 +925,9 @@ onRetry={() => {
           zoom={zoom}
           pan={pan}
           activeTextSelection={inline.activeTextSelection}
+          onSelect={setSelectedIds}
+          onToggleVisibility={handleLayerToggleVisibility}
+          onToggleLock={handleLayerToggleLock}
           onMutate={mutate}
           onCommitSnapshot={commitSnapshot}
           onWriteDoc={(nextDoc, discrete) =>

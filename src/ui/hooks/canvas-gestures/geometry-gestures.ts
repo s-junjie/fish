@@ -324,8 +324,8 @@ export function createGeometryGestures(ctx: GeometryGestureContext) {
             height: newH
           },
           zoom,
-          pageCanvas.width,
-          pageCanvas.height,
+          pageCanvas?.width,
+          pageCanvas?.height,
           siblings,
           snapCache?.lines
         );

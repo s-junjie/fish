@@ -623,6 +623,19 @@ function syncDualStorageWalk(
   return changed ? next : element;
 }
 
+export function syncPaintTokens(
+  paint: Paint | undefined,
+  tokens: TokenLookup,
+  activeTheme?: string
+): Paint | undefined {
+  if (!paint) return paint;
+  const byId = toTokenMap(tokens);
+  return materializePaintTokens(paint, (id) => {
+    const tok = byId.get(id);
+    return tok?.type === "color" ? tryColorTokenValue(tok, activeTheme, byId) : undefined;
+  });
+}
+
 export function syncCanvasBackground(
   canvas: CanvasSpec,
   tokens: TokenLookup,
@@ -639,10 +652,6 @@ export function syncCanvasBackground(
   activeTheme?: string
 ): CanvasSpec | undefined {
   if (!canvas?.background) return canvas;
-  const byId = toTokenMap(tokens);
-  const nextBg = materializePaintTokens(canvas.background, (id) => {
-    const tok = byId.get(id);
-    return tok?.type === "color" ? tryColorTokenValue(tok, activeTheme, byId) : undefined;
-  });
+  const nextBg = syncPaintTokens(canvas.background, tokens, activeTheme);
   return nextBg !== canvas.background ? { ...canvas, background: nextBg } : canvas;
 }

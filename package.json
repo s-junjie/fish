@@ -1,6 +1,6 @@
 {
   "name": "fish-design",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "FISH — Figma In a Single Html. High-performance, self-contained vector canvas in a single HTML file.",
   "license": "Apache-2.0",
   "type": "module",
@@ -34,6 +34,7 @@
     "profile:pan": "node scripts/profile-pan.mjs",
     "bench:glass": "node scripts/bench-glass-stress.mjs",
     "bench:control-center": "node scripts/bench-control-center.mjs",
+    "bench:present": "node scripts/bench-present.mjs",
     "update:verify": "node scripts/verify-update.mjs",
     "release:keys": "node scripts/derive-release-keys.mjs",
     "release:manifest": "node scripts/write-release-manifest.mjs",

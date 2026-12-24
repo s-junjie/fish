@@ -1,5 +1,6 @@
 import type { ImagePaint, Paint, PathElement, TextElement } from "../dsl/types";
 import { parseColorAlpha } from "../geometry/color-utils";
+import type { Matrix2D } from "../geometry/matrix";
 import { isGradientPaint } from "../geometry/gradient-utils";
 import { croppedPlacement } from "../geometry/image-crop";
 import { focalAnchor } from "../geometry/image-fit";
@@ -193,6 +194,7 @@ export interface PaintNodeOptions {
   skipLayerBlur?: boolean;
   skipAdjust?: boolean;
   skipOuterComposite?: boolean;
+  unclippedRectFill?: boolean;
 }
 
 function baseFillAlphaOf(fills: readonly Paint[]): number {
@@ -240,16 +242,15 @@ export function paintRenderNode(
 
   if (!opts?.skipOuterTransform) {
     applyClipChain(ctx, node, pctx);
-
-    const m = node.worldMatrix;
-    const s = pctx.worldScale;
-    ctx.setTransform(
-      m.a * s,
-      m.b * s,
-      m.c * s,
-      m.d * s,
-      (m.e - pctx.tileOriginX) * s,
-      (m.f - pctx.tileOriginY) * s
+    applyDeviceTransform(
+      ctx,
+      node.worldMatrix,
+      node.width,
+      node.height,
+      pctx.worldScale,
+      pctx.tileOriginX,
+      pctx.tileOriginY,
+      CRISP_BOX_TYPES.has(node.type)
     );
   }
 
@@ -345,7 +346,11 @@ export function paintRenderNode(
     return;
   }
 
-  const path = resolvePath2D(node.shapePathD);
+  const rawPathD =
+    opts?.unclippedRectFill && node.width > 0 && node.height > 0
+      ? `M 0 0 H ${node.width} V ${node.height} H 0 Z`
+      : node.shapePathD;
+  const path = resolvePath2D(rawPathD);
   if (!path) {
     ctx.restore();
     return;
@@ -486,6 +491,37 @@ function paintLargeLayerBlur(
   return true;
 }
 
+const CRISP_BOX_TYPES = new Set<string>(["rect", "frame", "component", "componentSet", "instance"]);
+
+export function applyDeviceTransform(
+  ctx: Any2DContext,
+  m: Matrix2D,
+  width: number,
+  height: number,
+  scale: number,
+  originX: number,
+  originY: number,
+  snapToPixels = false
+): void {
+  const a = m.a * scale;
+  const b = m.b * scale;
+  const c = m.c * scale;
+  const d = m.d * scale;
+  const e = (m.e - originX) * scale;
+  const f = (m.f - originY) * scale;
+  if (snapToPixels && b === 0 && c === 0 && a > 0 && d > 0 && width > 0 && height > 0) {
+    const x0 = Math.round(e);
+    const y0 = Math.round(f);
+    const x1 = Math.round(e + a * width);
+    const y1 = Math.round(f + d * height);
+    if (x1 > x0 && y1 > y0) {
+      ctx.setTransform((x1 - x0) / width, 0, 0, (y1 - y0) / height, x0, y0);
+      return;
+    }
+  }
+  ctx.setTransform(a, b, c, d, e, f);
+}
+
 export function applyClipChain(
   ctx: Any2DContext,
   node: RenderNode,
@@ -497,15 +533,7 @@ export function applyClipChain(
     const clip = node.clips[i];
     const cp = resolvePath2D(clip.pathD);
     if (!cp) continue;
-    const cm = clip.worldMatrix;
-    ctx.setTransform(
-      cm.a * s,
-      cm.b * s,
-      cm.c * s,
-      cm.d * s,
-      (cm.e - pctx.tileOriginX) * s,
-      (cm.f - pctx.tileOriginY) * s
-    );
+    applyDeviceTransform(ctx, clip.worldMatrix, clip.width, clip.height, s, pctx.tileOriginX, pctx.tileOriginY, true);
     ctx.clip(cp);
   }
   const maskStart = pctx.skipOuterMaskCount ?? 0;
@@ -514,15 +542,7 @@ export function applyClipChain(
     if (!mask.maskPathD || !mask.isSimpleClip) continue;
     const mp = resolvePath2D(mask.maskPathD);
     if (!mp) continue;
-    const mm = mask.worldMatrix;
-    ctx.setTransform(
-      mm.a * s,
-      mm.b * s,
-      mm.c * s,
-      mm.d * s,
-      (mm.e - pctx.tileOriginX) * s,
-      (mm.f - pctx.tileOriginY) * s
-    );
+    applyDeviceTransform(ctx, mask.worldMatrix, mask.width, mask.height, s, pctx.tileOriginX, pctx.tileOriginY, true);
     ctx.clip(mp, mask.fillRule);
   }
 }

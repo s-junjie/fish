@@ -1,8 +1,11 @@
 import * as esbuild from "esbuild";
+import { deflateAsync as zopfliDeflateRaw } from "@gfx/zopfli";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { inflateRawSync } from "node:zlib";
+import { ALPHABET, decode, encode } from "./lib/b86.mjs";
 import { ensureKey, signPlugin } from "./lib/plugin-sign.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -69,6 +72,44 @@ const rawMdPlugin = {
   }
 };
 
+async function packPluginModule(rawBytes, exportsList) {
+  const namedExports = exportsList.filter((name) => name !== "default" && /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(name));
+  if (namedExports.length === 0) return { bytes: rawBytes, compressed: false };
+
+  const source = Buffer.from(rawBytes);
+  const deflated = Buffer.from(await zopfliDeflateRaw(source, { numiterations: 15 }));
+  const payload = encode(deflated);
+
+  const roundTripped = Buffer.from(decode(payload));
+  if (Buffer.compare(roundTripped, deflated) !== 0) {
+    throw new Error("plugin b86 round trip failed");
+  }
+  const inflated = inflateRawSync(roundTripped);
+  if (Buffer.compare(inflated, source) !== 0) {
+    throw new Error("plugin deflate-raw round trip failed");
+  }
+
+  const exportClause = `export const{${namedExports.join(",")}}=m;`;
+  const wrapper =
+    `const A=${JSON.stringify(ALPHABET)},V=new Int16Array(128).fill(-1);` +
+    `for(let i=0;i<86;i++)V[A.charCodeAt(i)]=i;` +
+    `const P="${payload}",B=[];let i=0;` +
+    `for(;i+5<=P.length;i+=5){let v=0;for(let k=0;k<5;k++)v=v*86+V[P.charCodeAt(i+k)];` +
+    `B.push(v>>>24,(v>>>16)&255,(v>>>8)&255,v&255)}` +
+    `const r=P.length-i;` +
+    `if(r>1){let v=0;for(let k=0;k<5;k++)v=v*86+(k<r?V[P.charCodeAt(i+k)]:85);` +
+    `const f=[v>>>24,(v>>>16)&255,(v>>>8)&255,v&255];for(let k=0;k<r-1;k++)B.push(f[k])}` +
+    `const u=URL.createObjectURL(new Blob([await new Response(new Blob([new Uint8Array(B)]).stream().pipeThrough(new DecompressionStream("deflate-raw"))).arrayBuffer()],{type:"text/javascript"}));` +
+    `let m;try{m=await import(u)}finally{URL.revokeObjectURL(u)}` +
+    exportClause;
+
+  const packedBytes = new TextEncoder().encode(wrapper);
+  if (packedBytes.length >= rawBytes.length) {
+    return { bytes: rawBytes, compressed: false };
+  }
+  return { bytes: packedBytes, compressed: true };
+}
+
 async function buildOne(name) {
   const meta = readMetadata(name);
   const entry = path.join(PLUGIN_DIR, name, "index.tsx");
@@ -78,6 +119,7 @@ async function buildOne(name) {
     entryPoints: [entry],
     bundle: true,
     write: false,
+    metafile: true,
     format: "esm",
     platform: "browser",
     target: "chrome110",
@@ -90,7 +132,11 @@ async function buildOne(name) {
     plugins: [hostOnly, rawMdPlugin]
   });
 
-  const code = result.outputFiles[0].contents;
+  const rawCode = result.outputFiles[0].contents;
+  const outputMeta = Object.values(result.metafile.outputs)[0];
+  const packed = await packPluginModule(rawCode, outputMeta?.exports ?? []);
+  const code = packed.bytes;
+
   const manifest = {
     id: meta.id,
     name: meta.name,
@@ -117,7 +163,14 @@ async function buildOne(name) {
   fs.mkdirSync(path.dirname(outFile), { recursive: true });
   fs.writeFileSync(outFile, signed.file);
 
-  return { manifest, outFile, size: code.length, signedSize: signed.file.length };
+  return {
+    manifest,
+    outFile,
+    rawSize: rawCode.length,
+    size: code.length,
+    compressed: packed.compressed,
+    signedSize: signed.file.length
+  };
 }
 
 const args = process.argv.slice(2);
@@ -131,7 +184,9 @@ if (key.created) console.log("• generated .fish-plugin-key.json (gitignored) �
 const results = await Promise.all(names.map((name) => buildOne(name)));
 for (const built of results) {
   const kb = (built.size / 1024).toFixed(1);
+  const rawKb = (built.rawSize / 1024).toFixed(1);
+  const sizeLabel = built.compressed ? `${kb} KB (raw ${rawKb} KB)` : `${kb} KB`;
   console.log(
-    `✓ ${built.manifest.id}@${built.manifest.version}  ${kb} KB  ${built.manifest.sha256.slice(0, 16)}…  ${path.relative(root, built.outFile)}`
+    `✓ ${built.manifest.id}@${built.manifest.version}  ${sizeLabel}  ${built.manifest.sha256.slice(0, 16)}…  ${path.relative(root, built.outFile)}`
   );
 }

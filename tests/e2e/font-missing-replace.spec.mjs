@@ -1,6 +1,7 @@
 import { chromium } from "playwright";
 import { pathToFileURL } from "node:url";
 import path from "node:path";
+import { openLeftPanel } from "./_support/open-left-panel.mjs";
 
 // The fix, for real: pick a family this machine has and the file stops claiming
 // one it does not. Four things have to happen together, and a spec that checked
@@ -95,6 +96,7 @@ const errors = [];
 page.on("pageerror", (e) => errors.push(String(e)));
 await page.goto(pathToFileURL(html).href);
 await page.waitForFunction(() => !!window.__FISH_BRIDGE__);
+await openLeftPanel(page);
 await page.waitForSelector('[data-toggle-right-inspector="true"]', { timeout: 5000 }).catch(() => {});
 await page.evaluate(() => {
   const btn = document.querySelector('[data-toggle-right-inspector="true"]');

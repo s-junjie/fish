@@ -108,7 +108,7 @@ export class TileCache {
     return staleFallback;
   }
 
-  findDescendantFallbacks(lod: number, tx: number, ty: number): DescendantFallbackHit[] {
+  findDescendantFallbacks(lod: number, tx: number, ty: number): { hits: DescendantFallbackHit[]; complete: boolean } {
     for (let delta = 1; delta <= 2; delta++) {
       const childLod = lod + delta;
       if (childLod > MAX_LOD) break;
@@ -125,9 +125,9 @@ export class TileCache {
           hits.push({ tile, nx: dx * inv, ny: dy * inv, nw: inv, nh: inv });
         }
       }
-      if (hits.length > 0) return hits;
+      if (hits.length > 0) return { hits, complete: hits.length === factor * factor };
     }
-    return [];
+    return { hits: [], complete: false };
   }
 
   invalidateAll(): void {
@@ -286,7 +286,7 @@ export class TileCache {
 
   private hasAnyFallback(coord: TileCoord, revision: number): boolean {
     if (this.tiles.has(coord.key)) return true;
-    if (this.findDescendantFallbacks(coord.lod, coord.tx, coord.ty).length > 0) return true;
+    if (this.findDescendantFallbacks(coord.lod, coord.tx, coord.ty).complete) return true;
     return this.findFallback(coord.lod, coord.tx, coord.ty, revision) !== null;
   }
 

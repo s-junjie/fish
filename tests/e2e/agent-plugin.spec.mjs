@@ -3,6 +3,7 @@ import { pathToFileURL } from "node:url";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { openLeftPanel } from "./_support/open-left-panel.mjs";
 
 const html = path.resolve(process.cwd(), process.argv[2] ?? "dist/index.html");
 const agentBundle = path.resolve(process.cwd(), "dist-plugins/fish.agent/1.0.0/plugin.js");
@@ -109,6 +110,7 @@ await page.route("https://openrouter.ai/api/v1/chat/completions", async (route) 
 
 await page.goto(pathToFileURL(docHtml).href);
 await page.waitForFunction(() => !!window.__FISH_BRIDGE__);
+await openLeftPanel(page);
 await page.waitForSelector('[data-toggle-right-inspector="true"]', { timeout: 10000 }).catch(() => {});
 await page.evaluate(() => {
   const btn = document.querySelector('[data-toggle-right-inspector="true"]');

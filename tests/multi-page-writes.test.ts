@@ -128,8 +128,8 @@ describe("Save / reload does not lose edits made on a 2-page document", () => {
 describe("Active page canvas is page-scoped", () => {
   it("reports the active page's own canvas, not the document fallback", () => {
     const doc = twoPageDoc("page_b");
-    expect(getActivePage(doc).canvas.width).toBe(1920);
-    expect(doc.canvas.width).toBe(1440);
+    expect(getActivePage(doc).canvas?.width).toBe(1920);
+    expect(doc.canvas?.width).toBe(1440);
   });
 });
 

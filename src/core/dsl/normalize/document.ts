@@ -43,7 +43,7 @@ export function normalizeDesignDocument(input: unknown, context?: NormalizeConte
     repairs.push({
       kind: "document",
       path: hit.path || "/",
-      message: `"${hit.text}": no custom property (define it in "variables" or add a fallback)`
+      message: `"${hit.text}": no custom property (define it in :root as a token or in "variables", or write var(--name, fallback))`
     });
   }
 

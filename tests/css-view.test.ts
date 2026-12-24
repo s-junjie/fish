@@ -80,5 +80,39 @@ describe("toCssElementView", () => {
     expect(view.background).toBe("$color/primary");
     expect(Array.isArray(view.strokes)).toBe(true);
     expect(view.sizing).toEqual({ width: "fill" });
+
+    const varView = toCssElementView(rect, doc, { tokenFormat: "var" });
+    expect(varView.background).toBe("var(--color-primary)");
+  });
+
+  it("projects multi-shadow and multi-layer fills in CSS top-first order", () => {
+    const rect: RectElement = {
+      id: "r3",
+      type: "rect",
+      x: 0,
+      y: 0,
+      width: 100,
+      height: 100,
+      fills: [
+        { type: "solid", color: "#111111" },
+        {
+          type: "linear-gradient",
+          angle: 180,
+          from: "#ffffff",
+          to: "#000000",
+          stops: [{ color: "#ffffff", offset: 0 }, { color: "#000000", offset: 1 }]
+        }
+      ],
+      effects: [
+        { type: "drop-shadow", offset: { x: 0, y: 12 }, blur: 24, spread: 0, color: "rgba(0,0,0,0.4)" },
+        { type: "drop-shadow", offset: { x: 0, y: 2 }, blur: 4, spread: 0, color: "rgba(0,0,0,0.2)" }
+      ]
+    };
+
+    const view = toCssElementView(rect);
+    expect(view.background).toBe("linear-gradient(180deg, #ffffff 0%, #000000 100%), #111111");
+    expect(view.fills).toBeUndefined();
+    expect(view["box-shadow"]).toBe("0px 2px 4px rgba(0,0,0,0.2), 0px 12px 24px rgba(0,0,0,0.4)");
+    expect(view.effects).toBeUndefined();
   });
 });

@@ -230,6 +230,13 @@ export function splitDeclarations(body: string, baseLine: number): Array<{ text:
       if (ch === "}" && braceDepth > 0) braceDepth -= 1;
       if (ch === "]" && bracketDepth > 0) bracketDepth -= 1;
       buf += ch;
+      if (ch === "}" && braceDepth === 0 && parenDepth === 0 && bracketDepth === 0) {
+        const trimmedStart = buf.trimStart();
+        const openIdx = trimmedStart.indexOf("{");
+        if (trimmedStart.startsWith("override ") && openIdx > 0 && !trimmedStart.slice(0, openIdx).includes(":")) {
+          flush();
+        }
+      }
       continue;
     }
     if (ch === ";" && parenDepth === 0 && braceDepth === 0 && bracketDepth === 0) {
@@ -253,7 +260,7 @@ export function splitDeclarations(body: string, baseLine: number): Array<{ text:
         continue;
       }
       line += 1;
-      buf += " ";
+      buf += braceDepth > 0 && parenDepth === 0 && bracketDepth === 0 ? "\n" : " ";
       continue;
     }
     if (buf.trim().length === 0 && !/\s/.test(ch)) declLine = line;
@@ -277,3 +284,31 @@ export function parseSelectorToken(raw: string): string | null {
   const parsed = readSelectorId(t, 0, true);
   return parsed && parsed.end === t.length ? parsed.id : null;
 }
+
+export function splitSelectorPseudo(raw: string): { id: string; pseudoState?: "hover" | "pressed" } | null {
+  const t = raw.trim();
+  if (!t) return null;
+  const lead = t[0];
+  if (lead !== "#" && lead !== "@") return null;
+  const next = t[1];
+  if (next === '"' || next === "'") {
+    const q = readQuotedString(t, 1);
+    if (!q) return null;
+    const suffix = t.slice(q.end).toLowerCase();
+    if (suffix === "") return { id: q.value };
+    if (suffix === ":hover") return { id: q.value, pseudoState: "hover" };
+    if (suffix === ":active") return { id: q.value, pseudoState: "pressed" };
+    return null;
+  }
+  const parsed = readSelectorId(t, 0, true);
+  if (!parsed || parsed.end !== t.length) return null;
+  const lower = parsed.id.toLowerCase();
+  if (lower.endsWith(":hover") && parsed.id.length > ":hover".length) {
+    return { id: parsed.id.slice(0, -":hover".length), pseudoState: "hover" };
+  }
+  if (lower.endsWith(":active") && parsed.id.length > ":active".length) {
+    return { id: parsed.id.slice(0, -":active".length), pseudoState: "pressed" };
+  }
+  return { id: parsed.id };
+}
+

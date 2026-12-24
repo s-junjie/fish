@@ -1,6 +1,7 @@
 import { chromium } from "playwright";
 import { pathToFileURL } from "url";
 import path from "node:path";
+import { openLeftPanel } from "./_support/open-left-panel.mjs";
 
 // Two claims about the zoom keys, both of which are only true together:
 //
@@ -48,6 +49,7 @@ await page.evaluate(() => {
   if (btn && bar && getComputedStyle(bar).pointerEvents !== "none" && !document.querySelector('[data-ui-panel="right"]')) btn.click();
 });
 await page.waitForTimeout(80);
+await openLeftPanel(page);
 await page.evaluate((elements) => {
   const bridge = window.__FISH_BRIDGE__;
   const base = bridge.getDoc();
@@ -225,6 +227,7 @@ check(
 );
 
 // ---- 3. a hidden layer is not part of what "fit" frames --------------------
+await page.hover('[data-layer-row="z_b"]');
 await page.click('[data-layer-eye="z_b"]');
 await idle();
 await page.keyboard.press("z");

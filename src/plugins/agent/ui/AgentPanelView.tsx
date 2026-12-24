@@ -4,6 +4,12 @@ import type { PluginHostContext } from "../../../core/plugins/plugin-contract";
 import { getFileId, useRef, useState } from "../../_host";
 import { useRefEffect } from "../../_host/ref-effect";
 import { diffDocuments, type DocumentDiffResult } from "../../_shared/agent-core/diff";
+import {
+  closeActiveAcpSession,
+  respondAcpPermission,
+  runAcpTurn,
+  type AcpPermissionRequest
+} from "../engine/acp-runner";
 import { runAgentTurn, type LiveStatus } from "../engine/agent-loop";
 import { postDevRunLog } from "../engine/run-log";
 import { appendTranscriptMessages, createEmptyTranscript, type TranscriptState } from "../engine/transcript";
@@ -32,6 +38,7 @@ import {
   resolveEffectiveContextWindow,
   resolveModelContextWindow
 } from "../transport/models";
+import { AcpPermissionBar } from "./AcpPermissionBar";
 import { AgentHeader } from "./AgentHeader";
 import { ByokSettingsDrawer } from "./ByokSettingsDrawer";
 import type { LastTurnDiff } from "./DiffBar";
@@ -71,7 +78,8 @@ export function AgentPanelView({ context }: { context: PluginHostContext }) {
   const [detachedSelection, setDetachedSelection] = useState(false);
   const [vault, setVault] = useState<VaultStatus>({ mode: "device", locked: false, cryptoAvailable: true });
   const [lastDiff, setLastDiff] = useState<LastTurnDiff | null>(null);
-  const [draftPrefill, setDraftPrefill] = useState<{ id: number; text: string } | null>(null);
+  const [draftPrefill, setDraftPrefill] = useState<{ id: number; text: string; images?: string[] } | null>(null);
+  const [pendingPermission, setPendingPermission] = useState<AcpPermissionRequest | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
   const hydratedRef = useRef(false);
@@ -155,7 +163,8 @@ export function AgentPanelView({ context }: { context: PluginHostContext }) {
       void loadByokConfig().then((cfg) => {
         configRef.current = cfg;
         setConfig(cfg);
-        if (cfg.modelsCache.length === 0) setDrawerOpen(true);
+        const ready = cfg.provider === "acp" ? Boolean(cfg.acpCommand?.trim()) : cfg.modelsCache.length > 0;
+        if (!ready) setDrawerOpen(true);
       });
       void getVaultStatus().then(setVault);
       void loadThreadSession(fileId).then(({ messages: msgs, transcript }) => {
@@ -169,6 +178,7 @@ export function AgentPanelView({ context }: { context: PluginHostContext }) {
     return () => {
       cancelPendingFlush();
       abortRef.current?.abort();
+      closeActiveAcpSession(fileId);
       context.setPreviewDoc?.(null);
     };
   });
@@ -197,6 +207,7 @@ export function AgentPanelView({ context }: { context: PluginHostContext }) {
   };
 
   const vaultLocksActiveProfile = () => {
+    if (configRef.current.provider === "acp") return false;
     const status = vaultRef.current;
     if (status.mode !== "passphrase" || !status.locked) return false;
     return !configRef.current.apiKey.trim() && activeProfileKeyStored();
@@ -235,6 +246,8 @@ export function AgentPanelView({ context }: { context: PluginHostContext }) {
     turnSeqRef.current += 1;
     abortRef.current?.abort();
     abortRef.current = null;
+    closeActiveAcpSession(fileId);
+    setPendingPermission(null);
     cancelPendingFlush();
     context.setPreviewDoc?.(null);
     setLastDiff(null);
@@ -259,7 +272,9 @@ export function AgentPanelView({ context }: { context: PluginHostContext }) {
     if (startingRef.current) return;
     startingRef.current = true;
     const cfg = configRef.current;
-    if (!(cfg.modelsCache.length > 0 && Boolean(cfg.model))) {
+    const isAcp = cfg.provider === "acp";
+    const ready = isAcp ? Boolean(cfg.acpCommand?.trim()) : cfg.modelsCache.length > 0 && Boolean(cfg.model);
+    if (!ready) {
       startingRef.current = false;
       context.notify(strings.noModelSelected);
       setDrawerOpen(true);
@@ -296,7 +311,7 @@ export function AgentPanelView({ context }: { context: PluginHostContext }) {
 
     const run = (async () => {
       try {
-        const result = await runAgentTurn({
+        const commonTurnParams = {
           host: context,
           config: cfg,
           strings,
@@ -306,11 +321,27 @@ export function AgentPanelView({ context }: { context: PluginHostContext }) {
           selectedIds: selectedForRun,
           images: opts.images,
           signal: controller.signal,
-          onUpdate: (partial) => {
+          onUpdate: (partial: {
+            text: string;
+            thinking?: string;
+            timeline: TurnTimelineItem[];
+            traces: ToolTraceStep[];
+            usage: TurnUsage;
+            live?: LiveStatus;
+          }) => {
             if (mySeq !== turnSeqRef.current) return;
             scheduleStreamUpdate(mySeq, assistantId, partial);
           }
-        });
+        };
+        const result = isAcp
+          ? await runAcpTurn({
+              ...commonTurnParams,
+              onPermissionRequest: (req) => {
+                if (mySeq !== turnSeqRef.current) return;
+                setPendingPermission(req);
+              }
+            })
+          : await runAgentTurn(commonTurnParams);
         if (mySeq !== turnSeqRef.current) return;
         cancelPendingFlush();
         void saveRunLog(result.runLog);
@@ -400,6 +431,7 @@ export function AgentPanelView({ context }: { context: PluginHostContext }) {
         if (mySeq === turnSeqRef.current) {
           setBusy(false);
           setActiveTurn(null);
+          setPendingPermission(null);
           const next = queuedRef.current;
           if (next) {
             queuedRef.current = null;
@@ -464,6 +496,39 @@ export function AgentPanelView({ context }: { context: PluginHostContext }) {
     setQueued(entry);
   };
 
+  const handleEditQueued = () => {
+    const cur = queuedRef.current;
+    if (!cur) return;
+    queuedRef.current = null;
+    setQueued(null);
+    setDraftPrefill({ id: Date.now(), text: cur.prompt, images: cur.images });
+  };
+
+  const handleSendQueuedNow = () => {
+    const cur = queuedRef.current;
+    if (!cur) return;
+    if (vaultLocksActiveProfile()) {
+      context.notify(strings.vaultLockedRun);
+      return;
+    }
+    if (busy) {
+      abortRef.current?.abort();
+      return;
+    }
+    queuedRef.current = null;
+    setQueued(null);
+    void executeTurn({
+      prompt: cur.prompt,
+      images: cur.images,
+      selectedIds: cur.selectedIds
+    });
+  };
+
+  const handleDiscardQueued = () => {
+    queuedRef.current = null;
+    setQueued(null);
+  };
+
   const handleRetryLast = () => {
     const msgs = messagesRef.current;
     const last = msgs[msgs.length - 1];
@@ -477,8 +542,13 @@ export function AgentPanelView({ context }: { context: PluginHostContext }) {
     });
   };
 
-  const hasModel = config.modelsCache.length > 0 && Boolean(config.model);
-  const visionCapable = config.modelsCache.find((m) => m.id === config.model)?.vision !== false;
+  const isActiveAcp = config.provider === "acp";
+  const hasModel = isActiveAcp
+    ? Boolean(config.acpCommand?.trim())
+    : config.modelsCache.length > 0 && Boolean(config.model);
+  const visionCapable = isActiveAcp
+    ? true
+    : config.modelsCache.find((m) => m.id === config.model)?.vision !== false;
   const usageSources: TurnUsage[] = [
     ...messages.map((m) => m.usage).filter((u): u is TurnUsage => Boolean(u)),
     ...(activeTurn?.usage ? [activeTurn.usage] : [])
@@ -502,9 +572,8 @@ export function AgentPanelView({ context }: { context: PluginHostContext }) {
   );
   const cachePct =
     sessionUsage.inputTokens > 0
-      ? Math.round((sessionUsage.cachedTokens / sessionUsage.inputTokens) * 100)
+      ? Math.min(100, Math.round((sessionUsage.cachedTokens / sessionUsage.inputTokens) * 100))
       : 0;
-  const showUsage = sessionUsage.calls > 0;
   let latestContextTokens = activeTurn?.usage?.lastInputTokens ?? 0;
   if (latestContextTokens <= 0) {
     for (let i = messages.length - 1; i >= 0; i -= 1) {
@@ -515,7 +584,22 @@ export function AgentPanelView({ context }: { context: PluginHostContext }) {
       }
     }
   }
-  const contextWindowLimit = resolveEffectiveContextWindow(config);
+  let latestContextLimit = activeTurn?.usage?.contextLimit ?? 0;
+  if (latestContextLimit <= 0) {
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+      const lim = messages[i]?.usage?.contextLimit;
+      if (lim && lim > 0) {
+        latestContextLimit = lim;
+        break;
+      }
+    }
+  }
+  const showUsage = sessionUsage.totalTokens > 0 || latestContextTokens > 0;
+  const contextWindowLimit = config.contextWindowOverride
+    ? config.contextWindowOverride
+    : latestContextLimit > 0
+      ? latestContextLimit
+      : resolveEffectiveContextWindow(config);
   const autoContextWindowLabel = formatContextWindowLabel(resolveModelContextWindow(config));
   const contextPct =
     contextWindowLimit > 0 ? Math.min(100, Math.round((latestContextTokens / contextWindowLimit) * 100)) : 0;
@@ -598,7 +682,19 @@ export function AgentPanelView({ context }: { context: PluginHostContext }) {
             onRetry={handleRetryLast}
             onOpenSettings={() => setDrawerOpen(true)}
           />
-          {vault.mode === "passphrase" && vault.locked && (
+          {pendingPermission && (
+            <AcpPermissionBar
+              context={context}
+              strings={strings}
+              request={pendingPermission}
+              onSelect={(optionId) => {
+                const req = pendingPermission;
+                setPendingPermission(null);
+                respondAcpPermission(req.sessionId, req.requestId, optionId);
+              }}
+            />
+          )}
+          {!isActiveAcp && vault.mode === "passphrase" && vault.locked && (
             <VaultUnlockBar context={context} strings={strings} onUnlocked={refreshByok} />
           )}
           {(showUsage || (hasModel && usageOpen)) && (
@@ -646,6 +742,9 @@ export function AgentPanelView({ context }: { context: PluginHostContext }) {
             onDetachSelection={() => setDetachedSelection(true)}
             onSend={(text, imgs, extraIds, excludedIds) => handleSend(text, imgs, extraIds, excludedIds)}
             onQueue={(text, imgs, extraIds, excludedIds) => handleQueue(text, imgs, extraIds, excludedIds)}
+            onEditQueued={handleEditQueued}
+            onSendQueuedNow={handleSendQueuedNow}
+            onDiscardQueued={handleDiscardQueued}
             onStop={() => abortRef.current?.abort()}
           />
         </div>

@@ -2,6 +2,7 @@ import { chromium } from "playwright";
 import { pathToFileURL } from "url";
 import os from "os";
 import path from "path";
+import { openLeftPanel } from "./_support/open-left-panel.mjs";
 
 /**
  * A layer-panel drag carries a BLOCK, not the row the pointer went down on.
@@ -39,6 +40,7 @@ page.on("console", (m) => {
 });
 await page.goto(pathToFileURL(html).href);
 await page.waitForFunction(() => !!window.__FISH_BRIDGE__);
+await openLeftPanel(page);
 await page.waitForSelector('[data-toggle-right-inspector="true"]', { timeout: 5000 }).catch(() => {});
 await page.evaluate(() => {
   const btn = document.querySelector('[data-toggle-right-inspector="true"]');

@@ -36,9 +36,9 @@ export interface FrameStats {
 export interface RenderBackend {
   attach(canvas: HTMLCanvasElement, opts?: { alpha?: boolean }): void;
   detach(): void;
-  resize(width: number, height: number, dpr: number): void;
+  resize(width: number, height: number, dpr: number): boolean;
   setBackground(color: string): void;
-  setScene(scene: RenderScene): void;
+  setScene(scene: RenderScene, pageId?: string | null): void;
   setExcludedIds(ids: ReadonlySet<string> | null): void;
   setDragPreview(rootIds: ReadonlySet<string> | null, dx: number, dy: number): void;
   setHiddenIds(ids: ReadonlySet<string> | null): void;
@@ -54,6 +54,7 @@ export interface RenderBackend {
 
 const GESTURE_RASTER_BUDGET_MS = 4;
 const IDLE_RASTER_BUDGET_MS = 10;
+const PAGE_SWITCH_RASTER_BUDGET_MS = 48;
 const DIRECT_RENDER_NODE_LIMIT = 256;
 
 const activeRenderers = new Set<CanvasRenderer>();
@@ -72,11 +73,14 @@ export class CanvasRenderer implements RenderBackend {
   private ctx: CanvasRenderingContext2D | null = null;
   private readonly memoryBudget = new EngineMemoryBudget();
   private readonly tiles = new TileCache(this.memoryBudget);
-  private readonly bitmaps = new BitmapCache(this.memoryBudget);
+  private readonly bitmaps: BitmapCache;
+  private readonly ownsBitmaps: boolean;
   private readonly blurCache = new LargeBlurCache(this.memoryBudget);
   private readonly dragSnapshot = new DragSnapshotCache(this.memoryBudget);
   private readonly asyncListeners = new Set<() => void>();
   private scene: RenderScene | null = null;
+  private pageId: string | null = null;
+  private pageSwitchBurst = false;
   private excludedIds: ReadonlySet<string> | null = null;
   private dragPreview: { rootIds: ReadonlySet<string>; dx: number; dy: number } | null = null;
   private hiddenIds: ReadonlySet<string> | null = null;
@@ -100,10 +104,14 @@ export class CanvasRenderer implements RenderBackend {
     nodeCount: 0
   };
 
-  constructor() {
+  constructor(sharedBitmaps?: BitmapCache) {
+    this.ownsBitmaps = !sharedBitmaps;
+    this.bitmaps = sharedBitmaps ?? new BitmapCache(this.memoryBudget);
     this.memoryBudget.registerEvictors(
       () => this.tiles.trimToBudget(),
-      () => this.bitmaps.trimToBudget(),
+      () => {
+        if (this.ownsBitmaps) this.bitmaps.trimToBudget();
+      },
       () => this.trimAuxMemory()
     );
   }
@@ -183,7 +191,7 @@ export class CanvasRenderer implements RenderBackend {
     this.unsubShaderPreview?.();
     this.unsubShaderPreview = null;
     this.tiles.clear();
-    this.bitmaps.clear();
+    if (this.ownsBitmaps) this.bitmaps.clear();
     this.blurCache.clear();
     this.dragSnapshot.clear();
     this.memoryBudget.setScratchBytes(0);
@@ -197,24 +205,28 @@ export class CanvasRenderer implements RenderBackend {
     } else {
       syncSharedScratchBytes();
     }
+    this.pageId = null;
+    this.pageSwitchBurst = false;
     this.canvas = null;
     this.ctx = null;
   }
 
-  resize(width: number, height: number, dpr: number): void {
+  resize(width: number, height: number, dpr: number): boolean {
     const w = Math.max(1, Math.round(width));
     const h = Math.max(1, Math.round(height));
     const safeDpr = Math.max(1, Math.min(3, dpr || 1));
-    if (this.viewWidth === w && this.viewHeight === h && this.dpr === safeDpr) return;
+    const pw = Math.round(w * safeDpr);
+    const ph = Math.round(h * safeDpr);
+    const canvasMatches = !this.canvas || (this.canvas.width === pw && this.canvas.height === ph);
+    if (this.viewWidth === w && this.viewHeight === h && this.dpr === safeDpr && canvasMatches) return false;
     this.viewWidth = w;
     this.viewHeight = h;
     this.dpr = safeDpr;
     if (this.canvas) {
-      const pw = Math.round(w * safeDpr);
-      const ph = Math.round(h * safeDpr);
       if (this.canvas.width !== pw) this.canvas.width = pw;
       if (this.canvas.height !== ph) this.canvas.height = ph;
     }
+    return true;
   }
 
   setBackground(color: string): void {
@@ -223,12 +235,18 @@ export class CanvasRenderer implements RenderBackend {
     this.tiles.markAllStale();
   }
 
-  setScene(scene: RenderScene): void {
+  setScene(scene: RenderScene, pageId?: string | null): void {
     const prev = this.scene;
-    if (prev === scene) return;
+    const switchedPage = pageId !== undefined && this.pageId !== null && pageId !== this.pageId;
+    if (pageId !== undefined) this.pageId = pageId;
+    if (prev === scene && !switchedPage) return;
     if (!this.directMode) {
-      if (!prev) {
+      if (!prev || switchedPage) {
         this.tiles.invalidateAll();
+        if (switchedPage) {
+          this.blurCache.clear();
+          this.pageSwitchBurst = true;
+        }
       } else {
         const dirty = diffSceneDirtyRects(prev, scene, this.excludedIds);
         if (!dirty) {
@@ -462,6 +480,7 @@ export class CanvasRenderer implements RenderBackend {
       }
     }
 
+    const bursting = this.pageSwitchBurst;
     const { tiles: visibleCoords } = visibleTilesForViewport(
       panX,
       panY,
@@ -469,10 +488,14 @@ export class CanvasRenderer implements RenderBackend {
       this.viewWidth,
       this.viewHeight,
       dpr,
-      isGesturing ? 0 : 1
+      isGesturing || bursting ? 0 : 1
     );
 
-    const budget = isGesturing ? GESTURE_RASTER_BUDGET_MS : IDLE_RASTER_BUDGET_MS;
+    const budget = isGesturing
+      ? GESTURE_RASTER_BUDGET_MS
+      : bursting
+        ? PAGE_SWITCH_RASTER_BUDGET_MS
+        : IDLE_RASTER_BUDGET_MS;
     const { rasterized, remaining } = this.tiles.rasterizeBudgeted(
       scene,
       this.bitmaps,
@@ -483,6 +506,7 @@ export class CanvasRenderer implements RenderBackend {
       isGesturing,
       this.blurCache
     );
+    if (bursting) this.pageSwitchBurst = false;
 
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = isGesturing ? "low" : "medium";
@@ -529,8 +553,24 @@ export class CanvasRenderer implements RenderBackend {
         continue;
       }
 
-      const descendants = this.tiles.findDescendantFallbacks(coord.lod, coord.tx, coord.ty);
+      const { hits: descendants, complete } = this.tiles.findDescendantFallbacks(coord.lod, coord.tx, coord.ty);
       if (descendants.length > 0) {
+        if (!complete) {
+          const baseFb = this.tiles.findFallback(coord.lod, coord.tx, coord.ty, scene.revision);
+          if (baseFb && baseFb.tile.canvas) {
+            ctx.drawImage(
+              baseFb.tile.canvas as CanvasImageSource,
+              baseFb.slice.sx,
+              baseFb.slice.sy,
+              baseFb.slice.sw,
+              baseFb.slice.sh,
+              x0,
+              y0,
+              x1 - x0,
+              y1 - y0
+            );
+          }
+        }
         for (let j = 0; j < descendants.length; j++) {
           const d = descendants[j];
           if (d.tile.empty || !d.tile.canvas) continue;

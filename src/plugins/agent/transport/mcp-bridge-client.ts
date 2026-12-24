@@ -33,16 +33,36 @@ interface IncomingMessage {
 const LOCAL_ENDPOINT = "127.0.0.1:41937";
 const LOCAL_ENABLED_KEY = "fish:mcpLiveLink";
 
+interface PendingAcpRpc {
+  resolve: (msg: Record<string, unknown>) => void;
+  reject: (err: Error) => void;
+  timer: ReturnType<typeof setTimeout>;
+  sessionId?: string;
+  touch: () => void;
+}
+
 let status: McpBridgeStatus = { phase: "off", mode: "off", activeTool: null, agentName: null };
 const listeners = new Set<(next: McpBridgeStatus) => void>();
+const acpListeners = new Set<(msg: Record<string, unknown>) => void>();
+const pendingAcpRpcs = new Map<string, PendingAcpRpc>();
+let nextAcpRpcId = 1;
 let latestContext: PluginHostContext | null = null;
 let socket: WebSocket | null = null;
 let socketGen = 0;
+let bridgeSupportsAcp: boolean | null = null;
 let target: ConnectionTarget | null = null;
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 let lastSyncPayload = "";
 let suppressedGrantKey = "";
 let callChain: Promise<void> = Promise.resolve();
+
+function rejectPendingAcpRpcs(reason: string): void {
+  for (const [, pending] of pendingAcpRpcs) {
+    clearTimeout(pending.timer);
+    pending.reject(new Error(reason));
+  }
+  pendingAcpRpcs.clear();
+}
 
 export function getMcpBridgeStatus(): McpBridgeStatus {
   return status;
@@ -156,6 +176,8 @@ function closeSocket(): void {
     clearTimeout(reconnectTimer);
     reconnectTimer = null;
   }
+  rejectPendingAcpRpcs("Local bridge disconnected");
+  bridgeSupportsAcp = null;
   const old = socket;
   socket = null;
   lastSyncPayload = "";
@@ -204,9 +226,9 @@ function openSocket(active: ConnectionTarget): void {
   };
   ws.onmessage = (event) => {
     if (gen !== socketGen) return;
-    let msg: IncomingMessage;
+    let msg: IncomingMessage & Record<string, unknown>;
     try {
-      msg = JSON.parse(String(event.data)) as IncomingMessage;
+      msg = JSON.parse(String(event.data)) as IncomingMessage & Record<string, unknown>;
     } catch {
       return;
     }
@@ -214,13 +236,49 @@ function openSocket(active: ConnectionTarget): void {
       enqueueToolCall(latestContext ?? ctx, msg);
       return;
     }
+    if (msg.type === "registered") {
+      bridgeSupportsAcp = msg.acp === true;
+      return;
+    }
     if (msg.type === "agent") {
       setStatus({ agentName: typeof msg.name === "string" && msg.name ? msg.name : null });
+      return;
+    }
+    if (typeof msg.type === "string" && msg.type.startsWith("acp:")) {
+      if (
+        (msg.type === "acp:probe_result" ||
+          msg.type === "acp:started" ||
+          msg.type === "acp:set_model_result" ||
+          msg.type === "acp:prompt_result") &&
+        typeof msg.id === "string"
+      ) {
+        const pending = pendingAcpRpcs.get(msg.id);
+        if (pending) {
+          pendingAcpRpcs.delete(msg.id);
+          clearTimeout(pending.timer);
+          pending.resolve(msg);
+        }
+        return;
+      }
+      if (
+        (msg.type === "acp:update" || msg.type === "acp:permission") &&
+        typeof msg.sessionId === "string"
+      ) {
+        for (const pending of pendingAcpRpcs.values()) {
+          if (pending.sessionId === msg.sessionId) pending.touch();
+        }
+      }
+      for (const cb of [...acpListeners]) {
+        try {
+          cb(msg);
+        } catch {}
+      }
     }
   };
   ws.onerror = () => {};
   ws.onclose = () => {
     if (gen !== socketGen) return;
+    rejectPendingAcpRpcs("Local bridge disconnected");
     socket = null;
     lastSyncPayload = "";
     if (target === active) {
@@ -274,7 +332,7 @@ async function connectLocal(): Promise<void> {
   try {
     const res = await fetch(`http://${LOCAL_ENDPOINT}/api/pair`, { method: "POST" });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const data = (await res.json()) as { endpoint?: string; token?: string };
+    const data = (await res.json()) as { endpoint?: string; token?: string; acp?: boolean };
     if (!localEnabled()) {
       target = null;
       setStatus({ phase: "off", mode: "off", endpoint: undefined, error: undefined });
@@ -287,6 +345,7 @@ async function connectLocal(): Promise<void> {
       mode: "local"
     };
     openSocket(active);
+    bridgeSupportsAcp = data.acp === true;
   } catch (err) {
     target = null;
     setStatus({
@@ -348,6 +407,98 @@ export function attachMcpBridge(ctx: PluginHostContext): () => void {
     unsub?.();
   };
 }
+export function subscribeBridgeAcp(cb: (msg: Record<string, unknown>) => void): () => void {
+  acpListeners.add(cb);
+  return () => {
+    acpListeners.delete(cb);
+  };
+}
+
+export function sendBridgeAcp(payload: Record<string, unknown>): boolean {
+  if (payload.type === "acp:permission_reply" && typeof payload.sessionId === "string") {
+    for (const pending of pendingAcpRpcs.values()) {
+      if (pending.sessionId === payload.sessionId) pending.touch();
+    }
+  }
+  return sendJson(payload);
+}
+
+export async function ensureMcpBridgeConnected(
+  ctx: PluginHostContext,
+  timeoutMs = 4000
+): Promise<{ ok: boolean; error?: string }> {
+  latestContext = ctx;
+  if (socket && socket.readyState === 1 && status.phase === "connected") {
+    return bridgeSupportsAcp === false ? { ok: false, error: "bridge_outdated" } : { ok: true };
+  }
+  await enableMcpLiveLink(ctx);
+  if (socket && socket.readyState === 1 && status.phase === "connected") {
+    return bridgeSupportsAcp === false ? { ok: false, error: "bridge_outdated" } : { ok: true };
+  }
+  if (status.phase === "error") {
+    return { ok: false, error: status.error ?? "bridge_unreachable" };
+  }
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (res: { ok: boolean; error?: string }) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      unsub();
+      resolve(res);
+    };
+    const unsub = subscribeMcpBridgeStatus((next) => {
+      if (next.phase === "connected") {
+        finish(bridgeSupportsAcp === false ? { ok: false, error: "bridge_outdated" } : { ok: true });
+      } else if (next.phase === "error") {
+        finish({ ok: false, error: next.error ?? "bridge_unreachable" });
+      }
+    });
+    const timer = setTimeout(() => {
+      finish({ ok: false, error: status.error ?? "bridge_unreachable" });
+    }, timeoutMs);
+  });
+}
+
+export function requestBridgeAcp(
+  type: "acp:probe" | "acp:start" | "acp:set_model" | "acp:prompt",
+  payload: Record<string, unknown>,
+  timeoutMs = 30000
+): Promise<Record<string, unknown>> {
+  if (!socket || socket.readyState !== 1) {
+    return Promise.reject(new Error("bridge_unreachable"));
+  }
+  if (bridgeSupportsAcp === false) {
+    return Promise.reject(new Error("bridge_outdated"));
+  }
+  const id = `acp_rpc_${nextAcpRpcId++}`;
+  const sessionId = typeof payload.sessionId === "string" ? payload.sessionId : undefined;
+  return new Promise((resolve, reject) => {
+    const armTimer = () =>
+      setTimeout(() => {
+        pendingAcpRpcs.delete(id);
+        reject(new Error(`ACP request timed out (${type})`));
+      }, timeoutMs);
+    const entry: PendingAcpRpc = {
+      resolve,
+      reject,
+      timer: armTimer(),
+      sessionId,
+      touch: () => {
+        clearTimeout(entry.timer);
+        entry.timer = armTimer();
+      }
+    };
+    pendingAcpRpcs.set(id, entry);
+    const sent = sendJson({ ...payload, type, id });
+    if (!sent) {
+      clearTimeout(entry.timer);
+      pendingAcpRpcs.delete(id);
+      reject(new Error("bridge_unreachable"));
+    }
+  });
+}
+
 function enqueueToolCall(ctx: PluginHostContext, msg: IncomingMessage): void {
   const id = msg.id as string;
   const tool = msg.tool as string;

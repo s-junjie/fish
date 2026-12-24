@@ -77,10 +77,7 @@ describe("agent feedback fixes", () => {
       '    { "type": "solid", "color": "#112233" }',
       "  ];",
       "}",
-      "@ops",
-      "[",
-      '  { "op": "patch", "targetId": "grad", "props": { "opacity": 0.5 } }',
-      "];"
+      "#grad { opacity: 0.5; }"
     ].join("\n");
     const nextLineCompiled = compileFlatDsl(nextLineJson);
     expect(nextLineCompiled.diagnostics).toEqual([]);

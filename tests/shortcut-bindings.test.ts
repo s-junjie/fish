@@ -452,14 +452,14 @@ describe("shortcut bindings — view", () => {
     expect(onToggleUiVisible).not.toHaveBeenCalled();
   });
 
-  it("toggles the quick properties card on E", () => {
+  it("toggles the quick properties card on I", () => {
     const onToggleQuickProperties = vi.fn();
     const ctx = makeCtx([], [], { onToggleQuickProperties });
-    expect(handleShortcut(key({ key: "e", code: "KeyE" }), ctx)).toBe(true);
+    expect(handleShortcut(key({ key: "i", code: "KeyI" }), ctx)).toBe(true);
     expect(onToggleQuickProperties).toHaveBeenCalledTimes(1);
 
     const typing = makeCtx([], [], { onToggleQuickProperties });
-    handleShortcut(key({ key: "e", code: "KeyE", target: { tagName: "INPUT" } }), typing);
+    handleShortcut(key({ key: "i", code: "KeyI", target: { tagName: "INPUT" } }), typing);
     expect(onToggleQuickProperties).toHaveBeenCalledTimes(1);
   });
 

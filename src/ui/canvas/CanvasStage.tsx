@@ -1,6 +1,7 @@
 import { useMemo, useRef } from "preact/hooks";
 import type { DesignDocument, DesignElement } from "../../core/dsl/types";
 import { setActiveRenderScene } from "../../core/engine/active-scene";
+import type { BitmapCache } from "../../core/engine/bitmap-cache";
 import { CanvasRenderer, type CameraState, type FrameStats } from "../../core/engine/canvas-renderer";
 import { subscribeCamera } from "../../core/engine/camera-bus";
 import { subscribeDragPreview } from "../../core/engine/drag-bus";
@@ -14,6 +15,7 @@ export interface CanvasStageProps {
   doc: DesignDocument;
   docRef: { current: DesignDocument };
   scene?: RenderScene | null;
+  pageId?: string | null;
   zoom: number;
   pan: { x: number; y: number };
   isGesturing: boolean;
@@ -26,6 +28,7 @@ export interface CanvasStageProps {
   isOverlayLayer?: boolean;
   directRender?: boolean;
   presentMode?: boolean;
+  sharedBitmaps?: BitmapCache | null;
   applyNodeState?: (el: DesignElement) => DesignElement;
   onElementMouseDown: (e: MouseEvent, el: DesignElement) => void;
   onDoubleClickElement?: (e: MouseEvent, el: DesignElement) => void;
@@ -43,6 +46,7 @@ export function CanvasStage({
   elements,
   doc,
   scene: externalScene,
+  pageId,
   zoom,
   pan,
   isGesturing,
@@ -55,6 +59,7 @@ export function CanvasStage({
   isOverlayLayer = false,
   directRender = false,
   presentMode = false,
+  sharedBitmaps,
   applyNodeState,
   onElementMouseDown,
   onDoubleClickElement,
@@ -62,7 +67,7 @@ export function CanvasStage({
   onSceneReady
 }: CanvasStageProps) {
   const rendererRef = useRef<CanvasRenderer | null>(null);
-  if (!rendererRef.current) rendererRef.current = new CanvasRenderer();
+  if (!rendererRef.current) rendererRef.current = new CanvasRenderer(sharedBitmaps ?? undefined);
   const renderer = rendererRef.current;
 
   const cameraRef = useRef<CameraState>({ panX: pan.x, panY: pan.y, zoom });
@@ -72,17 +77,20 @@ export function CanvasStage({
     zoom
   });
   const gesturingRef = useRef(isGesturing);
+  const directRenderRef = useRef(directRender);
+  directRenderRef.current = directRender;
   const busDrivenRef = useRef(false);
   const dragBusDrivenRef = useRef(false);
 
-  if (
-    !busDrivenRef.current &&
-    (lastPropsCamRef.current.panX !== pan.x ||
-      lastPropsCamRef.current.panY !== pan.y ||
-      lastPropsCamRef.current.zoom !== zoom)
-  ) {
-    cameraRef.current = { panX: pan.x, panY: pan.y, zoom };
+  if (!busDrivenRef.current) {
     gesturingRef.current = isGesturing;
+    if (
+      lastPropsCamRef.current.panX !== pan.x ||
+      lastPropsCamRef.current.panY !== pan.y ||
+      lastPropsCamRef.current.zoom !== zoom
+    ) {
+      cameraRef.current = { panX: pan.x, panY: pan.y, zoom };
+    }
   }
   lastPropsCamRef.current = { panX: pan.x, panY: pan.y, zoom };
 
@@ -124,7 +132,7 @@ export function CanvasStage({
   if (!dragBusDrivenRef.current) {
     renderer.setExcludedIds(excludedIds ?? null);
   }
-  renderer.setScene(scene);
+  renderer.setScene(scene, pageId);
 
   const previewPlaying = !presentMode && !directRender && isShaderPreviewPlaying();
   const selectedHasAnimatedShader =
@@ -143,6 +151,9 @@ export function CanvasStage({
     renderer.setBackground(resolveCssBackground(backgroundColor, canvasElRef.current));
   }
 
+  const lastPageIdRef = useRef<string | null>(null);
+  const pageChanged = pageId !== undefined && lastPageIdRef.current !== null && pageId !== lastPageIdRef.current;
+  if (pageId !== undefined) lastPageIdRef.current = pageId;
   const lastDrawSigRef = useRef<string>("");
   const effectiveExcluded = dragBusDrivenRef.current ? null : excludedIds;
   const excludedKey =
@@ -157,17 +168,23 @@ export function CanvasStage({
         ? Array.from(selectedIds).join(",")
         : `n:${selectedIds.size}`
       : "";
-  const drawSig = `${scene.revision}|${cameraRef.current.panX.toFixed(2)}|${cameraRef.current.panY.toFixed(2)}|${cameraRef.current.zoom.toFixed(4)}|${gesturingRef.current ? 1 : 0}|${backgroundColor}|${hidden ? Array.from(hidden).join(",") : ""}|${excludedKey}|${shaderSelKey}`;
+  const drawSig = `${pageId ?? ""}|${scene.revision}|${cameraRef.current.panX.toFixed(2)}|${cameraRef.current.panY.toFixed(2)}|${cameraRef.current.zoom.toFixed(4)}|${gesturingRef.current ? 1 : 0}|${backgroundColor}|${hidden ? Array.from(hidden).join(",") : ""}|${excludedKey}|${shaderSelKey}`;
+  const drawSigRef = useRef(drawSig);
+  drawSigRef.current = drawSig;
+  const drawNow = (forceGesturing?: boolean) => {
+    if (rafIdRef.current && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(rafIdRef.current);
+      rafIdRef.current = 0;
+    }
+    lastDrawSigRef.current = drawSigRef.current;
+    const needsMore = renderer.render(cameraRef.current, forceGesturing ?? gesturingRef.current);
+    if (needsMore) scheduleDraw();
+  };
   const hasExcluded = Boolean(effectiveExcluded && effectiveExcluded.size > 0);
-  if (canvasElRef.current && lastDrawSigRef.current !== drawSig) {
+  if (canvasElRef.current && (lastDrawSigRef.current !== drawSig || pageChanged)) {
     lastDrawSigRef.current = drawSig;
-    if (hasExcluded || directRender) {
-      if (rafIdRef.current && typeof cancelAnimationFrame === "function") {
-        cancelAnimationFrame(rafIdRef.current);
-        rafIdRef.current = 0;
-      }
-      const needsMore = renderer.render(cameraRef.current, hasExcluded ? true : gesturingRef.current);
-      if (needsMore) scheduleDraw();
+    if (hasExcluded || directRender || pageChanged) {
+      drawNow(hasExcluded ? true : undefined);
     } else {
       scheduleDraw();
     }
@@ -179,15 +196,20 @@ export function CanvasStage({
 
     const syncBackground = () => {
       renderer.setBackground(resolveCssBackground(bgPropRef.current, el));
-      scheduleDraw();
+      if (directRenderRef.current) drawNow();
+      else scheduleDraw();
     };
 
     const syncSize = () => {
       const rect = el.getBoundingClientRect();
       const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
-      renderer.resize(rect.width || window.innerWidth, rect.height || window.innerHeight, dpr);
+      const resized = renderer.resize(rect.width || window.innerWidth, rect.height || window.innerHeight, dpr);
       renderer.setBackground(resolveCssBackground(bgPropRef.current, el));
-      scheduleDraw();
+      if (directRenderRef.current || resized) {
+        drawNow();
+      } else if (lastDrawSigRef.current === "") {
+        scheduleDraw();
+      }
     };
 
     syncSize();

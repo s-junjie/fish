@@ -1,4 +1,5 @@
 import { parseSelectorToken, splitCommaListOutsideQuotes, unquote } from "./lexer";
+import { parseLiquidGlassBackdropFilter, parseTearShorthand } from "./effect-shorthands";
 import type { DslDeclaration, DslDiagnostic } from "./types";
 
 export const BENIGN_CSS_INERTIA_KEYS: ReadonlySet<string> = new Set([
@@ -176,8 +177,41 @@ const JSON_LITERAL_KEYS = new Set([
   "adjust",
   "onpath",
   "overrides",
-  "variantproperties"
+  "variantproperties",
+  "inputs"
 ]);
+
+const STYLE_BINDING_PROP_MAP: Readonly<Record<string, "text" | "paint" | "stroke" | "effect">> = {
+  "text-style": "text",
+  textstyle: "text",
+  "fill-style": "paint",
+  fillstyle: "paint",
+  "paint-style": "paint",
+  paintstyle: "paint",
+  "stroke-style": "stroke",
+  strokestyle: "stroke",
+  "effect-style": "effect",
+  effectstyle: "effect"
+};
+
+export function extractStyleBindingOps(
+  props: Record<string, unknown>,
+  targetIds: string[]
+): Array<Record<string, unknown>> {
+  const ops: Array<Record<string, unknown>> = [];
+  for (const key of Object.keys(props)) {
+    const styleType = STYLE_BINDING_PROP_MAP[key.toLowerCase()];
+    if (!styleType) continue;
+    const rawVal = props[key];
+    delete props[key];
+    if (rawVal === null || (typeof rawVal === "string" && (rawVal.trim() === "" || rawVal.trim().toLowerCase() === "none"))) {
+      ops.push({ op: "unbind-style", styleType, targetIds });
+    } else if (typeof rawVal === "string") {
+      ops.push({ op: "apply-style", style: rawVal.trim(), targetIds });
+    }
+  }
+  return ops;
+}
 
 export function buildPropsFromDeclarations(
   declarations: DslDeclaration[],
@@ -285,9 +319,48 @@ export function buildPropsFromDeclarations(
     }
     if (applyClearingSugar(rawKey, decl.value, props)) continue;
     const trimmedVal = decl.value.trim();
+    if (key === "backdrop-filter") {
+      const lg = parseLiquidGlassBackdropFilter(trimmedVal);
+      if (lg) {
+        if (lg.error) {
+          diagnostics.push({
+            line: decl.line,
+            blockId,
+            severity: "error",
+            message: lg.error,
+            hint: `Use: backdrop-filter: liquid-glass(frost 12, depth 10);`
+          });
+        } else {
+          const prev = Array.isArray(props.effects) ? (props.effects as Array<Record<string, unknown>>) : [];
+          props.effects = [...prev, ...lg.effects];
+        }
+        continue;
+      }
+    }
+    if (key === "tear") {
+      const parsedTear = parseTearShorthand(trimmedVal);
+      if (parsedTear.error) {
+        diagnostics.push({
+          line: decl.line,
+          blockId,
+          severity: "error",
+          message: parsedTear.error,
+          hint: `Use: tear: edge(bottom, scale 150, roughness 0.6);`
+        });
+      } else {
+        const prev = Array.isArray(props.effects) ? (props.effects as Array<Record<string, unknown>>) : [];
+        props.effects = [...prev, ...parsedTear.effects];
+      }
+      continue;
+    }
     if (JSON_LITERAL_KEYS.has(key) && (trimmedVal.startsWith("[") || trimmedVal.startsWith("{"))) {
       try {
-        props[rawKey] = JSON.parse(trimmedVal);
+        const parsedJson = JSON.parse(trimmedVal);
+        if (key === "effects" && Array.isArray(parsedJson) && Array.isArray(props.effects)) {
+          props.effects = [...(props.effects as unknown[]), ...parsedJson];
+        } else {
+          props[rawKey] = parsedJson;
+        }
       } catch (err) {
         const detail = err instanceof Error ? err.message : String(err);
         const shown = trimmedVal.length > 90 ? `${trimmedVal.slice(0, 87)}...` : trimmedVal;

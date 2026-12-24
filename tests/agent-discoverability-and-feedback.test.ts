@@ -197,6 +197,66 @@ describe("AI agent discoverability and feedback", () => {
     expect(suggestions[0].message).toContain("#c2, #c3, #c4");
     expect(suggestions[0].message).toContain("@extract #c1 as #c1_master to 'Components'");
     expect(suggestions[0].message).toContain("@swap #c2 of #c1_master");
+
+    const flexRow = (id: string, y: number, label: string, labelW: number) => ({
+      id,
+      type: "frame",
+      name: `Row ${id}`,
+      display: "flex",
+      x: 0,
+      y,
+      width: 300,
+      height: 44,
+      children: [
+        { id: `${id}_i`, type: "rect", name: "Icon", x: 0, y: 0, width: 20, height: 20 },
+        { id: `${id}_t`, type: "text", name: "Label", x: 28, y: 0, width: labelW, height: 20, content: label },
+        { id: `${id}_s`, type: "rect", name: "Spacer", x: 0, y: 0, width: 300 - labelW, height: 20, sizing: { width: "fill" } }
+      ]
+    });
+    const flexDoc = createEmptyDocument();
+    flexDoc.pages[0].children = [
+      flexRow("r1", 0, "Short", 48),
+      flexRow("r2", 52, "Much Longer Label", 142)
+    ] as unknown as DesignDocument["pages"][0]["children"];
+    const flexSuggestions = reuseSuggestions(flexDoc);
+    expect(flexSuggestions).toHaveLength(1);
+    expect(flexSuggestions[0].message).not.toContain("cannot be overridden");
+    expect(flexSuggestions[0].message).not.toContain("fixed child sizes differ");
+
+    const fixedDoc = createEmptyDocument();
+    fixedDoc.pages[0].children = [
+      {
+        id: "f1",
+        type: "frame",
+        name: "Box 1",
+        x: 0,
+        y: 0,
+        width: 200,
+        height: 60,
+        children: [
+          { id: "f1_a", type: "rect", x: 0, y: 0, width: 80, height: 20 },
+          { id: "f1_b", type: "rect", x: 90, y: 0, width: 40, height: 20 },
+          { id: "f1_c", type: "text", x: 0, y: 30, width: 100, height: 20, content: "One" }
+        ]
+      },
+      {
+        id: "f2",
+        type: "frame",
+        name: "Box 2",
+        x: 0,
+        y: 80,
+        width: 240,
+        height: 60,
+        children: [
+          { id: "f2_a", type: "rect", x: 0, y: 0, width: 120, height: 20 },
+          { id: "f2_b", type: "rect", x: 130, y: 0, width: 40, height: 20 },
+          { id: "f2_c", type: "text", x: 0, y: 30, width: 100, height: 20, content: "Two" }
+        ]
+      }
+    ] as unknown as DesignDocument["pages"][0]["children"];
+    const fixedSuggestions = reuseSuggestions(fixedDoc);
+    expect(fixedSuggestions).toHaveLength(1);
+    expect(fixedSuggestions[0].message).toContain("sizeOverride: true");
   });
 
   it("returns accurate interactions/pattern snippets, projects CLI hints for in-app dsl-guide, and indexes document topic", async () => {

@@ -1,6 +1,7 @@
 import { chromium } from "playwright";
 import { pathToFileURL } from "node:url";
 import path from "node:path";
+import { openLeftPanel } from "./_support/open-left-panel.mjs";
 
 /**
  * A layer that paints a material owns its interior for hit testing.
@@ -136,6 +137,7 @@ page.on("console", (m) => {
 });
 await page.goto(pathToFileURL(html).href);
 await page.waitForFunction(() => !!window.__FISH_BRIDGE__ && !!window.__fish);
+await openLeftPanel(page);
 await page.waitForSelector('[data-toggle-right-inspector="true"]', { timeout: 5000 }).catch(() => {});
 await page.evaluate(() => {
   const btn = document.querySelector('[data-toggle-right-inspector="true"]');
