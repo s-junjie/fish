@@ -47,6 +47,7 @@ jobs:
     environment: release
     permissions:
       contents: write
+      id-token: write
     steps:
       - name: Checkout
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -147,6 +148,23 @@ jobs:
             sleep 15
           done
           exit 1
+
+      - name: Publish fish-mcp-bridge to npm
+        if: github.event_name == 'push'
+        run: |
+          set -euo pipefail
+          BRIDGE_VERSION="$(node -p 'require("./packages/fish-mcp-bridge/package.json").version')"
+          if npm view "fish-mcp-bridge@${BRIDGE_VERSION}" version --registry https://registry.npmjs.org >/dev/null 2>&1; then
+            echo "fish-mcp-bridge@${BRIDGE_VERSION} is already published on npm; skipping"
+            exit 0
+          fi
+          npm run bridge:build
+          # npm Trusted Publishing (OIDC) requires npm >= 11.5.1.
+          npm install -g npm@latest
+          (
+            cd packages/fish-mcp-bridge
+            npm publish --registry https://registry.npmjs.org --access public
+          )
 
       - name: Publish the GitHub Release
         if: github.event_name == 'push'
