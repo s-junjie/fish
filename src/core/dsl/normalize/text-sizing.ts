@@ -1,16 +1,10 @@
-import type { TextStyle, TextSpan, AutoLayout, SizeMode, ElementSizing, ColorFilter, LineHeight, LetterSpacing } from "../types";
-import { asNumber, clamp, canonicalKey, isPlainObject, lengthUnit, pxLength, ALIGN_ALIASES, VERTICAL_ALIGN_ALIASES, FONT_WEIGHT_WORDS, SIZE_MODE_ALIASES, ElementType, NormalizationRepair, RepairKind } from "./shared";
+import type { TextStyle, TextSpan, SizeMode, ElementSizing, ColorFilter, LineHeight, LetterSpacing } from "../types";
+import { asNumber, clamp, canonicalKey, isPlainObject, lengthUnit, pxLength, ALIGN_ALIASES, VERTICAL_ALIGN_ALIASES, FONT_WEIGHT_WORDS, SIZE_MODE_ALIASES, NormalizationRepair, RepairKind } from "./shared";
 import { parseDynamicLength } from "../length-expr";
 import { canonicalizeStyleKeys } from "./css-absorb";
 import { WIDTH_SIZING_MODES } from "../schema-enums";
 import { DEFAULT_FONT_FAMILY } from "../../font-stack";
 import { normalizeTextDecoration } from "../text-decoration";
-
-const readTextDecoration = (style: Record<string, unknown>) =>
-  normalizeTextDecoration(style.textDecoration);
-
-const readSpanTextDecoration = (style: Record<string, unknown>) =>
-  normalizeTextDecoration(style.textDecoration, { keepEmpty: true });
 
 export const MAX_FONT_SIZE = 1000;
 

@@ -20,7 +20,7 @@ import { runFlatDslBatches } from "./dsl-exec";
 import { DSL_GUIDE_TOPICS, readDslGuideSection } from "./dsl-guide";
 import { buildLayoutWarnings } from "./layout-receipt";
 import { resolvePageScope } from "./page-scope";
-import { rememberedToolPageId, rememberToolPage } from "./page-memory";
+import { buildScopedPageNotice, rememberedToolPageId, rememberToolPage } from "./page-memory";
 import { annotatePreviewDataUrl, collectPreviewAnnotationBoxes } from "./preview-annotate";
 import {
   collectTouchedIds,
@@ -96,6 +96,7 @@ function rejectedBatchOutput(
 export interface ToolExecContext {
   host: PluginHostContext;
   selectedIds: ReadonlySet<string>;
+  turnImages?: readonly string[];
   beforeDoc?: DesignDocument;
   getTouchedIds?: () => ReadonlySet<string>;
   recordTouchedIds?: (ids: Iterable<string>) => void;
@@ -107,6 +108,11 @@ export interface ToolExecContext {
   onImageCaptured?: (dataUrl: string, annotated?: boolean) => void;
   guardToolCall?: (name: string, args: Record<string, unknown>) => string | null;
   recordToolCall?: (name: string, args: Record<string, unknown>) => void;
+  extraToolHandler?: (
+    name: string,
+    args: Record<string, unknown>,
+    ctx: ToolExecContext
+  ) => Promise<{ ok: boolean; output: string; detail?: string }> | null;
   signal?: AbortSignal;
 }
 
@@ -207,9 +213,13 @@ export async function executeAgentTool(
   args: Record<string, unknown>,
   exec: ToolExecContext
 ): Promise<{ output: string; ok: boolean; mutating?: boolean }> {
-  if (AGENT_TOOL_NAMES.has(name)) {
+  if (AGENT_TOOL_NAMES.has(name) || name === "spawn_subagents") {
     const blocked = exec.guardToolCall?.(name, args);
     if (blocked) return { ok: false, output: blocked };
+  }
+  if (exec.extraToolHandler) {
+    const handled = await exec.extraToolHandler(name, args, exec);
+    if (handled) return { ok: handled.ok, output: handled.output };
   }
   const res = await runAgentTool(name, args, exec);
   if (res.ok && AGENT_TOOL_NAMES.has(name)) exec.recordToolCall?.(name, args);
@@ -229,13 +239,15 @@ async function runAgentTool(
       const maxDepth = typeof args.maxDepth === "number" ? args.maxDepth : 2;
       const scope = resolvePageScope(doc, pageParam ?? rememberedToolPageId(exec.host, doc));
       if (!scope.ok) return { ok: false, output: toolError(scope.error, scope.hint, { pages: scope.pages }) };
+      const scopedPageNotice = buildScopedPageNotice(doc, pageParam, scope.page.id);
       const brief = buildSceneBrief(doc, {
         selectedIds: exec.selectedIds,
         comments: exec.host.comments?.getDocument(),
+        viewport: exec.host.getViewport?.() ?? null,
         maxDepth,
         ...(scope.page ? { pageId: scope.page.id } : {})
       });
-      return { ok: true, output: JSON.stringify(brief) };
+      return { ok: true, output: JSON.stringify({ ...brief, ...(scopedPageNotice ? { scopedPageNotice } : {}) }) };
     }
 
     case "inspect_node": {
@@ -277,8 +289,27 @@ async function runAgentTool(
             inkField = measuredInk ? { ink: measuredInk } : { inkSkipped: "not-rendered" };
           }
         }
+        const buildOverrideTemplate = (): string | undefined => {
+          if (!args.allSlots) return undefined;
+          const slots = found.type === "instance" ? found.instance?.slots : found.type === "component" ? found.master?.slots : undefined;
+          if (!slots || slots.length === 0) return undefined;
+          const sampleFor = (slotType: string): string => {
+            if (slotType === "text") return 'content: "..."; color: ...;';
+            if (slotType === "instance") return 'componentId: "...";';
+            if (slotType === "path") return "fills: ...; strokes: ...;";
+            return "background: ...; opacity: ...;";
+          };
+          const lines = slots.slice(0, 16).map((s) => `  override "${s.id}" { ${sampleFor(s.type)} }`);
+          const header = found.type === "instance" ? `#${found.id} {` : `@instance #inst_1 of #${found.id} {`;
+          return `${header}\n${lines.join("\n")}\n}`;
+        };
+        const overrideTemplate = buildOverrideTemplate();
         if (args.format === "json") {
-          return { ...compactInspectionForAgent(found, depth, full), ...inkField };
+          return {
+            ...compactInspectionForAgent(found, depth, full),
+            ...inkField,
+            ...(overrideTemplate ? { overrideTemplate } : {})
+          };
         }
         let targetEl = findElementById(getActivePage(scope.scoped).children, targetId);
         if (!targetEl && !pageParam) {
@@ -300,16 +331,27 @@ async function runAgentTool(
           ...(found.flow ? { flow: found.flow } : {}),
           dsl,
           ...(found.instance ? { instance: found.instance } : {}),
-          ...(found.master ? { master: found.master } : {})
+          ...(found.master ? { master: found.master } : {}),
+          ...(overrideTemplate ? { overrideTemplate } : {})
         };
       };
+      const INSPECT_BUDGET = 14_500;
       if (rawIds.length > 0 && !singleId) {
         const nodes: unknown[] = [];
         const missing: string[] = [];
-        for (const tid of rawIds) {
+        const deferredIds: string[] = [];
+        let usedChars = 180;
+        for (let i = 0; i < rawIds.length; i += 1) {
+          const tid = rawIds[i];
           const item = await formatOne(tid);
-          if (item) nodes.push(item);
-          else missing.push(tid);
+          if (!item) { missing.push(tid); continue; }
+          const len = JSON.stringify(item).length + 2;
+          if (nodes.length > 0 && usedChars + len > INSPECT_BUDGET) {
+            deferredIds.push(...rawIds.slice(i));
+            break;
+          }
+          nodes.push(item);
+          usedChars += len;
         }
         if (nodes.length === 0) {
           return {
@@ -322,16 +364,18 @@ async function runAgentTool(
             )
           };
         }
+        const allDeferred = [...deferredIds, ...truncatedIds];
         return {
           ok: true,
           output: JSON.stringify({
             count: nodes.length,
             nodes,
             ...(missing.length > 0 ? { missing } : {}),
-            ...(truncatedIds.length > 0
+            ...(allDeferred.length > 0
               ? {
-                  truncatedIds,
-                  hint: `inspect_node caps batch size at 6; call inspect_node again for the remaining ${truncatedIds.length} id(s)`
+                  ...(truncatedIds.length > 0 ? { truncatedIds } : {}),
+                  deferredIds: allDeferred,
+                  hint: `Call inspect_node again for the remaining ${allDeferred.length} id(s) or reduce depth.`
                 }
               : {})
           })
@@ -349,7 +393,33 @@ async function runAgentTool(
           )
         };
       }
-      return { ok: true, output: JSON.stringify(item) };
+      const serialized = JSON.stringify(item);
+      if (serialized.length > INSPECT_BUDGET && depth > 1) {
+        const shallowFound = inspectElement(doc, singleId, { ...(pageParam ? { pageId: scope.page.id } : {}) });
+        let targetEl = findElementById(getActivePage(scope.scoped).children, singleId);
+        if (!targetEl && !pageParam) {
+          for (const p of doc.pages ?? []) { targetEl = findElementById(p.children ?? [], singleId); if (targetEl) break; }
+        }
+        const childIds = Array.isArray((targetEl as { children?: Array<{ id: string }> } | undefined)?.children)
+          ? ((targetEl as { children?: Array<{ id: string }> }).children ?? []).map((c) => c.id)
+          : [];
+        const shallowItem = args.format === "json" && shallowFound
+          ? compactInspectionForAgent(shallowFound, 1, false)
+          : {
+              ...(item as Record<string, unknown>),
+              dsl: targetEl ? printElementsToFlatDsl([targetEl], doc, { maxDepth: 1 }) : ""
+            };
+        return {
+          ok: true,
+          output: JSON.stringify({
+            ...shallowItem,
+            truncated: true,
+            ...(childIds.length > 0 ? { deferredIds: childIds.slice(0, 24) } : {}),
+            hint: "Subtree exceeded output budget; showing depth=1. Inspect specific child ids from deferredIds."
+          })
+        };
+      }
+      return { ok: true, output: serialized };
     }
 
     case "query_nodes": {
@@ -429,7 +499,7 @@ async function runAgentTool(
         (dryRun || atomic) && pendingParents
           ? new Map([...pendingParents].map(([k, v]) => [k, new Map(v)] as const))
           : undefined;
-      const run = await runFlatDslBatches(doc, batches, { pendingParents });
+      const run = await runFlatDslBatches(doc, batches, { pendingParents, turnImages: exec.turnImages });
       const rolledBack = dryRun || (atomic && run.hadFailures);
       if (rolledBack && pendingParents && pendingSnapshot) {
         pendingParents.clear();
@@ -444,9 +514,12 @@ async function runAgentTool(
       const finalPageId =
         run.pageId ?? (effectivePageParam ? resolveDslPageId(run.doc, effectivePageParam) : undefined);
       const finalPage = finalPageId ? (run.doc.pages ?? []).find((page) => page.id === finalPageId) : undefined;
-      if (finalPage && !rolledBack) rememberToolPage(exec.host, finalPage.id, run.doc);
+      if (finalPage && !rolledBack && (Boolean(pageParam) || run.explicitPageSwitch)) {
+        rememberToolPage(exec.host, finalPage.id, run.doc);
+      }
+      const scopedPageNotice = buildScopedPageNotice(run.doc, pageParam, finalPage?.id);
       const pageInfo = finalPage
-        ? { page: { id: finalPage.id, name: finalPage.name ?? finalPage.id } }
+        ? { page: { id: finalPage.id, name: finalPage.name ?? finalPage.id }, ...(scopedPageNotice ? { scopedPageNotice } : {}) }
         : {};
       const truncHint = truncated
         ? "Output was truncated; earlier complete blocks were applied — continue with the remaining blocks."
@@ -557,7 +630,7 @@ async function runAgentTool(
       }
       const baseDoc = pageScope.scoped;
       const renamedOps = applyKnownRenames(parsedOps.ops);
-      const assetResolved = await resolveHtmlAssetsInOps(baseDoc, renamedOps.ops);
+      const assetResolved = await resolveHtmlAssetsInOps(baseDoc, renamedOps.ops, { turnImages: exec.turnImages });
       const res = sandboxApplyOps(assetResolved.doc, assetResolved.ops);
       if (!res.ok) {
         return {
@@ -664,6 +737,20 @@ async function runAgentTool(
         const res = await annotatePreviewDataUrl(rawImg, boxes, targetBounds, targetScale);
         return { dataUrl: res.dataUrl, applied: res.applied, count: boxes.length };
       };
+      const PREVIEW_MAX_EDGE_PX = 2048;
+      const resolvePreviewScale = (
+        targetBounds: { width: number; height: number },
+        targetEdge: number,
+        maxAutoScale: number
+      ): number => {
+        const longest = Math.max(1, targetBounds.width, targetBounds.height);
+        const maxAllowedScale = PREVIEW_MAX_EDGE_PX / longest;
+        const raw =
+          typeof args.scale === "number" && Number.isFinite(args.scale) && args.scale > 0
+            ? args.scale
+            : Math.min(maxAutoScale, Math.max(0.1, Math.round((targetEdge / longest) * 100) / 100));
+        return Math.min(raw, maxAllowedScale);
+      };
       if (args.elementIds !== undefined && !elementId) {
         if (!Array.isArray(args.elementIds) || args.elementIds.length === 0) {
           return {
@@ -675,7 +762,7 @@ async function runAgentTool(
           .filter((x): x is string => typeof x === "string" && Boolean(x.trim()))
           .map((x) => x.trim())
           .slice(0, 6);
-        const results: Array<{ elementId: string; bytes: number; bounds: { width: number; height: number }; annotated?: number; annotationsApplied?: boolean }> = [];
+        const results: Array<{ elementId: string; bytes: number; mimeType?: string; bounds: { width: number; height: number }; annotated?: number; annotationsApplied?: boolean }> = [];
         const missing: string[] = [];
         for (const eid of ids) {
           let elPage = exportPage;
@@ -689,15 +776,16 @@ async function runAgentTool(
           const measured = measureElement(doc, eid);
           if (!measured) { missing.push(eid); continue; }
           const elBounds = { x: measured.x, y: measured.y, width: measured.width, height: measured.height };
-          const elAutoScale = Math.min(1, Math.max(0.5, Math.round((1280 / Math.max(1, elBounds.width, elBounds.height)) * 100) / 100));
-          const elScale = typeof args.scale === "number" && args.scale > 0 ? args.scale : elAutoScale;
-          const rawImg = await exec.host.exportCanvasPng({ bounds: elBounds, pageId: elPage.id, scale: elScale });
+          const elScale = resolvePreviewScale(elBounds, 1280, 1);
+          const rawImg = await exec.host.exportCanvasPng({ bounds: elBounds, pageId: elPage.id, scale: elScale, mimeType: "image/webp", quality: 0.85 });
           if (!rawImg) continue;
           const ann = await maybeAnnotate(rawImg, elPage, elBounds, elScale, eid);
           exec.onImageCaptured?.(ann.dataUrl, ann.applied);
+          const mimeType = /^data:([^;,]+)/i.exec(ann.dataUrl)?.[1] ?? "image/png";
           results.push({
             elementId: eid,
             bytes: ann.dataUrl.length,
+            mimeType,
             bounds: { width: Math.round(elBounds.width * 100) / 100, height: Math.round(elBounds.height * 100) / 100 },
             ...(wantAnnotations ? (ann.applied ? { annotated: ann.count } : { annotationsApplied: false }) : {})
           });
@@ -747,20 +835,21 @@ async function runAgentTool(
           }
           parsedCrops.push(rect);
         }
-        const results: Array<{ label?: string; bytes: number; crop: { x: number; y: number; width: number; height: number }; annotated?: number; annotationsApplied?: boolean }> = [];
+        const results: Array<{ label?: string; bytes: number; mimeType?: string; crop: { x: number; y: number; width: number; height: number }; annotated?: number; annotationsApplied?: boolean }> = [];
         for (const c of parsedCrops) {
           const cropBounds = measuredElement
             ? { x: measuredElement.x + c.x, y: measuredElement.y + c.y, width: c.width, height: c.height }
             : { x: c.x, y: c.y, width: c.width, height: c.height };
-          const cropAutoScale = Math.min(2, Math.max(0.5, Math.round((1280 / Math.max(1, cropBounds.width, cropBounds.height)) * 100) / 100));
-          const cropScale = typeof args.scale === "number" && args.scale > 0 ? args.scale : cropAutoScale;
-          const rawImg = await exec.host.exportCanvasPng({ bounds: cropBounds, pageId: exportPage.id, scale: cropScale });
+          const cropScale = resolvePreviewScale(cropBounds, 1280, 2);
+          const rawImg = await exec.host.exportCanvasPng({ bounds: cropBounds, pageId: exportPage.id, scale: cropScale, mimeType: "image/webp", quality: 0.85 });
           if (!rawImg) continue;
           const ann = await maybeAnnotate(rawImg, exportPage, cropBounds, cropScale, elementId);
           exec.onImageCaptured?.(ann.dataUrl, ann.applied);
+          const mimeType = /^data:([^;,]+)/i.exec(ann.dataUrl)?.[1] ?? "image/png";
           results.push({
             ...(c.label ? { label: c.label } : {}),
             bytes: ann.dataUrl.length,
+            mimeType,
             crop: { x: c.x, y: c.y, width: c.width, height: c.height },
             ...(wantAnnotations ? (ann.applied ? { annotated: ann.count } : { annotationsApplied: false }) : {})
           });
@@ -787,38 +876,32 @@ async function runAgentTool(
         }
         crop = { x: parsed.x, y: parsed.y, width: parsed.width, height: parsed.height };
       }
-      let bounds: { x: number; y: number; width: number; height: number };
-      let autoScale: number;
-      if (measuredElement) {
-        bounds = crop
+      const bounds = measuredElement
+        ? crop
           ? { x: measuredElement.x + crop.x, y: measuredElement.y + crop.y, width: crop.width, height: crop.height }
-          : { x: measuredElement.x, y: measuredElement.y, width: measuredElement.width, height: measuredElement.height };
-        autoScale = crop
-          ? Math.min(2, Math.max(0.5, Math.round((1280 / Math.max(1, bounds.width, bounds.height)) * 100) / 100))
-          : Math.min(1, Math.max(0.5, Math.round((1280 / Math.max(1, bounds.width, bounds.height)) * 100) / 100));
-      } else {
-        bounds = crop ?? resolvePageExportBounds(doc, exportPage);
-        autoScale = crop
-          ? Math.min(2, Math.max(0.5, Math.round((1280 / Math.max(1, bounds.width, bounds.height)) * 100) / 100))
-          : Math.min(1, Math.max(0.1, Math.round((1440 / Math.max(1, bounds.width, bounds.height)) * 100) / 100));
-      }
-      const effectiveScale = typeof args.scale === "number" && args.scale > 0 ? args.scale : autoScale;
+          : { x: measuredElement.x, y: measuredElement.y, width: measuredElement.width, height: measuredElement.height }
+        : (crop ?? resolvePageExportBounds(doc, exportPage));
+      const effectiveScale = resolvePreviewScale(bounds, measuredElement || crop ? 1280 : 1440, crop ? 2 : 1);
       const rawDataUrl = await exec.host.exportCanvasPng({
         bounds,
         pageId: exportPage.id,
-        scale: effectiveScale
+        scale: effectiveScale,
+        mimeType: "image/webp",
+        quality: 0.85
       });
       if (!rawDataUrl) {
         return { ok: false, output: toolError("Canvas preview produced no image", "Retry once; if it still fails, continue without a visual preview.") };
       }
       const ann = await maybeAnnotate(rawDataUrl, exportPage, bounds, effectiveScale, elementId);
       exec.onImageCaptured?.(ann.dataUrl, ann.applied);
+      const mimeType = /^data:([^;,]+)/i.exec(ann.dataUrl)?.[1] ?? "image/png";
       return {
         ok: true,
         output: JSON.stringify({
           ok: true,
           captured: true,
           bytes: ann.dataUrl.length,
+          mimeType,
           bounds: { width: Math.round(bounds.width * 100) / 100, height: Math.round(bounds.height * 100) / 100 },
           ...(crop ? { cropped: true } : {}),
           ...(wantAnnotations
@@ -854,11 +937,27 @@ async function runAgentTool(
       }
       const limit = typeof args.limit === "number" ? args.limit : 16;
       if (Array.isArray(args.queries) && args.queries.length > 0) {
-        const batch = args.queries
-          .filter((q): q is string => typeof q === "string" && Boolean(q.trim()))
-          .slice(0, 8)
-          .map((q) => ({ query: q, result: lookupSchema(q, Math.min(limit, 12)) }));
-        return { ok: true, output: JSON.stringify({ results: batch }) };
+        const clean = args.queries.filter((q): q is string => typeof q === "string" && Boolean(q.trim())).slice(0, 8);
+        const batch: Array<{ query: string; result: unknown }> = [];
+        const deferredQueries: string[] = [];
+        let used = 80;
+        for (let i = 0; i < clean.length; i += 1) {
+          const entry = { query: clean[i], result: lookupSchema(clean[i], Math.min(limit, 12)) };
+          const len = JSON.stringify(entry).length + 2;
+          if (batch.length > 0 && used + len > 22_000) {
+            deferredQueries.push(...clean.slice(i));
+            break;
+          }
+          batch.push(entry);
+          used += len;
+        }
+        return {
+          ok: true,
+          output: JSON.stringify({
+            results: batch,
+            ...(deferredQueries.length > 0 ? { deferredQueries, hint: "Query remaining terms in a follow-up schema_lookup call." } : {})
+          })
+        };
       }
       const query = typeof args.query === "string" ? args.query : "";
       return { ok: true, output: JSON.stringify(lookupSchema(query, limit)) };

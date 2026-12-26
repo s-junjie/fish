@@ -10,9 +10,6 @@ import { paintDropShadows, releaseEffectScratchSurfaces } from "../src/core/engi
 import { paintNodeList, releaseGroupScratchSurfaces } from "../src/core/engine/canvas2d-group";
 import { collectMediaItems, shouldMountLiveHtmlEmbed, shouldMountLiveVideo } from "../src/ui/canvas/EmbeddedMediaOverlay";
 import { clearVideoPosterCache, getVideoBlobUrl } from "../src/core/engine/video-poster-cache";
-import { SvgVideoNode } from "../src/ui/canvas/SvgVideoNode";
-import { SvgHtmlEmbedNode } from "../src/ui/canvas/SvgHtmlEmbedNode";
-import type { NodeRenderContext } from "../src/ui/canvas/NodeRenderContext";
 import type { DesignDocument, DesignElement, HtmlEmbedElement, VideoElement } from "../src/core/dsl/types";
 
 function makeDoc(children: DesignElement[]): DesignDocument {
@@ -344,80 +341,6 @@ describe("2x DPR engine performance optimizations", () => {
     expect(items[0].clips[0].ownerIds).toEqual(["frame1"]);
   });
 
-  it("SvgVideoNode and SvgHtmlEmbedNode enable pointerEvents auto and live mount in presentMode", () => {
-    const vid: VideoElement = {
-      id: "vid1",
-      type: "video",
-      name: "Video",
-      x: 0,
-      y: 0,
-      width: 320,
-      height: 180,
-      assetId: "a_vid",
-      controls: true
-    };
-    const htmlEl: HtmlEmbedElement = {
-      id: "html1",
-      type: "html",
-      name: "Html",
-      x: 0,
-      y: 200,
-      width: 320,
-      height: 180,
-      srcdoc: "<button>Click</button>"
-    };
-    const doc: DesignDocument = {
-      ...makeDoc([vid, htmlEl]),
-      assets: [{ id: "a_vid", name: "demo.mp4", uri: "https://example.com/demo.mp4" }]
-    };
-    const ctx = {
-      docRef: { current: doc },
-      zoom: 1,
-      rasterScale: 1,
-      worldBounds: new Map(),
-      viewportBox: null,
-      selectedIds: new Set<string>(),
-      setSelectedIds: () => {},
-      activeTool: "select",
-      dragOverFrameId: null,
-      editingCanvasTextId: null,
-      interactiveMediaId: null,
-      forwardEmbedZoom: false,
-      canvasTextDraft: "",
-      setCanvasTextDraft: () => {},
-      canvasTextInputRef: { current: null },
-      onElementMouseDown: () => {},
-      onStartCanvasTextEdit: () => {},
-      onCommitCanvasText: () => {},
-      onCancelCanvasText: () => {},
-      frameTitles: false,
-      presentMode: true
-    } as NodeRenderContext;
-
-    const vidTree = JSON.stringify(
-      SvgVideoNode({
-        el: vid,
-        shapeLocalD: "M0 0 H320 V180 H0 Z",
-        resolveAssetUri: () => "https://example.com/demo.mp4",
-        ctx,
-        onDoubleClick: () => {}
-      })
-    );
-    const htmlTree = JSON.stringify(
-      SvgHtmlEmbedNode({
-        el: htmlEl,
-        shapeLocalD: "M0 0 H320 V180 H0 Z",
-        ctx,
-        onDoubleClick: () => {}
-      })
-    );
-    expect(vidTree).toContain("\"pointerEvents\":\"auto\"");
-    expect(vidTree).not.toContain("data-hit");
-    expect(htmlTree).toContain("\"data-html-embed-id\":\"html1\"");
-    expect(htmlTree).toContain("\"pointerEvents\":\"auto\"");
-    expect(htmlTree).not.toContain("data-hit");
-  });
-
   it("shouldMountLiveHtmlEmbed keeps resting embeds off-DOM until interactive, alwaysLive, or presentMode", () => {
     const resting: HtmlEmbedElement = {
       id: "h_rest",
@@ -569,7 +492,7 @@ describe("2x DPR engine performance optimizations", () => {
     }
   });
 
-  it("shouldMountLiveVideo keeps resting non-autoplay videos off-DOM while mounting on present, interactive, or autoplay", () => {
+  it("shouldMountLiveVideo keeps resting and gesturing videos off-DOM while mounting on present or idle selection", () => {
     const vid: VideoElement = {
       id: "v_rest",
       type: "video",
@@ -582,11 +505,16 @@ describe("2x DPR engine performance optimizations", () => {
       autoplay: false
     };
     const autoVid: VideoElement = { ...vid, id: "v_auto", autoplay: true };
-    expect(shouldMountLiveVideo(vid, { presentMode: false, isInteractive: false, zoom: 1, isIframe: false })).toBe(false);
+    expect(shouldMountLiveVideo(vid, { presentMode: false, isInteractive: false, isSelected: false, zoom: 1, isIframe: false })).toBe(false);
+    expect(shouldMountLiveVideo(vid, { presentMode: false, isInteractive: false, isSelected: true, zoom: 1, isIframe: false })).toBe(true);
     expect(shouldMountLiveVideo(vid, { presentMode: false, isInteractive: true, zoom: 1, isIframe: false })).toBe(true);
     expect(shouldMountLiveVideo(vid, { presentMode: true, isInteractive: false, zoom: 0.05, isIframe: false })).toBe(true);
-    expect(shouldMountLiveVideo(autoVid, { presentMode: false, isInteractive: false, zoom: 1, isIframe: false })).toBe(true);
-    expect(shouldMountLiveVideo(autoVid, { presentMode: false, isInteractive: false, zoom: 0.05, isIframe: false })).toBe(false);
+    expect(shouldMountLiveVideo(autoVid, { presentMode: false, isInteractive: false, isSelected: false, zoom: 1, isIframe: false })).toBe(false);
+    expect(shouldMountLiveVideo(autoVid, { presentMode: false, isInteractive: false, isSelected: true, zoom: 1, isIframe: false })).toBe(true);
+    expect(shouldMountLiveVideo(autoVid, { presentMode: false, isInteractive: false, isSelected: true, isGesturing: true, zoom: 1, isIframe: false })).toBe(false);
+    expect(shouldMountLiveVideo(autoVid, { presentMode: false, isInteractive: true, isSelected: true, isGesturing: true, zoom: 1, isIframe: false })).toBe(false);
+    expect(shouldMountLiveVideo(autoVid, { presentMode: false, isInteractive: false, isSelected: true, zoom: 0.05, isIframe: false })).toBe(false);
+    expect(shouldMountLiveVideo(autoVid, { presentMode: true, isInteractive: false, isGesturing: true, zoom: 0.05, isIframe: false })).toBe(true);
   });
 
   it("getVideoBlobUrl converts data:video URIs to cached blob URLs and passes through http URLs", () => {

@@ -12,16 +12,14 @@ import { sandboxApplyDslBlocks } from "../src/plugins/agent/engine/sandbox-dsl";
 import { executeAgentTool, type ToolExecContext } from "../src/plugins/agent/engine/tools";
 
 describe("AI agent discoverability and feedback", () => {
-  it("documents arcs, 3D perspective, patterns, effects, masking, icon forwarding, and instance coords in system prompt", () => {
+  it("documents core types, properties, and delegate lookup guidance in system prompt", () => {
     expect(AGENT_SYSTEM_PROMPT.length).toBeLessThan(4500);
     expect(AGENT_SYSTEM_PROMPT).toContain("ellipse");
-    expect(AGENT_SYSTEM_PROMPT).toContain("sweep/start-angle/inner-radius/gap");
-    expect(AGENT_SYSTEM_PROMPT).toContain("perspective");
-    expect(AGENT_SYSTEM_PROMPT).toContain("rotateX/Y");
-    expect(AGENT_SYSTEM_PROMPT).toContain("pattern");
+    expect(AGENT_SYSTEM_PROMPT).toContain("schema_lookup");
     expect(AGENT_SYSTEM_PROMPT).toContain("liquid-glass");
     expect(AGENT_SYSTEM_PROMPT).toContain("isMask");
-    expect(AGENT_SYSTEM_PROMPT).toContain("position/left/top/rotate");
+    expect(AGENT_SYSTEM_PROMPT).toContain("effect-style");
+    expect(AGENT_SYSTEM_PROMPT).toContain("backdrop-filter");
     expect(AGENT_SYSTEM_PROMPT).toContain("world coords");
   });
 

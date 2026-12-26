@@ -545,18 +545,40 @@ export function parseAtRuleStatement(
       diagnostics.push({ line, severity: "error", message: `@variant requires a target #id` });
       return null;
     }
-    const kv = /^\s*([^=\s]+)\s*=\s*(.+)$/.exec(rest.slice(sel.end));
+    let after = rest.slice(sel.end).trimStart();
+    let newId: string | undefined;
+    const asMatch = /^as\s+([\s\S]+)$/i.exec(after);
+    if (asMatch) {
+      const newSel = readSelectorId(asMatch[1], 0, true);
+      if (!newSel) {
+        diagnostics.push({ line, blockId: sel.id, severity: "error", message: '@variant "as" requires a #new_id' });
+        return null;
+      }
+      newId = newSel.id;
+      after = asMatch[1].slice(newSel.end).trimStart();
+    }
+    const kv = /^([^=\s]+)\s*=\s*(.+)$/.exec(after);
     if (!kv) {
       diagnostics.push({
         line,
         blockId: sel.id,
         severity: "error",
         message: `@variant requires Property=Value`,
-        hint: `Use: @variant #btn_primary State=Default;`
+        hint: `Use: @variant #btn_primary [as #btn_default] State=Default [ { ... } ];`
       });
       return null;
     }
-    return { kind: "variant", id: sel.id, property: kv[1].trim(), value: unquote(kv[2]), page, line };
+    const declarations = body ? parseDeclarations(body, line, newId ?? sel.id, diagnostics, true) : undefined;
+    return {
+      kind: "variant",
+      id: sel.id,
+      ...(newId ? { newId } : {}),
+      property: kv[1].trim(),
+      value: unquote(kv[2]),
+      ...(declarations && declarations.length > 0 ? { declarations } : {}),
+      page,
+      line
+    };
   }
 
   if (keyword === "boolean") {
@@ -661,12 +683,14 @@ export function parseAtRuleStatement(
       });
       return null;
     }
+    const declarations = body ? parseDeclarations(body, line, newId ?? sel.id, diagnostics, true) : undefined;
     return {
       kind: "add-variant",
       id: sel.id,
       ...(newId ? { newId } : {}),
       property: kv[1].trim(),
       ...(kv[2] !== undefined ? { value: unquote(kv[2]).trim() } : {}),
+      ...(declarations && declarations.length > 0 ? { declarations } : {}),
       page,
       line
     };

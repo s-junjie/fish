@@ -129,10 +129,10 @@ export function CanvasStage({
   renderer.setDirectMode(directRender);
   renderer.setHiddenIds(hidden);
   renderer.setAnimatedShaderIds(presentMode || directRender ? null : selectedIds ?? null);
-  if (!dragBusDrivenRef.current) {
+  renderer.setScene(scene, pageId);
+  if (!dragBusDrivenRef.current && !renderer.isDragClearPending()) {
     renderer.setExcludedIds(excludedIds ?? null);
   }
-  renderer.setScene(scene, pageId);
 
   const previewPlaying = !presentMode && !directRender && isShaderPreviewPlaying();
   const selectedHasAnimatedShader =
@@ -257,6 +257,8 @@ export function CanvasStage({
             }
             const needsMore = renderer.render(cameraRef.current, true);
             if (needsMore) scheduleDraw();
+          } else if (drag.deferUntilSceneUpdate) {
+            renderer.deferClearDragPreview();
           } else {
             renderer.setDragPreview(null, 0, 0);
             scheduleDraw();

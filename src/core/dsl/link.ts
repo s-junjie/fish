@@ -5,8 +5,6 @@ export interface FrameLink extends SlideSpec {
 }
 
 export type ElementLink = string | FrameLink;
-import { normalizeSlide } from "./slide";
-import { isPlainObject } from "./normalize/shared";
 
 const LINK_SCHEMES: ReadonlySet<string> = new Set(["http:", "https:", "mailto:", "tel:"]);
 
@@ -40,21 +38,6 @@ export function normalizeLink(raw: unknown): string | undefined {
 
 export function isFrameLink(link: ElementLink | null | undefined): link is FrameLink {
   return typeof link === "object" && link !== null && typeof link.frame === "string";
-}
-
-export function normalizeLinkTarget(raw: unknown): ElementLink | undefined {
-  if (typeof raw !== "object" || raw === null) return normalizeLink(raw);
-  if (!isPlainObject(raw)) return normalizeLink(String(raw));
-
-  const named = [raw.frame, raw.frameId, raw.target].find(
-    (value) => typeof value === "string" && value.trim().length > 0
-  );
-  if (typeof named !== "string") return undefined;
-
-  const slide = normalizeSlide(raw);
-  if (!slide) return { frame: named.trim() };
-  const { skip: _skip, ...motion } = slide;
-  return { frame: named.trim(), ...motion };
 }
 
 export function sameLink(a: ElementLink | undefined, b: ElementLink | undefined): boolean {

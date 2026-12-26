@@ -19,7 +19,6 @@ export { deleteSegments, deleteVertices, healDeleteVertex } from "./ops-topology
 export {
   bendSegment,
   evaluateNetworkSegment,
-  mirrorTangentPoint,
   nearestOnNetwork,
   normalizeNetworkOrigin,
   scaleVectorNetwork,

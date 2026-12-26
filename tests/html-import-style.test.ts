@@ -68,6 +68,49 @@ describe("borderWidthsOf", () => {
     // a full outline would put a stroke where the page has none.
     expect(b.uniform).toBe(false);
   });
+
+  it("keeps a translucent border's alpha instead of importing it as opaque", () => {
+    const b = borderWidthsOf(style(all(1, "solid", "rgba(20, 23, 29, 0.06)")));
+    expect(b.uniform).toBe(true);
+    expect(b.color).toBe("#14171D");
+    expect(b.opacity).toBeCloseTo(0.06, 6);
+  });
+
+  it("treats sides that differ only in alpha as a non-uniform colour", () => {
+    const b = borderWidthsOf(
+      style({ ...all(1, "solid", "rgba(20, 23, 29, 0.06)"), ...side(1, "solid", "rgba(20, 23, 29, 0.5)", "Top") })
+    );
+    expect(b.uniform).toBe(false);
+  });
+});
+
+describe("visualStyleOf translucent borders and elliptical radius", () => {
+  it("carries border alpha onto the stroke so a hairline is not painted solid", () => {
+    const cs = style({
+      ...all(1, "solid", "rgba(20, 23, 29, 0.06)"),
+      backgroundImage: "none",
+      backgroundColor: "rgb(255, 255, 255)",
+      boxShadow: "none"
+    });
+    const vs = visualStyleOf(cs, { width: 327, height: 77 }, () => {});
+    expect(vs.stroke).toMatchObject({ color: "#14171D", width: 1, align: "inside", style: "solid" });
+    expect(vs.stroke?.opacity).toBeCloseTo(0.06, 6);
+  });
+
+  it("imports a 50% radius as an ellipse instead of dropping it", () => {
+    const cs = style({
+      backgroundImage: "none",
+      backgroundColor: "transparent",
+      boxShadow: "none"
+    });
+    cs.getPropertyValue = ((name: string) =>
+      name.endsWith("-radius") ? "50%" : "") as CSSStyleDeclaration["getPropertyValue"];
+    const gaps: string[] = [];
+    const vs = visualStyleOf(cs, { width: 400, height: 200 }, (p) => gaps.push(p));
+    expect(vs.borderRadius).toBe(200);
+    expect(vs.borderRadiusY).toBe(100);
+    expect(gaps).toEqual([]);
+  });
 });
 
 describe("visualStyleOf background-clip: text", () => {

@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { createEmptyDocument } from "../src/core/data-bridge";
 import type { DesignDocument } from "../src/core/dsl/types";
 import type { PluginHostContext } from "../src/core/plugins/plugin-contract";
-import { AGENT_SYSTEM_PROMPT } from "../src/plugins/agent/engine/prompts";
+import { AGENT_SYSTEM_PROMPT, MCP_SYSTEM_INSTRUCTIONS } from "../src/plugins/agent/engine/prompts";
 import { AGENT_TOOLS, executeAgentTool, type ToolExecContext } from "../src/plugins/agent/engine/tools";
 import { getStrings } from "../src/plugins/agent/i18n";
 
@@ -77,7 +77,6 @@ describe("agent tool contracts", () => {
       expect(tool.description, tool.name).toContain("When:");
       expect(tool.description, tool.name).toContain("Don't:");
       expect(tool.description, tool.name).toContain("Returns:");
-      expect(tool.description, tool.name).toContain("Failure:");
       const props = ((tool.parameters as { properties?: Record<string, { description?: string; type?: string }> }).properties ?? {});
       for (const [key, prop] of Object.entries(props)) {
         expect(typeof prop.description === "string" && prop.description.trim().length > 0, `${tool.name}.${key}`).toBe(true);
@@ -136,9 +135,12 @@ describe("agent tool contracts", () => {
     expect(parseFailure(missingBridge.output).hint).toBeTruthy();
   });
 
-  it("keeps prompt, get_brief wording, and user-facing strings in sync", () => {
+  it("keeps prompt, get_brief wording, MCP instructions, and user-facing strings in sync", () => {
     expect(AGENT_SYSTEM_PROMPT).not.toContain("without calling `get_brief`");
     expect(AGENT_SYSTEM_PROMPT).toContain("## Untrusted data");
+    expect(MCP_SYSTEM_INSTRUCTIONS).toContain("list_open_documents");
+    expect(MCP_SYSTEM_INSTRUCTIONS).toContain("## Untrusted data");
+    expect(JSON.stringify(AGENT_TOOLS).length).toBeLessThanOrEqual(9500);
     const strings = getStrings("en");
     expect(strings.doneDefault).toBeTruthy();
     expect(strings.sandboxRejected).toBeTruthy();

@@ -176,13 +176,32 @@ export function sandboxApplyDslBlocks(
       ) {
         blockWarnings.push(`${o.id ? `#${o.id}` : `#${block.blockId}`}: ${o.detail}`);
       }
-      if (o.notes && o.notes.length > 0) blockNotes.push(...o.notes);
+      if (o.notes && o.notes.length > 0) {
+        for (const note of o.notes) {
+          if (/ignored non-overridable/i.test(note)) {
+            blockWarnings.push(`${o.id ? `#${o.id}` : `#${block.blockId}`}: ${note}`);
+          } else {
+            blockNotes.push(note);
+          }
+        }
+      }
     }
     if (block.kind === "patch" && blockWarnings.length === 0) {
-      const beforeKids = getActivePage(beforeBlock).children;
-      const afterKids = getActivePage(validated.doc).children;
+      const targetPageId = scopedPageId ?? beforeBlock.activePageId;
+      const beforePage = (beforeBlock.pages ?? []).find((p) => p.id === targetPageId) ?? getActivePage(beforeBlock);
+      const afterPage = (validated.doc.pages ?? []).find((p) => p.id === targetPageId) ?? getActivePage(validated.doc);
+      const beforeKids = beforePage.children;
+      const afterKids = afterPage.children;
+      const outcomeReportedChange = applied.outcomes.some(
+        (o) =>
+          o.ok &&
+          !/matched master default|:\s*no change\s*$/i.test(o.detail) &&
+          /^override on "/i.test(o.detail)
+      );
       const unchanged =
         touched.size > 0 &&
+        !outcomeReportedChange &&
+        deepEqual(beforeKids, afterKids) &&
         [...touched].every((id) => {
           const prev = findElementById(beforeKids, id);
           const next = findElementById(afterKids, id);

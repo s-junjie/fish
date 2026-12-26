@@ -35,15 +35,6 @@ export function isElementInViewport(elBox: Rect, vp: ViewportBox): boolean {
   );
 }
 
-export function areViewportBoxesEqual(
-  a: ViewportBox | null | undefined,
-  b: ViewportBox | null | undefined
-): boolean {
-  if (a === b) return true;
-  if (!a || !b) return false;
-  return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
-}
-
 export function isViewportContained(inner: ViewportBox, outer: ViewportBox): boolean {
   return (
     inner.x >= outer.x &&

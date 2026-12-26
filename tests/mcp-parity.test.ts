@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
-import { AGENT_SYSTEM_PROMPT } from "../src/plugins/agent/engine/prompts";
+import { MCP_SYSTEM_INSTRUCTIONS } from "../src/plugins/agent/engine/prompts";
 import { AGENT_TOOLS } from "../src/plugins/agent/engine/tool-schemas";
 
 const REGEN = "run `node scripts/build-mcp-bridge.mjs` to regenerate defaults.json";
@@ -11,9 +11,9 @@ const defaults = JSON.parse(fs.readFileSync(defaultsPath, "utf8")) as {
   tools: unknown[];
 };
 
-describe("MCP bridge fallback defaults mirror the in-app agent surface", () => {
-  it("carries the exact in-app instructions", () => {
-    expect(defaults.instructions, REGEN).toBe(AGENT_SYSTEM_PROMPT);
+describe("MCP bridge fallback defaults mirror the MCP agent surface", () => {
+  it("carries the exact MCP instructions", () => {
+    expect(defaults.instructions, REGEN).toBe(MCP_SYSTEM_INSTRUCTIONS);
   });
 
   it("carries the exact tool schemas", () => {

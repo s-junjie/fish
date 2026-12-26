@@ -1,19 +1,31 @@
 import { BitmapCache } from "./bitmap-cache";
 import { getEffectScratchBytes, releaseEffectScratchSurfaces } from "./canvas2d-effects";
-import { getGroupScratchBytes, paintNodeList, releaseGroupScratchSurfaces, trimGroupScratchSurfaces } from "./canvas2d-group";
+import { getGroupScratchBytes, paintNodeList, paintWithNonClipMasks, releaseGroupScratchSurfaces, trimGroupScratchSurfaces } from "./canvas2d-group";
+import { hasNonClipMask } from "./display-list";
 import { releaseLiquidGlassSurfaces } from "./canvas2d-liquid-glass";
 import { applyClipChain, LargeBlurCache } from "./canvas2d-painter";
-import { nodeHasTilt3D } from "./canvas2d-tilt";
 import { clearPatternTileCache } from "./canvas2d-patterns";
 import { clearShaderTileCache, hasAnimatedShaderPaints, isShaderAnimationActive, subscribeShaderPreview } from "./canvas2d-shader";
 import { invalidateTextLayoutCache } from "./canvas2d-text";
 import { DragSnapshotCache } from "./drag-snapshot";
 import { hitTestElement, hitTestScene, type HitTestOptions } from "./hit-test";
 import { EngineMemoryBudget, resolveDefaultMemoryBudgetBytes } from "./memory-budget";
+import {
+  blitVisibleTiles,
+  collectVisibleExcludedIndices,
+  collectVisibleSubtreeIndices,
+  computeOverviewTileCoords,
+  computeSceneOverviewLod,
+  expandSubtreeIds,
+  mergeIdSets,
+  nowMs,
+  rootsShareOuterClipAndMask,
+  setsEqual
+} from "./renderer-helpers";
 import { clearRootSubtreeCache } from "./scene-cache";
 import { diffSceneDirtyRects, type RenderNode, type RenderScene, type SceneRect } from "./scene-graph";
-import { TileCache } from "./tile-cache";
-import { lodScale, MAX_LOD, TILE_PX, tileWorldBounds, visibleTilesForViewport } from "./tile-key";
+import { TileCache, tileIntersectsScene } from "./tile-cache";
+import { lodScale, MAX_LOD, tileWorldBounds, visibleTilesForViewport, type TileCoord } from "./tile-key";
 import { onVideoPosterReady } from "./video-poster-cache";
 import type { DesignElement } from "../dsl/types";
 
@@ -53,7 +65,8 @@ export interface RenderBackend {
 }
 
 const GESTURE_RASTER_BUDGET_MS = 4;
-const IDLE_RASTER_BUDGET_MS = 10;
+const IDLE_RASTER_BUDGET_MS = 6;
+const PREFETCH_RASTER_BUDGET_MS = 3;
 const PAGE_SWITCH_RASTER_BUDGET_MS = 48;
 const DIRECT_RENDER_NODE_LIMIT = 256;
 
@@ -83,6 +96,9 @@ export class CanvasRenderer implements RenderBackend {
   private pageSwitchBurst = false;
   private excludedIds: ReadonlySet<string> | null = null;
   private dragPreview: { rootIds: ReadonlySet<string>; dx: number; dy: number } | null = null;
+  private clearDragOnNextScene = false;
+  private lastRenderZoom = -1;
+  private lastViewLod: number | null = null;
   private hiddenIds: ReadonlySet<string> | null = null;
   private animatedShaderIds: ReadonlySet<string> | null = null;
   private directMode = false;
@@ -144,7 +160,7 @@ export class CanvasRenderer implements RenderBackend {
       this.dragSnapshot.invalidate();
       this.blurCache.clear();
       if (!this.scene || uris.size === 0) {
-        this.tiles.markAllStale();
+        this.tiles.markAllStale(this.lastViewLod ?? undefined);
       } else {
         const rects: SceneRect[] = [];
         let unmapped = false;
@@ -157,8 +173,8 @@ export class CanvasRenderer implements RenderBackend {
             break;
           }
         }
-        if (unmapped) this.tiles.markAllStale();
-        else if (rects.length > 0) this.tiles.markRectsStale(rects);
+        if (unmapped) this.tiles.markAllStale(this.lastViewLod ?? undefined);
+        else if (rects.length > 0) this.tiles.markRectsStale(rects, this.lastViewLod ?? undefined);
       }
       for (const listener of this.asyncListeners) listener();
     });
@@ -167,11 +183,11 @@ export class CanvasRenderer implements RenderBackend {
       this.dragSnapshot.invalidate();
       this.blurCache.clear();
       if (!this.scene) {
-        this.tiles.markAllStale();
+        this.tiles.markAllStale(this.lastViewLod ?? undefined);
       } else {
         const hit = this.scene.assetRectsByUri.get(uri);
-        if (hit && hit.length > 0) this.tiles.markRectsStale(hit);
-        else this.tiles.markAllStale();
+        if (hit && hit.length > 0) this.tiles.markRectsStale(hit, this.lastViewLod ?? undefined);
+        else this.tiles.markAllStale(this.lastViewLod ?? undefined);
       }
       for (const listener of this.asyncListeners) listener();
     });
@@ -207,6 +223,9 @@ export class CanvasRenderer implements RenderBackend {
     }
     this.pageId = null;
     this.pageSwitchBurst = false;
+    this.clearDragOnNextScene = false;
+    this.lastRenderZoom = -1;
+    this.lastViewLod = null;
     this.canvas = null;
     this.ctx = null;
   }
@@ -232,13 +251,19 @@ export class CanvasRenderer implements RenderBackend {
   setBackground(color: string): void {
     if (this.backgroundColor === color) return;
     this.backgroundColor = color;
-    this.tiles.markAllStale();
+    this.tiles.markAllStale(this.lastViewLod ?? undefined);
   }
 
   setScene(scene: RenderScene, pageId?: string | null): void {
     const prev = this.scene;
     const switchedPage = pageId !== undefined && this.pageId !== null && pageId !== this.pageId;
     if (pageId !== undefined) this.pageId = pageId;
+    const clearingDeferredDrag = this.clearDragOnNextScene && prev !== scene;
+    if (clearingDeferredDrag) {
+      this.clearDragOnNextScene = false;
+      this.dragPreview = null;
+      this.dragSnapshot.clear();
+    }
     if (prev === scene && !switchedPage) return;
     if (!this.directMode) {
       if (!prev || switchedPage) {
@@ -248,16 +273,20 @@ export class CanvasRenderer implements RenderBackend {
           this.pageSwitchBurst = true;
         }
       } else {
-        const dirty = diffSceneDirtyRects(prev, scene, this.excludedIds);
+        const dirty = diffSceneDirtyRects(prev, scene, clearingDeferredDrag ? null : this.excludedIds);
+        const keepLod = this.lastViewLod ?? undefined;
         if (!dirty) {
-          this.tiles.markAllStale();
+          this.tiles.markAllStale(keepLod);
         } else if (dirty.length > 0) {
-          this.tiles.markRectsStale(dirty);
+          this.tiles.markRectsStale(dirty, keepLod);
           this.tiles.stampRevision(scene.revision);
         } else {
           this.tiles.stampRevision(scene.revision);
         }
       }
+    }
+    if (clearingDeferredDrag) {
+      this.excludedIds = null;
     }
     this.scene = scene;
     this.dragSnapshot.invalidate();
@@ -272,7 +301,17 @@ export class CanvasRenderer implements RenderBackend {
     this.markIdsStale(this.excludedIds);
   }
 
+  deferClearDragPreview(): void {
+    if (!this.dragPreview) return;
+    this.clearDragOnNextScene = true;
+  }
+
+  isDragClearPending(): boolean {
+    return this.clearDragOnNextScene;
+  }
+
   setDragPreview(rootIds: ReadonlySet<string> | null, dx: number, dy: number): void {
+    this.clearDragOnNextScene = false;
     if (!rootIds || rootIds.size === 0) {
       if (!this.dragPreview) return;
       this.dragPreview = null;
@@ -329,7 +368,7 @@ export class CanvasRenderer implements RenderBackend {
     this.dragSnapshot.invalidate();
     this.blurCache.clear();
     if (!this.directMode && this.scene && this.scene.textRects.length > 0) {
-      this.tiles.markRectsStale(this.scene.textRects);
+      this.tiles.markRectsStale(this.scene.textRects, this.lastViewLod ?? undefined);
     }
   }
 
@@ -349,7 +388,7 @@ export class CanvasRenderer implements RenderBackend {
         if (node.paintMaxY > maxY) maxY = node.paintMaxY;
       }
       if (minX <= maxX && minY <= maxY) {
-        this.tiles.markRectsStale([{ minX, minY, maxX, maxY }]);
+        this.tiles.markRectsStale([{ minX, minY, maxX, maxY }], this.lastViewLod ?? undefined);
       }
       return;
     }
@@ -365,7 +404,7 @@ export class CanvasRenderer implements RenderBackend {
         });
       }
     }
-    if (rects.length > 0) this.tiles.markRectsStale(rects);
+    if (rects.length > 0) this.tiles.markRectsStale(rects, this.lastViewLod ?? undefined);
   }
 
   onAsyncUpdate(listener: () => void): () => void {
@@ -481,135 +520,154 @@ export class CanvasRenderer implements RenderBackend {
     }
 
     const bursting = this.pageSwitchBurst;
-    const { tiles: visibleCoords } = visibleTilesForViewport(
+    const isZooming =
+      isGesturing && this.lastRenderZoom > 0 && Math.abs(zoom - this.lastRenderZoom) > 1e-4;
+    this.lastRenderZoom = zoom;
+
+    const { lod: viewLod, tiles: visibleCoords } = visibleTilesForViewport(
       panX,
       panY,
       zoom,
       this.viewWidth,
       this.viewHeight,
       dpr,
-      isGesturing || bursting ? 0 : 1
+      0
     );
+    if (this.lastViewLod !== null && this.lastViewLod !== viewLod) {
+      this.tiles.pruneStaleOtherLods(viewLod);
+    }
+    this.lastViewLod = viewLod;
 
+    const overviewLod = computeSceneOverviewLod(scene);
     const budget = isGesturing
       ? GESTURE_RASTER_BUDGET_MS
       : bursting
         ? PAGE_SWITCH_RASTER_BUDGET_MS
         : IDLE_RASTER_BUDGET_MS;
-    const { rasterized, remaining } = this.tiles.rasterizeBudgeted(
+    const prevFrameMs = this.stats.lastFrameMs;
+    const maxVisibleNonEmpty = bursting
+      ? 12
+      : isGesturing
+        ? 1
+        : prevFrameMs > 12
+          ? 1
+          : prevFrameMs > 6
+            ? 2
+            : 3;
+    let rasterized = 0;
+    let remaining = 0;
+    if (
+      !isGesturing &&
+      overviewLod < viewLod &&
+      scene.nodes.length > 0 &&
+      (!skipInTiles || skipInTiles.size === 0)
+    ) {
+      const ovAll = computeOverviewTileCoords(scene, overviewLod);
+      const missingOv: TileCoord[] = [];
+      for (let i = 0; i < ovAll.length; i++) {
+        if (!this.tiles.get(ovAll[i].key, scene.revision)) missingOv.push(ovAll[i]);
+      }
+      if (missingOv.length > 0) {
+        const ovRes = this.tiles.rasterizeBudgeted(
+          scene,
+          this.bitmaps,
+          missingOv,
+          Math.min(3, budget),
+          this.backgroundColor,
+          undefined,
+          false,
+          this.blurCache,
+          {
+            checkInputPending: !bursting,
+            protectedMaxLod: overviewLod,
+            maxNonEmptyTiles: bursting ? 4 : 1
+          }
+        );
+        rasterized += ovRes.rasterized;
+        remaining += ovRes.remaining;
+      }
+    }
+    const visBudget = Math.max(1, budget - (nowMs() - t0));
+    const visRes = this.tiles.rasterizeBudgeted(
       scene,
       this.bitmaps,
       visibleCoords,
-      budget,
+      visBudget,
       this.backgroundColor,
       skipInTiles ?? undefined,
       isGesturing,
-      this.blurCache
+      this.blurCache,
+      {
+        deferIfFallback: isZooming,
+        checkInputPending: !isGesturing && !bursting,
+        protectedMaxLod: overviewLod,
+        maxNonEmptyTiles: maxVisibleNonEmpty
+      }
     );
+    rasterized += visRes.rasterized;
+    remaining += visRes.remaining;
+
+    if (!isGesturing && !bursting && remaining === 0) {
+      const elapsed = nowMs() - t0;
+      const prefetchBudget = Math.max(0, Math.min(PREFETCH_RASTER_BUDGET_MS, IDLE_RASTER_BUDGET_MS - elapsed));
+      if (prefetchBudget >= 0.5) {
+        const prefetchCoords: TileCoord[] = [];
+        const { tiles: ringCoords } = visibleTilesForViewport(
+          panX,
+          panY,
+          zoom,
+          this.viewWidth,
+          this.viewHeight,
+          dpr,
+          1
+        );
+        const visKeys = new Set<string>();
+        for (let i = 0; i < visibleCoords.length; i++) visKeys.add(visibleCoords[i].key);
+        for (let i = 0; i < ringCoords.length; i++) {
+          const c = ringCoords[i];
+          if (visKeys.has(c.key)) continue;
+          const b = tileWorldBounds(c.lod, c.tx, c.ty);
+          if (!tileIntersectsScene(scene, b.x, b.y, b.x + b.size, b.y + b.size)) continue;
+          if (!this.tiles.get(c.key, scene.revision)) prefetchCoords.push(c);
+        }
+        if (prefetchCoords.length > 0) {
+          const pfRes = this.tiles.rasterizeBudgeted(
+            scene,
+            this.bitmaps,
+            prefetchCoords,
+            prefetchBudget,
+            this.backgroundColor,
+            skipInTiles ?? undefined,
+            false,
+            this.blurCache,
+            {
+              checkInputPending: true,
+              protectedMaxLod: overviewLod,
+              maxNonEmptyTiles: 1
+            }
+          );
+          rasterized += pfRes.rasterized;
+          remaining += pfRes.remaining;
+        }
+      }
+    }
     if (bursting) this.pageSwitchBurst = false;
 
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = isGesturing ? "low" : "medium";
 
-    let blitted = 0;
-    let fallback = 0;
-
-    for (let i = 0; i < visibleCoords.length; i++) {
-      const coord = visibleCoords[i];
-      const wb = tileWorldBounds(coord.lod, coord.tx, coord.ty);
-      const dx = (wb.x * zoom + panX) * dpr;
-      const dy = (wb.y * zoom + panY) * dpr;
-      const dw = wb.size * zoom * dpr;
-      const dh = wb.size * zoom * dpr;
-      const exact1to1 = Math.abs(dw - TILE_PX) < 0.01 && Math.abs(dh - TILE_PX) < 0.01;
-      const x0 = Math.floor(dx);
-      const y0 = Math.floor(dy);
-      const x1 = Math.ceil(dx + dw);
-      const y1 = Math.ceil(dy + dh);
-
-      const tile = this.tiles.get(coord.key, scene.revision);
-      if (tile) {
-        if (!tile.empty && tile.canvas) {
-          if (exact1to1) {
-            ctx.drawImage(tile.canvas as CanvasImageSource, Math.round(dx), Math.round(dy));
-          } else {
-            ctx.drawImage(tile.canvas as CanvasImageSource, 0, 0, TILE_PX, TILE_PX, x0, y0, x1 - x0, y1 - y0);
-          }
-        }
-        blitted += 1;
-        continue;
-      }
-
-      const staleTile = this.tiles.getStale(coord.key);
-      if (staleTile) {
-        if (!staleTile.empty && staleTile.canvas) {
-          if (exact1to1) {
-            ctx.drawImage(staleTile.canvas as CanvasImageSource, Math.round(dx), Math.round(dy));
-          } else {
-            ctx.drawImage(staleTile.canvas as CanvasImageSource, 0, 0, TILE_PX, TILE_PX, x0, y0, x1 - x0, y1 - y0);
-          }
-        }
-        fallback += 1;
-        continue;
-      }
-
-      const { hits: descendants, complete } = this.tiles.findDescendantFallbacks(coord.lod, coord.tx, coord.ty);
-      if (descendants.length > 0) {
-        if (!complete) {
-          const baseFb = this.tiles.findFallback(coord.lod, coord.tx, coord.ty, scene.revision);
-          if (baseFb && baseFb.tile.canvas) {
-            ctx.drawImage(
-              baseFb.tile.canvas as CanvasImageSource,
-              baseFb.slice.sx,
-              baseFb.slice.sy,
-              baseFb.slice.sw,
-              baseFb.slice.sh,
-              x0,
-              y0,
-              x1 - x0,
-              y1 - y0
-            );
-          }
-        }
-        for (let j = 0; j < descendants.length; j++) {
-          const d = descendants[j];
-          if (d.tile.empty || !d.tile.canvas) continue;
-          const sx0 = Math.floor(dx + d.nx * dw);
-          const sy0 = Math.floor(dy + d.ny * dh);
-          const sx1 = Math.ceil(dx + (d.nx + d.nw) * dw);
-          const sy1 = Math.ceil(dy + (d.ny + d.nh) * dh);
-          ctx.drawImage(
-            d.tile.canvas as CanvasImageSource,
-            0,
-            0,
-            TILE_PX,
-            TILE_PX,
-            sx0,
-            sy0,
-            sx1 - sx0,
-            sy1 - sy0
-          );
-        }
-        fallback += 1;
-        continue;
-      }
-
-      const fb = this.tiles.findFallback(coord.lod, coord.tx, coord.ty, scene.revision);
-      if (fb && fb.tile.canvas) {
-        ctx.drawImage(
-          fb.tile.canvas as CanvasImageSource,
-          fb.slice.sx,
-          fb.slice.sy,
-          fb.slice.sw,
-          fb.slice.sh,
-          x0,
-          y0,
-          x1 - x0,
-          y1 - y0
-        );
-        fallback += 1;
-      }
-    }
+    const { blitted, fallback } = blitVisibleTiles(
+      ctx,
+      this.tiles,
+      scene,
+      visibleCoords,
+      panX,
+      panY,
+      zoom,
+      dpr,
+      canvas.width,
+      canvas.height
+    );
 
     if (this.excludedIds && this.excludedIds.size > 0) {
       this.renderExcludedLayer(ctx, scene, canvas, panX, panY, zoom, dpr);
@@ -676,36 +734,104 @@ export class CanvasRenderer implements RenderBackend {
           isGesturing: true,
           disableLowLodDegrade: this.directMode
         };
-        for (let r = 0; r < roots.length; r++) {
-          const root = roots[r];
-          const subIndices = collectVisibleSubtreeIndices(
-            scene,
-            root.index,
-            root.subtreeEndIndex,
-            this.excludedIds,
-            vpMinX,
-            vpMinY,
-            vpMaxX,
-            vpMaxY
-          );
-          if (subIndices.length === 0) continue;
+        const sharedRoot = roots.length > 0 && rootsShareOuterClipAndMask(roots) ? roots[0] : null;
+        let usedClippedSnapshot = false;
+        if (sharedRoot) {
+          const snapOpts = {
+            skipOuterClipDepth: sharedRoot.clips.length,
+            skipOuterMaskCount: sharedRoot.masks.length,
+            allowOuterClipAndMask: true,
+            blurCache: this.blurCache
+          };
           ctx.save();
-          applyClipChain(ctx, root, unshiftedPctx);
-          paintNodeList(ctx, subIndices, {
-            scene,
-            bitmaps: this.bitmaps,
-            blurCache: this.blurCache,
-            targetCanvas: canvas,
-            tileOriginX: vpMinX,
-            tileOriginY: vpMinY,
-            worldScale,
-            excludeIds: this.hiddenIds ?? undefined,
-            skipOuterClipDepth: root.clips.length,
-            skipOuterMaskCount: root.masks.length,
-            isGesturing: true,
-            disableLowLodDegrade: this.directMode
-          });
+          applyClipChain(ctx, sharedRoot, unshiftedPctx);
+          if (hasNonClipMask(sharedRoot.masks)) {
+            let bMinX = Infinity;
+            let bMinY = Infinity;
+            let bMaxX = -Infinity;
+            let bMaxY = -Infinity;
+            for (const id of this.excludedIds) {
+              const n = scene.byId.get(id);
+              if (!n) continue;
+              if (n.paintMinX < bMinX) bMinX = n.paintMinX;
+              if (n.paintMinY < bMinY) bMinY = n.paintMinY;
+              if (n.paintMaxX > bMaxX) bMaxX = n.paintMaxX;
+              if (n.paintMaxY > bMaxY) bMaxY = n.paintMaxY;
+            }
+            if (bMinX <= bMaxX && bMinY <= bMaxY) {
+              usedClippedSnapshot = paintWithNonClipMasks(
+                ctx,
+                sharedRoot.masks,
+                unshiftedPctx,
+                bMinX + dragDx,
+                bMinY + dragDy,
+                bMaxX + dragDx,
+                bMaxY + dragDy,
+                (layerCtx, layerOriginX, layerOriginY, effScale) =>
+                  this.dragSnapshot.blit(
+                    layerCtx,
+                    scene,
+                    this.bitmaps,
+                    this.excludedIds!,
+                    this.hiddenIds,
+                    effScale,
+                    layerOriginX,
+                    layerOriginY,
+                    dragDx,
+                    dragDy,
+                    snapOpts
+                  )
+              );
+            }
+          } else {
+            usedClippedSnapshot = this.dragSnapshot.blit(
+              ctx,
+              scene,
+              this.bitmaps,
+              this.excludedIds,
+              this.hiddenIds,
+              worldScale,
+              baseOriginX,
+              baseOriginY,
+              dragDx,
+              dragDy,
+              snapOpts
+            );
+          }
           ctx.restore();
+        }
+        if (!usedClippedSnapshot) {
+          for (let r = 0; r < roots.length; r++) {
+            const root = roots[r];
+            const subIndices = collectVisibleSubtreeIndices(
+              scene,
+              root.index,
+              root.subtreeEndIndex,
+              this.excludedIds,
+              vpMinX,
+              vpMinY,
+              vpMaxX,
+              vpMaxY
+            );
+            if (subIndices.length === 0) continue;
+            ctx.save();
+            applyClipChain(ctx, root, unshiftedPctx);
+            paintNodeList(ctx, subIndices, {
+              scene,
+              bitmaps: this.bitmaps,
+              blurCache: this.blurCache,
+              targetCanvas: canvas,
+              tileOriginX: vpMinX,
+              tileOriginY: vpMinY,
+              worldScale,
+              excludeIds: this.hiddenIds ?? undefined,
+              skipOuterClipDepth: root.clips.length,
+              skipOuterMaskCount: root.masks.length,
+              isGesturing: true,
+              disableLowLodDegrade: this.directMode
+            });
+            ctx.restore();
+          }
         }
       } else {
         const usedSnapshot = this.dragSnapshot.blit(
@@ -718,7 +844,8 @@ export class CanvasRenderer implements RenderBackend {
           baseOriginX,
           baseOriginY,
           dragDx,
-          dragDy
+          dragDy,
+          { blurCache: this.blurCache }
         );
         if (!usedSnapshot) {
           const activeIndices = collectVisibleExcludedIndices(
@@ -784,124 +911,4 @@ export class CanvasRenderer implements RenderBackend {
   getStats(): FrameStats {
     return this.stats;
   }
-}
-
-function nodeIntersectsViewport(
-  node: RenderNode,
-  vpMinX: number,
-  vpMinY: number,
-  vpMaxX: number,
-  vpMaxY: number
-): boolean {
-  return (
-    node.paintMaxX >= vpMinX &&
-    node.paintMinX <= vpMaxX &&
-    node.paintMaxY >= vpMinY &&
-    node.paintMinY <= vpMaxY
-  );
-}
-
-function collectVisibleSubtreeIndices(
-  scene: RenderScene,
-  startIdx: number,
-  endIdx: number,
-  allowedIds: ReadonlySet<string>,
-  vpMinX: number,
-  vpMinY: number,
-  vpMaxX: number,
-  vpMaxY: number
-): number[] {
-  const out: number[] = [];
-  let k = startIdx;
-  while (k <= endIdx) {
-    const node = scene.nodes[k];
-    if (!allowedIds.has(node.id)) {
-      k += 1;
-      continue;
-    }
-    if (!nodeIntersectsViewport(node, vpMinX, vpMinY, vpMaxX, vpMaxY)) {
-      k += 1;
-      continue;
-    }
-    if (nodeHasTilt3D(node) && node.subtreeEndIndex > k) {
-      for (let t = k; t <= node.subtreeEndIndex && t <= endIdx; t++) {
-        if (allowedIds.has(scene.nodes[t].id)) out.push(t);
-      }
-      k = node.subtreeEndIndex + 1;
-      continue;
-    }
-    out.push(k);
-    k += 1;
-  }
-  return out;
-}
-
-function collectVisibleExcludedIndices(
-  scene: RenderScene,
-  excludedIds: ReadonlySet<string>,
-  vpMinX: number,
-  vpMinY: number,
-  vpMaxX: number,
-  vpMaxY: number
-): number[] {
-  const out: number[] = [];
-  let forceTiltEnd = -1;
-  const raw: number[] = [];
-  for (const id of excludedIds) {
-    const node = scene.byId.get(id);
-    if (node) raw.push(node.index);
-  }
-  raw.sort((a, b) => a - b);
-  for (let i = 0; i < raw.length; i++) {
-    const idx = raw[i];
-    const node = scene.nodes[idx];
-    if (idx <= forceTiltEnd) {
-      out.push(idx);
-      continue;
-    }
-    if (!nodeIntersectsViewport(node, vpMinX, vpMinY, vpMaxX, vpMaxY)) continue;
-    out.push(idx);
-    if (nodeHasTilt3D(node) && node.subtreeEndIndex > forceTiltEnd) {
-      forceTiltEnd = node.subtreeEndIndex;
-    }
-  }
-  return out;
-}
-
-function expandSubtreeIds(
-  scene: RenderScene,
-  rootIds: ReadonlySet<string> | null
-): Set<string> | null {
-  if (!rootIds || rootIds.size === 0) return null;
-  const expanded = new Set<string>();
-  for (const id of rootIds) {
-    const node = scene.byId.get(id);
-    if (!node) continue;
-    for (let k = node.index; k <= node.subtreeEndIndex; k++) {
-      expanded.add(scene.nodes[k].id);
-    }
-  }
-  return expanded.size > 0 ? expanded : null;
-}
-
-function mergeIdSets(
-  a: ReadonlySet<string> | null,
-  b: ReadonlySet<string> | null
-): ReadonlySet<string> | null {
-  if (!a || a.size === 0) return b && b.size > 0 ? b : null;
-  if (!b || b.size === 0) return a;
-  const merged = new Set<string>(a);
-  for (const v of b) merged.add(v);
-  return merged;
-}
-
-function setsEqual(a: ReadonlySet<string> | null, b: ReadonlySet<string> | null): boolean {
-  if (a === b) return true;
-  if (!a || !b || a.size !== b.size) return false;
-  for (const v of a) if (!b.has(v)) return false;
-  return true;
-}
-
-function nowMs(): number {
-  return typeof performance !== "undefined" ? performance.now() : Date.now();
 }

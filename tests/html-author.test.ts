@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { compileHtmlToFish } from "../src/core/html-author";
-import { applyOps } from "../src/core/ops/apply-ops";
+import { compileHtmlToFish } from "../src/plugins/_shared/agent-core/html-author";
+import { applyOps } from "../src/plugins/_shared/agent-core/ops/apply-ops";
 import { geometryReport } from "../src/core/geometry-report";
 import { laidOutDocument } from "../src/core/layout-report";
 import { LATEST_DOCUMENT_VERSION } from "../src/core/dsl/version";

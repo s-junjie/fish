@@ -2,7 +2,11 @@ import { describe, expect, it } from "vitest";
 import { createEmptyDocument } from "../src/core/data-bridge";
 import { getActivePage } from "../src/core/dsl/document-ops";
 import { layoutOf } from "../src/core/dsl/layout-flat";
+import { geometryReport } from "../src/core/geometry-report";
 import { applyOps } from "../src/plugins/_shared/agent-core/ops/apply-ops";
+import { runFlatDslBatches } from "../src/plugins/agent/engine/dsl-exec";
+import { buildLayoutWarnings } from "../src/plugins/agent/engine/layout-receipt";
+import { sanitizeForLog } from "../src/plugins/agent/engine/run-log";
 import { parseLenientToolJson } from "../src/plugins/agent/transport/tool-json";
 import type { FrameElement, TextElement } from "../src/core/dsl/types";
 
@@ -127,5 +131,161 @@ describe("Phase 0 agent-log regressions", () => {
 
     const corrupt = parseLenientToolJson('{"ops":[{"op":"patch","targetId":"unterminated');
     expect(corrupt.ok).toBe(false);
+  });
+
+  it("anchors bottom-only absolute child to bottom instead of stretching from y=0", () => {
+    const res = applyOps(createEmptyDocument(), [
+      {
+        op: "insert",
+        element: {
+          id: "screen",
+          type: "frame",
+          width: 390,
+          height: 844,
+          display: "flex",
+          "flex-direction": "column"
+        }
+      },
+      {
+        op: "insert",
+        parentId: "screen",
+        element: {
+          id: "tab",
+          type: "frame",
+          width: 390,
+          height: 86,
+          position: "absolute",
+          bottom: 0
+        }
+      }
+    ]);
+    expect(res.outcomes.every((o) => o.ok)).toBe(true);
+    const screen = getActivePage(res.doc).children[0] as FrameElement;
+    const tab = screen.children[0] as FrameElement;
+    expect(tab.y).toBe(758);
+    expect(tab.constraints).toEqual({ vertical: "bottom" });
+  });
+
+  it("keeps flex column child fit-content inside a fit-content flex row", () => {
+    const res = applyOps(createEmptyDocument(), [
+      {
+        op: "insert",
+        element: {
+          id: "stats",
+          type: "frame",
+          width: 390,
+          display: "flex",
+          "flex-direction": "row",
+          gap: 10,
+          padding: 24
+        }
+      },
+      {
+        op: "insert",
+        parentId: "stats",
+        element: {
+          id: "card",
+          type: "frame",
+          "flex-grow": 1,
+          display: "flex",
+          "flex-direction": "column",
+          gap: 6,
+          padding: 12,
+          fills: [{ type: "solid", color: "#151A21" }]
+        }
+      },
+      {
+        op: "insert",
+        parentId: "card",
+        element: {
+          id: "val",
+          type: "text",
+          content: "28",
+          "font-size": 22
+        }
+      }
+    ]);
+    expect(res.outcomes.every((o) => o.ok)).toBe(true);
+    const stats = getActivePage(res.doc).children[0] as FrameElement;
+    const card = stats.children[0] as FrameElement;
+    expect(card.sizing?.height).toBe("fit-content");
+    const warnings = buildLayoutWarnings(res.doc, new Set(["stats", "card", "val"]));
+    expect(warnings.some((w) => w.startsWith("zero-size:"))).toBe(false);
+  });
+
+  it("gives accurate hints for rect overflow and zero-size flex containers", () => {
+    const doc = createEmptyDocument();
+    doc.pages[0].children = [
+      {
+        id: "trackwrap",
+        type: "frame",
+        name: "Trackwrap",
+        x: 0,
+        y: 0,
+        width: 342,
+        height: 10,
+        children: [
+          {
+            id: "marker",
+            type: "rect",
+            name: "Marker",
+            x: 44,
+            y: -5,
+            width: 4,
+            height: 20,
+            fills: [{ type: "solid", color: "#FFFFFF" }]
+          }
+        ]
+      } as FrameElement,
+      {
+        id: "empty_flex",
+        type: "frame",
+        name: "EmptyFlex",
+        x: 0,
+        y: 100,
+        width: 100,
+        height: 0,
+        display: "flex",
+        "flex-direction": "column",
+        fills: [{ type: "solid", color: "#151A21" }],
+        children: [
+          {
+            id: "zero_child",
+            type: "rect",
+            x: 0,
+            y: 0,
+            width: 0,
+            height: 0
+          }
+        ]
+      } as FrameElement
+    ];
+    const over = geometryReport(doc).find((f) => f.kind === "overflow" && f.elementId === "marker");
+    expect(over).toBeTruthy();
+    expect(over!.message).not.toContain("200px minimum box");
+    const warnings = buildLayoutWarnings(doc, new Set(["empty_flex"]));
+    const zero = warnings.find((w) => w.startsWith("zero-size: #empty_flex"));
+    expect(zero).toBeTruthy();
+    expect(zero).not.toContain("add display: flex");
+    expect(zero).toContain("give its children explicit sizes");
+  });
+
+  it("explains text padding limitations and suppresses unresolved-child noise for failed blocks", async () => {
+    const run = await runFlatDslBatches(createEmptyDocument(), [
+      {
+        code: `#row frame { width: 200px; display: flex; flex-direction: row; children: #pill; }
+#pill text { content: 'OK'; padding: 3px 6px; }`
+      }
+    ]);
+    expect(run.failedCount).toBe(1);
+    expect(run.failed[0].error).toContain("not supported on text");
+    expect(run.failed[0].error).toContain("wrap it in a frame");
+    expect(run.failed[0].error).not.toContain('set display "flex" or "grid"');
+    expect(run.warnings.some((w) => w.includes("unresolved child #pill"))).toBe(false);
+  });
+
+  it("preserves DSL strings longer than 8000 chars in run logs", () => {
+    const longDsl = "a".repeat(12000);
+    expect(sanitizeForLog(longDsl)).toBe(longDsl);
   });
 });

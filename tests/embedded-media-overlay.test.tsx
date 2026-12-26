@@ -1,17 +1,14 @@
 import { describe, expect, it } from "vitest";
 import type { DesignDocument, FrameElement, HtmlEmbedElement, VideoElement } from "../src/core/dsl/types";
 import { identityMatrix, multiply, translation } from "../src/core/geometry/matrix";
-import { getShapeLocalPath } from "../src/core/geometry/gradient-utils";
 import { compileRenderScene } from "../src/core/engine/scene-graph";
 import {
   collectMediaItems,
   collectMountedMediaIds,
   computeMediaLayerSplit,
+  shouldAutoPlayVideo,
   shouldMountLiveHtmlEmbed
 } from "../src/ui/canvas/EmbeddedMediaOverlay";
-import { SvgHtmlEmbedNode } from "../src/ui/canvas/SvgHtmlEmbedNode";
-import { SvgVideoNode } from "../src/ui/canvas/SvgVideoNode";
-import type { NodeRenderContext } from "../src/ui/canvas/NodeRenderContext";
 import { isHeic } from "../src/core/interactions/image-loader";
 import { isDroppedMedia } from "../src/core/import/dropped-intake";
 import { injectZoomGuard } from "../src/core/interactions/html-embed-snapshot";
@@ -30,44 +27,8 @@ function makeDoc(children: DesignDocument["pages"][0]["children"]): DesignDocume
   };
 }
 
-function makeCtx(doc: DesignDocument, overrides: Partial<NodeRenderContext> = {}): NodeRenderContext {
-  return {
-    docRef: { current: doc },
-    zoom: 1,
-    rasterScale: 1,
-    worldBounds: new Map(),
-    viewportBox: null,
-    selectedIds: new Set(),
-    setSelectedIds: () => {},
-    activeTool: "select",
-    dragOverFrameId: null,
-    editingCanvasTextId: null,
-    canvasTextDraft: "",
-    setCanvasTextDraft: () => {},
-    canvasTextInputRef: { current: null },
-    onElementMouseDown: () => {},
-    onStartCanvasTextEdit: () => {},
-    onCommitCanvasText: () => {},
-    onCancelCanvasText: () => {},
-    frameTitles: true,
-    presentMode: false,
-    defsPrefix: "em_",
-    ...overrides
-  };
-}
-
-function elementsIn(vnode: any, out: any[] = []): any[] {
-  if (vnode == null || typeof vnode !== "object") return out;
-  if (typeof vnode.type === "string") out.push(vnode);
-  const children = vnode.props?.children;
-  for (const c of Array.isArray(children) ? children : [children]) {
-    elementsIn(c, out);
-  }
-  return out;
-}
-
 describe("EmbeddedMediaOverlay", () => {
-  it("collects alwaysLive html embeds and enables pointer events when interactiveMediaId matches", () => {
+  it("collects alwaysLive html embeds with exact worldMatrix", () => {
     const htmlEl: HtmlEmbedElement = {
       id: "ex_live",
       type: "html",
@@ -95,64 +56,59 @@ describe("EmbeddedMediaOverlay", () => {
       e: 0,
       f: 0
     });
-
-    const restingVnode = SvgHtmlEmbedNode({
-      el: htmlEl,
-      shapeLocalD: getShapeLocalPath(htmlEl),
-      isSelected: false,
-      ctx: makeCtx(doc),
-      onDoubleClick: () => {}
-    });
-    const restingIframe = elementsIn(restingVnode).filter((n) => n.type === "iframe")[0];
-    expect(restingIframe.props["data-html-embed-id"]).toBe("ex_live");
-    expect(restingIframe.props.style.pointerEvents).toBe("none");
-
-    const activeVnode = SvgHtmlEmbedNode({
-      el: htmlEl,
-      shapeLocalD: getShapeLocalPath(htmlEl),
-      isSelected: true,
-      ctx: makeCtx(doc, { selectedIds: new Set(["ex_live"]), interactiveMediaId: "ex_live" }),
-      onDoubleClick: () => {}
-    });
-    const activeIframe = elementsIn(activeVnode).filter((n) => n.type === "iframe")[0];
-    expect(activeIframe.props.style.pointerEvents).toBe("auto");
-    expect(elementsIn(activeVnode).filter((n) => n.type === "path" && n.props["data-hit"] === "true")).toHaveLength(0);
   });
 
-  it("enables pointer events on selected video controls when interactiveMediaId matches", () => {
-    const videoEl: VideoElement = {
-      id: "vid_1",
+  it("gates video autoplay to presentMode or idle canvas selection", () => {
+    const autoVid: VideoElement = {
+      id: "vid_auto",
       type: "video",
-      name: "Clip",
-      x: 40,
-      y: 80,
+      name: "Auto",
+      x: 0,
+      y: 0,
       width: 480,
       height: 270,
       assetId: "asset_vid",
-      controls: true
+      autoplay: true
     };
-    const doc = makeDoc([videoEl]);
-    const resolveAssetUri = (id: string) => (id === "asset_vid" ? "blob:clip" : undefined);
+    const manualVid: VideoElement = { ...autoVid, id: "vid_manual", autoplay: false };
+    const doc: DesignDocument = {
+      ...makeDoc([autoVid]),
+      assets: [{ id: "asset_vid", name: "clip.mp4", uri: "https://example.com/clip.mp4" }]
+    };
 
-    const unselected = SvgVideoNode({
-      el: videoEl,
-      shapeLocalD: getShapeLocalPath(videoEl),
-      resolveAssetUri,
-      ctx: makeCtx(doc),
-      onDoubleClick: () => {}
-    });
-    expect(elementsIn(unselected).filter((n) => n.type === "video")[0].props.style.pointerEvents).toBe("none");
-    expect(elementsIn(unselected).filter((n) => n.type === "path" && n.props["data-hit"] === "true")).toHaveLength(1);
+    expect(shouldAutoPlayVideo(autoVid, { presentMode: true })).toBe(true);
+    expect(shouldAutoPlayVideo(manualVid, { presentMode: true })).toBe(false);
+    expect(shouldAutoPlayVideo(autoVid, { presentMode: false, isSelected: false, isInteractive: false })).toBe(false);
+    expect(shouldAutoPlayVideo(autoVid, { presentMode: false, isSelected: true, isInteractive: false })).toBe(true);
+    expect(shouldAutoPlayVideo(autoVid, { presentMode: false, isSelected: false, isInteractive: true })).toBe(true);
+    expect(shouldAutoPlayVideo(autoVid, { presentMode: false, isSelected: true, isGesturing: true })).toBe(false);
+    expect(shouldAutoPlayVideo(autoVid, { presentMode: true, isSelected: false, isGesturing: true })).toBe(true);
 
-    const selected = SvgVideoNode({
-      el: videoEl,
-      shapeLocalD: getShapeLocalPath(videoEl),
-      resolveAssetUri,
-      ctx: makeCtx(doc, { selectedIds: new Set(["vid_1"]), interactiveMediaId: "vid_1" }),
-      onDoubleClick: () => {}
-    });
-    expect(elementsIn(selected).filter((n) => n.type === "video")[0].props.style.pointerEvents).toBe("auto");
-    expect(elementsIn(selected).filter((n) => n.type === "path" && n.props["data-hit"] === "true")).toHaveLength(0);
+    expect(
+      collectMountedMediaIds(doc.pages[0].children, doc, {
+        presentMode: false,
+        zoom: 1,
+        selectedIds: new Set(),
+        interactiveMediaId: null
+      })
+    ).toBeNull();
+    expect(
+      collectMountedMediaIds(doc.pages[0].children, doc, {
+        presentMode: false,
+        zoom: 1,
+        selectedIds: new Set(["vid_auto"]),
+        interactiveMediaId: null
+      })
+    ).toEqual(new Set(["vid_auto"]));
+    expect(
+      collectMountedMediaIds(doc.pages[0].children, doc, {
+        presentMode: false,
+        zoom: 1,
+        selectedIds: new Set(["vid_auto"]),
+        interactiveMediaId: null,
+        isGesturing: true
+      })
+    ).toBeNull();
   });
 
   it("collects ancestor clips for nested html embeds and skips hidden nodes", () => {

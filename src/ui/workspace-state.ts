@@ -87,7 +87,6 @@ export const rightPanelPlacement = signal<PanelPlacement>(readPlacement(KEYS.rig
 export const rightPanelPos = signal<PanelPos | null>(readStorage(KEYS.rightPos) ? readPos(KEYS.rightPos, { x: 0, y: FLOATING_TOP_OFFSET }) : null);
 
 export const contextualCardOpen = signal<boolean>(readBool(KEYS.ctxOpen, true));
-export const contextualCardPinned = signal<boolean>(false);
 export const contextualCardPos = signal<PanelPos | null>(null);
 
 export const canvasElementDragging = signal<boolean>(false);

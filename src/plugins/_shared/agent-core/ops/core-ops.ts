@@ -59,10 +59,12 @@ export type OpHandler = (ctx: {
   fail: (detail: string, id?: string) => OpStepResult;
 }) => OpStepResult | null;
 
+const EDGE_ANCHOR_KEYS: ReadonlySet<string> = new Set(["right", "bottom", "inset"]);
+
 function needsNormalization(el: Record<string, unknown>): boolean {
   for (const [key, value] of Object.entries(el)) {
     const canon = canonicalKey(key);
-    if (CSS_PATCH_SPELLINGS.has(canon)) return true;
+    if (CSS_PATCH_SPELLINGS.has(canon) || EDGE_ANCHOR_KEYS.has(canon)) return true;
     if (STRING_LENGTH_AXES.has(canon) && typeof value === "string") return true;
     if (hasTokenRef(value) || hasVarCallInValue(value)) return true;
   }
@@ -288,7 +290,7 @@ export function applyPatchOp(
       return { doc, outcome: { op: "patch", ok: true, detail: "children already match (unchanged)", id: targetId } };
     }
   }
-  const unreadable = target ? unknownAuthoredKey(props, target.type) : null;
+  const unreadable = target ? unknownAuthoredKey(props, target.type, { allowAssetFillPatch: true }) : null;
   if (unreadable) return { doc, outcome: { op: "patch", ok: false, detail: unreadable, id: targetId } };
   const propCanon = new Set(Object.keys(props).map(canonicalKey));
   if (
@@ -322,6 +324,7 @@ export function applyPatchOp(
       normalizePatchedElement(prepared.element, parentLayout, vars, {
         tokens: doc.tokens,
         modes: doc,
+        parentSizing: parent?.sizing ?? null,
         parentBox: parentBoxOf(parent, parentLayout),
         onRepair: (repair) => tokenRepairs.push(repair)
       }),
@@ -422,6 +425,7 @@ function applyOne(doc: DesignDocument, raw: unknown, extra?: OpHandler): OpStepR
       const replacement = normalizePatchedElement(foldAuthoredSubtree({ ...element, id: targetId }, "/replace", tokenRepairs), parentLayout, vars, {
         tokens: doc.tokens,
         modes: doc,
+        parentSizing: parent?.sizing ?? null,
         parentBox: parentBoxOf(parent, parentLayout),
         onRepair: (repair) => tokenRepairs.push(repair)
       });
@@ -518,6 +522,7 @@ function applyOne(doc: DesignDocument, raw: unknown, extra?: OpHandler): OpStepR
         ? normalizePatchedElement(rawPlaced as unknown as Record<string, unknown>, parentLayout, vars, {
             tokens: doc.tokens,
             modes: doc,
+            parentSizing: parent?.sizing ?? null,
             parentBox: parentBoxOf(parent, parentLayout),
             onRepair: (repair) => tokenRepairs.push(repair)
           })

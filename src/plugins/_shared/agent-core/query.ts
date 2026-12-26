@@ -9,6 +9,7 @@ export interface NodeQueryFilter {
   name?: string;
   nameExact?: boolean;
   parentId?: string;
+  componentId?: string;
   pageId?: string;
   directChildren?: boolean;
   fill?: string;
@@ -22,6 +23,13 @@ export interface NodeQueryFilter {
   groupBy?: QueryGroupBy;
   fields?: QueryField[];
   limit?: number;
+  offset?: number;
+}
+
+export interface QueryNodesResult {
+  hits: QueryNodeHit[];
+  totalCount: number;
+  truncated: boolean;
 }
 
 export interface QueryNodeHit {
@@ -280,6 +288,7 @@ function walkMatchingNodes(
   const fillTokens = filter.fill ? resolveTokenIds(doc, filter.fill) : null;
   const tokenSet = filter.tokenId ? resolveTokenIds(doc, filter.tokenId) : null;
   const textNeedle = filter.textContains ? filter.textContains.toLowerCase() : null;
+  const componentTargetIds = filter.componentId ? resolveComponentTargetIds(doc, filter.componentId) : null;
   const fontSizeRule: number | { min?: number; max?: number } | undefined =
     filter.fontSize !== undefined
       ? filter.fontSize
@@ -296,6 +305,10 @@ function walkMatchingNodes(
       if (count >= maxHits) return;
       let ok = true;
       if (types && !types.has(el.type)) ok = false;
+      if (ok && componentTargetIds) {
+        const instCid = el.type === "instance" ? (el as InstanceElement).componentId : undefined;
+        if (!instCid || !componentTargetIds.has(instCid)) ok = false;
+      }
       if (ok && nameMatches && !nameMatches(String(el.name ?? ""))) ok = false;
       if (ok && filter.fill && fillTokens && !matchesFill(el, filter.fill, fillTokens)) ok = false;
       if (ok && tokenSet && !matchesToken(el, tokenSet)) ok = false;
@@ -311,8 +324,17 @@ function walkMatchingNodes(
         onMatch(el, parentId, ancestors);
       }
       if (!filter.directChildren) {
-        const children = (el as { children?: DesignElement[] }).children;
-        if (children?.length) walk(children, el.id, [...ancestors, String(el.name ?? "") || el.id]);
+        const ownChildren = (el as { children?: DesignElement[] }).children;
+        if (ownChildren?.length) {
+          walk(ownChildren, el.id, [...ancestors, String(el.name ?? "") || el.id]);
+        } else if (el.type === "instance") {
+          const inst = el as InstanceElement;
+          const master = findMasterComponent(doc, inst.componentId) as ComponentElement | null;
+          const derived = master ? resolveInstanceChildren(inst, master) : [];
+          if (derived.length > 0) {
+            walk(derived, el.id, [...ancestors, String(el.name ?? "") || el.id]);
+          }
+        }
       }
     }
   };
@@ -320,12 +342,36 @@ function walkMatchingNodes(
   walk(roots, rootParentId, rootPath);
 }
 
-export function queryNodes(doc: DesignDocument, filter: NodeQueryFilter = {}): QueryNodeHit[] {
+function resolveComponentTargetIds(doc: DesignDocument, targetId: string): Set<string> {
+  const clean = targetId.startsWith("#") ? targetId.slice(1) : targetId;
+  const ids = new Set<string>([clean]);
+  const scan = (els: readonly DesignElement[]) => {
+    for (const el of els) {
+      if (el.id === clean && el.type === "componentSet") {
+        for (const child of (el as { children?: DesignElement[] }).children ?? []) {
+          if (child.type === "component") ids.add(child.id);
+        }
+      }
+      const kids = (el as { children?: DesignElement[] }).children;
+      if (kids?.length) scan(kids);
+    }
+  };
+  for (const page of doc.pages ?? []) scan(page.children ?? []);
+  if (!doc.pages?.length) scan(getActivePage(doc).children ?? []);
+  return ids;
+}
+
+export function queryNodesWithMeta(doc: DesignDocument, filter: NodeQueryFilter = {}): QueryNodesResult {
   const limit = Math.max(1, Math.min(500, filter.limit ?? 100));
+  const offset = Math.max(0, Math.floor(filter.offset ?? 0));
   const includeFill = Boolean(filter.unlinkedFills || filter.fields?.includes("fill"));
   const includeStroke = Boolean(filter.unlinkedStrokes || filter.fields?.includes("stroke"));
   const hits: QueryNodeHit[] = [];
-  walkMatchingNodes(doc, filter, limit, (el, parentId, path) => {
+  let totalCount = 0;
+  walkMatchingNodes(doc, filter, Number.MAX_SAFE_INTEGER, (el, parentId, path) => {
+    const idx = totalCount;
+    totalCount += 1;
+    if (idx < offset || hits.length >= limit) return;
     const hit: QueryNodeHit = {
       id: el.id,
       name: String(el.name ?? ""),
@@ -352,7 +398,11 @@ export function queryNodes(doc: DesignDocument, filter: NodeQueryFilter = {}): Q
     }
     hits.push(hit);
   });
-  return hits;
+  return { hits, totalCount, truncated: offset + hits.length < totalCount };
+}
+
+export function queryNodes(doc: DesignDocument, filter: NodeQueryFilter = {}): QueryNodeHit[] {
+  return queryNodesWithMeta(doc, filter).hits;
 }
 
 export function projectQueryHits(

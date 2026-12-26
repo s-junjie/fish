@@ -14,8 +14,19 @@ interface SubtreeShape {
 }
 
 const REUSABLE_TYPES = new Set(["component", "componentSet", "instance"]);
+const PRIMITIVE_DECOR_TYPES = new Set(["frame", "rect", "ellipse", "line", "arrow", "star", "polygon"]);
 const MIN_NODES = 2;
 const MAX_SUGGESTIONS_PER_PAGE = 4;
+
+function isPrimitiveDecorSubtree(el: DesignElement): boolean {
+  if (!PRIMITIVE_DECOR_TYPES.has(el.type)) return false;
+  const rec = el as unknown as Record<string, unknown>;
+  if (Array.isArray(rec.interactions) && rec.interactions.length > 0) return false;
+  if (Array.isArray(rec.fills) && (rec.fills as Array<{ type?: string }>).some((f) => f?.type === "image")) {
+    return false;
+  }
+  return childrenOf(el).every(isPrimitiveDecorSubtree);
+}
 
 function childrenOf(el: DesignElement): DesignElement[] {
   const children = (el as { children?: unknown }).children;
@@ -89,6 +100,8 @@ function collectPageSuggestions(page: Page, out: ReuseSuggestion[]): void {
     .filter((group) => {
       const count = group.occurrences.length;
       if (count < 2) return false;
+      const decorativeOnly = group.occurrences.every((occ) => isPrimitiveDecorSubtree(occ.node));
+      if (decorativeOnly) return group.size >= 6 && count >= 4;
       return group.size >= 4 || (group.size === 3 && count >= 4);
     })
     .sort((a, b) => b.size * b.occurrences.length - a.size * a.occurrences.length || b.size - a.size);

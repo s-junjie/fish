@@ -1,7 +1,7 @@
 import { layoutOf } from "../src/core/dsl/layout-flat";
 import { getActivePage } from "../src/core/dsl/document-ops";
 import { describe, it, expect } from "vitest";
-import { applyOps } from "../src/core/ops/apply-ops";
+import { applyOps } from "../src/plugins/_shared/agent-core/ops/apply-ops";
 import { normalizeDesignDocument } from "../src/core/dsl/normalize";
 import { resetInstance } from "../src/core/interactions/component-ops";
 import type { DesignDocument, DesignElement, InstanceElement, PathElement } from "../src/core/dsl/types";

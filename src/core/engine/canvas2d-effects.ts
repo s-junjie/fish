@@ -270,17 +270,43 @@ export function paintDropShadows(
     );
     const bm = mapShadowBlendMode(sh.blendMode);
     const needsKnockout = knockOutBase || Boolean(bm);
+    const color = sh.color || "rgba(0,0,0,0.25)";
+
+    if (
+      blur < 0.25 &&
+      !needsKnockout &&
+      options?.opaqueBaseFill !== false &&
+      spread >= 0 &&
+      (spread < 0.25 || (Math.abs(ox) < 0.25 && Math.abs(oy) < 0.25))
+    ) {
+      ctx.save();
+      if (bm) ctx.globalCompositeOperation = bm;
+      const dxW = Number(sh.offset?.x) || 0;
+      const dyW = Number(sh.offset?.y) || 0;
+      if (dxW !== 0 || dyW !== 0) ctx.translate(dxW, dyW);
+      if (spread >= 0.25) {
+        ctx.strokeStyle = color;
+        ctx.lineWidth = spread * 2;
+        ctx.lineJoin = "round";
+        ctx.stroke(path);
+      } else {
+        ctx.fillStyle = color;
+        ctx.fill(path, fillRule);
+      }
+      ctx.restore();
+      continue;
+    }
+
     const isLargeBlur = blur > 20;
     const needsOffscreen =
       isLargeBlur || needsKnockout || Math.abs(spread) > 0.25 || options?.opaqueBaseFill === false || hasRotationOrFlip;
-    const color = sh.color || "rgba(0,0,0,0.25)";
 
     if (needsOffscreen && w > 0 && h > 0 && typeof ctx.getTransform === "function") {
       const cappedBlur = Math.min(MAX_SHADOW_BLUR_PX, blur);
       const padWorld = Math.ceil((cappedBlur * 2.5) / Math.max(0.1, worldScale) + Math.max(Math.abs(Number(sh.offset?.x) || 0), Math.abs(Number(sh.offset?.y) || 0)) + Math.abs(spread) + 12);
       const totalW = w + padWorld * 2;
       const totalH = h + padWorld * 2;
-      const maxDim = isLargeBlur ? 512 : 2048;
+      const maxDim = isLargeBlur ? 512 : blur >= 4 ? 1024 : 2048;
       const desiredBlurScale = isLargeBlur ? (20 / Math.max(1, blur)) * worldScale : worldScale;
       const fitScale = Math.max(
         1 / Math.max(1, totalW, totalH),
@@ -351,7 +377,7 @@ export function paintDropShadows(
           }
           dctx.restore();
 
-          if (cacheKey && bw * bh * 4 <= 2 * 1024 * 1024) {
+          if (cacheKey && bw * bh * 4 <= 4 * 1024 * 1024) {
             const cachedSurf = makeShadowCanvas(bw, bh);
             if (cachedSurf) {
               cachedSurf.ctx.drawImage(shadowBuf.canvas as CanvasImageSource, 0, 0, bw, bh, 0, 0, bw, bh);
@@ -486,7 +512,7 @@ export function paintInnerShadows(
           dctx.drawImage(buf.canvas as CanvasImageSource, 0, 0, bw, bh, -offShift, 0, bw, bh);
           dctx.restore();
 
-          if (cacheKey && bw * bh * 4 <= 2 * 1024 * 1024) {
+          if (cacheKey && bw * bh * 4 <= 4 * 1024 * 1024) {
             const cachedSurf = makeShadowCanvas(bw, bh);
             if (cachedSurf) {
               cachedSurf.ctx.drawImage(shadowBuf.canvas as CanvasImageSource, 0, 0, bw, bh, 0, 0, bw, bh);

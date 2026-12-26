@@ -103,21 +103,6 @@ export function canVerify(): boolean {
   return typeof globalThis.crypto?.subtle?.importKey === "function";
 }
 
-export function isOpaqueOrigin(): boolean {
-  try {
-    if (typeof location !== "undefined" && location.protocol === "file:") return true;
-    const origin =
-      typeof self !== "undefined" && typeof self.origin === "string"
-        ? self.origin
-        : typeof location !== "undefined"
-          ? location.origin
-          : "null";
-    return origin === "null";
-  } catch {
-    return true;
-  }
-}
-
 export function isEmbedded(): boolean {
   try {
     return typeof self !== "undefined" && typeof top !== "undefined" && self !== top;

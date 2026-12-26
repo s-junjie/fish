@@ -15,7 +15,9 @@ export class TransportError extends Error {
 }
 
 const MAX_ATTEMPTS = 3;
-const IDLE_TIMEOUT_MS = 240_000;
+const FETCH_TIMEOUT_MS = 120_000;
+const INITIAL_TIMEOUT_MS = 120_000;
+const STREAM_STALL_TIMEOUT_MS = 75_000;
 
 export async function readJsonWithStatus(
   url: string,
@@ -87,12 +89,27 @@ export async function streamSse(
 
   try {
     for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
-      const attemptInit: RequestInit = { ...init, signal: controller.signal };
+      const attemptController = new AbortController();
+      const onStreamAbort = () => attemptController.abort();
+      if (controller.signal.aborted) attemptController.abort();
+      else controller.signal.addEventListener("abort", onStreamAbort, { once: true });
+      let fetchTimedOut = false;
+      const fetchTimer = setTimeout(() => {
+        fetchTimedOut = true;
+        attemptController.abort();
+      }, FETCH_TIMEOUT_MS);
+      const attemptInit: RequestInit = { ...init, signal: attemptController.signal };
       try {
         res = await fetch(url, attemptInit);
       } catch (err) {
+        clearTimeout(fetchTimer);
+        controller.signal.removeEventListener("abort", onStreamAbort);
         if (callerSignal?.aborted) throw new DOMException("Aborted", "AbortError");
-        const message = err instanceof Error ? err.message : String(err);
+        const message = fetchTimedOut
+          ? "Request timed out waiting for provider response"
+          : err instanceof Error
+            ? err.message
+            : String(err);
         lastError = message;
         if (attempt < MAX_ATTEMPTS - 1) {
           await sleepAbortable(retryDelayMs(null, attempt), callerSignal);
@@ -100,16 +117,19 @@ export async function streamSse(
         }
         throw new TransportError(message, undefined, true);
       }
+      clearTimeout(fetchTimer);
       if (isRetryableStatus(res.status)) {
         if (res.status === 429) {
           const bodyText = typeof res.clone === "function" ? await res.clone().text().catch(() => "") : "";
           if (isQuotaErrorMessage(bodyText)) {
+            controller.signal.removeEventListener("abort", onStreamAbort);
             throw new TransportError(extractErrorMessage(bodyText, res.status), res.status, false);
           }
         }
         if (attempt < MAX_ATTEMPTS - 1) {
           const delay = retryDelayMs(res, attempt);
           await res.body?.cancel?.().catch(() => {});
+          controller.signal.removeEventListener("abort", onStreamAbort);
           res = null;
           await sleepAbortable(delay, callerSignal);
           continue;
@@ -133,13 +153,14 @@ export async function streamSse(
     let currentEvent = "message";
     let dataLines: string[] = [];
     let idleExpired = false;
+    let sawEvent = false;
     let idleTimer: ReturnType<typeof setTimeout> | null = null;
-    const armIdle = () => {
+    const armIdle = (timeoutMs: number) => {
       if (idleTimer !== null) clearTimeout(idleTimer);
       idleTimer = setTimeout(() => {
         idleExpired = true;
         controller.abort();
-      }, IDLE_TIMEOUT_MS);
+      }, timeoutMs);
     };
     const disarmIdle = () => {
       if (idleTimer !== null) {
@@ -158,21 +179,30 @@ export async function streamSse(
       currentEvent = "message";
       dataLines = [];
       if (data === "[DONE]") return;
+      sawEvent = true;
+      armIdle(STREAM_STALL_TIMEOUT_MS);
       onEvent({ event: ev, data });
     };
 
     try {
+      armIdle(INITIAL_TIMEOUT_MS);
       while (true) {
-        armIdle();
         let chunk: ReadableStreamReadResult<Uint8Array>;
         try {
           chunk = await reader.read();
         } catch (err) {
           if (callerSignal?.aborted) throw new DOMException("Aborted", "AbortError");
-          if (idleExpired) throw new TransportError("Stream timed out waiting for response data", undefined, true);
+          if (idleExpired) {
+            throw new TransportError(
+              sawEvent
+                ? "Stream stalled waiting for next token from provider"
+                : "Stream timed out waiting for response data",
+              undefined,
+              true
+            );
+          }
           throw new TransportError(err instanceof Error ? err.message : String(err), undefined, true);
         }
-        disarmIdle();
         const { done, value } = chunk;
         if (done) break;
         buffer += decoder.decode(value, { stream: true });

@@ -24,7 +24,7 @@ function annotateModel(
 
 export function inferContextWindow(provider: ProviderId, modelId: string): number {
   const id = modelId.toLowerCase();
-  if (/gemini-(?:2|3|4)/.test(id) || provider === "gemini") return 1_000_000;
+  if (/gemini/i.test(id) || provider === "gemini") return 1_000_000;
   if (/claude/.test(id) || provider === "anthropic") return 200_000;
   return 128_000;
 }

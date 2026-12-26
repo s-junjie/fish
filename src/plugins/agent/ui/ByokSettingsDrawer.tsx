@@ -303,14 +303,14 @@ export function ByokSettingsDrawer({
   if (editingId === null) {
     return (
       <div className="flex-1 min-h-0 overflow-y-auto p-3 flex flex-col gap-3 font-sans bg-panel">
-        <div className="flex items-center justify-between gap-2 pb-2 border-b border-rule">
+        <div className="shrink-0 flex items-center justify-between gap-2 pb-2 border-b border-rule">
           <span className="text-displaySm text-ink">{strings.byokTitle}</span>
           <Button variant="ghost" size="text" onClick={onClose}>
             {strings.backToChat}
           </Button>
         </div>
 
-        <div className="flex flex-col gap-1.5" data-provider-list="true">
+        <div className="shrink-0 flex flex-col gap-1.5" data-provider-list="true">
           {profiles.map((p) => {
             const isEnabled = isProfileEnabled(p);
             const isAcp = isAcpProfile(p);
@@ -333,7 +333,7 @@ export function ByokSettingsDrawer({
                 key={p.profileId}
                 data-provider-row={p.profileId}
                 data-enabled={isEnabled ? "true" : "false"}
-                className={`group rounded-ctl border border-rule hover:border-rule-strong bg-surface px-2.5 h-10 flex items-center justify-between gap-2 transition-colors${
+                className={`group shrink-0 rounded-ctl border border-rule hover:border-rule-strong bg-surface px-2.5 h-10 flex items-center justify-between gap-2 transition-colors${
                   isEnabled ? "" : " opacity-60"
                 }`}
               >
@@ -392,7 +392,7 @@ export function ByokSettingsDrawer({
           type="button"
           data-add-provider="true"
           onClick={startAdd}
-          className="h-9 px-3 rounded-ctl border border-dashed border-rule-strong hover:border-brand text-ui text-ink-dim hover:text-ink flex items-center justify-center gap-1.5 transition-colors"
+          className="h-9 shrink-0 px-3 rounded-ctl border border-dashed border-rule-strong hover:border-brand text-ui text-ink-dim hover:text-ink flex items-center justify-center gap-1.5 transition-colors"
         >
           <PlusGlyph size={12} />
           <span>{strings.addProvider}</span>
@@ -422,7 +422,7 @@ export function ByokSettingsDrawer({
 
   return (
     <div className="flex-1 min-h-0 overflow-y-auto p-3 flex flex-col gap-2.5 font-sans bg-panel">
-      <div className="flex items-center justify-between gap-2 pb-1 border-b border-rule">
+      <div className="shrink-0 flex items-center justify-between gap-2 pb-1 border-b border-rule">
         <span className="text-displaySm text-ink">{formTitle}</span>
         <Button
           variant="boxed"

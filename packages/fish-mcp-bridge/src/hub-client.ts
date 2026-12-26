@@ -106,9 +106,3 @@ export async function requestOpen(
     error?: string;
   };
 }
-
-export async function pairToken(port: number): Promise<{ endpoint: string; port: number; token: string }> {
-  const res = await fetch(`http://127.0.0.1:${port}/api/pair`, { method: "POST" });
-  if (!res.ok) throw new Error(`pairing failed (${res.status})`);
-  return (await res.json()) as { endpoint: string; port: number; token: string };
-}

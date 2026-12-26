@@ -62,6 +62,14 @@ function* transformFunctions(raw: string): Generator<{ name: string; args: strin
   }
 }
 
+function translatePct(raw: unknown): number | undefined {
+  if (typeof raw !== "string") return undefined;
+  const m = /^([+-]?(?:\d+\.?\d*|\.\d+))%$/.exec(raw.trim());
+  if (!m) return undefined;
+  const n = Number(m[1]) / 100;
+  return Number.isFinite(n) ? n : undefined;
+}
+
 export interface TransformRead {
   rotation?: number;
   flipX?: boolean;
@@ -73,6 +81,8 @@ export interface TransformRead {
   perspective?: number;
   offsetX?: number;
   offsetY?: number;
+  translateXPct?: number;
+  translateYPct?: number;
   unsupported: string[];
 }
 
@@ -184,22 +194,39 @@ export function readTransform(el: Record<string, unknown>, onUnsupported: (what:
       }
       case "translatex": {
         const tx = translateLengthPx(args[0]);
-        if (tx !== undefined) read.offsetX = round((read.offsetX ?? 0) + tx);
-        else read.unsupported.push(name);
+        if (tx !== undefined) {
+          read.offsetX = round((read.offsetX ?? 0) + tx);
+        } else {
+          const pct = translatePct(args[0]);
+          if (pct !== undefined) read.translateXPct = (read.translateXPct ?? 0) + pct;
+          else read.unsupported.push(name);
+        }
         break;
       }
       case "translatey": {
         const ty = translateLengthPx(args[0]);
-        if (ty !== undefined) read.offsetY = round((read.offsetY ?? 0) + ty);
-        else read.unsupported.push(name);
+        if (ty !== undefined) {
+          read.offsetY = round((read.offsetY ?? 0) + ty);
+        } else {
+          const pct = translatePct(args[0]);
+          if (pct !== undefined) read.translateYPct = (read.translateYPct ?? 0) + pct;
+          else read.unsupported.push(name);
+        }
         break;
       }
       case "translate": {
         const tx = translateLengthPx(args[0]);
-        const ty = args.length > 1 ? translateLengthPx(args[1]) : 0;
-        if (tx !== undefined && ty !== undefined) {
-          read.offsetX = round((read.offsetX ?? 0) + tx);
-          if (args.length > 1) read.offsetY = round((read.offsetY ?? 0) + ty);
+        const txPct = tx === undefined ? translatePct(args[0]) : undefined;
+        const hasY = args.length > 1;
+        const ty = hasY ? translateLengthPx(args[1]) : 0;
+        const tyPct = hasY && ty === undefined ? translatePct(args[1]) : undefined;
+        const okX = tx !== undefined || txPct !== undefined;
+        const okY = !hasY || ty !== undefined || tyPct !== undefined;
+        if (okX && okY) {
+          if (tx !== undefined) read.offsetX = round((read.offsetX ?? 0) + tx);
+          if (txPct !== undefined) read.translateXPct = (read.translateXPct ?? 0) + txPct;
+          if (hasY && ty !== undefined) read.offsetY = round((read.offsetY ?? 0) + ty);
+          if (hasY && tyPct !== undefined) read.translateYPct = (read.translateYPct ?? 0) + tyPct;
         } else {
           read.unsupported.push(name);
         }
@@ -217,7 +244,7 @@ export function absorbTransform(
   base: Record<string, unknown>,
   path: string,
   repairs: NormalizationRepair[]
-): void {
+): { translateXPct?: number; translateYPct?: number } {
   const unsupported: string[] = [];
   const read = readTransform(el, (what) => unsupported.push(what));
 
@@ -252,6 +279,10 @@ export function absorbTransform(
       message: `transform functions with no DSL field were skipped: ${refused.join(", ")}`
     });
   }
+  return {
+    ...(read.translateXPct !== undefined ? { translateXPct: read.translateXPct } : {}),
+    ...(read.translateYPct !== undefined ? { translateYPct: read.translateYPct } : {})
+  };
 }
 
 const SKEW_LIMIT = 89;

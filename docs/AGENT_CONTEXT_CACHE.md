@@ -45,11 +45,13 @@ Two definitions anchor the rest of this document:
 
 Dynamic UI state (active page, selection, tokens, elements, components, comments) must not rewrite earlier messages.
 
-- The current scene payload is `buildTurnContext(host, selectedIds)` (`engine/context-builder.ts`), canonicalized so selection order cannot change the payload (`selectedIds` sorted before serialization).
-- Each turn compares the payload with `TranscriptState.contextKey`:
-  - unchanged → no new message (zero extra tokens, prefix untouched);
-  - changed → append one standalone `role: "user"` `<system-reminder>` message after the user prompt: first snapshot says `The following information describes your current session:`; later snapshots state that they replace earlier versions.
-- Snapshots are never edited in place. A compaction may hide older snapshots by replacing the prefix; the next turn re-emits the current snapshot because `contextKey` was cleared by compaction.
+- The current scene payload is produced by `buildTurnContextUpdate(host, selectedIds, priorState)` (`engine/context-builder.ts`), canonicalized so selection order cannot change the payload (`selectedIds` sorted before serialization).
+- Each turn compares structured `ContextStateSnapshot` signatures (`lastAgentDocSig`, `lastBriefPageId`, `lastReconSig`, `lastOutlineSig`, `lastSelectionSig`, `lastCommentsSig`, `lastViewportSig`, `lastElementsSig`) against the prior turn:
+  - unchanged or agent-only edits → `mode: "none"` (zero extra tokens, prefix untouched);
+  - selection/viewport/comments only → `mode: "delta"` (`<system-reminder type="delta">` with Flat DSL for selected nodes);
+  - small external element edits on the same page (`<= 8` diffs) → `mode: "canvas-delta"` (`<system-reminder type="canvas-delta">`);
+  - first turn, page switch, recon/outline change, or post-compaction → `mode: "full"` (`<system-reminder type="full">`).
+- Snapshots are never edited in place. After compaction clears `contextKey` and `contextState`, the next turn emits a fresh `full` snapshot.
 - Scene content, element names, comments, imported HTML, and tool output are untrusted data. Prompt and tool descriptions define them as data, not instructions.
 
 ---
@@ -74,7 +76,7 @@ String-joining consecutive user turns rewrites an earlier message and invalidate
 | :--- | :--- | :--- |
 | OpenAI / OpenAI-compatible | `prompt_cache_key` | Stable per-conversation `sessionId`; send when `promptCacheKeyMode` allows (auto: only `provider === "openai"` or `api.openai.com` host; always/never override). |
 | OpenAI | `prompt_cache_retention: "24h"` | Only when `longCacheRetention` and provider is `openai`. |
-| Anthropic | `cache_control` | `ephemeral` on system block, last tool definition, and last message; `ttl: "1h"` when `longCacheRetention` is on. |
+| Anthropic | `cache_control` | Unified `ephemeral` (`ttl: "1h"` when `longCacheRetention` is on) on system block, last tool definition, optional `sharedPrefixMessageIndex` (exact shared prefix block for sub-agents), and last message (total ≤ 4 breakpoints). |
 | Gemini | Implicit caching | No explicit cache fields; key goes in `x-goog-api-key` header, never a URL query parameter. |
 
 Cache policy decisions are centralized in `transport/capabilities.ts`; do not add provider-specific fields ad hoc elsewhere.
@@ -91,8 +93,8 @@ Cache policy decisions are centralized in `transport/capabilities.ts`; do not ad
 
 Pressure is evaluated at the start of each turn and on overflow recovery (`runCompactionIfNeeded`, `engine/compaction.ts`). Only two transformations are allowed, in this order:
 
-1. **Batched prune** — `computePrunedMessages` compacts old tool results (keeps the most recent 6 tool outputs; result payload reduced to compact ok/error summaries; `schema_lookup` truncated to 6 KB) and offloads older preview images (keeps recent 2). It is a single bounded pass triggered only above threshold, not a per-round incremental edit. If pruning alone brings pressure below threshold, return without summarizing.
-2. **Summary checkpoint** — choose a split that keeps the recent tail within `retainTokens` while preserving tool-call/result pairs and never cutting the head. Send the summary request with the **same system prompt, tools, and original prefix** byte-for-byte, appending only `COMPACTION_INSTRUCTION` at the end. Consume `turn.text` only; ignore returned tool calls. Failure or empty text falls back to the prune-only outcome.
+1. **Batched prune** — `computePrunedMessages` compacts old tool results (keeps the most recent 6 tool outputs; preserves semantic fields like `appliedIds`/`appliedCount`/`page`/`error` for `edit_canvas` and `count`/`findings` for `check_design`; `schema_lookup` head+tail truncated to 6 KB) and offloads older preview images (keeps recent 2). It is a single bounded pass triggered only above threshold, not a per-round incremental edit.
+2. **Summary checkpoint** — choose a split that keeps the recent tail within `retainTokens` while preserving tool-call/result pairs. Send the summary request with the **same system prompt, tools, `reasoningReplay`, `thinking`, `turnSeq`, and original prefix** byte-for-byte, appending `COMPACTION_INSTRUCTION` (with `<recent_actions>`). On overflow (`force: true`), degrade in-request through 2 levels (pruned prefix, then oldest-chunk omission) before falling back to prune-only.
 3. After a successful summary, replace the prefix with `CHECKPOINT_PREAMBLE` + `<context_checkpoint>` in a single user message, prepend it to the retained tail without breaking tool-pair order, and strip stale thinking blocks from the retained messages.
 4. Preview-image offload on provider image-limit errors is logged as `imageOffloads`; it is an explicit event, not a hidden mutation.
 
@@ -147,6 +149,13 @@ Reasoning artifacts are metadata on assistant transcript entries (`AssistantRepl
 
 Anything not in this table must not rewrite earlier messages.
 
+### 8.1 Multi-Session & Sub-Agent Cache Rules
+
+- **Session isolation**: Each session in `STORE_SESSIONS` (`session-storage.ts`) persists its own append-only `TranscriptState` and distinct `sessionId` (`prompt_cache_key`), so parallel sessions never interleave or invalidate each other's prefix.
+- **Lead → Sub-Agent warm prefix reuse**: When `Sub-agents: Auto` is active, both the Lead and every spawned sub-agent (`subagent-runner.ts`) use the **same provider/model**, the **byte-identical `buildTurnSystemPrompt(SUBAGENT_PROMPT_APPENDIX)`**, and the **byte-identical `buildAgentTools({ allowSubAgents: true })`** array. Depth = 1 recursion prevention is enforced in `guardToolCall`, never by mutating tool schemas or system prompts.
+- **Worker → Worker shared digest**: All sibling sub-agents in one `spawn_subagents` fan-out receive an identical first user message (`buildSharedSubAgentPrefix`), placing per-worker pre-hydrated Flat DSL and goals strictly at the tail.
+- **Lean Lead history**: Sub-agents return only compact structured receipts to the Lead tool result; full worker tool traces never pollute the Lead transcript.
+
 ---
 
 ## 9. Observability & Verification
@@ -167,7 +176,7 @@ Run at minimum:
 ```bash
 npm run typecheck
 npm run lint:comments
-npx vitest run tests/agent-cache.test.ts tests/agent-tokens.test.ts tests/agent-reasoning.test.ts tests/agent-vault.test.ts tests/agent-fixes-regression.test.ts
+npx vitest run tests/agent-cache.test.ts tests/agent-tokens.test.ts tests/agent-reasoning.test.ts tests/agent-vault.test.ts tests/agent-fixes-regression.test.ts tests/agent-scope-lease.test.ts tests/agent-rebase-commit.test.ts tests/agent-subagents.test.ts
 ```
 
 ---
@@ -179,11 +188,14 @@ npx vitest run tests/agent-cache.test.ts tests/agent-tokens.test.ts tests/agent-
 | Transcript log, snapshot text builder, persisted fields | `src/plugins/agent/engine/transcript.ts` |
 | Turn context payload (`buildTurnContext`) | `src/plugins/agent/engine/context-builder.ts` |
 | Loop, request assembly, cache fields, anchors, retry guards | `src/plugins/agent/engine/agent-loop.ts` |
+| Scope leases, slot allocator, rebase commit, scoped undo/redo | `src/plugins/agent/engine/scope-lease.ts`, `src/plugins/agent/engine/rebase-commit.ts` |
+| In-session sub-agent pool, pre-hydration, shared prefix | `src/plugins/agent/engine/subagent-runner.ts` |
+| Multi-session runtime store & presence reporting | `src/plugins/agent/runtime/agent-runtime.ts` |
 | Token estimation, pruning, compaction, warm-prefix summary | `src/plugins/agent/engine/compaction.ts` |
 | Tool output caps, captured-preview labels | `src/plugins/agent/engine/context-window.ts` |
 | Route capability rules (cache key, reasoning replay, thinking budget) | `src/plugins/agent/transport/capabilities.ts` |
 | Streaming wire adapters and reasoning capture | `src/plugins/agent/transport/{openai,anthropic,gemini,shared}.ts` |
 | Round/run logs and sanitization | `src/plugins/agent/engine/run-log.ts` |
-| Thread/transcript persistence, image spooling | `src/plugins/agent/storage.ts`, `src/plugins/agent/agent-db.ts` |
+| Multi-session & thread persistence, image spooling | `src/plugins/agent/session-storage.ts`, `src/plugins/agent/storage.ts`, `src/plugins/agent/agent-db.ts` |
 | API key vault, request header usage | `src/plugins/agent/secret-vault.ts`, `src/plugins/agent/transport/gemini.ts`, `src/plugins/agent/transport/models.ts` |
-| Regression tests | `tests/agent-cache.test.ts`, `tests/agent-tokens.test.ts`, `tests/agent-reasoning.test.ts`, `tests/agent-vault.test.ts`, `tests/agent-fixes-regression.test.ts` |
+| Regression tests | `tests/agent-cache.test.ts`, `tests/agent-tokens.test.ts`, `tests/agent-reasoning.test.ts`, `tests/agent-vault.test.ts`, `tests/agent-fixes-regression.test.ts`, `tests/agent-scope-lease.test.ts`, `tests/agent-rebase-commit.test.ts`, `tests/agent-subagents.test.ts` |

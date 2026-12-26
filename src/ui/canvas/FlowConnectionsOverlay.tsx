@@ -9,12 +9,12 @@ import { childrenOf } from "../../core/geometry/tree-query";
 import { worldMatrixOf } from "../../core/interactions/component-swap";
 import {
   collectFlowEdges,
+  flowArrowGeometry,
   flowPathData,
   flowPointAt,
   routeFlow,
   type FlowEdge,
-  type FlowEdgeAction,
-  type FlowRoute
+  type FlowEdgeAction
 } from "../../core/prototype/flow";
 import { overlayFrames, overlayOnlyFrameIds } from "../../core/presentation/frames";
 import { hostFrameForElement } from "../../core/prototype/overlay-layout";
@@ -32,6 +32,8 @@ const EDGE_COLOR: Record<FlowEdgeAction, string> = {
 
 const CONNECT_LABEL_WIDTH = 11;
 const BADGE_SIZE = 22;
+const ARROW_LENGTH = 10;
+const ARROW_HALF_WIDTH = 4.8;
 
 interface FlowTarget {
   id: string;
@@ -53,17 +55,6 @@ interface FlowConnectionsOverlayProps {
 interface DragState {
   point: { x: number; y: number };
   target: FlowTarget | null;
-}
-
-function arrowPoints(route: FlowRoute, zoom: number): string {
-  const angle = Math.atan2(route.y2 - route.cy2, route.x2 - route.cx2);
-  const length = 10 / zoom;
-  const half = 4.8 / zoom;
-  const backX = route.x2 - Math.cos(angle) * length;
-  const backY = route.y2 - Math.sin(angle) * length;
-  const nx = -Math.sin(angle);
-  const ny = Math.cos(angle);
-  return `${route.x2},${route.y2} ${backX + nx * half},${backY + ny * half} ${backX - nx * half},${backY - ny * half}`;
 }
 
 function backBadgeBox(from: Rect, zoom: number): Rect {
@@ -113,6 +104,7 @@ function FlowEdgeShape({
   const target = edge.to ?? backBadgeBox(edge.from, zoom);
   const badge = edge.action === "back" ? target : null;
   const route = routeFlow(edge.from, target);
+  const arrow = flowArrowGeometry(route, ARROW_LENGTH / zoom, ARROW_HALF_WIDTH / zoom);
   const color = EDGE_COLOR[edge.action];
   const dashed = edge.action !== "navigate";
   const label = badge ? "" : (TRIGGER_LABEL[edge.trigger] ?? "");
@@ -123,7 +115,7 @@ function FlowEdgeShape({
   return (
     <Fragment>
       <path
-        d={flowPathData(route)}
+        d={arrow.path}
         fill="none"
         stroke={color}
         strokeWidth={hovered ? 2.5 / zoom : undefined}
@@ -163,7 +155,7 @@ function FlowEdgeShape({
           />
         </g>
       ) : (
-        <polygon points={arrowPoints(route, zoom)} fill={color} opacity={0.95} />
+        <polygon points={arrow.points} fill={color} opacity={0.95} />
       )}
       <circle cx={route.x1} cy={route.y1} r={2.5 / zoom} fill={color} />
       {labelPoint && (
@@ -335,15 +327,20 @@ export function FlowConnectionsOverlay({
     window.addEventListener("keydown", onKey, true);
   };
 
-  const preview = drag
-    ? {
-        color: drag.target ? EDGE_COLOR[drag.target.action] : CANVAS_SELECT,
-        route: routeFlow(
-          { x: nubX, y: nubY, width: 0, height: 0 },
-          { x: drag.point.x, y: drag.point.y, width: 0, height: 0 }
-        )
-      }
+  const previewRoute = drag
+    ? routeFlow(
+        { x: nubX, y: nubY, width: 0, height: 0 },
+        { x: drag.point.x, y: drag.point.y, width: 0, height: 0 }
+      )
     : null;
+  const preview =
+    drag && previewRoute
+      ? {
+          color: drag.target ? EDGE_COLOR[drag.target.action] : CANVAS_SELECT,
+          route: previewRoute,
+          arrow: flowArrowGeometry(previewRoute, ARROW_LENGTH / zoom, ARROW_HALF_WIDTH / zoom)
+        }
+      : null;
 
   return (
     <g
@@ -403,13 +400,13 @@ export function FlowConnectionsOverlay({
             />
           )}
           <path
-            d={flowPathData(preview.route)}
+            d={preview.arrow.path}
             fill="none"
             stroke={preview.color}
             strokeDasharray={dash}
             strokeLinecap="round"
           />
-          <polygon points={arrowPoints(preview.route, zoom)} fill={preview.color} />
+          <polygon points={preview.arrow.points} fill={preview.color} />
         </Fragment>
       )}
 

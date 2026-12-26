@@ -11,22 +11,11 @@ import { expandHtmlSourceRefs } from "./html-embed-loader";
 
 export const FISH_CLIPBOARD_TAG = "fish-clipboard@2";
 
-const MASTER_ROW_GAP = 40;
-const MASTER_ITEM_GAP = 12;
-
 export interface FishClipboardPayload {
   tag: string;
   clipId: string;
   elements: DesignElement[];
 
-  masters: ComponentElement[];
-  assets: AssetRef[];
-  styles: DesignStyle[];
-  tokens?: DesignToken[];
-}
-
-export interface ClipboardFragment {
-  sources: DesignElement[];
   masters: ComponentElement[];
   assets: AssetRef[];
   styles: DesignStyle[];

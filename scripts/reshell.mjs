@@ -2,11 +2,13 @@
 
 import { readFileSync, writeFileSync, copyFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { decode } from "./lib/b86.mjs";
+import { decode as decodeB86 } from "./lib/b86.mjs";
+import { decode as decodeB122 } from "./lib/b122.mjs";
 import { inflateRaw } from "./lib/inflate-raw.js";
+import { zstdDecompress } from "./lib/zstd-decompress.js";
 import { scanElements, blockById } from "./lib/html-blocks.mjs";
 
-const PAYLOAD_TYPE = "fish/deflate-b86";
+const PAYLOAD_TYPES = new Set(["fish/zstd-b122", "fish/deflate-b86"]);
 const LOADER_MARK = "__fishBooted";
 const PKG_VERSION = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf-8")).version;
 
@@ -35,14 +37,15 @@ function isLoader(el) {
     el.tag === "script" &&
     !el.attr("type") &&
     !el.id &&
-    (el.text.includes(LOADER_MARK) || el.text.includes(`script[type="${PAYLOAD_TYPE}"]`))
+    (el.text.includes(LOADER_MARK) ||
+      [...PAYLOAD_TYPES].some((type) => el.text.includes(`script[type="${type}"]`)))
   );
 }
 
 function runtimeOf(html, source) {
   const elements = [...scanElements(html)];
   const payloads = elements
-    .filter((el) => el.tag === "script" && el.attr("type") === PAYLOAD_TYPE)
+    .filter((el) => el.tag === "script" && PAYLOAD_TYPES.has(el.attr("type")))
     .map((el) => source.slice(el.start, el.end));
   const loader = elements.find(isLoader);
   if (payloads.length === 0 || !loader) return null;
@@ -51,9 +54,11 @@ function runtimeOf(html, source) {
 
 function verifyPayloads(payloads) {
   for (const tag of payloads) {
+    const type = /\btype="([^"]+)"/.exec(tag)?.[1];
     const body = /^<script[^>]*>([\s\S]*?)<\/script>$/.exec(tag)?.[1] ?? "";
     const want = Number(/\bdata-chars="(\d+)"/.exec(tag)?.[1]);
-    const text = new TextDecoder("utf-8", { fatal: true }).decode(inflateRaw(decode(body)));
+    const raw = type === "fish/zstd-b122" ? zstdDecompress(decodeB122(body)) : inflateRaw(decodeB86(body));
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(raw);
     if (text.length !== want) throw new Error(`payload does not decode to ${want} chars (got ${text.length})`);
   }
 }
@@ -78,7 +83,7 @@ function reshell(file) {
   if (!current) return { file, ok: false, reason: "the file carries no runtime payload to replace" };
 
   const stale = current.elements
-    .filter((el) => (el.tag === "script" && el.attr("type") === PAYLOAD_TYPE) || isLoader(el))
+    .filter((el) => (el.tag === "script" && PAYLOAD_TYPES.has(el.attr("type"))) || isLoader(el))
     .sort((a, b) => b.start - a.start);
 
   let next = original;

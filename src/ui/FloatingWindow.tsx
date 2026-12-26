@@ -167,11 +167,15 @@ export function FloatingWindow({
   const size =
     edited && edited.key === targetKey
       ? edited.size
-      : clampWindowSize({ width: targetWidth, height: targetHeight }, vp, { minWidth, minHeight });
-  const hasSavedPos = persistPositionOnly ? sharedPos !== null : edited !== null && edited.key === targetKey;
+      : clampWindowSize(
+          { width: targetWidth, height: edited ? edited.size.height : targetHeight },
+          vp,
+          { minWidth, minHeight }
+        );
+  const hasSavedPos = persistPositionOnly ? sharedPos !== null : edited !== null;
   const posRaw = persistPositionOnly
     ? sharedPos ?? { x: initialX, y: initialY }
-    : edited && edited.key === targetKey
+    : edited
       ? edited.pos
       : { x: initialX, y: initialY };
   const pos = clampWindowPosition(

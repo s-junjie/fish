@@ -212,5 +212,9 @@ export async function annotatePreviewDataUrl(
     ctx.fillText(label, chosen.x + padX, chosen.y + pillH / 2);
   }
 
+  const webp = canvas.toDataURL("image/webp", 0.85);
+  if (webp.startsWith("data:image/webp")) {
+    return { dataUrl: webp, applied: true };
+  }
   return { dataUrl: canvas.toDataURL("image/png"), applied: true };
 }

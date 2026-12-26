@@ -17,8 +17,7 @@ import {
   closeMcpPanel,
   closePluginPanel,
   mcpPanelOpen,
-  pluginRuntime,
-  toggleAgentPlacement
+  pluginRuntime
 } from "./plugin-runtime";
 
 interface PluginPanelsLayerProps {
@@ -54,6 +53,8 @@ export function PluginPanelsLayer({
   const rightPlacement = useSignalValue(rightPanelPlacement);
   const [mcpActivated, setMcpActivated] = useState(mcpOpen);
   if (mcpOpen && !mcpActivated) setMcpActivated(true);
+  const [agentActivated, setAgentActivated] = useState(agentOpen);
+  if (agentOpen && !agentActivated) setAgentActivated(true);
 
   const openPluginId =
     activePlugin && installedPlugins.items.some((m) => m.id === activePlugin) ? activePlugin : null;
@@ -66,17 +67,12 @@ export function PluginPanelsLayer({
 
   return (
     <>
-      {agentOpen && (
+      {(agentOpen || agentActivated) && (
         <AgentPanelHost
-          visible
+          visible={agentOpen}
           uiVisible={floatingVisible}
           installed={agentInstalled}
           runtime={agentRuntimeState}
-          placement="floating"
-          rightOffset={rightRailOffset}
-          inspectorCollapsed={inspectorCollapsed}
-          onToggleInspector={onToggleInspector}
-          onTogglePlacement={toggleAgentPlacement}
           onClose={closeAgentPanel}
           context={agentContext}
         />

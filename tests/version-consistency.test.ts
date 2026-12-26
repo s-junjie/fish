@@ -167,7 +167,7 @@ it("keeps the loader last, so the app mounts before the first paint", () => {
       const app = shell.indexOf('<div id="app">');
       expect(app, "no mount point before the loader").toBeGreaterThan(-1);
       expect(app, "the loader runs before #app exists").toBeLessThan(loader);
-      expect(shell.indexOf('type="fish/deflate-b86"'), "the payloads live with the loader").toBeLessThan(loader);
+      expect(shell.indexOf('type="fish/zstd-b122"'), "the payloads live with the loader").toBeLessThan(loader);
       expect(shell, "the runtime is still inline").not.toContain('<script type="module"');
     });
 

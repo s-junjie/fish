@@ -79,16 +79,6 @@ export function elementHasStateOverrides(
   return hasStateStyle((el as BaseElement)[state]) || hasStateStyle(master?.[state]);
 }
 
-export function elementStateAttribute(
-  el: DesignElement,
-  master?: ComponentElement | null
-): string | undefined {
-  const modes: ElementStateName[] = [];
-  if (elementHasStateOverrides(el, "hover", master)) modes.push("hover");
-  if (elementHasStateOverrides(el, "pressed", master)) modes.push("pressed");
-  return modes.length > 0 ? modes.join(" ") : undefined;
-}
-
 export function resolveElementStateTransition(
   el: DesignElement,
   master?: ComponentElement | null
@@ -133,10 +123,6 @@ function mergeStatePatches(
 
 function readStateStyleValue(rec: Record<string, unknown>, key: string): unknown {
   return rec[key];
-}
-
-function writeStateStyleValue(rec: Record<string, unknown>, key: string, value: unknown): void {
-  rec[key] = value;
 }
 
 function applyMergedPatch(el: DesignElement, patch: ElementStateStyle): DesignElement {

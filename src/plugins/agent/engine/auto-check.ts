@@ -1,11 +1,12 @@
 import type { DesignDocument } from "../../../core/dsl/types";
 import type { PluginHostContext } from "../../../core/plugins/plugin-contract";
 import type { ToolTraceStep, TurnTimelineItem } from "../storage";
-import type { AdapterMessage, AssistantReplayMeta } from "../transport/adapters";
+import type { AssistantReplayMeta } from "../transport/adapters";
 import type { CheckCounts } from "./context-window";
 import type { AgentRoundLog } from "./run-log";
 import { summarizeNewCheckReport } from "./sandbox-commit";
 import { waitForDomRender } from "./tools";
+import type { TranscriptMessage } from "./transcript";
 
 export async function runPostTurnAutoCheck(opts: {
   host: PluginHostContext;
@@ -16,7 +17,7 @@ export async function runPostTurnAutoCheck(opts: {
   traces: ToolTraceStep[];
   timeline: TurnTimelineItem[];
   roundLog: AgentRoundLog;
-  messages: AdapterMessage[];
+  messages: TranscriptMessage[];
   turnText: string;
   roundMeta?: AssistantReplayMeta;
   allowRepair?: boolean;
@@ -81,8 +82,8 @@ export async function runPostTurnAutoCheck(opts: {
   roundLog.postChecks = [...(roundLog.postChecks ?? []), postCheck];
   emit();
 
-  const hasNewIssues = summary.errorCount > 0 || summary.warningCount > 0;
-  if (hasNewIssues && opts.allowRepair !== false) {
+  const hasBlockingErrors = summary.errorCount > 0;
+  if (hasBlockingErrors && opts.allowRepair !== false) {
     const curIdx = timeline.indexOf(checkItem);
     if (curIdx >= 0 && curIdx < timeline.length - 1) {
       timeline.splice(curIdx, 1);
@@ -92,14 +93,17 @@ export async function runPostTurnAutoCheck(opts: {
     const counts: string[] = [];
     if (summary.errorCount > 0) counts.push(`${summary.errorCount} error(s)`);
     if (summary.warningCount > 0) counts.push(`${summary.warningCount} new warning(s)`);
+    const blockingFindings = summary.findings.filter((f) => f.level === "error");
     messages.push({
       role: "assistant",
       content: turnText || "(applied edits)",
-      ...(roundMeta ? { meta: roundMeta } : {})
+      ...(roundMeta ? { meta: roundMeta } : {}),
+      source: "assistant"
     });
     messages.push({
       role: "user",
-      content: `Live canvas check found ${counts.join(" and ")}:\n${JSON.stringify(summary.findings)}\nPlease fix them with a compact edit_canvas call.`
+      content: `Live canvas check found ${counts.join(" and ")}:\n${JSON.stringify(blockingFindings.length > 0 ? blockingFindings : summary.findings)}\nPlease fix the errors with a compact edit_canvas call.`,
+      source: "auto-check"
     });
     return { finalCheck, needsRepair: true };
   }

@@ -2,7 +2,7 @@ import { AutoLayoutFields, DesignElement, ContainerElement } from "../dsl/types"
 import { layoutOf, isInFlow } from "../dsl/layout-flat";
 import { isContainer } from "../geometry/tree-ops";
 import { syncBooleanBounds } from "../geometry/boolean-compile";
-import { ChildSizeResolver, clampAxis, clampFixedBox, hugsAxis, resolveContentInsets } from "./box";
+import { ChildSizeResolver, clampAxis, clampFixedBox, hugsAxis, resolveContentInsets, round2 } from "./box";
 import { fitComponentSet } from "./component-set";
 import { resolveChildSize } from "./context";
 import { syncTextSizing } from "./text-sizing";
@@ -14,6 +14,59 @@ import {
   syncContainerDynamicChildren,
   syncElementBorderRadius
 } from "./dynamic-sizing";
+
+export function adjustSelfAnchoredPosition<T extends DesignElement>(
+  prevW: number,
+  prevH: number,
+  next: T,
+  parentHasLayout: boolean
+): T {
+  if (parentHasLayout && next.position !== "absolute") return next;
+  const c = next.constraints;
+  if (!c) return next;
+  let x = next.x;
+  let y = next.y;
+  if (next.width !== prevW) {
+    if (c.horizontal === "right") x = round2(x + (prevW - next.width));
+    else if (c.horizontal === "center") x = round2(x + (prevW - next.width) / 2);
+  }
+  if (next.height !== prevH) {
+    if (c.vertical === "bottom") y = round2(y + (prevH - next.height));
+    else if (c.vertical === "center") y = round2(y + (prevH - next.height) / 2);
+  }
+  return x === next.x && y === next.y ? next : { ...next, x, y };
+}
+
+function shiftAnchoredChildrenForParentResize<T extends ContainerElement>(
+  container: T,
+  prevW: number,
+  prevH: number,
+  ownLayout: boolean
+): T {
+  const dw = container.width - prevW;
+  const dh = container.height - prevH;
+  if ((dw === 0 && dh === 0) || !container.children?.length) return container;
+  let changed = false;
+  const children = container.children.map((child) => {
+    if (ownLayout && child.position !== "absolute") return child;
+    const c = child.constraints;
+    if (!c) return child;
+    let x = child.x;
+    let y = child.y;
+    if (dw !== 0) {
+      if (c.horizontal === "right") x = round2(x + dw);
+      else if (c.horizontal === "center") x = round2(x + dw / 2);
+    }
+    if (dh !== 0) {
+      if (c.vertical === "bottom") y = round2(y + dh);
+      else if (c.vertical === "center") y = round2(y + dh / 2);
+    }
+    if (x === child.x && y === child.y) return child;
+    changed = true;
+    return { ...child, x, y };
+  });
+  return changed ? { ...container, children } : container;
+}
 
 function measureTreeBottomUp(
   elements: DesignElement[],
@@ -27,7 +80,7 @@ function measureTreeBottomUp(
       if (current.type === "boolean") {
         const nextChildren = measureTreeBottomUp(current.children, resolveChild, false);
         const withChildren = nextChildren === current.children ? current : { ...current, children: nextChildren };
-        const updated = syncBooleanBounds(withChildren);
+        const updated = adjustSelfAnchoredPosition(item.width, item.height, syncBooleanBounds(withChildren), parentHasLayout);
         if (updated !== item) changed = true;
         return updated;
       }
@@ -40,9 +93,12 @@ function measureTreeBottomUp(
       } else if (updated.type === "componentSet") {
         updated = fitComponentSet(updated);
       }
+      updated = shiftAnchoredChildrenForParentResize(updated, item.width, item.height, ownLayout);
+      updated = adjustSelfAnchoredPosition(item.width, item.height, updated, parentHasLayout);
       if (updated !== item) changed = true;
       return updated;
     }
+    current = adjustSelfAnchoredPosition(item.width, item.height, current, parentHasLayout);
     if (current !== item) changed = true;
     return current;
   });

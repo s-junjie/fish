@@ -41,3 +41,15 @@ export function rememberedToolPageId(host: PluginHostContext | undefined, doc: D
   }
   return memory.pageId;
 }
+
+export function buildScopedPageNotice(
+  doc: DesignDocument,
+  explicitPageParam: string | undefined,
+  resolvedPageId: string | undefined
+): string | undefined {
+  if (explicitPageParam || !resolvedPageId || resolvedPageId === doc.activePageId) return undefined;
+  const target = (doc.pages ?? []).find((p) => p.id === resolvedPageId);
+  const active = (doc.pages ?? []).find((p) => p.id === doc.activePageId);
+  if (!target || !active) return undefined;
+  return `Scoped to remembered page "${target.name ?? target.id}" (${target.id}); active canvas page is "${active.name ?? active.id}" (${active.id}). Pass pageId explicitly to switch.`;
+}

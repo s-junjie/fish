@@ -209,10 +209,12 @@ export function createDragApply(ctx: DragApplyContext) {
     sessionMeta = null;
     lastGuides = [];
     lastDragOverId = undefined;
-    if (pending) {
+    if (pending && (pending.dx !== 0 || pending.dy !== 0)) {
       commitTranslationToDoc(pending.dx, pending.dy);
+      clearDragPreview(true);
+    } else {
+      clearDragPreview(false);
     }
-    clearDragPreview();
   };
 
   const resolveSessionMeta = (children: DesignElement[]): DragSessionMeta => {

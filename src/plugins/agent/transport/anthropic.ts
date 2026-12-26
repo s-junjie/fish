@@ -8,8 +8,21 @@ import type {
 import { metaMatchesRoute, thinkingBudgetFor } from "./capabilities";
 import { finalizeToolCalls, readNum, safeJsonParse, splitDataUrl } from "./shared";
 
-const ANTHROPIC_MAX_TOKENS = 256_000;
+const ANTHROPIC_SAFETY_MARGIN = 1024;
 const anthropicModelCaps = new Map<string, number>();
+
+export function resolveAnthropicMaxTokens(
+  _model: string,
+  contextWindow?: number,
+  estimatedInputTokens = 0
+): number {
+  const modelCap = 64_000;
+  if (contextWindow && Number.isFinite(contextWindow) && contextWindow > 0) {
+    const room = Math.floor(contextWindow - Math.max(0, estimatedInputTokens) - ANTHROPIC_SAFETY_MARGIN);
+    return Math.max(1024, Math.min(modelCap, room));
+  }
+  return modelCap;
+}
 
 export function parseAnthropicMaxTokensCeiling(err: unknown): number | null {
   const status = err instanceof TransportError ? err.status : undefined;
@@ -22,27 +35,53 @@ export function parseAnthropicMaxTokensCeiling(err: unknown): number | null {
     /maximum allowed(?:\s+number of)?\s+(?:output\s+)?tokens[^0-9]*(\d+)/i.exec(msg);
   if (!m) return null;
   const cap = Number(m[1]);
-  if (!Number.isFinite(cap) || cap < 256 || cap >= ANTHROPIC_MAX_TOKENS) return null;
+  if (!Number.isFinite(cap) || cap < 256 || cap >= 1_000_000) return null;
   return cap;
 }
 
-function markLastAnthropicCacheBlock(messages: unknown[]): void {
-  const last = messages[messages.length - 1] as { role?: string; content?: unknown } | undefined;
-  if (!last) return;
-  const cache = { type: "ephemeral" };
-  if (typeof last.content === "string") {
-    last.content = [{ type: "text", text: last.content, cache_control: cache }];
+function attachCacheControlToMessage(msg: { role?: string; content?: unknown } | undefined, cache: Record<string, unknown>): void {
+  if (!msg) return;
+  if (typeof msg.content === "string") {
+    msg.content = [{ type: "text", text: msg.content, cache_control: cache }];
     return;
   }
-  if (Array.isArray(last.content) && last.content.length > 0) {
-    const blocks = last.content as Record<string, unknown>[];
+  if (Array.isArray(msg.content) && msg.content.length > 0) {
+    const blocks = msg.content as Record<string, unknown>[];
     const tail = blocks[blocks.length - 1];
     if (tail && typeof tail === "object") blocks[blocks.length - 1] = { ...tail, cache_control: cache };
   }
 }
 
-function buildAnthropicMessages(req: StreamCompletionRequest, allowThinking: boolean): unknown[] {
+function markAnthropicCacheBreakpoints(
+  messages: unknown[],
+  stableCache: Record<string, unknown>,
+  hasSharedPrefixBreakpoint?: boolean
+): void {
+  const len = messages.length;
+  if (len === 0) return;
+  if (!hasSharedPrefixBreakpoint && len >= 3) {
+    attachCacheControlToMessage(messages[len - 2] as { role?: string; content?: unknown }, stableCache);
+  }
+  attachCacheControlToMessage(messages[len - 1] as { role?: string; content?: unknown }, stableCache);
+}
+
+function markTailBlock(blocks: unknown[], stableCache: Record<string, unknown>): boolean {
+  if (blocks.length === 0) return false;
+  const tail = blocks[blocks.length - 1];
+  if (tail && typeof tail === "object") {
+    blocks[blocks.length - 1] = { ...(tail as Record<string, unknown>), cache_control: stableCache };
+    return true;
+  }
+  return false;
+}
+
+function buildAnthropicMessages(
+  req: StreamCompletionRequest,
+  allowThinking: boolean,
+  stableCache: Record<string, unknown>
+): { messages: unknown[]; sharedMarked: boolean } {
   const built: unknown[] = [];
+  let sharedMarked = false;
   const pushUserBlocks = (blocks: unknown[]) => {
     const last = built[built.length - 1] as { role?: string; content?: unknown } | undefined;
     if (last && last.role === "user") {
@@ -54,7 +93,9 @@ function buildAnthropicMessages(req: StreamCompletionRequest, allowThinking: boo
     }
     built.push({ role: "user", content: blocks });
   };
-  for (const m of req.messages) {
+  for (let i = 0; i < req.messages.length; i += 1) {
+    const m = req.messages[i];
+    const markShared = req.sharedPrefixMessageIndex === i;
     if (m.role === "user") {
       const blocks: unknown[] = [];
       for (const url of m.images ?? []) {
@@ -64,6 +105,7 @@ function buildAnthropicMessages(req: StreamCompletionRequest, allowThinking: boo
         }
       }
       if (m.content || blocks.length === 0) blocks.push({ type: "text", text: m.content });
+      if (markShared && markTailBlock(blocks, stableCache)) sharedMarked = true;
       pushUserBlocks(blocks);
     } else if (m.role === "assistant") {
       const blocks: unknown[] = [];
@@ -80,12 +122,16 @@ function buildAnthropicMessages(req: StreamCompletionRequest, allowThinking: boo
       for (const tc of m.toolCalls ?? []) {
         blocks.push({ type: "tool_use", id: tc.id, name: tc.name, input: tc.arguments });
       }
-      built.push({ role: "assistant", content: blocks.length > 0 ? blocks : [{ type: "text", text: "" }] });
+      const content = blocks.length > 0 ? blocks : [{ type: "text", text: "" }];
+      if (markShared && markTailBlock(content, stableCache)) sharedMarked = true;
+      built.push({ role: "assistant", content });
     } else {
-      pushUserBlocks([{ type: "tool_result", tool_use_id: m.toolCallId, content: m.content }]);
+      const blocks: unknown[] = [{ type: "tool_result", tool_use_id: m.toolCallId, content: m.content }];
+      if (markShared && markTailBlock(blocks, stableCache)) sharedMarked = true;
+      pushUserBlocks(blocks);
     }
   }
-  return built;
+  return { messages: built, sharedMarked };
 }
 
 export async function streamAnthropic(
@@ -96,7 +142,8 @@ export async function streamAnthropic(
   onThinkingDelta?: (delta: string) => void
 ): Promise<StreamCompletionResult> {
   const capKey = `${base}::${req.model}`;
-  let activeMaxTokens = req.maxTokens ?? anthropicModelCaps.get(capKey) ?? ANTHROPIC_MAX_TOKENS;
+  const defaultMax = resolveAnthropicMaxTokens(req.model, req.contextWindow, req.estimatedInputTokens);
+  let activeMaxTokens = req.maxTokens ?? anthropicModelCaps.get(capKey) ?? defaultMax;
   let text = "";
   let finishReason: string | undefined;
   let inputTokens = 0;
@@ -107,8 +154,9 @@ export async function streamAnthropic(
     number,
     { type: string; id: string; name: string; json: string; text: string; signature: string; data: string }
   >();
-  const cache = { type: "ephemeral" };
-  const stableCache: Record<string, unknown> = req.longCacheRetention ? { type: "ephemeral", ttl: "1h" } : cache;
+  const stableCache: Record<string, unknown> = req.longCacheRetention
+    ? { type: "ephemeral", ttl: "1h" }
+    : { type: "ephemeral" };
   const tools = req.tools.map((t, i) => ({
     name: t.name,
     description: t.description,
@@ -126,8 +174,8 @@ export async function streamAnthropic(
     blocks.clear();
     const budget = req.thinking ? thinkingBudgetFor(activeMaxTokens) : null;
     const allowThinking = Boolean(req.thinking) && budget !== null;
-    const messages = buildAnthropicMessages(req, allowThinking);
-    markLastAnthropicCacheBlock(messages);
+    const { messages, sharedMarked } = buildAnthropicMessages(req, allowThinking, stableCache);
+    markAnthropicCacheBreakpoints(messages, stableCache, sharedMarked);
 
     try {
       await streamSse(

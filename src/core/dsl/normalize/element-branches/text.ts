@@ -52,11 +52,14 @@ export const normalizeText: ElementBranch = ({ el, base, path, repairs, sizing, 
   const estLineHeight = resolveDynamicLineHeight(fontSize, style.lineHeight);
 
   if ((base.width as number) <= 0) {
-
-    const seedWidth = Math.max(1, estimatedTextWidth(String(base.content ?? ""), fontSize));
-    base.width = sizing.width === "max-content"
-      ? Math.max(40, Math.ceil(seedWidth))
-      : Math.max(200, Math.ceil(seedWidth));
+    const text = String(base.content ?? "");
+    const seedWidth = Math.max(1, estimatedTextWidth(text, fontSize));
+    base.width =
+      text.trim().length === 0
+        ? 200
+        : sizing.width === "max-content"
+          ? Math.max(40, Math.ceil(seedWidth))
+          : Math.ceil(seedWidth);
   }
   if ((base.height as number) <= 0) {
 

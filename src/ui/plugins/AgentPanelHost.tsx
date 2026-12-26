@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState } from "preact/hooks";
-import { CircleArrowUp, Download, Loader2, Plus, Settings, Upload, X } from "lucide-react";
+import { CircleArrowUp, Download, Loader2, PanelLeft, Plus, Settings, Upload, X } from "lucide-react";
 import { t } from "../../i18n";
-import type { PluginManifest, PluginPlacement } from "../../core/plugins/manifest";
+import type { PluginManifest } from "../../core/plugins/manifest";
 import type { PluginHeaderControls, PluginHostContext } from "../../core/plugins/plugin-contract";
 import { fetchPluginCatalog, isNewerVersion } from "../../core/plugins/catalog";
 import { installPluginFile, installPluginOnline, pluginList } from "../../core/plugins/store";
@@ -10,32 +10,17 @@ import { FloatingWindow } from "../FloatingWindow";
 import { PANEL_FLOAT_INSET } from "../panel-shell-style";
 import { useRefEffect } from "../hooks/lifecycle";
 import { useSignalValue } from "../hooks/useSignalValue";
-import { DARK_RING_CLASS } from "../ring-style";
-import { TITLE_BAR_HEIGHT } from "../toolbar/titlebar-layout";
+import { CHROME_DOT_CLASS } from "../chrome-style";
 import { PluginBoundary } from "./PluginBoundary";
 import {
   AGENT_PLUGIN_ID,
   agentRuntime,
+  agentWindowWide,
   loadAgentPlugin,
-  toggleAgentPlacement,
   type PluginRuntime
 } from "./plugin-runtime";
 
-const MIN_WIDTH = 296;
-const MAX_WIDTH = 560;
-const DEFAULT_WIDTH = 400;
-const DOCK_WIDTH_KEY = "fish:agent-dock-width";
 const FLOATING_RECT_KEY = "fish:agent-window-rect";
-
-function readDockWidth(): number {
-  try {
-    const raw = typeof localStorage !== "undefined" ? localStorage.getItem(DOCK_WIDTH_KEY) : null;
-    const n = raw ? Number(raw) : NaN;
-    if (Number.isFinite(n)) return Math.max(MIN_WIDTH, Math.min(MAX_WIDTH, n));
-  } catch {
-  }
-  return DEFAULT_WIDTH;
-}
 
 interface AgentPanelHostProps {
   visible: boolean;
@@ -43,11 +28,6 @@ interface AgentPanelHostProps {
   mode?: "standalone" | "embedded";
   installed: boolean;
   runtime: PluginRuntime;
-  placement: PluginPlacement;
-  rightOffset: number;
-  inspectorCollapsed: boolean;
-  onToggleInspector: () => void;
-  onTogglePlacement: () => void;
   onClose: () => void;
   context: PluginHostContext;
 }
@@ -58,22 +38,15 @@ export function AgentPanelHost({
   mode = "standalone",
   installed,
   runtime,
-  placement,
-  rightOffset,
-  inspectorCollapsed,
-  onToggleInspector,
-  onTogglePlacement,
   onClose,
   context
 }: AgentPanelHostProps) {
-  const [width, setWidth] = useState(readDockWidth);
   const [installing, setInstalling] = useState(false);
   const [installError, setInstallError] = useState<string | null>(null);
   const [remoteManifest, setRemoteManifest] = useState<PluginManifest | null>(null);
   const [headerControls, setHeaderControls] = useState<PluginHeaderControls | null>(null);
+  const wideWindow = useSignalValue(agentWindowWide);
   const fileRef = useRef<HTMLInputElement>(null);
-  const widthRef = useRef(width);
-  widthRef.current = width;
 
   const updateCheckHost = useRefEffect<HTMLDivElement>(() => {
     if (!installed) {
@@ -131,32 +104,7 @@ export function AgentPanelHost({
     }
   };
 
-  const handleResizeDown = (e: PointerEvent) => {
-    if (e.button !== 0) return;
-    e.preventDefault();
-    const startX = e.clientX;
-    const startW = widthRef.current;
-    const onMove = (ev: PointerEvent) => {
-      const next = Math.max(MIN_WIDTH, Math.min(MAX_WIDTH, startW + (startX - ev.clientX)));
-      setWidth(next);
-    };
-    const onEnd = () => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onEnd);
-      window.removeEventListener("pointercancel", onEnd);
-      try {
-        if (typeof localStorage !== "undefined") {
-          localStorage.setItem(DOCK_WIDTH_KEY, String(widthRef.current));
-        }
-      } catch {
-      }
-    };
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onEnd);
-    window.addEventListener("pointercancel", onEnd);
-  };
-
-  const title = t("plugins.agentTitle");
+  const title = headerControls?.title || t("plugins.agentTitle");
   const installedVersion = runtime.status === "ready" ? runtime.manifest.version : undefined;
   const hasUpdate = Boolean(
     installed && remoteManifest && installedVersion && isNewerVersion(remoteManifest.version, installedVersion)
@@ -166,6 +114,41 @@ export function AgentPanelHost({
     : hasUpdate
       ? t("plugins.agentUpgradeAction", { from: installedVersion!, to: remoteManifest!.version })
       : t("plugins.agentReinstallAction");
+
+  const renderSidebarButton = (compactFloating: boolean) => {
+    if (!headerControls?.onToggleSidebar) return null;
+    const active = Boolean(headerControls.sidebarOpen);
+    if (compactFloating) {
+      return (
+        <button
+          type="button"
+          data-agent-sidebar-toggle="true"
+          aria-pressed={active}
+          onClick={headerControls.onToggleSidebar}
+          className={`flex items-center justify-center w-6 h-6 rounded-ctl transition-colors shrink-0 ${
+            active ? "bg-raised text-ink" : "text-ink-dim hover:text-ink hover:bg-raised"
+          }`}
+          title={t("plugins.agentToggleSessions")}
+          aria-label={t("plugins.agentToggleSessions")}
+        >
+          <PanelLeft size={13} />
+        </button>
+      );
+    }
+    return (
+      <Button
+        size="icon"
+        type="button"
+        aria-pressed={active}
+        onClick={headerControls.onToggleSidebar}
+        className={active ? "bg-raised text-ink" : undefined}
+        title={t("plugins.agentToggleSessions")}
+        aria-label={t("plugins.agentToggleSessions")}
+      >
+        <PanelLeft size={12} />
+      </Button>
+    );
+  };
 
   const renderNewChatButton = (compactFloating: boolean) => {
     if (!headerControls?.onNewChat) return null;
@@ -239,7 +222,7 @@ export function AgentPanelHost({
       <span
         data-agent-update-dot="true"
         aria-hidden="true"
-        className={`absolute top-0.5 right-0.5 w-1.5 h-1.5 rounded-full bg-brand pointer-events-none ${DARK_RING_CLASS}`}
+        className={`${CHROME_DOT_CLASS} bg-brand`}
       />
     ) : null;
     if (compactFloating) {
@@ -421,6 +404,7 @@ export function AgentPanelHost({
       >
         <div className="h-8 px-2.5 border-b border-rule flex items-center justify-between gap-2 shrink-0 bg-panel select-none">
           <div className="flex items-center gap-1.5 min-w-0">
+            {renderSidebarButton(false)}
             {headerControls?.badge ?? (
               <span className="text-meta font-mono text-ink-muted truncate">
                 {installedVersion ? `v${installedVersion}` : title}
@@ -439,22 +423,22 @@ export function AgentPanelHost({
   }
 
   const vpH = typeof window !== "undefined" ? window.innerHeight : 800;
-  const winW = 400;
+  const winW = wideWindow ? 568 : 400;
   const winH = Math.min(620, Math.max(400, vpH - 128));
   const initialX = PANEL_FLOAT_INSET;
   const initialY = Math.max(60, vpH - winH - 60);
-  void rightOffset;
   return (
     <FloatingWindow
       storageKey={FLOATING_RECT_KEY}
       title={title}
+      icon={renderSidebarButton(true)}
       onClose={onClose}
       hidden={!visible || !uiVisible}
       initialX={initialX}
       initialY={initialY}
       width={winW}
       height={winH}
-      minWidth={310}
+      minWidth={wideWindow ? 460 : 310}
       minHeight={360}
       resize="both"
       headerBadge={headerControls?.badge}
@@ -485,11 +469,6 @@ export function DockedAgentTab({ active, context }: { active: boolean; context: 
       mode="embedded"
       installed={installed}
       runtime={runtime}
-      placement="dock-right"
-      rightOffset={0}
-      inspectorCollapsed={false}
-      onToggleInspector={() => {}}
-      onTogglePlacement={toggleAgentPlacement}
       onClose={() => {}}
       context={context}
     />

@@ -36,6 +36,7 @@ import { useAssetInsertion, type VectorImportPlacement } from "./hooks/useAssetI
 import { pluginList } from "../core/plugins/store";
 import type { PluginHandoff, PluginTransactionHandle, PluginCommentsBridge } from "../core/plugins/plugin-contract";
 import { openAgentPanel, openPluginPanel, toggleAgentPanel } from "./plugins/plugin-runtime";
+import { composeRunPreviews, type RunPreviewEntry } from "./plugins/compose-previews";
 import { canvasElementDragging, canvasGestureArmed, toggleBothSidePanels, toggleContextualCardOpen, toggleLeftPanel, toggleRightPanel } from "./workspace-state";
 import { useLayerRowActions } from "./hooks/useLayerRowActions";
 import { useZoomCommands } from "./hooks/useZoomCommands";
@@ -829,12 +830,50 @@ export function EditorRoot({ readOnly }: EditorRootProps) {
     };
   }, [store, docRef]);
 
+  const runPreviewsRef = useRef<Map<string, RunPreviewEntry>>(new Map());
+
+  const recomposeLivePreview = useCallback(() => {
+    store.setLivePreviewDoc(composeRunPreviews(store.getDoc(), runPreviewsRef.current));
+    docRef.current = store.getViewDoc();
+  }, [store, docRef]);
+
+  useHostLifecycle(() =>
+    store.subscribe(() => {
+      if (runPreviewsRef.current.size > 0) recomposeLivePreview();
+    })
+  );
+
   const setPreviewDoc = useCallback(
     (nextDoc: DesignDocument | null) => {
       store.setViewDoc(nextDoc);
       docRef.current = store.getViewDoc();
     },
     [store, docRef]
+  );
+
+  const setRunPreview = useCallback(
+    (runId: string, nextDoc: DesignDocument | null) => {
+      if (nextDoc) {
+        const prev = runPreviewsRef.current.get(runId);
+        runPreviewsRef.current.set(runId, { baseDoc: prev?.baseDoc ?? store.getDoc(), doc: nextDoc });
+      } else {
+        runPreviewsRef.current.delete(runId);
+      }
+      recomposeLivePreview();
+    },
+    [store, recomposeLivePreview]
+  );
+
+  const commitScopedOps = useCallback(
+    (apply: (latestDoc: DesignDocument) => DesignDocument | null): DesignDocument => {
+      const latest = store.getDoc();
+      const next = apply(latest);
+      if (next && next !== latest) store.commit(next);
+      if (runPreviewsRef.current.size > 0) recomposeLivePreview();
+      else docRef.current = store.getViewDoc();
+      return store.getDoc();
+    },
+    [store, docRef, recomposeLivePreview]
   );
 
   const commentsBridge: PluginCommentsBridge = useMemo(
@@ -878,6 +917,8 @@ export function EditorRoot({ readOnly }: EditorRootProps) {
         redo: handleRedo,
         beginTransaction,
         setPreviewDoc,
+        setRunPreview,
+        commitScopedOps,
         startDragGesture,
         endDragGesture,
         gestureActive,

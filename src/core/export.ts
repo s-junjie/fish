@@ -23,6 +23,8 @@ export interface ExportOptions {
   bounds?: ExportBounds;
   allowedElementIds?: Set<string>;
   pageId?: string;
+  mimeType?: "image/png" | "image/webp" | "image/jpeg";
+  quality?: number;
 }
 
 export function resolveExportDocument(doc: DesignDocument, pageId?: string): DesignDocument | null {
@@ -87,6 +89,15 @@ export async function exportCanvasAsDataUrl(
 ): Promise<string> {
   const materialized = await materializeDocument(doc);
   const canvas = await renderExportCanvas(materialized, options);
+  const mime = options?.mimeType ?? "image/png";
+  if (mime === "image/webp") {
+    const webp = canvas.toDataURL("image/webp", options?.quality ?? 0.85);
+    if (webp.startsWith("data:image/webp")) return webp;
+    return canvas.toDataURL("image/png");
+  }
+  if (mime === "image/jpeg") {
+    return canvas.toDataURL("image/jpeg", options?.quality ?? 0.85);
+  }
   return canvas.toDataURL("image/png");
 }
 

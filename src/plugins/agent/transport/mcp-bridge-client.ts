@@ -1,8 +1,9 @@
 import type { PluginHostContext, PluginMcpGrant } from "../../../core/plugins/plugin-contract";
-import { getActivePage, getFileId } from "../../_host";
+import { elementWorldAABB, findElementById, getActivePage, getFileId } from "../../_host";
 import { AGENT_TOOLS } from "../engine/tools";
-import { AGENT_SYSTEM_PROMPT } from "../engine/prompts";
-import { runMcpToolCall, type ToolCallResult } from "./mcp-tool-runner";
+import { MCP_SYSTEM_INSTRUCTIONS } from "../engine/prompts";
+import { getAgentRuntime } from "../runtime/agent-runtime";
+import { extractMcpTargetId, runMcpToolCall, type ToolCallResult } from "./mcp-tool-runner";
 
 export interface McpBridgeStatus {
   phase: "off" | "connecting" | "connected" | "error";
@@ -55,6 +56,29 @@ let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 let lastSyncPayload = "";
 let suppressedGrantKey = "";
 let callChain: Promise<void> = Promise.resolve();
+const EXTERNAL_PRESENCE_HOLD_MS = 6000;
+const externalPresenceTimers = new Map<string, ReturnType<typeof setTimeout>>();
+const externalColorSlots = new Map<string, number>();
+let nextExternalColorSlot = 0;
+
+function clearAllExternalPresence(): void {
+  for (const timer of externalPresenceTimers.values()) clearTimeout(timer);
+  externalPresenceTimers.clear();
+  externalColorSlots.clear();
+  nextExternalColorSlot = 0;
+  try {
+    getAgentRuntime(getFileId()).clearExternalPresences();
+  } catch {}
+}
+
+function colorSlotForExternalKey(key: string): number {
+  const existing = externalColorSlots.get(key);
+  if (existing !== undefined) return existing;
+  const slot = nextExternalColorSlot % 4;
+  nextExternalColorSlot = (slot + 1) % 4;
+  externalColorSlots.set(key, slot);
+  return slot;
+}
 
 function rejectPendingAcpRpcs(reason: string): void {
   for (const [, pending] of pendingAcpRpcs) {
@@ -143,7 +167,7 @@ function registerMessage(ctx: PluginHostContext, active: ConnectionTarget): Reco
     docName: docName(),
     activePageId: getActivePage(doc).id,
     selectedIds: selectionOf(ctx),
-    instructions: AGENT_SYSTEM_PROMPT,
+    instructions: MCP_SYSTEM_INSTRUCTIONS,
     tools: AGENT_TOOLS.map((tool) => ({
       name: tool.name,
       description: tool.description,
@@ -376,12 +400,14 @@ export function disableMcpLiveLink(): void {
   setLocalEnabled(false);
   target = null;
   closeSocket();
+  clearAllExternalPresence();
   setStatus({ phase: "off", mode: "off", endpoint: undefined, error: undefined, activeTool: null, agentName: null });
 }
 
 export function detachMcpBridge(): void {
   target = null;
   closeSocket();
+  clearAllExternalPresence();
   latestContext = null;
   if (status.phase !== "off") {
     setStatus({ phase: "off", mode: "off", endpoint: undefined, error: undefined, activeTool: null, agentName: null });
@@ -499,21 +525,98 @@ export function requestBridgeAcp(
   });
 }
 
+function findCursorHostFrame(
+  roots: readonly { id: string; type?: string; name?: string; width?: number; children?: unknown[] }[],
+  targetId: string
+): { id: string; name?: string } | null {
+  type NodeLike = { id: string; type?: string; name?: string; width?: number; children?: unknown[] };
+  const findPath = (list: readonly NodeLike[], trail: NodeLike[]): NodeLike[] | null => {
+    for (const node of list) {
+      const nextTrail = [...trail, node];
+      if (node.id === targetId) return nextTrail;
+      if (Array.isArray(node.children)) {
+        const hit = findPath(node.children as NodeLike[], nextTrail);
+        if (hit) return hit;
+      }
+    }
+    return null;
+  };
+  const chain = findPath(roots, []);
+  if (!chain || chain.length === 0) return null;
+  const top = chain[0];
+  if (chain.length >= 2 && (top.width ?? 0) > 800 && chain[1].type === "frame") {
+    return chain[1];
+  }
+  return top;
+}
+
 function enqueueToolCall(ctx: PluginHostContext, msg: IncomingMessage): void {
   const id = msg.id as string;
   const tool = msg.tool as string;
   const args = msg.args && typeof msg.args === "object" ? msg.args : {};
   const agent = typeof msg.agent === "string" && msg.agent ? msg.agent : undefined;
   const task = async () => {
-    const result = await runMcpToolCall(ctx, tool, args, agent, {
-      onActiveTool: (active, agentName) => {
-        setStatus({ activeTool: active, ...(agentName ? { agentName } : {}) });
-      },
-      onMutated: (activeCtx) => {
-        syncMcpBridgeSelection(activeCtx);
+    const runtime = getAgentRuntime(getFileId());
+    runtime.setHost(ctx);
+    const trackPresence =
+      tool === "edit_canvas" ||
+      tool === "inspect_node" ||
+      tool === "capture_preview" ||
+      tool === "check_design";
+    let presenceKey: string | null = null;
+    const publishTargetPresence = () => {
+      if (!trackPresence) return;
+      const page = getActivePage(ctx.docRef.current);
+      const targetId = extractMcpTargetId(args);
+      const rawEl = targetId ? findElementById(page.children ?? [], targetId) : null;
+      const hostEl = targetId ? findCursorHostFrame(page.children ?? [], targetId) : null;
+      const displayEl = (hostEl ? findElementById(page.children ?? [], hostEl.id) : null) ?? rawEl;
+      const box = displayEl ? elementWorldAABB(displayEl, 0, 0) : null;
+      if (!displayEl && !box) return;
+      const key = `mcp_${displayEl?.id ?? agent ?? "global"}`;
+      presenceKey = key;
+      const prevTimer = externalPresenceTimers.get(key);
+      if (prevTimer) {
+        clearTimeout(prevTimer);
+        externalPresenceTimers.delete(key);
       }
-    });
-    sendJson({ type: "result", id, result });
+      runtime.setExternalPresence(key, {
+        workerId: key,
+        sessionId: "mcp",
+        label: displayEl?.name || agent || status.agentName || "MCP",
+        pageId: page.id,
+        ...(displayEl ? { targetElementId: displayEl.id } : {}),
+        ...(box ? { point: { x: box.x + box.width * 0.5, y: box.y + box.height * 0.35 } } : {}),
+        status: "running",
+        colorIndex: colorSlotForExternalKey(key)
+      });
+    };
+    publishTargetPresence();
+    try {
+      const result = await runMcpToolCall(ctx, tool, args, agent, {
+        onActiveTool: (active, agentName) => {
+          setStatus({ activeTool: active, ...(agentName ? { agentName } : {}) });
+        },
+        onMutated: (activeCtx) => {
+          syncMcpBridgeSelection(activeCtx);
+        }
+      });
+      if (!presenceKey) publishTargetPresence();
+      sendJson({ type: "result", id, result });
+    } finally {
+      if (presenceKey) {
+        const key = presenceKey;
+        const prevTimer = externalPresenceTimers.get(key);
+        if (prevTimer) clearTimeout(prevTimer);
+        externalPresenceTimers.set(
+          key,
+          setTimeout(() => {
+            externalPresenceTimers.delete(key);
+            runtime.setExternalPresence(key, null);
+          }, EXTERNAL_PRESENCE_HOLD_MS)
+        );
+      }
+    }
   };
   callChain = callChain.then(task, task).catch(() => {});
 }

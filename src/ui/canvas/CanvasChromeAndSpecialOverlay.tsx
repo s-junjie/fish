@@ -13,31 +13,6 @@ import type { NodeRenderContext } from "./NodeRenderContext";
 import type { RenderScene } from "../../core/engine/scene-graph";
 import { buildReferenceRegistry, findMasterComponentFast } from "./reference-registry";
 
-export function isSpecialSvgElement(_el: DesignElement): boolean {
-  return false;
-}
-
-export function collectSpecialSvgNodeIds(
-  _elements: readonly DesignElement[],
-  _doc?: DesignDocument,
-  _scene?: RenderScene | null
-): Set<string> | null {
-  return null;
-}
-
-export function collectPromotedOverlayIds(_scene: RenderScene | null | undefined): Set<string> | null {
-  return null;
-}
-
-export function collectOverlayHiddenIds(
-  _elements: readonly DesignElement[],
-  _doc?: DesignDocument,
-  _scene?: RenderScene | null,
-  _precomputedPromoted?: ReadonlySet<string> | null
-): Set<string> | null {
-  return null;
-}
-
 function matrixAttr(m: Matrix2D): string | undefined {
   if (m.a === 1 && m.b === 0 && m.c === 0 && m.d === 1 && m.e === 0 && m.f === 0) {
     return undefined;
@@ -51,7 +26,6 @@ export interface CanvasChromeAndSpecialOverlayProps {
   doc: DesignDocument;
   docRef: { current: DesignDocument };
   scene?: RenderScene | null;
-  promotedIds?: ReadonlySet<string> | null;
   zoom: number;
   tiltGesture?: boolean;
   viewportBox?: ViewportBox | null;

@@ -1,15 +1,15 @@
 import type { FishCommentsDocument } from "../../../core/comments/types";
 import type { DesignDocument } from "../../../core/dsl/types";
-import type { PluginTransactionHandle } from "../../../core/plugins/plugin-contract";
+import type { AgentScope, PluginTransactionHandle } from "../../../core/plugins/plugin-contract";
 import { diffDocuments, type DocumentDiffResult } from "../../_shared/agent-core/diff";
 import type { AgentStrings } from "../i18n";
-import type { ByokConfig, ToolTraceStep, TurnReceipt, TurnTimelineItem, TurnUsage } from "../storage";
-import type { AdapterMessage } from "../transport/adapters";
+import type { ByokConfig, SubAgentRunSummary, ToolTraceStep, TurnReceipt, TurnTimelineItem, TurnUsage } from "../storage";
 import type { TokenAnchor } from "./compaction";
 import { buildTurnSummary, type CheckCounts } from "./context-window";
 import type { AgentRoundLog, AgentRunLog } from "./run-log";
 import { canonicalizeDocForDiff } from "./sandbox-commit";
-import { toStoredTranscriptMessage, type TranscriptState } from "./transcript";
+import { captureScopedReceipt, type ScopedPatchReceipt } from "./rebase-commit";
+import { toStoredTranscriptMessage, type ContextStateSnapshot, type TranscriptMessage, type TranscriptState } from "./transcript";
 
 export interface AgentRunResult {
   assistantText: string;
@@ -23,7 +23,10 @@ export interface AgentRunResult {
   beforeComments?: FishCommentsDocument;
   afterComments?: FishCommentsDocument;
   diff?: DocumentDiffResult;
+  scopedReceipt?: ScopedPatchReceipt;
   receipt?: TurnReceipt;
+  subAgents?: SubAgentRunSummary[];
+  backgroundSubAgentsRunning?: boolean;
   turnSummary?: string;
   aborted?: boolean;
   pausedAtLimit?: boolean;
@@ -32,8 +35,8 @@ export interface AgentRunResult {
   runLog: AgentRunLog;
 }
 
-export function repairIncompleteToolCalls(list: AdapterMessage[]): AdapterMessage[] {
-  const out: AdapterMessage[] = [];
+export function repairIncompleteToolCalls(list: TranscriptMessage[]): TranscriptMessage[] {
+  const out: TranscriptMessage[] = [];
   for (let i = 0; i < list.length; i += 1) {
     const msg = list[i];
     out.push(msg);
@@ -41,7 +44,7 @@ export function repairIncompleteToolCalls(list: AdapterMessage[]): AdapterMessag
     const seen = new Set<string>();
     let j = i + 1;
     while (j < list.length && list[j].role === "tool") {
-      const toolMsg = list[j] as Extract<AdapterMessage, { role: "tool" }>;
+      const toolMsg = list[j] as Extract<TranscriptMessage, { role: "tool" }>;
       seen.add(toolMsg.toolCallId);
       out.push(toolMsg);
       j += 1;
@@ -53,7 +56,8 @@ export function repairIncompleteToolCalls(list: AdapterMessage[]): AdapterMessag
         role: "tool",
         toolCallId: tc.id,
         name: tc.name,
-        content: JSON.stringify({ ok: false, error: "not executed", stopped: true })
+        content: JSON.stringify({ ok: false, error: "not executed", stopped: true }),
+        source: "tool"
       });
     }
     i = j - 1;
@@ -63,10 +67,11 @@ export function repairIncompleteToolCalls(list: AdapterMessage[]): AdapterMessag
 
 export function buildFinalTranscriptState(opts: {
   baseTranscript: TranscriptState;
-  messages: AdapterMessage[];
+  messages: TranscriptMessage[];
   config: ByokConfig;
   appendedSnapshotText?: string;
   snapshotKey?: string;
+  contextState?: ContextStateSnapshot;
   summaryCompacted: boolean;
   snapshotCount: number;
   turnNumber: number;
@@ -81,16 +86,22 @@ export function buildFinalTranscriptState(opts: {
     opts.appendedSnapshotText !== undefined
       ? (snapshotSurvives ? opts.snapshotKey : undefined)
       : (opts.summaryCompacted ? undefined : opts.baseTranscript.contextKey);
+  const contextState =
+    opts.appendedSnapshotText !== undefined
+      ? (snapshotSurvives ? opts.contextState : undefined)
+      : (opts.summaryCompacted ? undefined : (opts.contextState ?? opts.baseTranscript.contextState));
   const { events, tokenAnchor } = opts;
   return {
     version: 1,
     sessionId: opts.baseTranscript.sessionId,
     messages: repairedMessages.map((m) => toStoredTranscriptMessage(m)),
     ...(contextKey ? { contextKey } : {}),
+    ...(contextState ? { contextState } : {}),
     ...(opts.snapshotCount > 0 ? { snapshotCount: opts.snapshotCount } : {}),
     ...(events.compactions > 0 ? { compactions: events.compactions } : {}),
     ...(events.prunes > 0 ? { prunes: events.prunes } : {}),
     ...(events.imageOffloads > 0 ? { imageOffloads: events.imageOffloads } : {}),
+    ...(opts.baseTranscript.toolSetChanges ? { toolSetChanges: opts.baseTranscript.toolSetChanges } : {}),
     turnCount: opts.turnNumber,
     ...(tokenAnchor
       ? {
@@ -123,6 +134,8 @@ export function finalizeAgentTurn(opts: {
   transcript: TranscriptState;
   beforeDoc: DesignDocument;
   afterDoc: DesignDocument;
+  targetId?: string;
+  scope?: AgentScope;
   tx: PluginTransactionHandle | null;
   mutated: boolean;
   commitComments?: { before: FishCommentsDocument; after: FishCommentsDocument } | null;
@@ -135,9 +148,12 @@ export function finalizeAgentTurn(opts: {
   error?: string;
 }): AgentRunResult {
   let diff: DocumentDiffResult | undefined;
+  let scopedReceipt: ScopedPatchReceipt | undefined;
   if (opts.mutated) {
+    const canonicalBefore = canonicalizeDocForDiff(opts.beforeDoc);
     opts.tx?.commit(opts.afterDoc);
-    diff = diffDocuments(canonicalizeDocForDiff(opts.beforeDoc), opts.afterDoc);
+    diff = diffDocuments(canonicalBefore, opts.afterDoc);
+    scopedReceipt = captureScopedReceipt(opts.runId, canonicalBefore, opts.afterDoc, diff, opts.targetId, opts.scope);
   } else {
     opts.tx?.cancel();
   }
@@ -197,6 +213,7 @@ export function finalizeAgentTurn(opts: {
       ? { beforeComments: opts.commitComments.before, afterComments: opts.commitComments.after }
       : {}),
     ...(diff ? { diff } : {}),
+    ...(scopedReceipt ? { scopedReceipt } : {}),
     ...(receipt ? { receipt } : {}),
     turnSummary: buildTurnSummary(diff, opts.finalCheck, opts.error),
     ...(opts.aborted ? { aborted: true } : {}),

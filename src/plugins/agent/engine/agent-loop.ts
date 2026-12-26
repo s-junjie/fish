@@ -1,34 +1,36 @@
 import type { DesignDocument } from "../../../core/dsl/types";
-import type { PluginHostContext, PluginTransactionHandle } from "../../../core/plugins/plugin-contract";
+import type { AgentScope, PluginHostContext, PluginTransactionHandle } from "../../../core/plugins/plugin-contract";
 import type { DeclaredParentMap } from "../../_shared/agent-core/flat-dsl";
 import type { ByokConfig, ChatMessage, ToolTraceStep, TurnTimelineItem, TurnUsage } from "../storage";
 import {
-  isLengthTruncated,
   type AdapterMessage,
   type AssistantReplayMeta,
-  type TokenUsage
+  type TokenUsage,
+  type ToolSchema
 } from "../transport/adapters";
 import { isReplayCandidateMeta, shouldReplayReasoningForRoute } from "../transport/capabilities";
-import { formatNetworkError } from "../transport/cors-guard";
 import { resolveEffectiveContextWindow } from "../transport/models";
 import type { AgentStrings } from "../i18n";
 import {
   buildRuntimeSnapshotText,
   deriveTranscriptMessages,
   transcriptFromHistory,
+  type ContextStateSnapshot,
+  type TranscriptMessage,
   type TranscriptState
 } from "./transcript";
 import {
   estimateContextOverhead,
   estimateMessagesTokens,
+  estimateTextTokens,
   measureContextTokens,
+  offloadPreviewImagesIfOverBudget,
   runCompactionIfNeeded,
   type TokenAnchor
 } from "./compaction";
-import { buildTurnContext } from "./context-builder";
-import { buildTurnSystemPrompt } from "./prompts";
+import { buildTurnContext, buildTurnContextUpdate, computeContextState } from "./context-builder";
+import { buildTurnSystemPrompt, SUBAGENT_PROMPT_APPENDIX } from "./prompts";
 import type { AgentRoundLog } from "./run-log";
-import { validatePreviewDoc } from "./sandbox-commit";
 import {
   ANNOTATED_PREVIEW_LABEL,
   CAPTURED_PREVIEW_LABEL,
@@ -40,15 +42,19 @@ import { runToolCallBatches } from "./tool-batch";
 export { isParallelReadOnlyToolCall } from "./tool-batch";
 import { createTurnCommentsBridge } from "./comment-tool";
 import { clearRememberedToolPage } from "./page-memory";
-import { AGENT_TOOLS, toolError, type ToolExecContext } from "./tools";
+import { AGENT_TOOLS, type ToolExecContext } from "./tools";
 import { runPostTurnAutoCheck } from "./auto-check";
 import { executeFishDslFences } from "./dsl-turn";
 import { executeRoundStream } from "./round-stream";
+import { buildFinalTranscriptState, finalizeAgentTurn, type AgentRunResult } from "./turn-finalize";
 import {
-  buildFinalTranscriptState,
-  finalizeAgentTurn,
-  type AgentRunResult
-} from "./turn-finalize";
+  appendThinking,
+  createTurnTransaction,
+  LoopGuardState,
+  MAX_TOOL_ROUNDS,
+  resolveTurnErrorOutcome,
+  THINKING_EMIT_MS
+} from "./loop-guards";
 
 export type { AgentRunResult };
 
@@ -56,17 +62,6 @@ export interface LiveStatus {
   thinking?: string;
   streamingTool?: string;
   streamingOps?: number;
-}
-
-const MAX_TOOL_ROUNDS = 100;
-const MAX_REPEAT_ERRORS = 3;
-const MAX_CONSECUTIVE_ERRORS = 6;
-const THINKING_EMIT_MS = 80;
-
-function appendThinking(existing: string, round: number, chunk: string): string {
-  const clean = chunk.trim();
-  if (!clean) return existing;
-  return existing ? `${existing}\n\n--- Round ${round} ---\n${clean}` : clean;
 }
 
 export async function runAgentTurn(params: {
@@ -80,6 +75,20 @@ export async function runAgentTurn(params: {
   selectedIds: ReadonlySet<string>;
   images?: string[];
   signal: AbortSignal;
+  runId?: string;
+  scope?: AgentScope;
+  maxRounds?: number;
+  depth?: number;
+  tools?: ToolSchema[];
+  cacheKeyOverride?: string;
+  sharedPrefixMessageIndex?: number;
+  prehydratedMessages?: AdapterMessage[];
+  skipDefaultSnapshot?: boolean;
+  skipAutoCheck?: boolean;
+  disableCapturePreview?: boolean;
+  allowTextDslFences?: boolean;
+  extraToolHandler?: ToolExecContext["extraToolHandler"];
+  onDocChange?: (doc: DesignDocument, touchedIds: ReadonlySet<string>) => void;
   onUpdate: (partial: {
     text: string;
     thinking?: string;
@@ -103,20 +112,17 @@ export async function runAgentTurn(params: {
   } = params;
   const baseTranscript: TranscriptState = params.transcript ?? transcriptFromHistory(history ?? []);
   const sessionId = baseTranscript.sessionId;
+  const effectiveCacheKey = params.cacheKeyOverride || sessionId;
   const cacheRequestFields = {
-    cacheKey: sessionId,
+    cacheKey: effectiveCacheKey,
     ...(config.longCacheRetention ? { longCacheRetention: true } : {}),
     ...(config.promptCacheKeyMode ? { promptCacheKeyMode: config.promptCacheKeyMode } : {})
   };
   let appendedSnapshotText: string | undefined;
   let snapshotKey: string | undefined;
+  let nextContextState: ContextStateSnapshot | undefined = baseTranscript.contextState;
   let snapshotCount = baseTranscript.snapshotCount ?? 0;
   let compactionEvents = 0;
-  const clearCaptureSeen = () => {
-    for (const key of [...seenToolCalls.keys()]) {
-      if (key.startsWith("capture_preview:")) seenToolCalls.delete(key);
-    }
-  };
   let summaryCompacted = false;
   const turnNumber = (baseTranscript.turnCount ?? 0) + 1;
   let pruneEvents = 0;
@@ -129,33 +135,24 @@ export async function runAgentTurn(params: {
       : undefined;
   let nextPressureAllowedAt = 0;
   const startedAt = Date.now();
-  const runId = `run_${startedAt}_${Math.random().toString(36).slice(2, 7)}`;
+  const runId = params.runId || `run_${startedAt}_${Math.random().toString(36).slice(2, 7)}`;
+  const maxRounds = params.maxRounds ?? MAX_TOOL_ROUNDS;
+  const activeTools = params.tools ?? AGENT_TOOLS;
+  const depth = params.depth ?? 0;
+  const scope = params.scope;
+  const targetId = scope?.kind === "subtree" ? scope.elementId : undefined;
   clearRememberedToolPage(host);
   const beforeDoc = host.docRef.current;
   let currentDoc = beforeDoc;
   let lastStreamDoc: DesignDocument | null = null;
   let mutated = false;
   let checkedSinceLastMutation = false;
-  let consecutiveErrors = 0;
-  let lastErrorSig = "";
-  let repeatErrorCount = 0;
-  let emptyResponseRetries = 0;
-  let truncationRetries = 0;
   let postCheckRepaired = false;
-  let noProgressRounds = 0;
-  const stableArgs = (value: unknown): string => {
-    if (Array.isArray(value)) return `[${value.map(stableArgs).join(",")}]`;
-    if (value && typeof value === "object") {
-      const entries = Object.entries(value as Record<string, unknown>).sort(([a], [b]) => a.localeCompare(b));
-      return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${stableArgs(v)}`).join(",")}}`;
-    }
-    return JSON.stringify(value) ?? "undefined";
-  };
-  const seenToolCalls = new Map<string, DesignDocument>();
+  const guards = new LoopGuardState();
   const touchedIds = new Set<string>();
   const pendingParents: DeclaredParentMap = new Map();
   let tx: PluginTransactionHandle | null = null;
-  let messages: AdapterMessage[] = [];
+  let messages: TranscriptMessage[] = [];
   let finalCheck: CheckCounts | undefined;
   const traces: ToolTraceStep[] = [];
   const timeline: TurnTimelineItem[] = [];
@@ -174,24 +171,7 @@ export async function runAgentTurn(params: {
   let capturedImages: string[] = [];
   let capturedAnnotated = false;
   let completedNaturally = false;
-  let loopGuardError: string | undefined;
   let live: LiveStatus = {};
-
-  const noteNoProgress = (): boolean => {
-    noProgressRounds += 1;
-    if (noProgressRounds >= 4) {
-      loopGuardError = strings.noProgressStopped;
-      return true;
-    }
-    if (noProgressRounds >= 2) {
-      messages.push({
-        role: "user",
-        content:
-          "No new canvas change or information was gained. Stop repeating calls — either call edit_canvas with the next edit, answer the user directly in plain text, or try a different tool call."
-      });
-    }
-    return false;
-  };
 
   const snapshotTimeline = (): TurnTimelineItem[] =>
     timeline.map((item) => (item.kind === "tool" ? { ...item, step: { ...item.step } } : { ...item }));
@@ -217,19 +197,28 @@ export async function runAgentTurn(params: {
     imageOffloads: (baseTranscript.imageOffloads ?? 0) + imageOffloadEvents
   });
 
-  const buildFinalTranscript = (): TranscriptState =>
-    buildFinalTranscriptState({
+  const buildFinalTranscript = (): TranscriptState => {
+    const snapshotSurvives =
+      appendedSnapshotText !== undefined &&
+      messages.some((m) => m.role === "user" && m.content === appendedSnapshotText);
+    const finalCtxState =
+      !params.skipDefaultSnapshot && mutated && (!summaryCompacted || snapshotSurvives)
+        ? computeContextState(host, selectedIds, currentDoc)
+        : nextContextState;
+    return buildFinalTranscriptState({
       baseTranscript,
       messages,
       config,
       appendedSnapshotText,
       snapshotKey,
+      contextState: finalCtxState,
       summaryCompacted,
       snapshotCount,
       turnNumber,
       tokenAnchor,
       events: transactionEvents()
     });
+  };
 
   const finishTurn = (opts: {
     afterDoc: DesignDocument;
@@ -259,6 +248,8 @@ export async function runAgentTurn(params: {
       transcript: buildFinalTranscript(),
       beforeDoc,
       afterDoc: opts.afterDoc,
+      targetId,
+      scope,
       tx,
       mutated: opts.isMutated,
       commitComments: opts.commitComments,
@@ -275,20 +266,14 @@ export async function runAgentTurn(params: {
   const toolHost: PluginHostContext = commentTx.bridge ? { ...host, comments: commentTx.bridge } : host;
 
   try {
-    tx = host.beginTransaction
-      ? host.beginTransaction()
-      : {
-          preview: () => {},
-          commit: (d: DesignDocument) => host.commitSnapshot(d),
-          cancel: () => {}
-        };
-
+    tx = createTurnTransaction(host, runId, beforeDoc, scope);
     const model = config.model;
     const attachMeta = (meta: AssistantReplayMeta | undefined): AssistantReplayMeta | undefined =>
       meta ? { ...meta, provider: config.provider, model, turnSeq: turnNumber } : undefined;
     const contextWindow = resolveEffectiveContextWindow(config);
-    const systemPrompt = buildTurnSystemPrompt();
-    const overheadTokens = estimateContextOverhead(systemPrompt, AGENT_TOOLS);
+    const hasSubAgentTool = activeTools.some((t) => t.name === "spawn_subagents");
+    const systemPrompt = buildTurnSystemPrompt(hasSubAgentTool ? SUBAGENT_PROMPT_APPENDIX : undefined);
+    const overheadTokens = estimateContextOverhead(systemPrompt, activeTools);
     let turnMaxTokens: number | undefined;
     const absorbUsage = (u: TokenUsage | undefined) => {
       if (!u) return;
@@ -298,46 +283,98 @@ export async function runAgentTurn(params: {
       if (u.cachedTokens) usage.cachedTokens = (usage.cachedTokens ?? 0) + u.cachedTokens;
       if (u.cacheWriteTokens) usage.cacheWriteTokens = (usage.cacheWriteTokens ?? 0) + u.cacheWriteTokens;
     };
+    const recordCompaction = (stage: "summary" | "prune" | "none", compUsage: TokenUsage | undefined, nextAllowedAt: number, clearCaptures = false) => {
+      if (stage === "summary") {
+        usage.calls += 1;
+        summaryCompacted = true;
+        compactionEvents += 1;
+        if (!params.skipDefaultSnapshot && appendedSnapshotText && !messages.some((m) => m.role === "user" && m.content === appendedSnapshotText)) {
+          const freshContext = buildTurnContext(host, selectedIds);
+          const freshSnapshot = buildRuntimeSnapshotText(freshContext, snapshotCount);
+          snapshotCount += 1;
+          appendedSnapshotText = freshSnapshot;
+          snapshotKey = freshContext;
+          nextContextState = computeContextState(host, selectedIds, currentDoc);
+          messages.push({ role: "user", content: freshSnapshot, source: "runtime-context" });
+        }
+      } else if (stage === "prune") {
+        pruneEvents += 1;
+      }
+      absorbUsage(compUsage);
+      tokenAnchor = undefined;
+      if (stage !== "none") {
+        nextPressureAllowedAt = nextAllowedAt;
+        if (clearCaptures) guards.clearCaptureSeen();
+      }
+    };
     messages = deriveTranscriptMessages(baseTranscript);
+    if (params.prehydratedMessages && params.prehydratedMessages.length > 0) {
+      for (const m of params.prehydratedMessages) {
+        messages.push({
+          ...m,
+          source: m.role === "assistant" ? "assistant" : m.role === "tool" ? "tool" : "runtime-context"
+        });
+      }
+    }
     messages.push({
       role: "user",
       content: userPrompt,
-      ...(images && images.length > 0 ? { images } : {})
+      ...(images && images.length > 0 ? { images } : {}),
+      source: "user"
     });
-    const contextJson = buildTurnContext(host, selectedIds);
-    if (baseTranscript.contextKey !== contextJson) {
-      const snapshotText = buildRuntimeSnapshotText(contextJson, snapshotCount);
-      snapshotCount += 1;
-      appendedSnapshotText = snapshotText;
-      snapshotKey = contextJson;
-      messages.push({ role: "user", content: snapshotText });
+    const attachedImagesBlock =
+      images && images.length > 0
+        ? `<attached-images>${JSON.stringify(
+            images.map((uri, i) => ({
+              handle: `chat:${i}`,
+              mime: /^data:([^;,]+)/i.exec(uri)?.[1] ?? "image/unknown"
+            }))
+          )}</attached-images>`
+        : "";
+    if (!params.skipDefaultSnapshot) {
+      const ctxUpdate = buildTurnContextUpdate(host, selectedIds, baseTranscript.contextState);
+      nextContextState = ctxUpdate.state;
+      if (
+        ctxUpdate.kind !== "none" &&
+        ctxUpdate.payload !== undefined &&
+        (baseTranscript.contextState !== undefined || baseTranscript.contextKey !== ctxUpdate.payload)
+      ) {
+        const baseSnapshot = buildRuntimeSnapshotText(ctxUpdate.payload, snapshotCount, ctxUpdate.kind);
+        const snapshotText = attachedImagesBlock ? `${baseSnapshot}\n${attachedImagesBlock}` : baseSnapshot;
+        snapshotCount += 1;
+        appendedSnapshotText = snapshotText;
+        snapshotKey = ctxUpdate.payload;
+        messages.push({ role: "user", content: snapshotText, source: "runtime-context" });
+      } else if (attachedImagesBlock) {
+        messages.push({ role: "user", content: attachedImagesBlock, source: "runtime-context" });
+      }
+    } else if (attachedImagesBlock) {
+      messages.push({ role: "user", content: attachedImagesBlock, source: "runtime-context" });
     }
 
-    for (let round = 0; round < MAX_TOOL_ROUNDS; round += 1) {
+    for (let round = 0; round < maxRounds; round += 1) {
       if (signal.aborted) throw new DOMException("Aborted", "AbortError");
+      const budgetOffload = offloadPreviewImagesIfOverBudget(messages);
+      if (budgetOffload.offloaded > 0) {
+        imageOffloadEvents += 1;
+        tokenAnchor = undefined;
+        guards.clearCaptureSeen();
+      }
       if (measureContextTokens(messages, tokenAnchor, overheadTokens) >= nextPressureAllowedAt) {
         const compacted = await runCompactionIfNeeded({
           messages,
           config,
           systemPrompt,
-          tools: AGENT_TOOLS,
+          tools: activeTools,
           contextWindow,
           anchor: tokenAnchor,
           overheadTokens,
-          cacheKey: sessionId,
+          cacheKey: effectiveCacheKey,
+          turnSeq: turnNumber,
           signal
         });
         if (compacted.stage !== "none") {
-          if (compacted.stage === "summary") {
-            usage.calls += 1;
-            summaryCompacted = true;
-            compactionEvents += 1;
-          } else if (compacted.stage === "prune") {
-            pruneEvents += 1;
-          }
-          absorbUsage(compacted.usage);
-          tokenAnchor = undefined;
-          nextPressureAllowedAt = compacted.measuredTokens + Math.floor(contextWindow * 0.15);
+          recordCompaction(compacted.stage, compacted.usage, compacted.measuredTokens + Math.floor(contextWindow * 0.15));
         }
       }
 
@@ -375,7 +412,16 @@ export async function runAgentTurn(params: {
           roundTextItem.text = text;
         }
       };
-      const roundLog: AgentRoundLog = { round: roundNum, toolCalls: [] };
+      const systemTokens = estimateTextTokens(systemPrompt);
+      const toolsTokens = Math.max(0, overheadTokens - systemTokens);
+      const snapshotTokens = estimateMessagesTokens(messages.filter((m) => m.source === "runtime-context"));
+      const historyTokens = Math.max(0, estimateMessagesTokens(messages) - snapshotTokens);
+      const roundLog: AgentRoundLog = {
+        round: roundNum,
+        toolCalls: [],
+        contextBreakdown: { systemTokens, toolsTokens, snapshotTokens, historyTokens },
+        ...(baseTranscript.toolSetChanges ? { toolSetChanges: baseTranscript.toolSetChanges } : {})
+      };
       roundLogs.push(roundLog);
       emit();
 
@@ -384,6 +430,7 @@ export async function runAgentTurn(params: {
         model,
         systemPrompt,
         messages,
+        tools: activeTools,
         cacheRequestFields,
         sessionId,
         turnNumber,
@@ -391,8 +438,10 @@ export async function runAgentTurn(params: {
         contextWindow,
         overheadTokens,
         tokenAnchor,
+        sharedPrefixMessageIndex: params.sharedPrefixMessageIndex,
         currentDoc,
         pendingParents,
+        allowTextDslFences: params.allowTextDslFences,
         tx,
         signal,
         onTextDelta: (delta) => {
@@ -425,25 +474,16 @@ export async function runAgentTurn(params: {
             emit();
           }
         },
+        onToolCallDelta: () => {
+          markFirstToken();
+        },
         onCompaction: (stage, compUsage, nextAllowedAt) => {
-          if (stage === "summary") {
-            usage.calls += 1;
-            summaryCompacted = true;
-            compactionEvents += 1;
-          } else if (stage === "prune") {
-            pruneEvents += 1;
-          }
-          absorbUsage(compUsage);
-          tokenAnchor = undefined;
-          if (stage !== "none") {
-            nextPressureAllowedAt = nextAllowedAt;
-            clearCaptureSeen();
-          }
+          recordCompaction(stage, compUsage, nextAllowedAt, true);
         },
         onImageOffload: () => {
           imageOffloadEvents += 1;
           tokenAnchor = undefined;
-          clearCaptureSeen();
+          guards.clearCaptureSeen();
         }
       });
 
@@ -495,106 +535,73 @@ export async function runAgentTurn(params: {
       }
       emit();
 
-      if (isLengthTruncated(turn.finishReason)) {
-        if (streamPreviewDoc !== currentDoc) {
-          lastStreamDoc = currentDoc;
-          tx?.preview(currentDoc);
+      const truncAction = guards.handleLengthTruncation({
+        turn,
+        roundMeta,
+        messages,
+        strings,
+        restorePreview: () => {
+          if (streamPreviewDoc !== currentDoc) {
+            lastStreamDoc = currentDoc;
+            tx?.preview(currentDoc);
+          }
         }
-        if (truncationRetries < 2) {
-          truncationRetries += 1;
-          messages.push({
-            role: "assistant",
-            content: turn.text.trim() || "(response truncated at output limit)",
-            ...(roundMeta ? { meta: roundMeta } : {})
-          });
-          const dropped = turn.truncatedToolCalls;
-          messages.push({
-            role: "user",
-            content:
-              dropped && dropped.length > 0
-                ? `Your previous response hit the output token limit (${turn.finishReason}), so the incomplete tool call(s) (${dropped.join(", ")}) were discarded without executing. Retry with a smaller, self-contained batch (one screen or section at a time).`
-                : `Your previous response was cut off by the output token limit (${turn.finishReason}). Continue concisely from where you stopped without repeating completed work.`
-          });
-          continue;
-        }
-        if (!turn.text.trim()) {
-          loopGuardError = strings.emptyModelResponse(turn.finishReason);
-          break;
-        }
-      } else {
-        truncationRetries = 0;
-      }
+      });
+      if (truncAction === "continue") continue;
+      if (truncAction === "break") break;
 
       if (turn.toolCalls.length === 0) {
-        if (!turn.text.trim()) {
-          if (emptyResponseRetries < 2) {
-            emptyResponseRetries += 1;
-            const reasonHint = turn.finishReason ? ` (${turn.finishReason})` : "";
-            messages.push({
-              role: "user",
-              content: `Your previous response stopped with no text or tool call${reasonHint}. Call edit_canvas with a compact batch (one screen or section at a time) or reply with text.`
-            });
-            continue;
-          }
-          loopGuardError = strings.emptyModelResponse(turn.finishReason);
-          break;
-        }
-        emptyResponseRetries = 0;
+        const emptyAction = guards.handleEmptyResponse({ turn, messages, strings });
+        if (emptyAction === "continue") continue;
+        if (emptyAction === "break") break;
 
-        const dslRes = await executeFishDslFences({
-          turnText: turn.text,
-          currentDoc,
-          roundNum,
-          strings,
-          traces,
-          timeline,
-          roundLog,
-          pendingParents
-        });
-        if (dslRes.found) {
-          if (dslRes.mutated) {
-            currentDoc = dslRes.doc;
-            lastStreamDoc = null;
-            tx?.preview(currentDoc);
-            mutated = true;
-            checkedSinceLastMutation = false;
-            for (const id of dslRes.appliedIds) touchedIds.add(id);
+        if (params.allowTextDslFences) {
+          const dslRes = await executeFishDslFences({
+            turnText: turn.text,
+            currentDoc,
+            roundNum,
+            strings,
+            traces,
+            timeline,
+            roundLog,
+            pendingParents
+          });
+          if (dslRes.found) {
+            if (dslRes.mutated) {
+              currentDoc = dslRes.doc;
+              lastStreamDoc = null;
+              tx?.preview(currentDoc);
+              mutated = true;
+              checkedSinceLastMutation = false;
+              for (const id of dslRes.appliedIds) touchedIds.add(id);
+            }
+            emit();
+            if (dslRes.hadFailures) {
+              const stopped = guards.recordError(dslRes.errorSignature ?? "flat_dsl::error", strings);
+              messages.push({
+                role: "assistant",
+                content: turn.text.trim(),
+                ...(roundMeta ? { meta: roundMeta } : {}),
+                source: "assistant"
+              });
+              messages.push({
+                role: "user",
+                content: dslRes.feedbackText ?? "Flat DSL had errors; fix failed blocks.",
+                source: "control"
+              });
+              if (stopped) break;
+              if (currentDoc === roundStartDoc) {
+                if (guards.noteNoProgress(messages, strings)) break;
+              } else {
+                guards.noProgressRounds = 0;
+              }
+              continue;
+            }
+            guards.resetErrors();
           }
-          emit();
-          if (dslRes.hadFailures) {
-            consecutiveErrors += 1;
-            const sig = dslRes.errorSignature ?? "flat_dsl::error";
-            if (sig === lastErrorSig) repeatErrorCount += 1;
-            else {
-              lastErrorSig = sig;
-              repeatErrorCount = 1;
-            }
-            messages.push({
-              role: "assistant",
-              content: turn.text.trim(),
-              ...(roundMeta ? { meta: roundMeta } : {})
-            });
-            messages.push({
-              role: "user",
-              content: dslRes.feedbackText ?? "Flat DSL had errors; fix failed blocks."
-            });
-            if (repeatErrorCount >= MAX_REPEAT_ERRORS || consecutiveErrors >= MAX_CONSECUTIVE_ERRORS) {
-              loopGuardError = strings.repeatedErrorStopped;
-              break;
-            }
-            if (currentDoc === roundStartDoc) {
-              if (noteNoProgress()) break;
-            } else {
-              noProgressRounds = 0;
-            }
-            continue;
-          }
-          consecutiveErrors = 0;
-          repeatErrorCount = 0;
-          lastErrorSig = "";
         }
 
-        if (mutated && !checkedSinceLastMutation && host.checkLive) {
+        if (mutated && !checkedSinceLastMutation && !params.skipAutoCheck && host.checkLive) {
           checkedSinceLastMutation = true;
           const auto = await runPostTurnAutoCheck({
             host,
@@ -620,23 +627,26 @@ export async function runAgentTurn(params: {
         messages.push({
           role: "assistant",
           content: turn.text.trim() || assistantText.trim(),
-          ...(roundMeta ? { meta: roundMeta } : {})
+          ...(roundMeta ? { meta: roundMeta } : {}),
+          source: "assistant"
         });
         completedNaturally = true;
         break;
       }
 
-      const midDsl = await executeFishDslFences({
-        turnText: turn.text,
-        currentDoc,
-        roundNum,
-        strings,
-        traces,
-        timeline,
-        roundLog,
-        pendingParents
-      });
-      if (midDsl.found) {
+      const midDsl = params.allowTextDslFences
+        ? await executeFishDslFences({
+            turnText: turn.text,
+            currentDoc,
+            roundNum,
+            strings,
+            traces,
+            timeline,
+            roundLog,
+            pendingParents
+          })
+        : null;
+      if (midDsl?.found) {
         if (midDsl.mutated) {
           currentDoc = midDsl.doc;
           lastStreamDoc = null;
@@ -652,12 +662,14 @@ export async function runAgentTurn(params: {
         role: "assistant",
         content: turn.text,
         toolCalls: turn.toolCalls,
-        ...(roundMeta ? { meta: roundMeta } : {})
+        ...(roundMeta ? { meta: roundMeta } : {}),
+        source: "assistant"
       });
 
       const execCtx: ToolExecContext = {
         host: toolHost,
         selectedIds,
+        ...(images && images.length > 0 ? { turnImages: images } : {}),
         beforeDoc,
         getTouchedIds: () => touchedIds,
         recordTouchedIds: (ids) => {
@@ -668,6 +680,7 @@ export async function runAgentTurn(params: {
         setDoc: (next) => {
           currentDoc = next;
           lastStreamDoc = null;
+          params.onDocChange?.(next, touchedIds);
         },
         tx: tx as PluginTransactionHandle,
         markDirty: () => {
@@ -678,26 +691,17 @@ export async function runAgentTurn(params: {
           capturedImages.push(url);
           if (annotated) capturedAnnotated = true;
         },
-        guardToolCall: (toolName, toolArgs) => {
-          if (toolName === "edit_canvas") return null;
-          const key = `${toolName}:${stableArgs(toolArgs)}`;
-          if (seenToolCalls.get(key) !== currentDoc) return null;
-          if (toolName === "capture_preview") {
-            return toolError(
-              "Duplicate capture_preview call skipped: this exact preview is already in context and the canvas is unchanged",
-              "Change elementId, scale, pageId, or annotations to inspect something different, or call edit_canvas with the next edit."
-            );
-          }
-          return toolError(
-            `Duplicate ${toolName} call skipped: the canvas is unchanged since the previous identical call`,
-            "Do not repeat identical tool calls on an unchanged canvas; call edit_canvas with the next edit or answer the user."
-          );
-        },
+        extraToolHandler: params.extraToolHandler,
+        guardToolCall: (toolName, toolArgs) =>
+          guards.guardToolCall({
+            toolName,
+            toolArgs,
+            currentDoc,
+            depth,
+            disableCapturePreview: params.disableCapturePreview
+          }),
         recordToolCall: (toolName, toolArgs) => {
-          if (toolName === "edit_canvas") return;
-          const key = `${toolName}:${stableArgs(toolArgs)}`;
-          if (seenToolCalls.get(key) !== currentDoc) roundUseful = true;
-          seenToolCalls.set(key, currentDoc);
+          if (guards.recordToolCall(toolName, toolArgs, currentDoc)) roundUseful = true;
         },
         signal
       };
@@ -715,58 +719,22 @@ export async function runAgentTurn(params: {
           const checkCounts = readCheckCounts(res.output);
           if (checkCounts) finalCheck = checkCounts;
           if (tc.name === "check_design") checkedSinceLastMutation = true;
-          let madeProgress = false;
-          let editCanvasErrorSig: string | undefined;
-          if (tc.name === "edit_canvas") {
-            try {
-              const parsed = JSON.parse(res.output) as {
-                appliedCount?: unknown;
-                error?: unknown;
-                failed?: Array<{ blockId?: unknown; error?: unknown; reason?: unknown }>;
-              };
-              if (typeof parsed.appliedCount === "number" && parsed.appliedCount > 0) {
-                madeProgress = true;
-                mutated = true;
-                checkedSinceLastMutation = false;
-                noProgressRounds = 0;
-              } else if (!res.ok) {
-                const first = Array.isArray(parsed.failed) ? parsed.failed[0] : undefined;
-                editCanvasErrorSig = first
-                  ? `edit_canvas::${String(first.blockId ?? "?")}::${String(first.error ?? first.reason ?? parsed.error ?? step.detail)}`
-                  : `edit_canvas::${String(parsed.error ?? step.detail)}`;
-              }
-            } catch {
-            }
-          }
-
-          if (res.ok || madeProgress) {
-            consecutiveErrors = 0;
-            repeatErrorCount = 0;
-            lastErrorSig = "";
-          } else {
-            consecutiveErrors += 1;
-            const sig = editCanvasErrorSig ?? `${tc.name}::${step.detail}`;
-            if (sig === lastErrorSig) {
-              repeatErrorCount += 1;
-            } else {
-              lastErrorSig = sig;
-              repeatErrorCount = 1;
-            }
+          const outcome = guards.evaluateToolOutcome(tc, res, step, strings);
+          if (outcome.madeProgress) {
+            mutated = true;
+            checkedSinceLastMutation = false;
           }
           messages.push({
             role: "tool",
             toolCallId: tc.id,
             name: tc.name,
-            content: capToolOutput(res.output, tc.name)
+            content: capToolOutput(res.output, tc.name),
+            source: "tool"
           });
-          if (repeatErrorCount >= MAX_REPEAT_ERRORS || consecutiveErrors >= MAX_CONSECUTIVE_ERRORS) {
-            loopGuardError = strings.repeatedErrorStopped;
-            return true;
-          }
-          return false;
+          return outcome.stopped;
         }
       });
-      if (batch.stopped || loopGuardError) break;
+      if (batch.stopped || guards.error) break;
 
       if (capturedImages.length > 0) {
         const imgs = capturedImages;
@@ -776,37 +744,39 @@ export async function runAgentTurn(params: {
         messages.push({
           role: "user",
           content: annotated ? ANNOTATED_PREVIEW_LABEL : CAPTURED_PREVIEW_LABEL,
-          images: imgs
+          images: imgs,
+          source: "tool-preview"
         });
       }
-      if (midDsl.hadFailures && midDsl.feedbackText) {
+      if (midDsl?.hadFailures && midDsl.feedbackText) {
         messages.push({
           role: "user",
-          content: midDsl.feedbackText
+          content: midDsl.feedbackText,
+          source: "control"
         });
       }
       if (currentDoc === roundStartDoc) {
         if (roundUseful) {
-          noProgressRounds = 0;
-        } else if (noteNoProgress()) {
+          guards.noProgressRounds = 0;
+        } else if (guards.noteNoProgress(messages, strings)) {
           break;
         }
       } else {
-        noProgressRounds = 0;
+        guards.noProgressRounds = 0;
       }
     }
 
-    const pausedAtLimit = !completedNaturally && !loopGuardError;
-    const committedComments = !loopGuardError ? commentTx.commit() : null;
+    const pausedAtLimit = !completedNaturally && !guards.error;
+    const committedComments = !guards.error ? commentTx.commit() : null;
     return finishTurn({
       afterDoc: currentDoc,
       isMutated: mutated,
-      fallbackAssistantText: mutated ? strings.doneDefault : (loopGuardError ? "" : strings.doneDefault),
+      fallbackAssistantText: mutated ? strings.doneDefault : (guards.error ? "" : strings.doneDefault),
       finalThinking: currentThinking(),
       finalTimeline: snapshotTimeline(),
       commitComments: committedComments,
       pausedAtLimit,
-      error: loopGuardError
+      error: guards.error
     });
   } catch (err) {
     if (activeThinking.trim()) {
@@ -815,59 +785,16 @@ export async function runAgentTurn(params: {
       allThinking = appendThinking(allThinking, usage.calls, activeThinking);
       activeThinking = "";
     }
-    const finalThinking = allThinking;
-    const finalTimeline = snapshotTimeline();
-    if ((err as Error)?.name === "AbortError" || signal.aborted) {
-      if (tx && mutated && currentDoc !== beforeDoc) {
-        return finishTurn({
-          afterDoc: currentDoc,
-          isMutated: true,
-          fallbackAssistantText: strings.abortedKept,
-          finalThinking,
-          finalTimeline,
-          aborted: true
-        });
-      }
-      if (tx && lastStreamDoc && lastStreamDoc !== beforeDoc) {
-        const validPreview = validatePreviewDoc(beforeDoc, lastStreamDoc);
-        if (validPreview) {
-          return finishTurn({
-            afterDoc: validPreview,
-            isMutated: true,
-            fallbackAssistantText: strings.abortedKept,
-            finalThinking,
-            finalTimeline,
-            aborted: true
-          });
-        }
-      }
-      return finishTurn({
-        afterDoc: beforeDoc,
-        isMutated: false,
-        fallbackAssistantText: strings.aborted,
-        finalThinking,
-        finalTimeline,
-        aborted: true
-      });
-    }
-    const formatted = formatNetworkError(err, strings);
-    if (tx && mutated && currentDoc !== beforeDoc) {
-      return finishTurn({
-        afterDoc: currentDoc,
-        isMutated: true,
-        fallbackAssistantText: strings.abortedKept,
-        finalThinking,
-        finalTimeline,
-        error: formatted
-      });
-    }
-    return finishTurn({
-      afterDoc: beforeDoc,
-      isMutated: false,
-      fallbackAssistantText: "",
-      finalThinking,
-      finalTimeline,
-      error: formatted
+    const outcome = resolveTurnErrorOutcome({
+      err,
+      signal,
+      tx,
+      mutated,
+      beforeDoc,
+      currentDoc,
+      lastStreamDoc,
+      strings
     });
+    return finishTurn({ ...outcome, finalThinking: allThinking, finalTimeline: snapshotTimeline() });
   }
 }

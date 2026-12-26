@@ -157,6 +157,8 @@ export interface PaintContext {
   bitmaps: BitmapCache;
   blurCache?: LargeBlurCache;
   targetCanvas: AnyCanvas;
+  targetWidth?: number;
+  targetHeight?: number;
   tileOriginX: number;
   tileOriginY: number;
   worldScale: number;

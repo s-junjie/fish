@@ -356,7 +356,7 @@ const config = {
     isolate: false,
     testTimeout: 30000,
     hookTimeout: 30000,
-    exclude: ["**/node_modules/**", "**/dist/**", "**/tests/e2e/**", "**/scratch/**", "scratch/**"]
+    exclude: ["**/node_modules/**", "**/dist/**", "**/tests/e2e/**", "**/scratch/**", "scratch/**", "**/.worktrees/**"]
   }
 };
 

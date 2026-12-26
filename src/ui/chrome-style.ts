@@ -19,3 +19,5 @@ export const CHROME_STATE_OPEN = "bg-raised text-ink";
 export const CHROME_STATE_ARMED = "bg-brand text-brand-ink font-medium shadow-brand";
 
 export const CHROME_SEPARATOR_CLASS = "w-px h-4 bg-rule mx-1";
+
+export const CHROME_DOT_CLASS = "fish-chrome-dot absolute top-0.5 right-0.5 w-1.5 h-1.5 rounded-full pointer-events-none";

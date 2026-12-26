@@ -121,6 +121,14 @@ function geometryFixHint(doc: DesignDocument, kind: string, elementId: string, m
   const pageChildren = getActivePage(doc).children ?? [];
   const el = findElementById(pageChildren, elementId);
   if (kind === "zero-size") {
+    if (el && layoutOf(el as never)) {
+      const childCount = Array.isArray((el as { children?: unknown[] }).children)
+        ? ((el as { children?: unknown[] }).children?.length ?? 0)
+        : 0;
+      return childCount === 0
+        ? " — container already has display: flex but has no children; add children or set explicit width/height/min-height"
+        : " — container already has display: flex; give its children explicit sizes or set explicit width/height/min-height";
+    }
     return " — add display: flex (so fit-content computes) or explicit width/height";
   }
   if (kind !== "overflow" && kind !== "clipped") return "";

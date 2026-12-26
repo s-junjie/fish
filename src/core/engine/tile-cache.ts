@@ -16,11 +16,42 @@ import {
   type TileCoord
 } from "./tile-key";
 
-const MAX_CACHED_TILES = 192;
+const MAX_CACHED_TILES = 256;
+const MAX_EMPTY_TILE_ENTRIES = 1024;
 const TILE_BYTES = TILE_PX * TILE_PX * 4;
 const MAX_TILE_PAD_PX = 384;
 const MAX_PAD_SURFACE_DIM = TILE_PX + MAX_TILE_PAD_PX * 2;
 const GESTURE_DEFER_NODE_LIMIT = 320;
+
+export interface RasterizeOptions {
+  deferIfFallback?: boolean;
+  checkInputPending?: boolean;
+  protectedMaxLod?: number;
+  maxNonEmptyTiles?: number;
+}
+
+function isUserInputPending(): boolean {
+  const nav = typeof navigator !== "undefined"
+    ? (navigator as Navigator & { scheduling?: { isInputPending?: () => boolean } })
+    : null;
+  return Boolean(nav?.scheduling?.isInputPending?.());
+}
+
+export function tileIntersectsScene(
+  scene: RenderScene,
+  minX: number,
+  minY: number,
+  maxX: number,
+  maxY: number
+): boolean {
+  return (
+    scene.nodes.length > 0 &&
+    maxX >= scene.totalMinX &&
+    minX <= scene.totalMaxX &&
+    maxY >= scene.totalMinY &&
+    minY <= scene.totalMaxY
+  );
+}
 
 export interface CachedTile {
   key: string;
@@ -73,6 +104,8 @@ export class TileCache {
   private readonly budget: EngineMemoryBudget | null;
   private padSurface: { canvas: AnyCanvas; ctx: Any2DContext } | null = null;
   private cachedSurfaceBytes = 0;
+  private cachedSurfaceCount = 0;
+  private protectedMaxLod = MIN_LOD - 1;
   private tick = 0;
 
   constructor(budget?: EngineMemoryBudget) {
@@ -93,7 +126,7 @@ export class TileCache {
     return tile;
   }
 
-  findFallback(lod: number, tx: number, ty: number, revision: number): FallbackHit | null {
+  findFallback(lod: number, tx: number, ty: number, revision: number, freshOnly = false): FallbackHit | null {
     let staleFallback: FallbackHit | null = null;
     for (let ancLod = lod - 1; ancLod >= MIN_LOD; ancLod--) {
       const slice = ancestorTileSlice(lod, tx, ty, ancLod);
@@ -103,13 +136,18 @@ export class TileCache {
       if (!tile.stale && tile.revision === revision) {
         return { tile, slice };
       }
-      if (!staleFallback) staleFallback = { tile, slice };
+      if (!freshOnly && !staleFallback) staleFallback = { tile, slice };
     }
-    return staleFallback;
+    return freshOnly ? null : staleFallback;
   }
 
-  findDescendantFallbacks(lod: number, tx: number, ty: number): { hits: DescendantFallbackHit[]; complete: boolean } {
-    for (let delta = 1; delta <= 2; delta++) {
+  findDescendantFallbacks(
+    lod: number,
+    tx: number,
+    ty: number,
+    freshRevision?: number
+  ): { hits: DescendantFallbackHit[]; complete: boolean } {
+    for (let delta = 1; delta <= 3; delta++) {
       const childLod = lod + delta;
       if (childLod > MAX_LOD) break;
       const factor = 1 << delta;
@@ -121,6 +159,7 @@ export class TileCache {
         for (let dx = 0; dx < factor; dx++) {
           const tile = this.tiles.get(tileKey(childLod, baseTx + dx, baseTy + dy));
           if (!tile) continue;
+          if (freshRevision !== undefined && (tile.stale || tile.revision !== freshRevision)) continue;
           tile.lastUsed = ++this.tick;
           hits.push({ tile, nx: dx * inv, ny: dy * inv, nw: inv, nh: inv });
         }
@@ -136,13 +175,47 @@ export class TileCache {
     }
     this.tiles.clear();
     this.cachedSurfaceBytes = 0;
+    this.cachedSurfaceCount = 0;
     this.syncBudget();
   }
 
-  markAllStale(): void {
-    for (const tile of this.tiles.values()) {
-      tile.stale = true;
+  markAllStale(keepStaleLod?: number): void {
+    if (keepStaleLod === undefined) {
+      for (const tile of this.tiles.values()) {
+        tile.stale = true;
+      }
+      return;
     }
+    let removedAny = false;
+    for (const [key, tile] of this.tiles) {
+      if (tile.lod === keepStaleLod) {
+        tile.stale = true;
+      } else {
+        this.tiles.delete(key);
+        if (tile.canvas && tile.ctx) {
+          this.cachedSurfaceBytes = Math.max(0, this.cachedSurfaceBytes - TILE_BYTES);
+          this.cachedSurfaceCount = Math.max(0, this.cachedSurfaceCount - 1);
+          this.recycleSurface(tile.canvas, tile.ctx);
+          removedAny = true;
+        }
+      }
+    }
+    if (removedAny) this.syncBudget();
+  }
+
+  pruneStaleOtherLods(activeLod: number): void {
+    let removedAny = false;
+    for (const [key, tile] of this.tiles) {
+      if (!tile.stale || tile.lod === activeLod) continue;
+      this.tiles.delete(key);
+      if (tile.canvas && tile.ctx) {
+        this.cachedSurfaceBytes = Math.max(0, this.cachedSurfaceBytes - TILE_BYTES);
+        this.cachedSurfaceCount = Math.max(0, this.cachedSurfaceCount - 1);
+        this.recycleSurface(tile.canvas, tile.ctx);
+        removedAny = true;
+      }
+    }
+    if (removedAny) this.syncBudget();
   }
 
   invalidateRects(rects: ReadonlyArray<{ minX: number; minY: number; maxX: number; maxY: number }>): void {
@@ -159,6 +232,7 @@ export class TileCache {
           this.tiles.delete(key);
           if (tile.canvas && tile.ctx) {
             this.cachedSurfaceBytes = Math.max(0, this.cachedSurfaceBytes - TILE_BYTES);
+            this.cachedSurfaceCount = Math.max(0, this.cachedSurfaceCount - 1);
             this.recycleSurface(tile.canvas, tile.ctx);
             changed = true;
           }
@@ -184,7 +258,10 @@ export class TileCache {
     this.budget?.setTileBytes(this.totalSurfaceBytes());
   }
 
-  markRectsStale(rects: ReadonlyArray<{ minX: number; minY: number; maxX: number; maxY: number }>): void {
+  markRectsStale(
+    rects: ReadonlyArray<{ minX: number; minY: number; maxX: number; maxY: number }>,
+    keepStaleLod?: number
+  ): void {
     if (rects.length === 0 || this.tiles.size === 0) return;
     let uMinX = Infinity;
     let uMinY = Infinity;
@@ -224,8 +301,10 @@ export class TileCache {
       }
     }
     const checkList = useMerged ? merged : rects;
-    for (const tile of this.tiles.values()) {
-      if (tile.stale) continue;
+    let removedAny = false;
+    for (const [key, tile] of this.tiles) {
+      const deleteOffLod = keepStaleLod !== undefined && tile.lod !== keepStaleLod;
+      if (tile.stale && !deleteOffLod) continue;
       const tx0 = tile.worldX;
       const ty0 = tile.worldY;
       const tx1 = tx0 + tile.worldSize;
@@ -234,11 +313,22 @@ export class TileCache {
       for (let i = 0; i < checkList.length; i++) {
         const r = checkList[i];
         if (r.maxX >= tx0 && r.minX <= tx1 && r.maxY >= ty0 && r.minY <= ty1) {
-          tile.stale = true;
+          if (deleteOffLod) {
+            this.tiles.delete(key);
+            if (tile.canvas && tile.ctx) {
+              this.cachedSurfaceBytes = Math.max(0, this.cachedSurfaceBytes - TILE_BYTES);
+              this.cachedSurfaceCount = Math.max(0, this.cachedSurfaceCount - 1);
+              this.recycleSurface(tile.canvas, tile.ctx);
+              removedAny = true;
+            }
+          } else {
+            tile.stale = true;
+          }
           break;
         }
       }
     }
+    if (removedAny) this.syncBudget();
   }
 
   stampRevision(newRevision: number): void {
@@ -255,21 +345,54 @@ export class TileCache {
     backgroundColor: string,
     excludeIds?: ReadonlySet<string>,
     isGesturing = false,
-    blurCache?: LargeBlurCache
+    blurCache?: LargeBlurCache,
+    opts?: RasterizeOptions
   ): { rasterized: number; remaining: number } {
+    if (opts?.protectedMaxLod !== undefined) {
+      this.protectedMaxLod = opts.protectedMaxLod;
+    }
     const start = nowMs();
     let rasterized = 0;
+    let nonEmptyRasterized = 0;
     let remaining = 0;
+    const deferIfFallback = Boolean(opts?.deferIfFallback);
+    const checkInput = Boolean(opts?.checkInputPending);
+    const maxNonEmpty = opts?.maxNonEmptyTiles ?? Infinity;
+    const hasExclude = Boolean(excludeIds && excludeIds.size > 0);
+    let inputYielded = false;
 
     for (let i = 0; i < coords.length; i++) {
       const coord = coords[i];
       const existing = this.tiles.get(coord.key);
       if (existing && !existing.stale && existing.revision === scene.revision) continue;
 
-      const hasFallback = isGesturing && this.hasAnyFallback(coord, scene.revision);
-      if (hasFallback && (nowMs() - start >= budgetMs || tileShouldDeferInGesture(scene, coord, excludeIds))) {
+      if (inputYielded || nonEmptyRasterized >= maxNonEmpty) {
+        const b = tileWorldBounds(coord.lod, coord.tx, coord.ty);
+        if (tileIntersectsScene(scene, b.x, b.y, b.x + b.size, b.y + b.size)) {
+          remaining += 1;
+        }
+        continue;
+      }
+
+      const staleFromExclude = hasExclude && Boolean(existing?.stale);
+      const hasFallback = (isGesturing || checkInput) && !staleFromExclude && this.hasAnyFallback(coord, scene.revision);
+      const hasFreshFb = deferIfFallback && !staleFromExclude && this.hasFreshFallback(coord, scene.revision);
+
+      if (checkInput && (rasterized > 0 || hasFallback) && isUserInputPending()) {
+        inputYielded = true;
         remaining += 1;
         continue;
+      }
+
+      if (isGesturing) {
+        if (deferIfFallback && hasFreshFb) {
+          remaining += 1;
+          continue;
+        }
+        if (hasFallback && (nowMs() - start >= budgetMs || tileShouldDeferInGesture(scene, coord, excludeIds))) {
+          remaining += 1;
+          continue;
+        }
       }
 
       if (rasterized > 0 && nowMs() - start >= budgetMs) {
@@ -277,8 +400,9 @@ export class TileCache {
         continue;
       }
 
-      this.rasterizeOne(scene, bitmaps, coord, backgroundColor, excludeIds, isGesturing, blurCache);
+      const paintedNonEmpty = this.rasterizeOne(scene, bitmaps, coord, backgroundColor, excludeIds, isGesturing, blurCache);
       rasterized += 1;
+      if (paintedNonEmpty) nonEmptyRasterized += 1;
     }
 
     return { rasterized, remaining };
@@ -290,6 +414,11 @@ export class TileCache {
     return this.findFallback(coord.lod, coord.tx, coord.ty, revision) !== null;
   }
 
+  private hasFreshFallback(coord: TileCoord, revision: number): boolean {
+    if (this.findDescendantFallbacks(coord.lod, coord.tx, coord.ty, revision).complete) return true;
+    return this.findFallback(coord.lod, coord.tx, coord.ty, revision, true) !== null;
+  }
+
   size(): number {
     return this.tiles.size;
   }
@@ -299,6 +428,8 @@ export class TileCache {
     this.pool.length = 0;
     this.padSurface = null;
     this.cachedSurfaceBytes = 0;
+    this.cachedSurfaceCount = 0;
+    this.protectedMaxLod = MIN_LOD - 1;
     this.budget?.setTileBytes(0);
   }
 
@@ -310,18 +441,21 @@ export class TileCache {
     excludeIds?: ReadonlySet<string>,
     isGesturing = false,
     blurCache?: LargeBlurCache
-  ): void {
+  ): boolean {
     const bounds = tileWorldBounds(coord.lod, coord.tx, coord.ty);
     const minX = bounds.x;
     const minY = bounds.y;
     const maxX = bounds.x + bounds.size;
     const maxY = bounds.y + bounds.size;
 
-    const hitIndices = scene.spatial.queryRect(minX, minY, maxX, maxY);
+    const hitIndices = tileIntersectsScene(scene, minX, minY, maxX, maxY)
+      ? scene.spatial.queryRect(minX, minY, maxX, maxY)
+      : [];
     if (hitIndices.length === 0) {
       const oldEmpty = this.tiles.get(coord.key);
       if (oldEmpty && oldEmpty.canvas && oldEmpty.ctx) {
         this.cachedSurfaceBytes = Math.max(0, this.cachedSurfaceBytes - TILE_BYTES);
+        this.cachedSurfaceCount = Math.max(0, this.cachedSurfaceCount - 1);
         this.recycleSurface(oldEmpty.canvas, oldEmpty.ctx);
       }
       this.tiles.set(coord.key, {
@@ -341,11 +475,11 @@ export class TileCache {
       });
       this.evictIfNeeded(coord.key);
       this.syncBudget();
-      return;
+      return false;
     }
 
     const surface = this.acquireSurface();
-    if (!surface) return;
+    if (!surface) return false;
 
     const { canvas, ctx } = surface;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -391,6 +525,8 @@ export class TileCache {
           bitmaps,
           blurCache,
           targetCanvas: scratch.canvas,
+          targetWidth: padSize,
+          targetHeight: padSize,
           tileOriginX: minX - padWorld,
           tileOriginY: minY - padWorld,
           worldScale: bounds.scale,
@@ -427,6 +563,7 @@ export class TileCache {
     const old = this.tiles.get(coord.key);
     if (old && old.canvas && old.ctx) {
       this.cachedSurfaceBytes = Math.max(0, this.cachedSurfaceBytes - TILE_BYTES);
+      this.cachedSurfaceCount = Math.max(0, this.cachedSurfaceCount - 1);
       this.recycleSurface(old.canvas, old.ctx);
     }
 
@@ -446,8 +583,10 @@ export class TileCache {
       empty: false
     });
     this.cachedSurfaceBytes += TILE_BYTES;
+    this.cachedSurfaceCount += 1;
     this.evictIfNeeded(coord.key);
     this.syncBudget();
+    return true;
   }
 
   private acquireSurface(): { canvas: AnyCanvas; ctx: Any2DContext } | null {
@@ -498,23 +637,44 @@ export class TileCache {
     if (this.padSurface && this.totalSurfaceBytes() > maxBytes) {
       this.padSurface = null;
     }
-    while (this.tiles.size > MAX_CACHED_TILES || this.totalSurfaceBytes() > maxBytes) {
+    while (this.tiles.size - this.cachedSurfaceCount > MAX_EMPTY_TILE_ENTRIES) {
+      let oldestEmptyKey: string | null = null;
+      let oldestTick = Infinity;
+      for (const [key, tile] of this.tiles) {
+        if (key === keepKey || tile.canvas) continue;
+        if (tile.lastUsed < oldestTick) {
+          oldestTick = tile.lastUsed;
+          oldestEmptyKey = key;
+        }
+      }
+      if (!oldestEmptyKey) break;
+      this.tiles.delete(oldestEmptyKey);
+    }
+    while (this.cachedSurfaceCount > MAX_CACHED_TILES || this.totalSurfaceBytes() > maxBytes) {
       let oldestKey: string | null = null;
       let oldestTick = Infinity;
+      let oldestProtectedKey: string | null = null;
+      let oldestProtectedTick = Infinity;
       const overBytes = this.totalSurfaceBytes() > maxBytes;
       for (const [key, tile] of this.tiles) {
-        if (key === keepKey) continue;
-        if (overBytes && !tile.canvas) continue;
-        if (tile.lastUsed < oldestTick) {
+        if (key === keepKey || !tile.canvas) continue;
+        if (tile.lod <= this.protectedMaxLod) {
+          if (tile.lastUsed < oldestProtectedTick) {
+            oldestProtectedTick = tile.lastUsed;
+            oldestProtectedKey = key;
+          }
+        } else if (tile.lastUsed < oldestTick) {
           oldestTick = tile.lastUsed;
           oldestKey = key;
         }
       }
-      if (!oldestKey) break;
-      const evicted = this.tiles.get(oldestKey);
-      this.tiles.delete(oldestKey);
+      const victimKey = oldestKey ?? oldestProtectedKey;
+      if (!victimKey) break;
+      const evicted = this.tiles.get(victimKey);
+      this.tiles.delete(victimKey);
       if (evicted && evicted.canvas && evicted.ctx) {
         this.cachedSurfaceBytes = Math.max(0, this.cachedSurfaceBytes - TILE_BYTES);
+        this.cachedSurfaceCount = Math.max(0, this.cachedSurfaceCount - 1);
         if (!overBytes) this.recycleSurface(evicted.canvas, evicted.ctx);
       }
     }
@@ -560,13 +720,26 @@ function computeTilePadPx(
           if (pad > maxPadPx) maxPadPx = pad;
         }
       } else if (!lowLod && ef.type === "drop-shadow") {
-        const sh = ef as { blur?: number; spread?: number; offset?: { x?: number; y?: number } };
+        const sh = ef as { blur?: number; spread?: number; offset?: { x?: number; y?: number }; blendMode?: string };
         const blurPx = Math.min(MAX_SHADOW_BLUR_PX, (Number(sh.blur) || 0) * scale);
-        const oxPx = Math.abs(Number(sh.offset?.x) || 0) * scale;
-        const oyPx = Math.abs(Number(sh.offset?.y) || 0) * scale;
-        const spreadPx = Math.max(0, Number(sh.spread) || 0) * scale;
-        const pad = blurPx * 1.5 + Math.max(oxPx, oyPx) + spreadPx + 4;
-        if (pad > maxPadPx) maxPadPx = pad;
+        const spreadWorld = Number(sh.spread) || 0;
+        const usesShapeLocalShadow =
+          !node.needsGroupLayer &&
+          node.type !== "text" &&
+          node.type !== "line" &&
+          node.type !== "arrow" &&
+          node.width > 0 &&
+          node.height > 0 &&
+          (blurPx > 20 || Math.abs(spreadWorld) > 0.25 || Boolean(sh.blendMode && sh.blendMode !== "normal" && sh.blendMode !== "pass-through"));
+        if (!usesShapeLocalShadow) {
+          const oxPx = Math.abs(Number(sh.offset?.x) || 0) * scale;
+          const oyPx = Math.abs(Number(sh.offset?.y) || 0) * scale;
+          if (blurPx >= 0.5 || oxPx >= 0.5 || oyPx >= 0.5) {
+            const spreadPx = node.needsGroupLayer ? 0 : Math.max(0, Math.min(128, spreadWorld * scale));
+            const pad = blurPx * 1.5 + Math.max(oxPx, oyPx) + spreadPx + 4;
+            if (pad > maxPadPx) maxPadPx = pad;
+          }
+        }
       } else if (!lowLod && ef.type === "inner-shadow") {
         const sh = ef as { blur?: number; offset?: { x?: number; y?: number } };
         const blurPx = Math.min(MAX_SHADOW_BLUR_PX, (Number(sh.blur) || 0) * scale);

@@ -443,14 +443,14 @@ describe("TileCache, CameraBus & CanvasRenderer", () => {
       }
     };
 
-    const card: FrameElement = {
-      id: "shadow_card",
+    const groupCard: FrameElement = {
+      id: "shadow_group_card",
       type: "frame",
       x: 120,
       y: 126,
       width: 390,
       height: 844,
-      fills: [{ type: "solid", color: "#141210" }],
+      fills: [{ type: "solid", color: "#141210", opacity: 0.9 }],
       effects: [
         {
           type: "drop-shadow",
@@ -462,7 +462,8 @@ describe("TileCache, CameraBus & CanvasRenderer", () => {
       ],
       children: [{ id: "child", type: "rect", x: 10, y: 10, width: 100, height: 40, fills: [{ type: "solid", color: "#fff" }] }]
     };
-    const scene = compileRenderScene(makeDoc([card]), [card]);
+    const scene = compileRenderScene(makeDoc([groupCard]), [groupCard]);
+    expect(scene.byId.get("shadow_group_card")?.needsGroupLayer).toBe(true);
     const cache = new TileCache();
     const bitmaps = new BitmapCache();
     const neighborTile = { lod: 1, tx: 2, ty: 3, key: tileKey(1, 2, 3) };
@@ -471,6 +472,14 @@ describe("TileCache, CameraBus & CanvasRenderer", () => {
     expect(createdSizes.some(([w, h]) => w > TILE_PX && h > TILE_PX)).toBe(true);
     expect(drawImageCalls.some((c) => c.sx >= 200 && c.sy >= 200 && c.sw === TILE_PX && c.sh === TILE_PX)).toBe(true);
     cache.clear();
+
+    const opaqueCard: FrameElement = {
+      ...groupCard,
+      id: "shadow_opaque_card",
+      fills: [{ type: "solid", color: "#141210" }]
+    };
+    const opaqueScene = compileRenderScene(makeDoc([opaqueCard]), [opaqueCard]);
+    expect(opaqueScene.byId.get("shadow_opaque_card")?.needsGroupLayer).toBe(false);
   });
 });
 
@@ -1541,6 +1550,75 @@ describe("Phase 1 & Phase 2 Engine Optimizations", () => {
     }
   });
 
+  it("paints every child into a tilted surface even when the tile hit list names only some", () => {
+    releaseGroupScratchSurfaces();
+    const prevOffscreen = (globalThis as any).OffscreenCanvas;
+    const prevPath = (globalThis as any).Path2D;
+    const painted: string[] = [];
+    (globalThis as any).Path2D = class {
+      rect() {}
+      addPath() {}
+      constructor(_d?: string) {}
+    };
+    (globalThis as any).OffscreenCanvas = class {
+      width: number;
+      height: number;
+      private _ctx: any;
+      constructor(w: number, h: number) {
+        this.width = w;
+        this.height = h;
+        const inner = makeMockCanvas(w, h);
+        const ctx = inner.getContext("2d");
+        ctx.fill = function (this: any) {
+          painted.push(String(this.fillStyle));
+        };
+        ctx.fillRect = function (this: any) {
+          painted.push(String(this.fillStyle));
+        };
+        this._ctx = ctx;
+      }
+      getContext() {
+        return this._ctx;
+      }
+    };
+    try {
+      const frame = {
+        id: "tilt_subset_frame",
+        type: "frame",
+        x: 0,
+        y: 0,
+        width: 900,
+        height: 400,
+        rotateY: 40,
+        perspective: 800,
+        fills: [{ type: "solid", color: "#111111" }],
+        children: [
+          { id: "tilt_subset_a", type: "rect", x: 20, y: 20, width: 200, height: 300, fills: [{ type: "solid", color: "#ff0000" }] },
+          { id: "tilt_subset_b", type: "rect", x: 650, y: 20, width: 200, height: 300, fills: [{ type: "solid", color: "#0000ff" }] }
+        ]
+      } as unknown as FrameElement;
+      const scene = compileRenderScene(makeDoc([frame]), [frame]);
+      const root = scene.byId.get("tilt_subset_frame")!;
+      const childA = scene.byId.get("tilt_subset_a")!;
+      const target = makeMockCanvas(1024, 1024);
+      const ctx = target.getContext("2d");
+      paintNodeList(ctx, [root.index, childA.index], {
+        scene,
+        bitmaps: new BitmapCache(),
+        targetCanvas: target,
+        tileOriginX: 0,
+        tileOriginY: 0,
+        worldScale: 1
+      });
+      expect(painted).toContain("#ff0000");
+      expect(painted).toContain("#0000ff");
+    } finally {
+      (globalThis as any).OffscreenCanvas = prevOffscreen;
+      (globalThis as any).Path2D = prevPath;
+      releaseGroupScratchSurfaces();
+    }
+  });
+
   it("splits shared scratch bytes across active renderers and preserves layerPool when blur hits aux cap", () => {
     installMockOffscreenCanvas();
     const prevPath = (globalThis as any).Path2D;
@@ -1764,5 +1842,149 @@ describe("Phase 1 & Phase 2 Engine Optimizations", () => {
     expect(gestureRes.rasterized).toBe(1);
     expect(cache.get(tileKey(-1, 0, 0), scene.revision)).not.toBeNull();
     cache.clear();
+  });
+
+  it("isolates non-clip gradient masks on the masked container and computes opaque sub-rect", () => {
+    const maskRect: RectElement = {
+      id: "grad_mask",
+      type: "rect",
+      x: 0,
+      y: 0,
+      width: 400,
+      height: 500,
+      isMask: true,
+      fills: [
+        {
+          type: "linear-gradient",
+          from: "#000000",
+          to: "#00000000",
+          angle: 180,
+          stops: [
+            { color: "#000000", offset: 0 },
+            { color: "#000000", offset: 0.7 },
+            { color: "#00000000", offset: 1 }
+          ]
+        }
+      ]
+    };
+    const childLeaf: RectElement = {
+      id: "masked_leaf",
+      type: "rect",
+      x: 20,
+      y: 20,
+      width: 100,
+      height: 100,
+      fills: [{ type: "solid", color: "#3b82f6" }]
+    };
+    const maskedContainer: FrameElement = {
+      id: "masked_container",
+      type: "frame",
+      x: 0,
+      y: 0,
+      width: 400,
+      height: 500,
+      children: [childLeaf]
+    };
+    const host: FrameElement = {
+      id: "mask_host",
+      type: "frame",
+      x: 0,
+      y: 0,
+      width: 400,
+      height: 500,
+      children: [maskRect, maskedContainer]
+    };
+    const scene = compileRenderScene(makeDoc([host]), [host]);
+    const cNode = scene.byId.get("masked_container")!;
+    expect(cNode.needsGroupLayer).toBe(true);
+    expect(cNode.masks.length).toBe(1);
+    expect(cNode.masks[0].isSimpleClip).toBe(false);
+    expect(cNode.masks[0].opaqueRect).toEqual({ minX: 0, minY: 0, maxX: 400, maxY: 350 });
+  });
+
+  it("clamps paint bounds of clipped descendants with huge drop-shadow spread to ancestor clip bounds", () => {
+    const spotlight: FrameElement = {
+      id: "spotlight",
+      type: "frame",
+      x: 50,
+      y: 50,
+      width: 100,
+      height: 60,
+      effects: [{ type: "drop-shadow", color: "rgba(0,0,0,0.5)", offset: { x: 0, y: 0 }, blur: 0, spread: 9999, enabled: true }],
+      children: [{ id: "sp_child", type: "rect", x: 10, y: 10, width: 20, height: 20, fills: [{ type: "solid", color: "#fff" }] }]
+    };
+    const clipParent: FrameElement = {
+      id: "clip_parent",
+      type: "frame",
+      x: 0,
+      y: 0,
+      width: 300,
+      height: 200,
+      overflow: "hidden",
+      children: [spotlight]
+    };
+    const scene = compileRenderScene(makeDoc([clipParent]), [clipParent]);
+    const spNode = scene.byId.get("spotlight")!;
+    expect(spNode.paintMinX).toBeGreaterThanOrEqual(0);
+    expect(spNode.paintMinY).toBeGreaterThanOrEqual(0);
+    expect(spNode.paintMaxX).toBeLessThanOrEqual(300);
+    expect(spNode.paintMaxY).toBeLessThanOrEqual(200);
+    expect(scene.totalMaxX - scene.totalMinX).toBeLessThan(320);
+    expect(scene.totalMaxY - scene.totalMinY).toBeLessThan(220);
+  });
+
+  it("evicts dirty off-LOD tiles on delete/move so zooming never shows ghosts of old layers", () => {
+    installMockOffscreenCanvas();
+    const bg: RectElement = { id: "bg", type: "rect", x: 0, y: 0, width: 1200, height: 800, fills: [{ type: "solid", color: "#ffffff" }] };
+    const target: RectElement = { id: "victim", type: "rect", x: 100, y: 100, width: 120, height: 120, fills: [{ type: "solid", color: "#ff0000" }] };
+
+    const s1 = compileRenderScene(makeDoc([bg, target]), [bg, target]);
+    const renderer = new CanvasRenderer();
+    renderer.attach(makeMockCanvas(1024, 768) as any);
+    renderer.resize(1024, 768, 1);
+    renderer.setScene(s1, "p1");
+
+    // Populate tiles at lod = -1 (zoom 0.5), lod = 0 (zoom 1), and lod = 1 (zoom 2)
+    renderer.render({ panX: 0, panY: 0, zoom: 0.5 }, false);
+    renderer.render({ panX: 0, panY: 0, zoom: 2 }, false);
+    renderer.render({ panX: 0, panY: 0, zoom: 1 }, false);
+
+    const tiles: TileCache = (renderer as any).tiles;
+    expect(tiles.getStale(tileKey(-1, 0, 0))).not.toBeNull();
+    expect(tiles.getStale(tileKey(0, 0, 0))).not.toBeNull();
+    expect(tiles.getStale(tileKey(1, 0, 0))).not.toBeNull();
+
+    // Delete `victim` while at lod = 0
+    const s2 = compileRenderScene(makeDoc([bg]), [bg]);
+    renderer.setScene(s2, "p1");
+
+    // Off-LOD dirty tiles (-1 and +1) MUST be evicted immediately, not left stale as ghosts
+    expect(tiles.getStale(tileKey(-1, 0, 0))).toBeNull();
+    expect(tiles.getStale(tileKey(1, 0, 0))).toBeNull();
+    // Active LOD (0) stays stale until re-rasterized on next render
+    expect(tiles.get(tileKey(0, 0, 0), s2.revision)).toBeNull();
+    expect(tiles.getStale(tileKey(0, 0, 0))).not.toBeNull();
+
+    // Re-render at lod = 0 so active LOD refreshes cleanly
+    renderer.render({ panX: 0, panY: 0, zoom: 1 }, false);
+    expect(tiles.get(tileKey(0, 0, 0), s2.revision)).not.toBeNull();
+
+    // Now move a new rect and immediately zoom away before active LOD re-rasterizes
+    const mover1: RectElement = { id: "mover", type: "rect", x: 100, y: 100, width: 100, height: 100, fills: [{ type: "solid", color: "#00ff00" }] };
+    const s3 = compileRenderScene(makeDoc([bg, mover1]), [bg, mover1]);
+    renderer.setScene(s3, "p1");
+    renderer.render({ panX: 0, panY: 0, zoom: 1 }, false);
+    renderer.render({ panX: 0, panY: 0, zoom: 2 }, false);
+    renderer.render({ panX: 0, panY: 0, zoom: 1 }, false);
+
+    const mover2: RectElement = { ...mover1, x: 700, y: 100 };
+    const s4 = compileRenderScene(makeDoc([bg, mover2]), [bg, mover2]);
+    renderer.setScene(s4, "p1");
+
+    // Immediately zoom to lod = 1 BEFORE rendering lod = 0: stale lod = 0 tile must be pruned
+    renderer.render({ panX: 0, panY: 0, zoom: 2 }, true);
+    expect(tiles.getStale(tileKey(0, 0, 0))).toBeNull();
+
+    renderer.detach();
   });
 });

@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from "preact/hooks";
+import { useCallback, useMemo, useRef } from "preact/hooks";
 import type { DesignDocument, DesignElement } from "../../core/dsl/types";
 import { exportCanvasAsDataUrl, exportCanvasAsSvgString, resolveExportDocument } from "../../core/export";
 import type {
@@ -16,10 +16,17 @@ import { PAINT_SWATCH_CHECKER } from "../inspector/paint-row-style";
 import { SegmentedControl } from "../SegmentedControl";
 import { canvasElementDragging } from "../workspace-state";
 import { mcpBootstrapBridge, reportMcpLiveStatus, saveDocumentToBridge } from "../../core/plugins/mcp-bootstrap";
+import {
+  setAgentPresence,
+  setAgentWindowWide,
+  subscribeSelectAgentPresence
+} from "./plugin-runtime";
 
 interface UsePluginContextsParams {
   docRef: { current: DesignDocument };
   canvasContainerRef: { current: HTMLDivElement | null };
+  pan: { x: number; y: number };
+  zoom: number;
   primarySelected: DesignElement | null;
   selectedIds: Set<string>;
   commitSnapshot: (doc: DesignDocument) => void;
@@ -27,6 +34,8 @@ interface UsePluginContextsParams {
   redo?: () => void;
   beginTransaction: () => PluginTransactionHandle;
   setPreviewDoc: (doc: DesignDocument | null) => void;
+  setRunPreview?: (runId: string, doc: DesignDocument | null) => void;
+  commitScopedOps?: (apply: (latestDoc: DesignDocument) => DesignDocument | null) => DesignDocument;
   setSelectedIds: (ids: Set<string>) => void;
   focusElements: (elements: DesignElement[]) => void;
   notify: (msg: string) => void;
@@ -43,6 +52,22 @@ export function usePluginContexts(p: UsePluginContextsParams): {
   agentContext: PluginHostContext;
 } {
   const locale = getLanguage();
+  const viewportRef = useRef({ pan: p.pan, zoom: p.zoom });
+  viewportRef.current = { pan: p.pan, zoom: p.zoom };
+  const getViewport = useCallback(() => {
+    const el = p.canvasContainerRef.current;
+    const { pan, zoom } = viewportRef.current;
+    if (!el || !Number.isFinite(zoom) || zoom <= 0) return null;
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    return {
+      x: -pan.x / zoom,
+      y: -pan.y / zoom,
+      width: rect.width / zoom,
+      height: rect.height / zoom,
+      zoom
+    };
+  }, [p.canvasContainerRef]);
   const checkLive = useCallback(
     (options?: { strict?: boolean; geometry?: boolean; ink?: boolean; strictAssets?: boolean }) =>
       runLiveCheck(p.docRef.current, options),
@@ -86,11 +111,17 @@ export function usePluginContexts(p: UsePluginContextsParams): {
       redo: p.redo,
       beginTransaction: p.beginTransaction,
       setPreviewDoc: p.setPreviewDoc,
+      setRunPreview: p.setRunPreview,
+      commitScopedOps: p.commitScopedOps,
+      reportAgentPresence: setAgentPresence,
+      onSelectAgentPresence: subscribeSelectAgentPresence,
+      requestWindowWidth: setAgentWindowWide,
       select: p.setSelectedIds,
       focusElements: p.focusElements,
       notify: p.notify,
       locale,
       dropTopLeft: p.dropTopLeft,
+      getViewport,
       checkLive,
       measureTextInk,
       exportCanvasPng,
@@ -110,11 +141,14 @@ export function usePluginContexts(p: UsePluginContextsParams): {
       p.redo,
       p.beginTransaction,
       p.setPreviewDoc,
+      p.setRunPreview,
+      p.commitScopedOps,
       p.setSelectedIds,
       p.focusElements,
       p.notify,
       locale,
       p.dropTopLeft,
+      getViewport,
       checkLive,
       measureTextInk,
       exportCanvasPng,

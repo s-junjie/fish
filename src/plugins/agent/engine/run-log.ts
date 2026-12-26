@@ -14,6 +14,13 @@ export interface AgentRoundLog {
   text?: string;
   finishReason?: string;
   reasoningStripped?: boolean;
+  toolSetChanges?: number;
+  contextBreakdown?: {
+    systemTokens: number;
+    toolsTokens: number;
+    snapshotTokens: number;
+    historyTokens: number;
+  };
   durationMs?: number;
   firstTokenMs?: number;
   usage?: { inputTokens: number; outputTokens: number; totalTokens: number; cachedTokens?: number; cacheWriteTokens?: number };
@@ -42,7 +49,7 @@ export interface AgentRunLog {
   rounds: AgentRoundLog[];
 }
 
-const MAX_LOG_STRING = 8000;
+const MAX_LOG_STRING = 32000;
 
 export function sanitizeForLog(value: unknown): unknown {
   if (typeof value === "string") {
@@ -69,23 +76,6 @@ export function parseToolOutputForLog(raw: string): unknown {
   } catch {
     return sanitizeForLog(raw);
   }
-}
-
-export function downloadJsonFile(filename: string, payload: unknown): boolean {
-  if (typeof document === "undefined" || typeof Blob === "undefined" || typeof URL === "undefined") {
-    return false;
-  }
-  const json = JSON.stringify(payload, null, 2);
-  const blob = new Blob([json], { type: "application/json" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-  return true;
 }
 
 export function postDevRunLog(log: AgentRunLog): void {

@@ -3,6 +3,7 @@ export interface DragPreviewState {
   rootIds: ReadonlySet<string> | null;
   dx: number;
   dy: number;
+  deferUntilSceneUpdate?: boolean;
 }
 
 type DragPreviewListener = (state: DragPreviewState) => void;
@@ -29,9 +30,9 @@ export function publishDragPreview(
   }
 }
 
-export function clearDragPreview(): void {
+export function clearDragPreview(deferUntilSceneUpdate = false): void {
   if (!latestState.active) return;
-  latestState = { active: false, rootIds: null, dx: 0, dy: 0 };
+  latestState = { active: false, rootIds: null, dx: 0, dy: 0, deferUntilSceneUpdate };
   for (const listener of listeners) {
     listener(latestState);
   }
@@ -40,8 +41,4 @@ export function clearDragPreview(): void {
 export function subscribeDragPreview(listener: DragPreviewListener): () => void {
   listeners.add(listener);
   return () => listeners.delete(listener);
-}
-
-export function getLatestDragPreview(): DragPreviewState {
-  return latestState;
 }

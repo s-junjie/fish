@@ -137,11 +137,12 @@ export function readFlatAutoLayout(
       message: `display "block" is free canvas placement, not CSS block flow: children keep their x/y instead of stacking. Omit display for free placement, or set display "flex" with "flex-direction": "column" to stack children`
     });
   }
-  if (effectiveDisplay === undefined || NO_LAYOUT_DISPLAYS.has(effectiveDisplay)) {
+  if (type === "text" || effectiveDisplay === undefined || NO_LAYOUT_DISPLAYS.has(effectiveDisplay)) {
     const dropped: string[] = [];
     const seen = new Set<string>();
     for (const key of [...FLAT_LAYOUT_KEYS, ...BOX_SIDE_LONGHAND_KEYS("padding")]) {
-      if (key === "display") continue;
+      if (key === "display" && type !== "text") continue;
+      if (key === "display" && display === "none") continue;
       const canon = canonicalKey(key);
       if (seen.has(canon)) continue;
       seen.add(canon);
@@ -152,7 +153,10 @@ export function readFlatAutoLayout(
       repairs.push({
         kind: "dropped-property",
         path: `${path}/${key}`,
-        message: `"${key}" needs a layout; set display "flex" or "grid"`
+        message:
+          type === "text"
+            ? `"${key}" is not supported on text (text nodes do not support padding or display: flex); wrap it in a frame with display: flex and "${key}"${key.startsWith("padding") ? ', or set explicit width/height with vertical-align: middle' : ""}`
+            : `"${key}" needs a layout; set display "flex" or "grid"`
       });
     }
     return undefined;

@@ -4,7 +4,7 @@
   "description": "Halftone dots, analog film simulation, glitch, mosaic & creative darkroom studio",
   "category": "plugin",
   "icon": "aperture",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "hostApi": "1",
   "width": 320,
   "height": 580,

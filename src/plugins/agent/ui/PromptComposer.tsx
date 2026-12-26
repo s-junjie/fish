@@ -1,7 +1,7 @@
 import type { PluginHostContext } from "../../../core/plugins/plugin-contract";
 import { findElementById, getActivePage, useRef, useState } from "../../_host";
 import { useRefEffect } from "../../_host/ref-effect";
-import { ArrowUpGlyph, CrosshairGlyph, ImageGlyph } from "../../_shared/glyphs";
+import { ArrowUpGlyph, BeeGlyph, CrosshairGlyph, ImageGlyph } from "../../_shared/glyphs";
 import type { AgentStrings } from "../i18n";
 import { formatAcpCommandLine, isAcpProfile, isProfileEnabled, listProfiles, type ByokConfig } from "../storage";
 import { InlineMentionEditor, type InlineMentionEditorHandle } from "./InlineMentionEditor";
@@ -87,6 +87,9 @@ interface PromptComposerProps {
   onSendQueuedNow?: () => void;
   onDiscardQueued?: () => void;
   onStop: () => void;
+  allowSubAgents?: boolean;
+  onToggleSubAgents?: () => void;
+  conflictNotice?: string | null;
 }
 
 export function PromptComposer({
@@ -111,7 +114,10 @@ export function PromptComposer({
   onEditQueued,
   onSendQueuedNow,
   onDiscardQueued,
-  onStop
+  onStop,
+  allowSubAgents,
+  onToggleSubAgents,
+  conflictNotice
 }: PromptComposerProps) {
   const [hasTypedText, setHasTypedText] = useState(false);
   const [images, setImages] = useState<string[]>([]);
@@ -352,6 +358,11 @@ export function PromptComposer({
           pickMode ? "border-brand" : "border-rule focus-within:border-rule-strong"
         }`}
       >
+        {conflictNotice && (
+          <div className="px-2.5 pt-1.5 text-meta font-mono text-brand-strong truncate">
+            {conflictNotice}
+          </div>
+        )}
         {images.length > 0 && (
           <div className="px-2.5 pt-2 flex items-center gap-1.5 flex-wrap">
             {images.map((url, idx) => (
@@ -441,6 +452,24 @@ export function PromptComposer({
               disabled={busy || pickerGroups.length === 0}
               onChange={(model, profileId) => onModelChange(model, profileId)}
             />
+            {onToggleSubAgents && (
+              <button
+                type="button"
+                data-agent-subagents-toggle="true"
+                aria-pressed={Boolean(allowSubAgents)}
+                disabled={busy}
+                onClick={onToggleSubAgents}
+                title={allowSubAgents ? strings.subAgentsAuto : strings.subAgentsOff}
+                aria-label={allowSubAgents ? strings.subAgentsAuto : strings.subAgentsOff}
+                className={`w-6 h-6 rounded-ctl inline-flex items-center justify-center transition-colors shrink-0 disabled:opacity-40 ${
+                  allowSubAgents
+                    ? "bg-field-active text-ink ring-1 ring-inset ring-rule-strong"
+                    : "text-ink-muted hover:text-ink hover:bg-surface"
+                }`}
+              >
+                <BeeGlyph size={15} className="shrink-0" />
+              </button>
+            )}
             {hasModel && (
               <button
                 type="button"

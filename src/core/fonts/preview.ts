@@ -41,8 +41,3 @@ export function ensurePreviewFamily(family: string): Promise<string | null> {
   pending.set(family, task);
   return task;
 }
-
-export function resetPreviews(): void {
-  previewed.clear();
-  pending.clear();
-}

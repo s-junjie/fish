@@ -10,8 +10,73 @@ import {
 } from "../../_host";
 import { executeAgentTool, type ToolExecContext } from "../engine/tools";
 import { clearRememberedToolPage } from "../engine/page-memory";
+import { captureScopedReceipt, rebaseScopedDoc, type ScopedPatchReceipt } from "../engine/rebase-commit";
 
 const pageMemoryAgentByDocRef = new WeakMap<object, string | undefined>();
+const mcpMutationListeners = new Set<(receipt: ScopedPatchReceipt) => void>();
+
+export interface McpActivityEvent {
+  phase: "start" | "end";
+  tool: string;
+  targetId?: string;
+  pageId: string;
+  ok?: boolean;
+  receipt?: ScopedPatchReceipt;
+}
+
+const mcpActivityListeners = new Set<(ev: McpActivityEvent) => void>();
+
+export function subscribeMcpMutations(cb: (receipt: ScopedPatchReceipt) => void): () => void {
+  mcpMutationListeners.add(cb);
+  return () => {
+    mcpMutationListeners.delete(cb);
+  };
+}
+
+export function subscribeMcpActivity(cb: (ev: McpActivityEvent) => void): () => void {
+  mcpActivityListeners.add(cb);
+  return () => {
+    mcpActivityListeners.delete(cb);
+  };
+}
+
+export function extractMcpTargetId(args: Record<string, unknown>): string | undefined {
+  if (typeof args.id === "string" && args.id.trim()) return args.id.trim();
+  if (typeof args.elementId === "string" && args.elementId.trim()) return args.elementId.trim();
+  for (const key of ["ids", "elementIds", "targetIds"] as const) {
+    const arr = args[key];
+    if (Array.isArray(arr) && typeof arr[0] === "string" && arr[0].trim()) {
+      return arr[0].trim();
+    }
+  }
+  if (typeof args.dsl === "string") {
+    const inMatch = /\bin\s+#([a-zA-Z0-9_-]+)/.exec(args.dsl);
+    if (inMatch) return inMatch[1];
+    const match = /#([a-zA-Z0-9_-]+)/.exec(args.dsl);
+    if (match) return match[1];
+  }
+  return undefined;
+}
+
+function emitMcpActivity(ev: McpActivityEvent): void {
+  for (const cb of [...mcpActivityListeners]) {
+    try {
+      cb(ev);
+    } catch {}
+  }
+}
+
+function notifyMcpMutation(beforeDoc: DesignDocument, afterDoc: DesignDocument): ScopedPatchReceipt | undefined {
+  if (beforeDoc === afterDoc) return undefined;
+  if (mcpMutationListeners.size === 0 && mcpActivityListeners.size === 0) return undefined;
+  const receipt = captureScopedReceipt(`mcp_${Date.now().toString(36)}`, beforeDoc, afterDoc);
+  for (const cb of [...mcpMutationListeners]) {
+    try {
+      cb(receipt);
+    } catch {}
+  }
+  return receipt;
+}
 
 function resetPageMemoryOnAgentSwitch(ctx: PluginHostContext, agent: string | undefined): void {
   const ref = ctx.docRef;
@@ -26,6 +91,7 @@ export interface ToolCallResult {
   output: string;
   images?: string[];
   mutating?: boolean;
+  receipt?: ScopedPatchReceipt;
 }
 
 function selectionOf(ctx: PluginHostContext): string[] {
@@ -73,16 +139,28 @@ async function executeStandardTool(
   mutating: boolean
 ): Promise<ToolCallResult> {
   if (mutating) await waitWhileDragging(ctx);
-  let currentDoc = ctx.docRef.current;
+  const useScoped = mutating && Boolean(ctx.commitScopedOps);
+  const baseDoc = useScoped ? ctx.commitScopedOps!(() => null) : ctx.docRef.current;
+  let currentDoc = baseDoc;
   let mutated = false;
   const images: string[] = [];
   const touched = new Set<string>();
   const pendingParents = getPendingParents(ctx);
-  const tx = mutating ? ctx.beginTransaction?.() ?? dummyTx(ctx) : dummyTx();
+  const tx = useScoped
+    ? {
+        preview: () => {},
+        commit: (nextDoc: DesignDocument) => {
+          ctx.commitScopedOps?.((latest) => rebaseScopedDoc(latest, baseDoc, nextDoc));
+        },
+        cancel: () => {}
+      }
+    : mutating
+      ? ctx.beginTransaction?.() ?? dummyTx(ctx)
+      : dummyTx();
   const exec: ToolExecContext = {
     host: ctx,
     selectedIds: new Set(selectionOf(ctx)),
-    beforeDoc: ctx.docRef.current,
+    beforeDoc: baseDoc,
     getTouchedIds: () => touched,
     recordTouchedIds: (ids) => {
       for (const id of ids) touched.add(id);
@@ -108,9 +186,11 @@ async function executeStandardTool(
     throw err;
   }
   const shouldCommit = mutated || Boolean(res.ok && res.mutating);
+  let receipt: ScopedPatchReceipt | undefined;
   if (shouldCommit) {
     tx.commit(currentDoc);
-  } else if (mutating && ctx.beginTransaction) {
+    receipt = notifyMcpMutation(baseDoc, currentDoc);
+  } else if (!useScoped && mutating && ctx.beginTransaction) {
     tx.cancel();
   }
   const commentsChanged =
@@ -126,7 +206,8 @@ async function executeStandardTool(
     ok: res.ok,
     output: res.output,
     ...(images.length > 0 ? { images } : {}),
-    ...(shouldCommit ? { mutating: true } : {})
+    ...(shouldCommit ? { mutating: true } : {}),
+    ...(receipt ? { receipt } : {})
   };
 }
 
@@ -275,9 +356,22 @@ export async function runMcpToolCall(
 ): Promise<ToolCallResult> {
   hooks.onActiveTool?.(tool, agent);
   resetPageMemoryOnAgentSwitch(ctx, agent);
+  const pageId = getActivePage(ctx.docRef.current).id;
+  const targetId = extractMcpTargetId(args);
+  emitMcpActivity({ phase: "start", tool, ...(targetId ? { targetId } : {}), pageId });
+  let finalOk = false;
+  let finalReceipt: ScopedPatchReceipt | undefined;
   try {
-    if (tool === "import_asset") return await runImportAsset(ctx, args);
-    if (tool === "export_artifact") return await runExportArtifact(ctx, args);
+    if (tool === "import_asset") {
+      const res = await runImportAsset(ctx, args);
+      finalOk = res.ok;
+      return res;
+    }
+    if (tool === "export_artifact") {
+      const res = await runExportArtifact(ctx, args);
+      finalOk = res.ok;
+      return res;
+    }
     if (tool === "list_open_documents" || tool === "attach_document") {
       return {
         ok: false,
@@ -286,6 +380,8 @@ export async function runMcpToolCall(
     }
     const mutating = tool === "edit_canvas";
     const result = await executeStandardTool(ctx, tool, args, mutating);
+    finalOk = result.ok;
+    finalReceipt = result.receipt;
     if (result.mutating) hooks.onMutated?.(ctx);
     return result;
   } catch (err) {
@@ -294,6 +390,14 @@ export async function runMcpToolCall(
       output: JSON.stringify({ ok: false, error: err instanceof Error ? err.message : String(err) })
     };
   } finally {
+    emitMcpActivity({
+      phase: "end",
+      tool,
+      ...(targetId ? { targetId } : {}),
+      pageId,
+      ok: finalOk,
+      ...(finalReceipt ? { receipt: finalReceipt } : {})
+    });
     hooks.onActiveTool?.(null);
   }
 }

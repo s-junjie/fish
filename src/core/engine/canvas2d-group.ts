@@ -20,6 +20,12 @@ import {
   type PaintContext
 } from "./canvas2d-painter";
 import { findLiquidGlassEffect, paintLiquidGlassBackdrop, paintLiquidGlassOptics } from "./canvas2d-liquid-glass";
+import {
+  applyNonClipMasksToLayerWithAllocator,
+  hasActiveNonClipMaskInRect,
+  paintWithNonClipMasksUsingAllocator,
+  type MaskLayerAllocator
+} from "./canvas2d-mask";
 import { drawTiltedCanvas, nodeHasTilt3D } from "./canvas2d-tilt";
 import { hasNonClipMask, LOW_LOD_EFFECT_SCALE, walkDisplayList } from "./display-list";
 import type { MaskBinding, RenderNode, RenderScene } from "./scene-graph";
@@ -39,7 +45,36 @@ const layerPool: LayerSurface[] = [];
 function acquireLayer(width: number, height: number): LayerSurface | null {
   const w = Math.max(1, Math.min(MAX_LAYER_DIM, Math.ceil(width)));
   const h = Math.max(1, Math.min(MAX_LAYER_DIM, Math.ceil(height)));
-  let surf = layerPool.pop();
+  const maxReuseArea = Math.max(w * h * 2.5, 512 * 512);
+  let bestIdx = -1;
+  let bestArea = Infinity;
+  for (let i = 0; i < layerPool.length; i++) {
+    const c = layerPool[i].canvas;
+    const area = c.width * c.height;
+    if (c.width >= w && c.height >= h && area <= maxReuseArea && area < bestArea) {
+      bestArea = area;
+      bestIdx = i;
+    }
+  }
+  let surf: LayerSurface | undefined;
+  if (bestIdx >= 0) {
+    surf = layerPool.splice(bestIdx, 1)[0];
+  } else if (layerPool.length > 0 && layerPool.length >= MAX_LAYER_POOL) {
+    let smallestIdx = 0;
+    let smallestArea = layerPool[0].canvas.width * layerPool[0].canvas.height;
+    for (let i = 1; i < layerPool.length; i++) {
+      const a = layerPool[i].canvas.width * layerPool[i].canvas.height;
+      if (a < smallestArea) {
+        smallestArea = a;
+        smallestIdx = i;
+      }
+    }
+    surf = layerPool.splice(smallestIdx, 1)[0];
+    if (surf.canvas.width > Math.max(w * 2, 512) || surf.canvas.height > Math.max(h * 2, 512)) {
+      surf.canvas.width = w;
+      surf.canvas.height = h;
+    }
+  }
   if (!surf) {
     if (typeof OffscreenCanvas !== "undefined") {
       const canvas = new OffscreenCanvas(w, h);
@@ -221,7 +256,8 @@ function paintNodeListRange(
       worldScale: pctx.worldScale,
       excludeIds: pctx.excludeIds,
       skipSubpixelCull: pctx.skipSubpixelCull,
-      disableLowLodDegrade: pctx.disableLowLodDegrade
+      disableLowLodDegrade: pctx.disableLowLodDegrade,
+      skipOuterMaskCount: pctx.skipOuterMaskCount
     },
     {
       onNode(nodeIndex) {
@@ -273,7 +309,7 @@ function paintGroupLayer(
     node.localOpacity >= 1 &&
     (!node.blendMode || node.blendMode === "normal" || node.blendMode === "pass-through") &&
     !colorFilterToCss(node.el.adjust) &&
-    !hasNonClipMask(node.masks)
+    !hasNonClipMask(node.masks, pctx.skipOuterMaskCount)
   ) {
     paintRenderNode(ctx, node, pctx);
     paintNodeListRange(ctx, indices, childStart, childEnd, pctx);
@@ -302,8 +338,8 @@ function paintGroupLayer(
   const boundMinY = useTightBounds ? node.minY : node.paintMinY;
   const boundMaxX = useTightBounds ? node.maxX : node.paintMaxX;
   const boundMaxY = useTightBounds ? node.maxY : node.paintMaxY;
-  const targetW = pctx.targetCanvas.width;
-  const targetH = pctx.targetCanvas.height;
+  const targetW = pctx.targetWidth ?? pctx.targetCanvas.width;
+  const targetH = pctx.targetHeight ?? pctx.targetCanvas.height;
   const px0 = Math.max(0, Math.floor((boundMinX - pctx.tileOriginX) * s) - 2);
   const py0 = Math.max(0, Math.floor((boundMinY - pctx.tileOriginY) * s) - 2);
   const px1 = Math.min(targetW, Math.ceil((boundMaxX - pctx.tileOriginX) * s) + 2);
@@ -311,6 +347,40 @@ function paintGroupLayer(
   const lw = px1 - px0;
   const lh = py1 - py0;
   if (lw <= 0 || lh <= 0) return;
+
+  const visWorldMinX = Math.max(boundMinX, pctx.tileOriginX + px0 / s);
+  const visWorldMinY = Math.max(boundMinY, pctx.tileOriginY + py0 / s);
+  const visWorldMaxX = Math.min(boundMaxX, pctx.tileOriginX + px1 / s);
+  const visWorldMaxY = Math.min(boundMaxY, pctx.tileOriginY + py1 / s);
+  const activeNonClipMask = hasActiveNonClipMaskInRect(
+    node.masks,
+    pctx.skipOuterMaskCount ?? 0,
+    visWorldMinX,
+    visWorldMinY,
+    visWorldMaxX,
+    visWorldMaxY
+  );
+  if (
+    !activeNonClipMask &&
+    !isTilted &&
+    !effects.layerBlur &&
+    effects.dropShadows.length === 0 &&
+    effects.innerShadows.length === 0 &&
+    !effects.backdropBlur &&
+    !glassEffect &&
+    tears.length === 0 &&
+    node.localOpacity >= 1 &&
+    (!node.blendMode || node.blendMode === "normal" || node.blendMode === "pass-through") &&
+    !colorFilterToCss(node.el.adjust)
+  ) {
+    const directCtx: PaintContext = {
+      ...pctx,
+      skipOuterMaskCount: node.masks.length
+    };
+    paintRenderNode(ctx, node, directCtx);
+    paintNodeListRange(ctx, indices, childStart, childEnd, directCtx);
+    return;
+  }
 
   if ((glassEffect || effects.backdropBlur) && node.shapePathD && !isTilted && (nodeIntersectsActiveTile(node, pctx) || Boolean(effects.layerBlur))) {
     const path = resolvePath2D(node.shapePathD);
@@ -347,7 +417,9 @@ function paintGroupLayer(
   }
 
   if (isTilted) {
-    paintTiltedGroupLayer(ctx, node, indices.slice(childStart, childEnd), pctx);
+    const fullChildren: number[] = [];
+    for (let k = node.index + 1; k <= node.subtreeEndIndex; k++) fullChildren.push(k);
+    paintTiltedGroupLayer(ctx, node, fullChildren, pctx);
     return;
   }
 
@@ -372,6 +444,8 @@ function paintGroupLayer(
   const subCtx: PaintContext = {
     ...pctx,
     targetCanvas: layer.canvas,
+    targetWidth: bufW,
+    targetHeight: bufH,
     tileOriginX: pctx.tileOriginX + px0 / s,
     tileOriginY: pctx.tileOriginY + py0 / s,
     worldScale: s * layerScale,
@@ -452,8 +526,7 @@ function paintGroupLayer(
     }
   }
 
-  const nonClip = hasNonClipMask(node.masks);
-  if (nonClip) {
+  if (activeNonClipMask) {
     applyNonClipMasksToLayer(layer, node.masks, subCtx, bufW, bufH);
   }
 
@@ -477,13 +550,58 @@ function paintGroupLayer(
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     if (effects.dropShadows.length > 0) {
       for (const sh of effects.dropShadows) {
-        ctx.save();
+        const rawBlur = Math.min(MAX_SHADOW_BLUR_PX, (Number(sh.blur) || 0) * s);
+        const ox = (Number(sh.offset?.x) || 0) * s;
+        const oy = (Number(sh.offset?.y) || 0) * s;
         const sbm = mapBlendMode(sh.blendMode);
+        if (rawBlur > 20 && lw > 64 && lh > 64) {
+          const ds = Math.max(0.15, Math.min(0.5, 16 / rawBlur));
+          const sw = Math.max(1, Math.ceil(lw * ds));
+          const shPx = Math.max(1, Math.ceil(lh * ds));
+          const pad = Math.ceil(rawBlur * ds * 2 + Math.max(Math.abs(ox), Math.abs(oy)) * ds + 4);
+          const smallSrc = acquireLayer(sw, shPx);
+          const smallOut = smallSrc ? acquireLayer(sw + pad * 2, shPx + pad * 2) : null;
+          if (smallSrc && smallOut) {
+            smallSrc.ctx.imageSmoothingEnabled = true;
+            smallSrc.ctx.imageSmoothingQuality = "medium";
+            smallSrc.ctx.drawImage(layer.canvas as CanvasImageSource, 0, 0, bufW, bufH, 0, 0, sw, shPx);
+            const offShift = sw + pad * 2 + Math.ceil(Math.abs(ox * ds)) + Math.ceil(rawBlur * ds * 2) + 32;
+            smallOut.ctx.save();
+            smallOut.ctx.shadowColor = sh.color || "rgba(0,0,0,0.25)";
+            smallOut.ctx.shadowBlur = rawBlur * ds;
+            smallOut.ctx.shadowOffsetX = ox * ds + offShift;
+            smallOut.ctx.shadowOffsetY = oy * ds;
+            smallOut.ctx.drawImage(smallSrc.canvas as CanvasImageSource, 0, 0, sw, shPx, pad - offShift, pad, sw, shPx);
+            smallOut.ctx.restore();
+            ctx.save();
+            if (sbm) ctx.globalCompositeOperation = sbm;
+            ctx.imageSmoothingEnabled = true;
+            ctx.imageSmoothingQuality = "high";
+            ctx.drawImage(
+              smallOut.canvas as CanvasImageSource,
+              0,
+              0,
+              sw + pad * 2,
+              shPx + pad * 2,
+              px0 - pad / ds,
+              py0 - pad / ds,
+              (sw + pad * 2) / ds,
+              (shPx + pad * 2) / ds
+            );
+            ctx.restore();
+            releaseLayer(smallOut);
+            releaseLayer(smallSrc);
+            continue;
+          }
+          releaseLayer(smallOut);
+          releaseLayer(smallSrc);
+        }
+        ctx.save();
         if (sbm) ctx.globalCompositeOperation = sbm;
         ctx.shadowColor = sh.color || "rgba(0,0,0,0.25)";
-        ctx.shadowBlur = Math.min(MAX_SHADOW_BLUR_PX, (Number(sh.blur) || 0) * s);
-        ctx.shadowOffsetX = (Number(sh.offset?.x) || 0) * s;
-        ctx.shadowOffsetY = (Number(sh.offset?.y) || 0) * s;
+        ctx.shadowBlur = rawBlur;
+        ctx.shadowOffsetX = ox;
+        ctx.shadowOffsetY = oy;
         ctx.drawImage(layer.canvas as CanvasImageSource, 0, 0, bufW, bufH, px0, py0, lw, lh);
         ctx.restore();
       }
@@ -790,7 +908,8 @@ export function isCacheableGroupLayer(
   node: RenderNode,
   worldScale: number,
   excludeIds?: ReadonlySet<string>,
-  disableLowLodDegrade = false
+  disableLowLodDegrade = false,
+  skipOuterMaskCount = 0
 ): boolean {
   if (nodeHasTilt3D(node)) return false;
   const lowLod = !disableLowLodDegrade && worldScale < LOW_LOD_EFFECT_SCALE;
@@ -802,7 +921,7 @@ export function isCacheableGroupLayer(
   if (!lowLod && node.effects.some((ef) => ef.type === "tear" && ef.enabled !== false)) return false;
 
   const blurPx = effects.layerBlur ? effects.layerBlur.blur * worldScale : 0;
-  const hasExpensive = blurPx >= 0.4 || hasNonClipMask(node.masks);
+  const hasExpensive = blurPx >= 0.4 || hasNonClipMask(node.masks, skipOuterMaskCount);
   if (!hasExpensive) return false;
   if (excludeIds && excludeIds.has(node.id)) return false;
   for (let k = node.index + 1; k <= node.subtreeEndIndex; k++) {
@@ -831,7 +950,7 @@ function paintCachedGroupLayer(
   const blurCache = pctx.blurCache;
   if (!blurCache) return false;
   const s = pctx.worldScale;
-  if (!isCacheableGroupLayer(pctx.scene, node, s, pctx.excludeIds, Boolean(pctx.disableLowLodDegrade))) {
+  if (!isCacheableGroupLayer(pctx.scene, node, s, pctx.excludeIds, Boolean(pctx.disableLowLodDegrade), pctx.skipOuterMaskCount ?? 0)) {
     return false;
   }
   const minX = node.paintMinX;
@@ -916,7 +1035,7 @@ function paintCachedGroupLayer(
       }
     }
 
-    if (hasNonClipMask(node.masks)) {
+    if (hasNonClipMask(node.masks, pctx.skipOuterMaskCount)) {
       applyNonClipMasksToLayer(contentLayer, node.masks, subCtx, bufW, bufH);
     }
 
@@ -1055,8 +1174,8 @@ function paintMaskedNode(
     }
   }
 
-  const targetW = pctx.targetCanvas.width;
-  const targetH = pctx.targetCanvas.height;
+  const targetW = pctx.targetWidth ?? pctx.targetCanvas.width;
+  const targetH = pctx.targetHeight ?? pctx.targetCanvas.height;
   const px0 = Math.max(0, Math.floor((node.paintMinX - pctx.tileOriginX) * s) - 2);
   const py0 = Math.max(0, Math.floor((node.paintMinY - pctx.tileOriginY) * s) - 2);
   const px1 = Math.min(targetW, Math.ceil((node.paintMaxX - pctx.tileOriginX) * s) + 2);
@@ -1074,6 +1193,8 @@ function paintMaskedNode(
   const subCtx: PaintContext = {
     ...pctx,
     targetCanvas: contentLayer.canvas,
+    targetWidth: lw,
+    targetHeight: lh,
     tileOriginX: pctx.tileOriginX + px0 / s,
     tileOriginY: pctx.tileOriginY + py0 / s
   };
@@ -1106,69 +1227,43 @@ function paintMaskedNode(
   releaseLayer(contentLayer);
 }
 
-function applyNonClipMasksToLayer(
+const maskLayerAllocator: MaskLayerAllocator = {
+  acquire: acquireLayer,
+  release: releaseLayer,
+  maxLayerDim: MAX_LAYER_DIM
+};
+
+export function applyNonClipMasksToLayer(
   contentLayer: LayerSurface,
   masks: readonly MaskBinding[],
   subCtx: PaintContext,
   lw: number,
   lh: number
 ): void {
-  const maskLayer = acquireLayer(lw, lh);
-  if (!maskLayer) return;
+  applyNonClipMasksToLayerWithAllocator(contentLayer, masks, subCtx, lw, lh, maskLayerAllocator);
+}
 
-  for (let i = 0; i < masks.length; i++) {
-    const binding = masks[i];
-    if (binding.isSimpleClip) continue;
-    const maskNode = subCtx.scene.nodes[binding.maskNodeIndex];
-    if (!maskNode) continue;
+export { hasActiveNonClipMaskInRect };
 
-    maskLayer.ctx.setTransform(1, 0, 0, 1, 0, 0);
-    maskLayer.ctx.globalAlpha = 1;
-    maskLayer.ctx.globalCompositeOperation = "source-over";
-    maskLayer.ctx.filter = "none";
-    maskLayer.ctx.clearRect(0, 0, lw, lh);
-
-    const hasOwnContent =
-      maskNode.fills.length > 0 ||
-      maskNode.type === "text" ||
-      maskNode.subtreeEndIndex === maskNode.index;
-
-    if (hasOwnContent) {
-      paintRenderNode(maskLayer.ctx, maskNode, subCtx, { asMaskSource: true });
-    }
-    if (maskNode.subtreeEndIndex > maskNode.index) {
-      for (let k = maskNode.index + 1; k <= maskNode.subtreeEndIndex; k++) {
-        const child = subCtx.scene.nodes[k];
-        if (child && !child.el.isMask) {
-          paintRenderNode(maskLayer.ctx, child, subCtx, { asMaskSource: true });
-        }
-      }
-    }
-
-    if (binding.mode === "luminance") {
-      try {
-        const img = maskLayer.ctx.getImageData(0, 0, lw, lh);
-        const data = img.data;
-        const invert = Boolean(binding.invert);
-        for (let p = 0; p < data.length; p += 4) {
-          const a = data[p + 3] / 255;
-          const rawLum = 0.2126 * data[p] + 0.7152 * data[p + 1] + 0.0722 * data[p + 2];
-          data[p] = 255;
-          data[p + 1] = 255;
-          data[p + 2] = 255;
-          data[p + 3] = Math.round((invert ? 255 - rawLum : rawLum) * a);
-        }
-        maskLayer.ctx.putImageData(img, 0, 0);
-      } catch {
-      }
-    }
-
-    contentLayer.ctx.save();
-    contentLayer.ctx.setTransform(1, 0, 0, 1, 0, 0);
-    contentLayer.ctx.globalCompositeOperation = "destination-in";
-    contentLayer.ctx.drawImage(maskLayer.canvas as CanvasImageSource, 0, 0, lw, lh, 0, 0, lw, lh);
-    contentLayer.ctx.restore();
-  }
-
-  releaseLayer(maskLayer);
+export function paintWithNonClipMasks(
+  ctx: Any2DContext,
+  masks: readonly MaskBinding[],
+  unshiftedPctx: PaintContext,
+  worldMinX: number,
+  worldMinY: number,
+  worldMaxX: number,
+  worldMaxY: number,
+  drawContent: (layerCtx: Any2DContext, originX: number, originY: number, scale: number) => boolean
+): boolean {
+  return paintWithNonClipMasksUsingAllocator(
+    ctx,
+    masks,
+    unshiftedPctx,
+    worldMinX,
+    worldMinY,
+    worldMaxX,
+    worldMaxY,
+    drawContent,
+    maskLayerAllocator
+  );
 }

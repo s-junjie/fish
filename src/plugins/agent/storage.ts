@@ -138,6 +138,23 @@ export interface TurnReceipt {
   check?: { errorCount: number; warningCount: number };
 }
 
+export interface SubAgentRunSummary {
+  id: string;
+  name: string;
+  targetId?: string;
+  pageId: string;
+  isNewElement?: boolean;
+  status: "running" | "waiting" | "done" | "error" | "stopped" | "reverted";
+  stepText: string;
+  steps: string[];
+  summary?: string;
+  error?: string;
+  receipt?: TurnReceipt;
+  usage?: TurnUsage;
+  scopedReceiptId?: string;
+  colorIndex?: number;
+}
+
 export interface ChatMessage {
   id: string;
   role: "user" | "assistant";
@@ -153,6 +170,8 @@ export interface ChatMessage {
   usage?: TurnUsage;
   turnSummary?: string;
   receipt?: TurnReceipt;
+  subAgents?: SubAgentRunSummary[];
+  scopedReceiptId?: string;
   pausedAtLimit?: boolean;
   error?: string;
 }
@@ -675,7 +694,7 @@ export function rehydrateTranscriptImages(
   };
 }
 
-async function putStoredImage(rec: StoredImageRecord): Promise<void> {
+export async function putStoredImage(rec: StoredImageRecord): Promise<void> {
   memImages.set(rec.id, rec.dataUrl);
   try {
     const db = await openAgentDb();
@@ -684,7 +703,7 @@ async function putStoredImage(rec: StoredImageRecord): Promise<void> {
   }
 }
 
-async function deleteStoredImage(id: string): Promise<void> {
+export async function deleteStoredImage(id: string): Promise<void> {
   memImages.delete(id);
   try {
     const db = await openAgentDb();
@@ -693,7 +712,7 @@ async function deleteStoredImage(id: string): Promise<void> {
   }
 }
 
-async function readStoredImages(ids: string[]): Promise<Map<string, string>> {
+export async function readStoredImages(ids: string[]): Promise<Map<string, string>> {
   const out = new Map<string, string>();
   const missing: string[] = [];
   for (const id of ids) {

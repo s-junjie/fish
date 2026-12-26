@@ -130,14 +130,82 @@ function probeVideoUrlSize(url: string): Promise<{ width: number; height: number
   );
 }
 
-export function resolveHtmlAssetsInOps(
+const CHAT_HANDLE_RE = /^chat:(\d+)$/i;
+
+function promoteChatImageHandles(
   doc: DesignDocument,
   opsInput: unknown[],
-  opts: { embed?: boolean } = {}
+  turnImages?: readonly string[]
+): { doc: DesignDocument; ops: unknown[]; unresolved: string[] } {
+  const unresolved: string[] = [];
+  const nextAssets = doc.assets ? [...doc.assets] : [];
+  let assetsChanged = false;
+  const availableCount = turnImages?.length ?? 0;
+
+  const ensureAsset = (uri: string, index: number): string => {
+    const existing = nextAssets.find((a) => a.uri === uri);
+    if (existing) return existing.id;
+    const id = `asset_chat_${index}_${Date.now().toString(36)}`;
+    nextAssets.push({ id, name: `Chat Image ${index + 1}`, uri });
+    assetsChanged = true;
+    return id;
+  };
+
+  const nextOps: unknown[] = [];
+  for (const op of opsInput) {
+    if (!op || typeof op !== "object") {
+      nextOps.push(op);
+      continue;
+    }
+    const rec = op as Record<string, unknown>;
+    if (rec.op !== "insert-photo") {
+      nextOps.push(op);
+      continue;
+    }
+    const candidate =
+      (typeof rec.url === "string" && rec.url.trim()) ||
+      (typeof rec.src === "string" && rec.src.trim()) ||
+      (typeof rec.query === "string" && rec.query.trim()) ||
+      "";
+    const match = CHAT_HANDLE_RE.exec(candidate);
+    if (!match) {
+      nextOps.push(op);
+      continue;
+    }
+    const idx = Number(match[1]);
+    const uri = turnImages && idx >= 0 && idx < turnImages.length ? turnImages[idx] : undefined;
+    if (!uri) {
+      unresolved.push(
+        `photo:chat:${idx} (invalid or expired handle; ${availableCount > 0 ? `valid handles: chat:0..chat:${availableCount - 1}` : "no chat images attached in this turn"})`
+      );
+      continue;
+    }
+    const assetId = ensureAsset(uri, idx);
+    const { url: _u, src: _s, query: _q, ...rest } = rec;
+    nextOps.push({ ...rest, assetId });
+  }
+
+  return {
+    doc: assetsChanged ? { ...doc, assets: nextAssets } : doc,
+    ops: nextOps,
+    unresolved
+  };
+}
+
+export async function resolveHtmlAssetsInOps(
+  doc: DesignDocument,
+  opsInput: unknown[],
+  opts: { embed?: boolean; turnImages?: readonly string[] } = {}
 ): Promise<HtmlAssetResolution> {
-  return resolveDeclarativeAssetOps(doc, opsInput, {
+  const promoted = promoteChatImageHandles(doc, opsInput, opts.turnImages);
+  const res = await resolveDeclarativeAssetOps(promoted.doc, promoted.ops, {
     embed: opts.embed ?? true,
     resolvePhotoUrl: resolveBrowserPhotoUrl,
     probeVideoUrl: probeVideoUrlSize
   });
+  if (promoted.unresolved.length === 0) return res;
+  return {
+    ...res,
+    unresolved: [...promoted.unresolved, ...res.unresolved]
+  };
 }

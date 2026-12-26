@@ -458,4 +458,42 @@ describe("agent multi-page tools", () => {
     expect(unavailable.ok).toBe(true);
     expect(JSON.parse(unavailable.output).inkSkipped).toBe("unavailable");
   });
+
+  it("does not hijack rememberedToolPage on @extract to another page and emits scopedPageNotice on remembered background page", async () => {
+    const doc = makeDoc();
+    const { exec, getDoc } = makeExec(doc);
+
+    const extracted = await executeAgentTool(
+      "edit_canvas",
+      { dsl: "@extract #home_box as #master_home to 'Components';" },
+      exec
+    );
+    expect(extracted.ok, extracted.output).toBe(true);
+
+    const followUp = await executeAgentTool(
+      "edit_canvas",
+      { dsl: "#after_extract frame 'After' { width: 80px; height: 40px; }" },
+      exec
+    );
+    expect(followUp.ok, followUp.output).toBe(true);
+    expect(getDoc().pages[0].children.some((c) => c.id === "after_extract")).toBe(true);
+    expect(getDoc().pages[1].children.some((c) => c.id === "after_extract")).toBe(false);
+
+    const switchPage = await executeAgentTool(
+      "edit_canvas",
+      { dsl: "@page 'Components';\n#kit_extra frame 'Extra' { width: 60px; height: 60px; }" },
+      exec
+    );
+    expect(switchPage.ok, switchPage.output).toBe(true);
+
+    const rememberedBrief = await executeAgentTool("get_brief", {}, exec);
+    expect(rememberedBrief.ok).toBe(true);
+    const briefJson = JSON.parse(rememberedBrief.output) as { scopedPageNotice?: string };
+    expect(briefJson.scopedPageNotice).toContain("Components");
+
+    const rememberedQuery = await executeAgentTool("query_nodes", { type: "frame" }, exec);
+    expect(rememberedQuery.ok).toBe(true);
+    const queryJson = JSON.parse(rememberedQuery.output) as { scopedPageNotice?: string };
+    expect(queryJson.scopedPageNotice).toContain("Components");
+  });
 });

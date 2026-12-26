@@ -35,10 +35,31 @@ export function toHistoryMessages(history: ChatMessage[]): AdapterMessage[] {
     }));
 }
 
+function cpHead(text: string, maxChars: number): string {
+  if (text.length <= maxChars) return text;
+  let end = maxChars;
+  const code = text.charCodeAt(end - 1);
+  if (code >= 0xd800 && code <= 0xdbff) end -= 1;
+  return text.slice(0, end);
+}
+
+function cpTail(text: string, maxChars: number): string {
+  if (text.length <= maxChars) return text;
+  let start = text.length - maxChars;
+  const code = text.charCodeAt(start);
+  if (code >= 0xdc00 && code <= 0xdfff) start += 1;
+  return text.slice(start);
+}
+
 export function capToolOutput(output: string, toolName?: string): string {
   const limit = toolName === "schema_lookup" ? MAX_SCHEMA_RESULT_CHARS : MAX_TOOL_RESULT_CHARS;
   if (output.length <= limit) return output;
-  return `${output.slice(0, limit)}…[truncated ${output.length - limit} chars]`;
+  const headBudget = toolName === "schema_lookup" ? 18000 : 12000;
+  const tailBudget = toolName === "schema_lookup" ? 5000 : 3000;
+  const head = cpHead(output, headBudget);
+  const tail = cpTail(output, tailBudget);
+  const omitted = Math.max(0, output.length - head.length - tail.length);
+  return `${head}\n…[truncated ${omitted} chars]…\n${tail}`;
 }
 
 export function readCheckCounts(raw: string): CheckCounts | undefined {

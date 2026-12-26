@@ -245,6 +245,7 @@ describe("capture_preview guards", () => {
       userPrompt: "Draw a shot and capture it",
       selectedIds: new Set(),
       signal: new AbortController().signal,
+      allowTextDslFences: true,
       onUpdate: () => {}
     });
 

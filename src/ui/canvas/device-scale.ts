@@ -17,8 +17,3 @@ export function imageDisplayScale(zoom: number): number {
   for (const s of IMAGE_SCALES) if (s >= target) return s;
   return IMAGE_SCALES[IMAGE_SCALES.length - 1];
 }
-
-export function pixelScale(zoom: number): number {
-  const target = Math.max(1, zoom || 1) * devicePixels();
-  return 2 ** Math.ceil(Math.log2(target));
-}

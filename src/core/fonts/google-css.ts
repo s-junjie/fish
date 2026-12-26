@@ -76,7 +76,3 @@ export function fetchWebFaces(url: string): Promise<WebFontFace[]> {
   task.catch(() => fetches.delete(url));
   return task;
 }
-
-export function resetWebFontFetches(): void {
-  fetches.clear();
-}

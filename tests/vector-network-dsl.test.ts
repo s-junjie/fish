@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { normalizeDesignDocument } from "../src/core/dsl/normalize";
 import { referencedAssetIds, unusedAssetIds } from "../src/core/dsl/asset-usage";
 import { getActivePage } from "../src/core/dsl/document-ops";
-import { runOps } from "../src/core/ops/core-ops";
+import { runOps } from "../src/plugins/_shared/agent-core/ops/core-ops";
 import type { PathElement } from "../src/core/dsl/types";
 
 const baseDoc = (elements: unknown[], extra: Record<string, unknown> = {}) => ({

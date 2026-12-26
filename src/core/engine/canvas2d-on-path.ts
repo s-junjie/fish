@@ -303,14 +303,3 @@ export function measureOnPathTextBounds(
     height: Math.max(1, Math.round((maxY - minY) * 10) / 10)
   };
 }
-
-export function extractDropShadowSpecs(effects: readonly DropShadowEffect[]): TextShadowSpec[] {
-  return effects.map((sh) => ({
-    x: Number(sh.offset?.x) || 0,
-    y: Number(sh.offset?.y) || 0,
-    blur: Number(sh.blur) || 0,
-    color: sh.color || "rgba(0,0,0,0.25)"
-  }));
-}
-
-export type OnPathPaintRef = Paint;

@@ -155,7 +155,7 @@ export function isFullyTransparent(value: string): boolean {
 function stopColor(raw: string): string | null {
   const value = raw.trim();
   if (!value) return null;
-  if (parseCssColor(value) === null) return isFullyTransparent(value) ? "#00000000" : null;
+  if (parseCssColor(value) === null && !isFullyTransparent(value)) return null;
   const { hex6, alphaPct } = parseColorAlpha(value);
   return composeColorAlpha(hex6, alphaPct).toUpperCase();
 }
@@ -210,13 +210,14 @@ export function paintFromBackgroundImage(
     const atIndex = tokens.indexOf("at");
     const shapeTokens = atIndex >= 0 ? tokens.slice(0, atIndex) : tokens;
     const isCircle = shapeTokens.includes("circle");
-    const extent = shapeTokens.find(
+    const extentToken = shapeTokens.find(
       (t) => t === "closest-side" || t === "farthest-side" || t === "closest-corner" || t === "farthest-corner"
     );
     const sizes = shapeTokens
       .map((t) => /^(\d*\.?\d+)(px|%)$/.exec(t))
       .filter((m): m is RegExpExecArray => m !== null)
       .map((m) => ({ v: Number(m[1]), unit: m[2] as "px" | "%" }));
+    const extent = extentToken ?? (sizes.length === 0 ? "farthest-corner" : undefined);
     let rx: number | undefined;
     let ry: number | undefined;
     const r4 = (n: number) => Math.round(n * 10000) / 10000;

@@ -9,7 +9,6 @@ import { resolveHighlightTargetIds } from "../src/plugins/agent/ui/DiffBar";
 import { renderInlineMarkdown } from "../src/plugins/agent/ui/MarkdownContent";
 import { executeAgentTool, parseOpsArray, waitForDomRender } from "../src/plugins/agent/engine/tools";
 import { resolveHtmlAssetsInOps } from "../src/plugins/agent/engine/asset-resolver";
-import { SectionStreamScanner, previewStreamedSection } from "../src/plugins/agent/engine/stream-sections";
 import { OpStreamScanner, previewStreamedOps } from "../src/plugins/agent/engine/stream-ops";
 import { runAgentTurn } from "../src/plugins/agent/engine/agent-loop";
 import { streamChatCompletion } from "../src/plugins/agent/transport/adapters";
@@ -198,7 +197,7 @@ describe("Agent audit fixes regression suite (P0/P1/P2)", () => {
       },
       () => {}
     );
-    expect(seenAnthropicBody.max_tokens).toBe(256_000);
+    expect(seenAnthropicBody.max_tokens).toBe(64_000);
   });
 
   it("P0 #5: rejects truncated _raw JSON, empty ops arrays, and single-object ops instead of silent success", async () => {
@@ -323,18 +322,6 @@ describe("Agent audit fixes regression suite (P0/P1/P2)", () => {
     expect(html).toContain("<svg viewBox=\"0 0 24 24\"");
     expect(html).toContain("<path d=");
     expect(html).toContain("<img data-fish-asset-id=");
-
-    const scanner = new SectionStreamScanner();
-    const secs = scanner.feed(
-      '{"ops":[{"op":"insert-html","parentId":"good_card","html":"<section data-section=\\"s1\\" style=\\"width:200px;\\"><p style=\\"color:#fff;\\">Inside</p></section>"}]}',
-      true
-    );
-    expect(secs.length).toBe(1);
-    expect(scanner.lastParentId).toBe("good_card");
-    const prev = previewStreamedSection(baseDoc(), secs[0], scanner.lastParentId);
-    expect(prev).not.toBeNull();
-    const parentAfter = prev?.doc.pages[0].children.find((e) => e.id === "good_card");
-    expect(parentAfter && "children" in parentAfter ? parentAfter.children.length : 0).toBe(1);
   });
 
   it("retries transient HTTP 429 in streamSse and succeeds cleanly on subsequent attempt", async () => {
@@ -680,11 +667,21 @@ describe("Agent audit fixes regression suite (P0/P1/P2)", () => {
       const payload = JSON.parse(String(init?.body ?? "{}")) as { messages: Array<{ content: unknown }> };
       call += 1;
       const editedShot = (frameId: string, toolId: string): Response => {
-        const content = `\`\`\`fish\n#${frameId} frame "Shot" { width: 20px; height: 20px; background: #FF0000; }\n\`\`\``;
+        const dsl = `#${frameId} frame "Shot" { width: 20px; height: 20px; background: #FF0000; }`;
         return new Response(
           [
-            `data: ${JSON.stringify({ choices: [{ delta: { content } }] })}\n\n`,
-            `data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 0, id: toolId, function: { name: "capture_preview", arguments: "{}" } }] } }] })}\n\n`,
+            `data: ${JSON.stringify({
+              choices: [
+                {
+                  delta: {
+                    tool_calls: [
+                      { index: 0, id: `e_${toolId}`, function: { name: "edit_canvas", arguments: JSON.stringify({ dsl }) } },
+                      { index: 1, id: toolId, function: { name: "capture_preview", arguments: "{}" } }
+                    ]
+                  }
+                }
+              ]
+            })}\n\n`,
             "data: [DONE]\n\n"
           ].join(""),
           { status: 200, headers: { "Content-Type": "text/event-stream" } }
@@ -1230,7 +1227,7 @@ describe("Agent audit fixes regression suite (P0/P1/P2)", () => {
       },
       () => {}
     );
-    expect(bodies.anthropic.max_tokens).toBe(256_000);
+    expect(bodies.anthropic.max_tokens).toBe(64_000);
     expect(anthRes.toolCalls).toEqual([]);
     expect(anthRes.truncatedToolCalls).toEqual(["apply_ops"]);
 
@@ -1295,7 +1292,7 @@ describe("Agent audit fixes regression suite (P0/P1/P2)", () => {
         return new Response(
           JSON.stringify({
             error: {
-              message: "max_tokens: 256000 > 64000, which is the maximum allowed number of output tokens for claude-cap-test"
+              message: "max_tokens: 16384 > 8192, which is the maximum allowed number of output tokens for claude-cap-test"
             }
           }),
           { status: 400 }
@@ -1350,7 +1347,7 @@ describe("Agent audit fixes regression suite (P0/P1/P2)", () => {
       },
       () => {}
     );
-    expect(anthMaxTokens).toEqual([256_000, 64_000, 64_000]);
+    expect(anthMaxTokens).toEqual([64_000, 8_192, 8_192]);
 
     let lowCreditCalls = 0;
     globalThis.fetch = (async () => {

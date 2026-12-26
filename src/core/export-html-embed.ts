@@ -1,11 +1,7 @@
 
 import type { DesignDocument, HtmlEmbedElement } from "./dsl/types";
-import { getActivePage } from "./dsl/document-ops";
 import { sourceUriFor } from "./assets/render-uri";
-import { emitEmbedPlaceholder } from "./export-embed-placeholder";
 import { expandHtmlAssetRefs, resolveHtmlSource } from "./interactions/html-embed-loader";
-import { findElementById } from "./geometry/tree-ops";
-import { getShapeLocalPath } from "./geometry/gradient-utils";
 import { externalFetch } from "./net/external-fetch";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -13,73 +9,6 @@ const XHTML_NS = "http://www.w3.org/1999/xhtml";
 const RASTER_TIMEOUT_MS = 4000;
 const FETCH_TIMEOUT_MS = 2500;
 const MAX_RASTER_EDGE = 4096;
-
-export async function bakeHtmlEmbeds(
-  clone: SVGSVGElement,
-  doc: DesignDocument,
-  scale: number
-): Promise<void> {
-  const activePage = getActivePage(doc);
-  const jobs: Promise<void>[] = [];
-
-  for (const node of Array.from(clone.querySelectorAll<SVGGElement>("[data-element-id]"))) {
-    const id = node.getAttribute("data-element-id") || "";
-    let el = findElementById(activePage.children, id);
-    if (!el || el.type !== "html") {
-      const frameId = node.querySelector("iframe[data-html-embed-id]")?.getAttribute("data-html-embed-id");
-      const master = frameId ? findElementById(activePage.children, frameId) : null;
-      if (master?.type === "html") el = master;
-    }
-    if (!el || el.type !== "html") continue;
-
-    const host = Array.from(node.children).find((c) => c.tagName.toLowerCase() === "g");
-    if (!host) continue;
-    jobs.push(bakeOne(host, el as HtmlEmbedElement, doc, scale));
-  }
-
-  await Promise.all(jobs);
-}
-
-async function bakeOne(
-  host: Element,
-  el: HtmlEmbedElement,
-  doc: DesignDocument,
-  scale: number
-): Promise<void> {
-  const uri = await embedRasterUri(el, doc, scale);
-  if (!uri) {
-    host.replaceChildren(emitEmbedPlaceholder(el));
-    return;
-  }
-
-  const clipId = `clip-export-html-${el.id}`;
-  const root = host.closest("svg");
-  let defs = root?.querySelector("defs");
-  if (!defs && root) {
-    defs = host.ownerDocument.createElementNS(SVG_NS, "defs");
-    root.insertBefore(defs, root.firstChild);
-  }
-  if (!defs) {
-    host.replaceChildren(emitEmbedPlaceholder(el));
-    return;
-  }
-  const clip = host.ownerDocument.createElementNS(SVG_NS, "clipPath");
-  clip.setAttribute("id", clipId);
-  const outline = host.ownerDocument.createElementNS(SVG_NS, "path");
-  outline.setAttribute("d", getShapeLocalPath(el));
-  clip.appendChild(outline);
-  defs.appendChild(clip);
-
-  const image = host.ownerDocument.createElementNS(SVG_NS, "image");
-  image.setAttribute("href", uri);
-  image.setAttribute("x", "0");
-  image.setAttribute("y", "0");
-  image.setAttribute("width", String(el.width));
-  image.setAttribute("height", String(el.height));
-  image.setAttribute("preserveAspectRatio", "none");
-  image.setAttribute("clip-path", `url(#${clipId})`);
-  host.replaceChildren(image);
-}
 
 export async function embedRasterUri(
   el: HtmlEmbedElement,

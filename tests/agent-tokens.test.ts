@@ -8,6 +8,8 @@ import {
   resolveCompactionBudget,
   runCompactionIfNeeded
 } from "../src/plugins/agent/engine/compaction";
+import { AGENT_SYSTEM_PROMPT } from "../src/plugins/agent/engine/prompts";
+import { AGENT_TOOLS } from "../src/plugins/agent/engine/tool-schemas";
 import type { AdapterMessage, ToolSchema } from "../src/plugins/agent/transport/adapters";
 import { defaultByokConfig } from "../src/plugins/agent/storage";
 
@@ -143,5 +145,13 @@ describe("agent token estimation", () => {
       overheadTokens: overhead
     });
     expect(outcome.stage).not.toBe("none");
+  });
+
+  it("enforces token and character budget gates on AGENT_TOOLS and AGENT_SYSTEM_PROMPT", () => {
+    const toolsJson = JSON.stringify(AGENT_TOOLS);
+    const toolsTokens = estimateTextTokens(toolsJson);
+    expect(toolsJson.length).toBeLessThanOrEqual(9500);
+    expect(toolsTokens).toBeLessThanOrEqual(2700);
+    expect(AGENT_SYSTEM_PROMPT.length).toBeLessThanOrEqual(4500);
   });
 });

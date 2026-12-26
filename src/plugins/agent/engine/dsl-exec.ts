@@ -39,6 +39,7 @@ export interface FlatDslRunOutput {
   adapted: string[];
   committedIds: string[];
   pageId?: string;
+  explicitPageSwitch?: boolean;
   keptLines?: string;
   failedLines?: string;
   feedbackSummary: string;
@@ -158,10 +159,11 @@ function findUnresolvedDeclaredChildren(
   doc: DesignDocument,
   compiledParents: DeclaredParentMap | undefined,
   seedParents: DeclaredParentMap | undefined,
-  batchPage?: string
+  batchPage?: string,
+  failedOrSkippedIds?: ReadonlySet<string>
 ): string[] {
   if (!compiledParents || compiledParents.size === 0) return [];
-  const warnings: string[] = [];
+  const unresolved: Array<{ childId: string; parentId: string; pageLabel: string }> = [];
   const pages = doc.pages ?? [];
   const fallbackPageId = resolveDslPageId(doc, batchPage) ?? doc.activePageId ?? getActivePage(doc).id;
   const seen = new Set<string>();
@@ -172,23 +174,41 @@ function findUnresolvedDeclaredChildren(
     const seeded = seedParents?.get(rawPageKey);
     for (const [childId, binding] of childMap.entries()) {
       if (seeded?.has(childId)) continue;
+      if (failedOrSkippedIds?.has(childId)) continue;
       if (!findElementById(page.children, binding.parentId)) continue;
       if (findElementById(page.children, childId)) continue;
       const key = `${canonicalPageId}::${binding.parentId}::${childId}`;
       if (seen.has(key)) continue;
       seen.add(key);
-      warnings.push(
-        `unresolved child #${childId} referenced by #${binding.parentId} on "${page.name ?? page.id}" (not found in document or this batch — create it with "in #${binding.parentId}" or move an existing node with "@move #${childId} in #${binding.parentId};")`
-      );
+      unresolved.push({ childId, parentId: binding.parentId, pageLabel: page.name ?? page.id });
     }
   }
-  return warnings;
+  if (unresolved.length === 0) return [];
+  if (unresolved.length === 1 && (!failedOrSkippedIds || failedOrSkippedIds.size === 0)) {
+    const u = unresolved[0];
+    return [
+      `unresolved child #${u.childId} referenced by #${u.parentId} on "${u.pageLabel}" (not found in document or this batch — create it with "in #${u.parentId}" or move an existing node with "@move #${u.childId} in #${u.parentId};")`
+    ];
+  }
+  const sample = unresolved
+    .slice(0, 8)
+    .map((u) => `#${u.childId}`)
+    .join(", ");
+  const extra = unresolved.length > 8 ? ` (+${unresolved.length - 8} more)` : "";
+  const parents = [...new Set(unresolved.map((u) => `#${u.parentId}`))].slice(0, 4).join(", ");
+  const cascadeNote =
+    failedOrSkippedIds && failedOrSkippedIds.size > 0
+      ? " (likely cascaded from failed blocks in this batch)"
+      : "";
+  return [
+    `unresolved children (${unresolved.length}): ${sample}${extra} referenced by ${parents}${cascadeNote} — fix failed blocks or create them with "in <parent>"`
+  ];
 }
 
 export async function runFlatDslBatches(
   currentDoc: DesignDocument,
   batches: readonly FlatDslBatchInput[],
-  opts?: { pendingParents?: DeclaredParentMap }
+  opts?: { pendingParents?: DeclaredParentMap; turnImages?: readonly string[] }
 ): Promise<FlatDslRunOutput> {
   let workingDoc = currentDoc;
   const allAppliedIds = new Set<string>();
@@ -201,6 +221,7 @@ export async function runFlatDslBatches(
   let failedCount = 0;
   let skippedCount = 0;
   let lastPageId: string | undefined;
+  let explicitPageSwitch = false;
 
   for (const batch of batches) {
     const seedParents = buildSeedDeclaredParents(workingDoc, opts?.pendingParents, batch.page);
@@ -220,7 +241,7 @@ export async function runFlatDslBatches(
         resolvedBlocks.push(block);
         continue;
       }
-      const resolved = await resolveHtmlAssetsInOps(workingDoc, block.ops);
+      const resolved = await resolveHtmlAssetsInOps(workingDoc, block.ops, { turnImages: opts?.turnImages });
       if (resolved.unresolved.length > 0) {
         for (const item of resolved.unresolved) {
           allWarnings.push(`#${block.blockId}: unresolved asset ${item}`);
@@ -256,16 +277,27 @@ export async function runFlatDslBatches(
       visualChanged = true;
     }
     workingDoc = res.doc;
-    const scopeRef = compiled.pageScope ?? batch.page;
+    const hadExplicitDirective = Boolean(compiled.pageScope && compiled.pageScope !== batch.page);
+    if (hadExplicitDirective) explicitPageSwitch = true;
+    const onlyExtract = compiled.blocks.length > 0 && compiled.blocks.every((b) => b.kind === "extract");
+    const scopeRef = hadExplicitDirective ? compiled.pageScope : onlyExtract ? undefined : (compiled.pageScope ?? batch.page);
     if (scopeRef) {
       const scopedPageId = resolveDslPageId(workingDoc, scopeRef);
       if (scopedPageId) lastPageId = scopedPageId;
+    }
+    const failedOrSkippedIds = new Set<string>();
+    for (const d of compiled.diagnostics) {
+      if (d.severity === "error" && d.blockId) failedOrSkippedIds.add(d.blockId);
+    }
+    for (const r of res.results) {
+      if (!r.ok && r.blockId) failedOrSkippedIds.add(r.blockId);
     }
     const unresolvedChildren = findUnresolvedDeclaredChildren(
       workingDoc,
       compiled.declaredParents,
       seedParents,
-      batch.page
+      batch.page,
+      failedOrSkippedIds
     );
     if (unresolvedChildren.length > 0) allWarnings.push(...unresolvedChildren);
     if (opts?.pendingParents) {
@@ -346,6 +378,7 @@ export async function runFlatDslBatches(
     adapted,
     committedIds,
     ...(lastPageId ? { pageId: lastPageId } : {}),
+    ...(explicitPageSwitch ? { explicitPageSwitch: true } : {}),
     ...(keptLines ? { keptLines } : {}),
     ...(failedLines ? { failedLines } : {}),
     feedbackSummary,

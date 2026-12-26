@@ -69,7 +69,7 @@ export type AtRuleBlock =
   | { kind: "shader"; id: string; name?: string; declarations: DslDeclaration[]; line: number }
   | { kind: "reset"; id: string; page?: string; line: number }
   | { kind: "detach"; id: string; page?: string; line: number }
-  | { kind: "add-variant"; id: string; newId?: string; property: string; value?: string; page?: string; line: number }
+  | { kind: "add-variant"; id: string; newId?: string; property: string; value?: string; declarations?: DslDeclaration[]; page?: string; line: number }
   | { kind: "replace"; id: string; type: string; name?: string; parentId?: string; index?: number; position?: DslPosition; declarations: DslDeclaration[]; page?: string; line: number }
   | { kind: "wrap"; intent: "wrap-in-stack" | "wrap-in-grid"; targetIds: string[]; params: Record<string, unknown>; page?: string; line: number }
   | {
@@ -89,7 +89,7 @@ export type AtRuleBlock =
   | { kind: "component"; id: string; page?: string; line: number }
   | { kind: "extract"; sourceId: string; masterId: string; toPage?: string; page?: string; line: number }
   | { kind: "swap"; targetId: string; newId?: string; componentId: string; declarations: DslDeclaration[]; page?: string; line: number }
-  | { kind: "variant"; id: string; property: string; value: string; page?: string; line: number }
+  | { kind: "variant"; id: string; newId?: string; property: string; value: string; declarations?: DslDeclaration[]; page?: string; line: number }
   | { kind: "boolean"; operation: string; id: string; name?: string; sources: string[]; page?: string; line: number }
   | {
       kind: "instance";

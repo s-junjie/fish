@@ -199,9 +199,17 @@ describe("P1.4 — a % or em length is reported by the field that holds it", () 
     expect(only(out).style.fontSize).toBe(24);
   });
 
-  it("reports a percentage x instead of placing the element 5px in", () => {
+  it("resolves a percentage x against its parent instead of reporting it as an invalid length", () => {
+    const out = normalizeDesignDocument(frameDoc({
+      children: [{ id: "child", type: "frame", name: "child", x: "5%", y: "10%", width: 40, height: 20 }]
+    }) as any);
+    expect(out.repairs.filter((r) => r.path.endsWith("/x") || r.path.endsWith("/y"))).toEqual([]);
+    expect((out.document.pages[0].children[0] as any).children[0]).toMatchObject({ x: 16, y: 20 });
+  });
+
+  it("falls back to 0 for a percentage x with no parent box", () => {
     const out = normalizeDesignDocument(frameDoc({ x: "5%" }) as any);
-    expect(out.repairs.find((r) => r.path.endsWith("/x"))?.message).toContain("%");
+    expect(out.repairs).toEqual([]);
     expect(only(out).x).toBe(0);
   });
 

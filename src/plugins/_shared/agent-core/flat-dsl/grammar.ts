@@ -96,7 +96,7 @@ export const FLAT_DSL_GRAMMAR = {
     "@component #a;",
     '@extract #source as #master [to "Components"];',
     '@swap #old [with #new] of #master { override "<path>" { prop: value; } }',
-    "@variant #a Property=Value;",
+    '@variant #a [as #new_id] Property=Value [ { override "<path>" { prop: value; } } ];',
     '@boolean subtract #out "Name" from #a, #b;',
     '@instance #i of #component [in #parent] [at <index> | at (<x>, <y>) | side-by-side] { override "<path>" { prop: value; } }',
     '@replace #id <type> ["Layer Name"] { prop: value; }',
@@ -104,7 +104,7 @@ export const FLAT_DSL_GRAMMAR = {
     "@repeat count=<n>|over=[...] as=<name> in #parent { #item_$i <type> { ... } }",
     "@reset #instance;",
     "@detach #instance;",
-    "@add-variant #variant [as #new_id] Property[=Value];"
+    '@add-variant #variant [as #new_id] Property[=Value] [ { override "<path>" { prop: value; } } ];'
   ],
   nodeTypes: [...NODE_BLOCK_TYPES],
   atRules: [...FLAT_DSL_AT_RULES],

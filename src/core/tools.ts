@@ -19,6 +19,4 @@ export type ShapeToolType = "rect" | "ellipse" | "line" | "arrow" | "polygon" | 
 
 export type VectorEditTool = "move" | "pen" | "bend" | "bucket";
 
-export const VECTOR_EDIT_TOOLS: readonly VectorEditTool[] = ["move", "pen", "bend", "bucket"];
-
 export type NavToolType = "select" | "hand";

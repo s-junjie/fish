@@ -398,15 +398,25 @@ export function normalizePaintInner(
           message: `fit "${raw.fit}" is not supported (${Object.keys(FIT_ALIASES).join(" | ")}); defaulted to "cover"`
         });
       }
+      const resolvedFit = (fitRaw && FIT_ALIASES[fitRaw]) || "cover";
       const fpRaw = raw.focalPoint;
       const fp = isPlainObject(fpRaw) ? fpRaw : undefined;
       const fx = fp ? asNumber(fp.x) : undefined;
       const fy = fp ? asNumber(fp.y) : undefined;
       const crop = normalizeImageCrop(raw.crop, path, repairs);
+      const effectiveFit = authoredHooks && crop && resolvedFit !== "crop" ? "crop" : resolvedFit;
+      if (authoredHooks && crop && resolvedFit !== "crop") {
+        repairs?.push({
+          kind: "paint",
+          path: `${path}/fit`,
+          severity: "info",
+          message: `image fill supplied "crop" with fit "${resolvedFit}"; promoted fit to "crop" (for simple cover alignment, use "focalPoint": { x, y })`
+        });
+      }
       return withBlend({
         type: "image",
         assetId,
-        fit: (fitRaw && FIT_ALIASES[fitRaw]) || "cover",
+        fit: effectiveFit,
         ...(fx !== undefined && fy !== undefined
           ? { focalPoint: { x: clamp(fx, 0, 1), y: clamp(fy, 0, 1) } }
           : {}),

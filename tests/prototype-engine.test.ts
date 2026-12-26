@@ -1,5 +1,4 @@
 import { describe, it, expect } from "vitest";
-import { INTERACTION_ATTRIBUTE, serializeInteractionsAttr } from "../src/core/dsl/interactions";
 import { normalizeDesignDocument } from "../src/core/dsl/normalize";
 import {
   findPresentationSlideIndex,
@@ -10,7 +9,6 @@ import {
 import { overlayPaint } from "../src/core/presentation/animate";
 import { planScrollTo } from "../src/core/presentation/scroll";
 import { applyInstanceVariants, resolveChangeToTarget } from "../src/core/prototype/variant-change";
-import { wrapLinkedElements } from "../src/core/export-links";
 import { resolveInteractions, runInteractions } from "../src/core/prototype/engine";
 import {
   createActiveOverlay,
@@ -390,121 +388,5 @@ describe("prototype session helpers and frame filtering", () => {
     const customStart = overlayPaint("slide", "down", "custom", 0, 200, 120, 1200, 800);
     expect(customStart.shift).toEqual({ x: 0, y: 800 });
     expect(customStart.backdropOpacity).toBe(0);
-  });
-});
-
-function createMockSvg() {
-  type MockEl = {
-    tagName: string;
-    attrs: Map<string, string>;
-    parentNode: MockEl | null;
-    children: MockEl[];
-    ownerDocument: unknown;
-    setAttribute(k: string, v: string): void;
-    getAttribute(k: string): string | null;
-    removeAttribute(k: string): void;
-    appendChild(child: MockEl): MockEl;
-    insertBefore(child: MockEl, ref: MockEl): MockEl;
-    querySelectorAll(sel: string): MockEl[];
-    querySelector(sel: string): MockEl | null;
-  };
-  const makeEl = (tagName: string, ownerDocument: unknown): MockEl => {
-    const el: MockEl = {
-      tagName,
-      attrs: new Map(),
-      parentNode: null,
-      children: [],
-      ownerDocument,
-      setAttribute(k, v) {
-        this.attrs.set(k, v);
-      },
-      getAttribute(k) {
-        return this.attrs.get(k) ?? null;
-      },
-      removeAttribute(k) {
-        this.attrs.delete(k);
-      },
-      appendChild(child) {
-        if (child.parentNode) {
-          const i = child.parentNode.children.indexOf(child);
-          if (i >= 0) child.parentNode.children.splice(i, 1);
-        }
-        child.parentNode = this;
-        this.children.push(child);
-        return child;
-      },
-      insertBefore(child, ref) {
-        if (child.parentNode) {
-          const i = child.parentNode.children.indexOf(child);
-          if (i >= 0) child.parentNode.children.splice(i, 1);
-        }
-        child.parentNode = this;
-        const idx = this.children.indexOf(ref);
-        if (idx >= 0) this.children.splice(idx, 0, child);
-        else this.children.push(child);
-        return child;
-      },
-      querySelectorAll(sel) {
-        const out: MockEl[] = [];
-        const match = (n: MockEl) => {
-          if (sel === "a") return n.tagName === "a";
-          if (sel.startsWith("[") && sel.endsWith("]")) return n.attrs.has(sel.slice(1, -1));
-          if (sel.startsWith("#")) return n.attrs.get("id") === sel.slice(1);
-          return n.tagName === sel;
-        };
-        const walk = (n: MockEl) => {
-          for (const c of n.children) {
-            if (match(c)) out.push(c);
-            walk(c);
-          }
-        };
-        walk(this);
-        return out;
-      },
-      querySelector(sel) {
-        return this.querySelectorAll(sel)[0] ?? null;
-      }
-    };
-    return el;
-  };
-  const doc = { createElementNS: (_ns: string, tag: string) => makeEl(tag, doc) };
-  const svg = makeEl("svg", doc);
-  const g = (id: string) => {
-    const el = makeEl("g", doc);
-    el.setAttribute("id", id);
-    svg.appendChild(el);
-    return el;
-  };
-  return { svg, urlBtn: g("urlBtn"), navBtn: g("navBtn"), shadowedBtn: g("shadowedBtn") };
-}
-
-describe("static SVG export conversion for interactions", () => {
-  it("wraps unconditional click->url in anchor and strips all other data-interactions", () => {
-    const { svg, urlBtn, navBtn, shadowedBtn } = createMockSvg();
-
-    urlBtn.setAttribute(
-      INTERACTION_ATTRIBUTE,
-      serializeInteractionsAttr([{ trigger: "click", action: "url", url: "https://example.com/" }])!
-    );
-    navBtn.setAttribute(
-      INTERACTION_ATTRIBUTE,
-      serializeInteractionsAttr([{ trigger: "click", action: "navigate", frame: "f2" }])!
-    );
-    shadowedBtn.setAttribute(
-      INTERACTION_ATTRIBUTE,
-      serializeInteractionsAttr([
-        { trigger: "click", action: "navigate", frame: "f2" },
-        { trigger: "click", action: "url", url: "https://example.com/" }
-      ])!
-    );
-
-    wrapLinkedElements(svg as unknown as Element);
-
-    expect(svg.querySelectorAll(`[${INTERACTION_ATTRIBUTE}]`)).toHaveLength(0);
-    const anchors = svg.querySelectorAll("a");
-    expect(anchors).toHaveLength(1);
-    expect(anchors[0].getAttribute("href")).toBe("https://example.com/");
-    expect(anchors[0].getAttribute("target")).toBe("_blank");
-    expect(anchors[0].querySelector("#urlBtn")).not.toBeNull();
   });
 });

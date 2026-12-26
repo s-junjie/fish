@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { LATEST_DOCUMENT_VERSION } from "../src/core/dsl/version";
 import type { ComponentElement, DesignDocument, InstanceElement } from "../src/core/dsl/types";
-import { runOps } from "../src/core/ops/core-ops";
+import { runOps } from "../src/plugins/_shared/agent-core/ops/core-ops";
 import { createFigmaStyles } from "../src/plugins/importer/figma/figma-styles";
 import { createFigmaTokens } from "../src/plugins/importer/figma/figma-tokens";
 import { mapFigmaNode, type NodeWalkState } from "../src/plugins/importer/figma/figma-node";

@@ -8,10 +8,9 @@ import { useDismiss } from "../hooks/useDismiss";
 import { mergeRefs } from "../hooks/lifecycle";
 import { usePickerFocus } from "../hooks/picker-focus";
 import { Button } from "../Button";
-import { CHROME_SLOT_CLASS, CHROME_STATE_OPEN } from "../chrome-style";
+import { CHROME_SLOT_CLASS, CHROME_STATE_OPEN, CHROME_DOT_CLASS } from "../chrome-style";
 import { CheckRow } from "../CheckRow";
 import { MENU_ITEM_CLASS, POPOVER_SURFACE_CLASS } from "../menu-style";
-import { DARK_RING_CLASS } from "../ring-style";
 import { ROW_CLASS } from "../row-style";
 import { FishLogo } from "../FishLogo";
 
@@ -52,11 +51,9 @@ export function LogoMenu({ status }: LogoMenuProps) {
         {pending && (
           <span
             data-update-badge="true"
-            className="absolute -top-0.5 -right-0.5 flex h-2 w-2"
-          >
-            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-brand opacity-75" />
-            <span className={`relative inline-flex rounded-full h-2 w-2 bg-brand ${DARK_RING_CLASS}`} />
-          </span>
+            aria-hidden="true"
+            className={`${CHROME_DOT_CLASS} bg-brand`}
+          />
         )}
       </button>
 

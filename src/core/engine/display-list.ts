@@ -15,6 +15,7 @@ export interface DisplayListOptions {
   excludeIds?: ReadonlySet<string>;
   skipSubpixelCull?: boolean;
   disableLowLodDegrade?: boolean;
+  skipOuterMaskCount?: number;
 }
 
 export interface DisplayListVisitor {
@@ -31,8 +32,8 @@ export function hasZeroAlphaMask(masks: readonly MaskBinding[]): boolean {
   return false;
 }
 
-export function hasNonClipMask(masks: readonly MaskBinding[]): boolean {
-  for (let i = 0; i < masks.length; i++) {
+export function hasNonClipMask(masks: readonly MaskBinding[], startIndex = 0): boolean {
+  for (let i = startIndex; i < masks.length; i++) {
     if (!masks[i].isSimpleClip && !masks[i].isZeroAlpha) return true;
   }
   return false;
@@ -52,7 +53,7 @@ export function walkDisplayList(
   opts: DisplayListOptions,
   visitor: DisplayListVisitor
 ): void {
-  const { worldScale, excludeIds, skipSubpixelCull, disableLowLodDegrade } = opts;
+  const { worldScale, excludeIds, skipSubpixelCull, disableLowLodDegrade, skipOuterMaskCount = 0 } = opts;
   const cullSubpixel = !skipSubpixelCull && worldScale < 1;
   const allowTears = Boolean(disableLowLodDegrade) || worldScale >= LOW_LOD_EFFECT_SCALE;
   let i = start;
@@ -90,7 +91,7 @@ export function walkDisplayList(
       continue;
     }
 
-    if (hasNonClipMask(node.masks)) {
+    if (hasNonClipMask(node.masks, skipOuterMaskCount)) {
       visitor.onMasked(nodeIdx);
       i += 1;
       continue;

@@ -51,13 +51,3 @@ export interface NodeRenderContext {
   startFrameTag?: boolean;
   skipFrameTag?: boolean;
 }
-
-export interface SvgNodeProps {
-  el: DesignElement;
-  isSelected: boolean;
-  isDragOver: boolean;
-  isEditingText: boolean;
-  isEditingPath: boolean;
-  isMaskStencil: boolean;
-  ctx: NodeRenderContext;
-}

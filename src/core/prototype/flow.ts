@@ -156,3 +156,45 @@ export function flowPointAt(route: FlowRoute, t: number): { x: number; y: number
     y: a * route.y1 + b * route.cy1 + c * route.cy2 + d * route.y2
   };
 }
+
+const round = (value: number) => Math.round(value * 100) / 100;
+
+export interface FlowArrowGeometry {
+  path: string;
+  points: string;
+}
+
+export function flowArrowGeometry(
+  route: FlowRoute,
+  length: number,
+  halfWidth: number
+): FlowArrowGeometry {
+  const tx = route.x2 - route.cx2;
+  const ty = route.y2 - route.cy2;
+  const tlen = Math.hypot(tx, ty);
+  if (!(tlen > 0) || !(length > 0)) {
+    return { path: flowPathData(route), points: `${route.x2},${route.y2}` };
+  }
+  const ux = tx / tlen;
+  const uy = ty / tlen;
+  const span = (route.x2 - route.x1) * ux + (route.y2 - route.y1) * uy;
+  const arrowLength = Math.min(length, Math.max(0, span) * 0.8);
+  const baseX = route.x2 - ux * arrowLength;
+  const baseY = route.y2 - uy * arrowLength;
+  const remaining = Math.max(0, span - arrowLength);
+  const bend = Math.min(Math.max(40, remaining * 0.45), remaining * 0.5);
+  const cx1 = route.x1 + ux * bend;
+  const cy1 = route.y1 + uy * bend;
+  const cx2 = baseX - ux * bend;
+  const cy2 = baseY - uy * bend;
+  const path = `M ${round(route.x1)} ${round(route.y1)} C ${round(cx1)} ${round(cy1)} ${round(cx2)} ${round(cy2)} ${round(baseX)} ${round(baseY)}`;
+  const half = halfWidth * (arrowLength / length);
+  const nx = -uy;
+  const ny = ux;
+  const points = [
+    `${round(route.x2)},${round(route.y2)}`,
+    `${round(baseX + nx * half)},${round(baseY + ny * half)}`,
+    `${round(baseX - nx * half)},${round(baseY - ny * half)}`
+  ].join(" ");
+  return { path, points };
+}

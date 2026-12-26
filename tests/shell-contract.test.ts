@@ -97,7 +97,7 @@ describe.skipIf(!statSync(SHELL, { throwIfNoEntry: false }))("the splice contrac
 
       it(`${name} — keeps the document block outside the compressed payloads`, () => {
         const html = readFileSync(file(), "utf-8");
-        const payloads = elements(html, "script").filter((el) => el.attrs.includes("fish/deflate-b86"));
+        const payloads = elements(html, "script").filter((el) => el.attrs.includes("fish/zstd-b122"));
         expect(payloads.length).toBeGreaterThan(0);
         for (const el of payloads) expect(el.text).not.toContain("design-doc");
         // present and readable by markup alone; a blank file's block is empty,

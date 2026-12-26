@@ -2,7 +2,6 @@ import { describe, it, expect, vi } from "vitest";
 import { getActivePage } from "../src/core/dsl/document-ops";
 import { normalizeDesignDocument } from "../src/core/dsl/normalize/document";
 import { normalizeTextStyle } from "../src/core/dsl/normalize/text-sizing";
-import { applyTextTransform } from "../src/core/export-text";
 import schema from "../src/core/dsl/fish.schema.json";
 import { EFFECT_TYPES } from "../src/core/dsl/schema-enums";
 import { mirrorElement } from "../src/core/interactions/line-ops";
@@ -194,25 +193,6 @@ describe("agent improvements: textShadow, flip H/V, and compose stdin", () => {
  */
 describe("textTransform reaches the glyphs", () => {
   const DOC_VERSION = "0.1";
-
-  it("applies each keyword the way CSS does", () => {
-    expect(applyTextTransform("hello world", "uppercase")).toBe("HELLO WORLD");
-    expect(applyTextTransform("HELLO World", "lowercase")).toBe("hello world");
-    // Capitalize is per WORD in CSS, not first-letter of the string.
-    expect(applyTextTransform("hello wide world", "capitalize")).toBe("Hello Wide World");
-    expect(applyTextTransform("Hello", "capitalize")).toBe("Hello");
-    expect(applyTextTransform("hello", undefined)).toBe("hello");
-    expect(applyTextTransform("hello", "none")).toBe("hello");
-  });
-
-  it("leaves text outside ASCII alone, and never splits a surrogate pair", () => {
-    // `toUpperCase` is locale-independent and correct for the Turkish dotless i;
-    // what matters here is that a non-Latin string is not mangled by a regex
-    // written for word characters.
-    expect(applyTextTransform("café Straße", "uppercase")).toBe("CAFÉ STRASSE");
-    expect(applyTextTransform("日本語 text", "lowercase")).toBe("日本語 text");
-    expect(applyTextTransform("A😀B", "uppercase")).toBe("A😀B");
-  });
 
   it("survives a load, so the field is not dropped on the way back in", () => {
     const { document } = normalizeDesignDocument({

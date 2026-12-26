@@ -129,6 +129,8 @@ describe("P0-2 query_nodes argument guard + path", () => {
     expect(exact.ok).toBe(true);
     expect(JSON.parse(exact.output)).toEqual({
       count: 1,
+      totalCount: 1,
+      truncated: false,
       nodes: [{ id: "hero_download", name: "Download button", path: ["Hero"] }]
     });
     const nested = await executeAgentTool("query_nodes", { parentId: "hero", name: "Button Text" }, exec);
@@ -139,17 +141,30 @@ describe("P0-2 query_nodes argument guard + path", () => {
 });
 
 describe("P0-3 free-frame overflow detection", () => {
-  it("reports a 200px text box escaping a small button frame", () => {
-    const doc = build(
+  it("sizes free-frame text by content estimate instead of a 200px floor, and flags real overflow", () => {
+    const shortDoc = build(
       createEmptyDocument(),
       `#btn frame 'Download button' { width: 66px; height: 32px; background: #222222; }
 #btn_label text 'Label' in #btn at (0, 6) { height: 20px; content: 'Download'; font-size: 13px; color: #FFFFFF; }`
     );
-    const over = geometryReport(doc).find((f) => f.kind === "overflow" && f.elementId === "btn_label");
-    expect(over, geometryReport(doc).map((f) => `${f.kind}:${f.elementId}:${f.message}`).join("\n")).toBeTruthy();
+    expect(geometryReport(shortDoc).find((f) => f.kind === "overflow" && f.elementId === "btn_label")).toBeUndefined();
+
+    const longDoc = build(
+      createEmptyDocument(),
+      `#btn frame 'Download button' { width: 66px; height: 32px; background: #222222; }
+#btn_label text 'Label' in #btn at (0, 6) { height: 20px; content: 'Download everything now'; font-size: 13px; color: #FFFFFF; }`
+    );
+    const over = geometryReport(longDoc).find((f) => f.kind === "overflow" && f.elementId === "btn_label");
+    expect(over, geometryReport(longDoc).map((f) => `${f.kind}:${f.elementId}:${f.message}`).join("\n")).toBeTruthy();
     expect(over!.level).toBe("info");
-    expect(over!.message).toContain("134px");
     expect(over!.message).toContain("max-content");
+    expect(over!.message).not.toContain("200px minimum box");
+
+    const emptyDoc = build(
+      createEmptyDocument(),
+      `#empty text 'Empty' { height: 20px; content: ''; font-size: 13px; color: #FFFFFF; }`
+    );
+    expect(getActivePage(emptyDoc).children[0].width).toBe(200);
   });
 });
 

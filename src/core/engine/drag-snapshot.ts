@@ -1,8 +1,16 @@
 import type { BitmapCache } from "./bitmap-cache";
 import type { Any2DContext, AnyCanvas } from "./canvas2d-effects";
 import { paintNodeList } from "./canvas2d-group";
+import type { LargeBlurCache } from "./canvas2d-painter";
 import type { EngineMemoryBudget } from "./memory-budget";
 import type { RenderScene } from "./scene-graph";
+
+export interface DragSnapshotBlitOptions {
+  skipOuterClipDepth?: number;
+  skipOuterMaskCount?: number;
+  allowOuterClipAndMask?: boolean;
+  blurCache?: LargeBlurCache;
+}
 
 const SNAPSHOT_NODE_THRESHOLD = 24;
 const MAX_SNAPSHOT_DIM = 2048;
@@ -83,7 +91,8 @@ export class DragSnapshotCache {
     baseOriginX: number,
     baseOriginY: number,
     dragDx: number,
-    dragDy: number
+    dragDy: number,
+    options?: DragSnapshotBlitOptions
   ): boolean {
     if (excludedIds.size <= SNAPSHOT_NODE_THRESHOLD) return false;
 
@@ -107,7 +116,7 @@ export class DragSnapshotCache {
       Math.abs(snap.requestedScale - worldScale) / Math.max(0.01, worldScale) < 0.15;
 
     if (!scaleValid) {
-      snap = this.buildSnapshot(scene, bitmaps, excludedIds, hiddenIds, worldScale, rootKey, hiddenKey);
+      snap = this.buildSnapshot(scene, bitmaps, excludedIds, hiddenIds, worldScale, rootKey, hiddenKey, options);
       this.entry = snap;
     }
     if (!snap) return false;
@@ -133,20 +142,22 @@ export class DragSnapshotCache {
     hiddenIds: ReadonlySet<string> | null,
     worldScale: number,
     rootKey: string,
-    hiddenKey: string
+    hiddenKey: string,
+    options?: DragSnapshotBlitOptions
   ): CachedDragSnapshot | null {
     let minX = Infinity;
     let minY = Infinity;
     let maxX = -Infinity;
     let maxY = -Infinity;
     const indices: number[] = [];
+    const allowOuter = Boolean(options?.allowOuterClipAndMask);
 
     for (const id of excludedIds) {
       const node = scene.byId.get(id);
       if (!node) continue;
       const parent = node.parentIndex >= 0 ? scene.nodes[node.parentIndex] : null;
       const isDraggedRoot = !parent || !excludedIds.has(parent.id);
-      if (isDraggedRoot && (node.clips.length > 0 || node.masks.length > 0)) return null;
+      if (!allowOuter && isDraggedRoot && (node.clips.length > 0 || node.masks.length > 0)) return null;
       if (isDraggedRoot && node.blendMode && node.blendMode !== "normal" && node.blendMode !== "pass-through") return null;
       if (isDraggedRoot) {
         for (let e = 0; e < node.effects.length; e++) {
@@ -191,11 +202,14 @@ export class DragSnapshotCache {
     paintNodeList(ctx, indices, {
       scene,
       bitmaps,
+      blurCache: options?.blurCache,
       targetCanvas: canvas,
       tileOriginX: minX,
       tileOriginY: minY,
       worldScale: renderScale,
       excludeIds: hiddenIds ?? undefined,
+      skipOuterClipDepth: options?.skipOuterClipDepth,
+      skipOuterMaskCount: options?.skipOuterMaskCount,
       isGesturing: true
     });
 

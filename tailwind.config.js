@@ -105,6 +105,12 @@ export default {
 
         "canvas-select": color("canvas-select"),
         component: color("component"),
+        "agent-cursor": color("agent-cursor"),
+        "agent-cursor-2": color("agent-cursor-2"),
+        "agent-cursor-3": color("agent-cursor-3"),
+        "agent-cursor-4": color("agent-cursor-4"),
+        "agent-cursor-5": color("agent-cursor-5"),
+        "agent-cursor-ink": color("agent-cursor-ink"),
         coral: color("coral"),
         "snap-pink": color("snap-pink"),
         "measure-coral": color("measure-coral"),

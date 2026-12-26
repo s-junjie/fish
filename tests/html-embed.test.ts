@@ -24,7 +24,7 @@ import { normalizeDesignDocument } from "../src/core/dsl/normalize";
 import { documentFromHtml, serializeSelf } from "../src/core/data-bridge";
 import { presentationFrames } from "../src/core/presentation/frames";
 import { DesignElement, HtmlEmbedElement } from "../src/core/dsl/types";
-import { HTML_EMBED_SANDBOX } from "../src/ui/canvas/SvgHtmlEmbedNode";
+import { HTML_EMBED_SANDBOX } from "../src/ui/canvas/EmbeddedMediaOverlay";
 import { inspectElement } from "../src/plugins/_shared/agent-core/inspect";
 import { printElementsToFlatDsl } from "../src/plugins/_shared/agent-core/flat-dsl";
 import { runFlatDslBatches } from "../src/plugins/agent/engine/dsl-exec";

@@ -66,6 +66,7 @@ export function ViewerStage({
       zoom: camera.zoom,
       selectedIds: NO_SELECTION,
       interactiveMediaId: null,
+      isGesturing: panning,
       viewportBox
     });
     return computeMediaLayerSplit(renderScene, mounted);
@@ -116,6 +117,7 @@ export function ViewerStage({
           setSelectedIds={noop}
           activeTool="select"
           interactiveMediaId={null}
+          isGesturing={panning}
           canvasContainerRef={dummyContainerRef}
           onEmbedWheel={noop}
           onElementMouseDown={noop}

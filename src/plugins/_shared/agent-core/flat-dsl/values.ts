@@ -213,6 +213,14 @@ export function extractStyleBindingOps(
   return ops;
 }
 
+const CLEARING_STACK_TARGET: Readonly<Record<string, "fills" | "strokes" | "effects">> = {
+  background: "fills",
+  "background-color": "fills",
+  border: "strokes",
+  stroke: "strokes",
+  "box-shadow": "effects"
+};
+
 export function buildPropsFromDeclarations(
   declarations: DslDeclaration[],
   diagnostics: DslDiagnostic[],
@@ -225,6 +233,11 @@ export function buildPropsFromDeclarations(
 } {
   const props: Record<string, unknown> = {};
   const explicitKeys = new Set<string>();
+  const explicitStacks = new Set<string>();
+  for (const d of declarations) {
+    const k = d.name.trim().toLowerCase();
+    if (k === "fills" || k === "strokes" || k === "effects") explicitStacks.add(k);
+  }
   let fontExpanded: Record<string, unknown> | null = null;
   const childrenIds: string[] = [];
   let parentId: string | undefined;
@@ -314,6 +327,17 @@ export function buildPropsFromDeclarations(
         blockId,
         severity: "info",
         message: `ignored "${rawKey}" (no layout effect in FISH)`
+      });
+      continue;
+    }
+    const clearStack = decl.value.trim().toLowerCase() === "none" ? CLEARING_STACK_TARGET[key] : undefined;
+    if (clearStack && explicitStacks.has(clearStack)) {
+      diagnostics.push({
+        line: decl.line,
+        blockId,
+        severity: "error",
+        message: `conflicting declarations: "${rawKey}: none" clears "${clearStack}" in the same block`,
+        hint: `Keep only "${clearStack}" or "${rawKey}: none", not both`
       });
       continue;
     }

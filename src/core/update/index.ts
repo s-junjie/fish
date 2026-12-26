@@ -7,7 +7,6 @@ export {
   consumeJustUpdated,
   isConfigured,
   isEmbedded,
-  isOpaqueOrigin,
   manifestUrl,
   rememberJustUpdated,
   releasePublicKey,

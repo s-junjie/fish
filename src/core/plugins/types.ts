@@ -43,8 +43,6 @@ export interface AssetInsertResult {
   asset?: AssetRef;
 }
 
-export const ICON_PAGE_SIZE = 120;
-
 export interface AssetProvider {
   id: string;
   name: string;

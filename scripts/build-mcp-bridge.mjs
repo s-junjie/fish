@@ -27,8 +27,8 @@ async function writeDefaults() {
     stdin: {
       contents: [
         'import { AGENT_TOOLS } from "./src/plugins/agent/engine/tool-schemas.ts";',
-        'import { AGENT_SYSTEM_PROMPT } from "./src/plugins/agent/engine/prompts.ts";',
-        "export { AGENT_TOOLS, AGENT_SYSTEM_PROMPT };"
+        'import { MCP_SYSTEM_INSTRUCTIONS } from "./src/plugins/agent/engine/prompts.ts";',
+        "export { AGENT_TOOLS, MCP_SYSTEM_INSTRUCTIONS };"
       ].join("\n"),
       resolveDir: root,
       loader: "ts"
@@ -44,7 +44,7 @@ async function writeDefaults() {
   const code = result.outputFiles[0].text;
   const mod = await import(`data:text/javascript;base64,${Buffer.from(code).toString("base64")}`);
   const payload = {
-    instructions: mod.AGENT_SYSTEM_PROMPT,
+    instructions: mod.MCP_SYSTEM_INSTRUCTIONS,
     tools: mod.AGENT_TOOLS
   };
   fs.writeFileSync(path.join(srcDir, "defaults.json"), `${JSON.stringify(payload, null, 2)}\n`);

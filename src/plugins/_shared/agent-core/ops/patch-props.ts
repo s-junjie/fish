@@ -1,4 +1,4 @@
-import type { AutoLayout, DesignDocument, DesignElement, ElementType } from "../../../../core/dsl/types";
+import type { AutoLayout, DesignDocument, DesignElement, ElementSizing, ElementType } from "../../../../core/dsl/types";
 import type { InstanceSelection } from "../../../../core/interactions/instance-resolve";
 import { OVERRIDABLE_PROPERTIES } from "../../../../core/dsl/constants";
 import { FLAT_LAYOUT_KEYS } from "../../../../core/dsl/layout-flat";
@@ -229,8 +229,21 @@ const FIGMA_KEY_HINTS: Readonly<Record<string, string>> = {
 };
 
 const CONTAINER_TYPES: ReadonlySet<string> = new Set(["frame", "component", "componentSet"]);
+const IMAGE_FILL_ASSET_TYPES: ReadonlySet<string> = new Set([
+  "rect",
+  "ellipse",
+  "frame",
+  "polygon",
+  "star",
+  "path",
+  "component"
+]);
 
-export function unknownAuthoredKey(props: Record<string, unknown>, type: string): string | null {
+export function unknownAuthoredKey(
+  props: Record<string, unknown>,
+  type: string,
+  opts?: { allowAssetFillPatch?: boolean }
+): string | null {
   for (const key of Object.keys(props)) {
     if (isPositionAlias(key)) continue;
     if (isBenignCssInertiaProp(key, props[key])) continue;
@@ -241,6 +254,7 @@ export function unknownAuthoredKey(props: Record<string, unknown>, type: string)
     if (canon === "fill") continue;
     if (canon === "size" && type !== "text") continue;
     if ((canon === "asset-id" || canon === "assetid") && type !== "video" && type !== "photo") {
+      if (opts?.allowAssetFillPatch && IMAGE_FILL_ASSET_TYPES.has(type)) continue;
       return `"assetId" is not a top-level property on ${type} — use \`background: url(<assetId>)\` or \`fills: [{"type":"image","assetId":"...","fit":"cover"}]\` to set an image fill`;
     }
     if (canon === "overrides" && type !== "instance") {
@@ -341,6 +355,36 @@ export function preparePatch(
   props = folded;
 
   const carried: Record<string, unknown> = { ...props };
+  let foldedAssetIdKey: string | undefined;
+  if (IMAGE_FILL_ASSET_TYPES.has(target.type)) {
+    const assetKey = Object.keys(carried).find((k) => {
+      const c = canonicalKey(k);
+      return c === "assetid" || c === "asset-id";
+    });
+    if (assetKey) {
+      const rawAsset = carried[assetKey];
+      const cleanId = typeof rawAsset === "string" ? rawAsset.trim().replace(/^asset:/i, "") : "";
+      delete carried[assetKey];
+      foldedAssetIdKey = assetKey;
+      if (
+        cleanId &&
+        carried.fills === undefined &&
+        carried.background === undefined &&
+        carried["background-color"] === undefined
+      ) {
+        const prevFills = Array.isArray(out.fills) ? out.fills : [];
+        const imgIdx = prevFills.findIndex((f) => isObj(f) && f.type === "image");
+        if (imgIdx >= 0) {
+          carried.fills = prevFills.map((f, idx) =>
+            idx === imgIdx && isObj(f) ? { ...f, assetId: cleanId } : f
+          );
+        } else {
+          carried.fills = [{ type: "image", assetId: cleanId, fit: "cover" }];
+        }
+        notes.push(`folded "assetId" to image fill on ${target.type}`);
+      }
+    }
+  }
   if (typeof carried.display === "string") {
     const dispKey = canonicalKey(carried.display).replace(/^inline-/, "");
     if (dispKey === "none") {
@@ -369,6 +413,27 @@ export function preparePatch(
     const axis = positionAxisOf(key);
     if (axis) delete out[axis];
   }
+  if (has("bottom") && !has("top", "y")) delete out.y;
+  if (has("right") && !has("left", "x")) delete out.x;
+  const targetConstraints = isObj(target.constraints) ? (target.constraints as { horizontal?: string; vertical?: string }) : undefined;
+  if (targetConstraints && (!has("x", "left", "right", "inset") || !has("y", "top", "bottom", "inset"))) {
+    const newW = has("width") ? pxLength(carried.width) : undefined;
+    if (newW !== undefined && !has("x", "left", "right", "inset") && newW !== target.width) {
+      if (targetConstraints.horizontal === "right") {
+        out.x = Math.round((target.x + (target.width - newW)) * 100) / 100;
+      } else if (targetConstraints.horizontal === "center") {
+        out.x = Math.round((target.x + (target.width - newW) / 2) * 100) / 100;
+      }
+    }
+    const newH = has("height") ? pxLength(carried.height) : undefined;
+    if (newH !== undefined && !has("y", "top", "bottom", "inset") && newH !== target.height) {
+      if (targetConstraints.vertical === "bottom") {
+        out.y = Math.round((target.y + (target.height - newH)) * 100) / 100;
+      } else if (targetConstraints.vertical === "center") {
+        out.y = Math.round((target.y + (target.height - newH) / 2) * 100) / 100;
+      }
+    }
+  }
   const css = Object.entries(carried).some(([key, value]) => {
     const canon = canonicalKey(key);
     const shorthandArray =
@@ -381,6 +446,9 @@ export function preparePatch(
       CSS_PATCH_SPELLINGS.has(canon) ||
       canon === "hover" ||
       canon === "pressed" ||
+      canon === "bottom" ||
+      canon === "right" ||
+      canon === "inset" ||
       shorthandArray ||
       isPositionAlias(key) ||
       hasTokenSyntax(value) ||
@@ -558,7 +626,10 @@ export function preparePatch(
   }
   if (has("filter") && !has("adjust")) delete out.adjust;
 
-  return { element: mergeProps(out, carried), css, keys: Object.keys(props), notes };
+  const keys = foldedAssetIdKey
+    ? [...new Set(Object.keys(props).map((k) => (k === foldedAssetIdKey ? "fills" : k)))]
+    : Object.keys(props);
+  return { element: mergeProps(out, carried), css, keys, notes };
 }
 
 export function parentBoxOf(
@@ -583,6 +654,7 @@ export function normalizePatchedElement(
     tokens?: unknown;
     modes?: ShorthandModes;
     onRepair?: (repair: NormalizationRepair) => void;
+    parentSizing?: ElementSizing | null;
     parentBox?: { width: number; height: number; contentWidth?: number; contentHeight?: number };
   } = {}
 ): DesignElement {
@@ -606,7 +678,7 @@ export function normalizePatchedElement(
   }
 
   const elementRepairs: NormalizationRepair[] = [];
-  const normalized = normalizeElement(resolved, "/patch", 0, elementRepairs, "el_", parentLayout, true, undefined, undefined, undefined, options.parentBox, AGENT_AUTHORED_HOOKS);
+  const normalized = normalizeElement(resolved, "/patch", 0, elementRepairs, "el_", parentLayout, true, undefined, undefined, options.parentSizing, options.parentBox, AGENT_AUTHORED_HOOKS);
   for (const repair of elementRepairs) {
     if (repair.severity !== "info") options.onRepair?.(repair);
   }
@@ -638,7 +710,7 @@ export function patchDerivedClone(
       }
     };
   }
-  const unreadable = unknownAuthoredKey(props, sel.node.type);
+  const unreadable = unknownAuthoredKey(props, sel.node.type, { allowAssetFillPatch: true });
   if (unreadable && !("icon" in props)) {
     return { doc, outcome: { op: "patch", ok: false, detail: unreadable, id } };
   }
@@ -656,6 +728,7 @@ export function patchDerivedClone(
     ? normalizePatchedElement(prepared.element, parentLayout, vars, {
         tokens: doc.tokens,
         modes: doc,
+        parentSizing: masterParent?.sizing ?? null,
         parentBox: parentBoxOf(masterParent, parentLayout)
       })
     : (prepared.element as unknown as DesignElement);
@@ -673,8 +746,8 @@ export function patchDerivedClone(
       };
     }
     const because = blocked.length > 0
-      ? `${blocked.join(", ")} ${blocked.length === 1 ? "is" : "are"} not overridable on an instance child`
-      : "the patch matched what the clone already resolved to";
+      ? `ignored non-overridable ${blocked.length === 1 ? "property" : "properties"} (${blocked.join(", ")}) — not overridable on instance child`
+      : "values matched master default (unchanged)";
     const iconHint = blocked.includes("icon")
       ? " To swap icons inside a component instance, make each icon a master component, place an icon instance slot inside the parent component, and override `componentId`."
       : "";
@@ -689,12 +762,19 @@ export function patchDerivedClone(
     };
   }
   const written = keys.filter((key) => !(blocked as string[]).includes(key));
+  const ignoredNote =
+    blocked.length > 0
+      ? [
+          `ignored non-overridable ${blocked.length === 1 ? "property" : "properties"} (${blocked.join(", ")}). Overridable here: ${OVERRIDABLE_PROPERTIES.join(", ")}`
+        ]
+      : undefined;
   return {
     doc: next,
     outcome: {
       op: "patch",
       ok: true,
       detail: `override on "${id}" of instance "${sel.instanceId}" (master "${sel.master.id}" unchanged): ${written.join(", ") || "no change"}`,
+      ...(ignoredNote ? { notes: ignoredNote } : {}),
       id
     }
   };

@@ -55,7 +55,7 @@ import {
 import { relayoutDocumentTree } from "../src/core/layout/auto-layout";
 import { normalizeDesignDocument } from "../src/core/dsl/normalize";
 import { documentToPlainObject } from "../src/core/document-json";
-import { applyOps } from "../src/core/ops/apply-ops";
+import { applyOps } from "../src/plugins/_shared/agent-core/ops/apply-ops";
 import { resolveInstanceChildren } from "../src/core/interactions/instance-resolve";
 
 /**

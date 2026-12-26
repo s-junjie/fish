@@ -4,7 +4,7 @@
   "description": "Import Figma exports (.zip / .json / clipboard) and HTML pages into editable FISH layers",
   "category": "plugin",
   "icon": "import",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "hostApi": "1",
   "width": 340,
   "height": 340,

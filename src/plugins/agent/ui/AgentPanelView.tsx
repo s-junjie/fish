@@ -1,35 +1,19 @@
-import type { FishCommentsDocument } from "../../../core/comments/types";
-import type { DesignDocument } from "../../../core/dsl/types";
 import type { PluginHostContext } from "../../../core/plugins/plugin-contract";
 import { getFileId, useRef, useState } from "../../_host";
 import { useRefEffect } from "../../_host/ref-effect";
-import { diffDocuments, type DocumentDiffResult } from "../../_shared/agent-core/diff";
-import {
-  closeActiveAcpSession,
-  respondAcpPermission,
-  runAcpTurn,
-  type AcpPermissionRequest
-} from "../engine/acp-runner";
-import { runAgentTurn, type LiveStatus } from "../engine/agent-loop";
-import { postDevRunLog } from "../engine/run-log";
-import { appendTranscriptMessages, createEmptyTranscript, type TranscriptState } from "../engine/transcript";
 import { getStrings } from "../i18n";
+import { executeSpawnSubagents } from "../engine/subagent-runner";
+import { getAgentRuntime } from "../runtime/agent-runtime";
 import {
   defaultByokConfig,
   getVaultStatus,
   listProfiles,
   loadByokConfig,
-  loadThreadSession,
   lockApiVault,
   saveByokConfig,
-  saveRunLog,
-  saveThreadSession,
   selectActiveProfile,
   updateActiveProfile,
   type ByokConfig,
-  type ChatMessage,
-  type ToolTraceStep,
-  type TurnTimelineItem,
   type TurnUsage,
   type VaultStatus
 } from "../storage";
@@ -41,65 +25,35 @@ import {
 import { AcpPermissionBar } from "./AcpPermissionBar";
 import { AgentHeader } from "./AgentHeader";
 import { ByokSettingsDrawer } from "./ByokSettingsDrawer";
-import type { LastTurnDiff } from "./DiffBar";
-import { formatTokenCount, MessageStream, type ActiveTurn } from "./MessageStream";
+import { formatTokenCount, MessageStream } from "./MessageStream";
 import { PromptComposer } from "./PromptComposer";
+import { SessionSidebar } from "./SessionSidebar";
+import type { SubAgentReceiptControls } from "./SubAgentGroupCard";
 import { VaultUnlockBar } from "./VaultUnlockBar";
 
-interface QueuedTurn {
-  prompt: string;
-  images?: string[];
-  selectedIds: Set<string>;
-}
-
-interface PendingUpdate {
-  turnSeq: number;
-  assistantId: string;
-  content: string;
-  thinking?: string;
-  timeline: TurnTimelineItem[];
-  traces: ToolTraceStep[];
-  usage: TurnUsage;
-  live?: LiveStatus;
-}
-
 export function AgentPanelView({ context }: { context: PluginHostContext }) {
-  const { Button } = context.ui;
   const strings = getStrings(context.locale);
   const fileId = getFileId();
+  const runtime = getAgentRuntime(fileId);
+  runtime.setHost(context);
+  runtime.setSubAgentExecutor(executeSpawnSubagents);
 
   const [config, setConfig] = useState<ByokConfig>(defaultByokConfig);
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [activeTurn, setActiveTurn] = useState<ActiveTurn | null>(null);
-  const [queued, setQueued] = useState<QueuedTurn | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [usageOpen, setUsageOpen] = useState(false);
-  const [busy, setBusy] = useState(false);
   const [detachedSelection, setDetachedSelection] = useState(false);
   const [vault, setVault] = useState<VaultStatus>({ mode: "device", locked: false, cryptoAvailable: true });
-  const [lastDiff, setLastDiff] = useState<LastTurnDiff | null>(null);
   const [draftPrefill, setDraftPrefill] = useState<{ id: number; text: string; images?: string[] } | null>(null);
-  const [pendingPermission, setPendingPermission] = useState<AcpPermissionRequest | null>(null);
+  const [rev, setRev] = useState(0);
+  void rev;
 
-  const abortRef = useRef<AbortController | null>(null);
   const hydratedRef = useRef(false);
   const lastSelKeyRef = useRef("");
   const lastHandoffIdRef = useRef<number | null>(null);
-  const turnSeqRef = useRef(0);
-  const runChainRef = useRef<Promise<void> | null>(null);
-  const transcriptRef = useRef<TranscriptState>(createEmptyTranscript());
-  const messagesRef = useRef<ChatMessage[]>([]);
   const configRef = useRef<ByokConfig>(config);
   const vaultRef = useRef<VaultStatus>(vault);
-  const pendingRef = useRef<PendingUpdate | null>(null);
-  const flushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const queuedRef = useRef<QueuedTurn | null>(null);
-  const startingRef = useRef(false);
-
   configRef.current = config;
   vaultRef.current = vault;
-  messagesRef.current = messages;
-  queuedRef.current = queued;
 
   const selIds = context.selectedIds ?? new Set<string>();
   const selKey = [...selIds].join(",");
@@ -109,55 +63,19 @@ export function AgentPanelView({ context }: { context: PluginHostContext }) {
   }
   const activeSelection = detachedSelection ? new Set<string>() : selIds;
 
-  const cancelPendingFlush = () => {
-    if (flushTimerRef.current !== null) {
-      clearTimeout(flushTimerRef.current);
-      flushTimerRef.current = null;
-    }
-    pendingRef.current = null;
-  };
+  const snap = runtime.getSnapshot();
+  const session = snap.activeSession;
+  const sessionId = snap.activeSessionId;
+  const sessionConfig = runtime.resolveSessionConfig(config, session);
+  const messages = session.record.messages;
+  const activeTurn = session.activeTurn;
+  const busy = session.busy;
 
-  const scheduleStreamUpdate = (turnSeq: number, assistantId: string, partial: {
-    text: string;
-    thinking?: string;
-    timeline: TurnTimelineItem[];
-    traces: ToolTraceStep[];
-    usage: TurnUsage;
-    live?: LiveStatus;
-  }) => {
-    pendingRef.current = {
-      turnSeq,
-      assistantId,
-      content: partial.text,
-      thinking: partial.thinking,
-      timeline: partial.timeline,
-      traces: partial.traces,
-      usage: partial.usage,
-      live: partial.live
-    };
-    if (flushTimerRef.current !== null) return;
-    flushTimerRef.current = setTimeout(() => {
-      flushTimerRef.current = null;
-      const pending = pendingRef.current;
-      pendingRef.current = null;
-      if (!pending || pending.turnSeq !== turnSeqRef.current) return;
-      setActiveTurn((prev) =>
-        prev && prev.id === pending.assistantId
-          ? {
-              ...prev,
-              content: pending.content,
-              ...(pending.thinking ? { thinking: pending.thinking } : {}),
-              timeline: pending.timeline,
-              traces: pending.traces,
-              usage: pending.usage,
-              live: pending.live
-            }
-          : prev
-      );
-    }, 32);
-  };
-
-  const hydrateHost = useRefEffect<HTMLDivElement>(() => {
+  const runtimeSubHost = useRefEffect<HTMLDivElement>(() => {
+    const offRuntime = runtime.subscribe(() => setRev((n) => n + 1));
+    const offPresence = context.onSelectAgentPresence?.((targetSessionId, workerId) => {
+      runtime.selectSession(targetSessionId, workerId);
+    });
     if (!hydratedRef.current) {
       hydratedRef.current = true;
       void loadByokConfig().then((cfg) => {
@@ -165,23 +83,15 @@ export function AgentPanelView({ context }: { context: PluginHostContext }) {
         setConfig(cfg);
         const ready = cfg.provider === "acp" ? Boolean(cfg.acpCommand?.trim()) : cfg.modelsCache.length > 0;
         if (!ready) setDrawerOpen(true);
+        void runtime.hydrate(fileId, cfg);
       });
       void getVaultStatus().then(setVault);
-      void loadThreadSession(fileId).then(({ messages: msgs, transcript }) => {
-        transcriptRef.current = transcript;
-        if (msgs.length > 0) {
-          messagesRef.current = msgs;
-          setMessages(msgs);
-        }
-      });
     }
     return () => {
-      cancelPendingFlush();
-      abortRef.current?.abort();
-      closeActiveAcpSession(fileId);
-      context.setPreviewDoc?.(null);
+      offRuntime();
+      offPresence?.();
     };
-  });
+  }, [fileId]);
 
   const updateConfig = (next: ByokConfig) => {
     configRef.current = next;
@@ -197,7 +107,7 @@ export function AgentPanelView({ context }: { context: PluginHostContext }) {
   };
 
   const activeProfileKeyStored = () => {
-    const current = configRef.current;
+    const current = sessionConfig;
     const profiles = listProfiles(current);
     const active =
       profiles.find((p) => p.profileId === current.activeProfileId && p.apiKeyStored) ??
@@ -207,10 +117,10 @@ export function AgentPanelView({ context }: { context: PluginHostContext }) {
   };
 
   const vaultLocksActiveProfile = () => {
-    if (configRef.current.provider === "acp") return false;
+    if (sessionConfig.provider === "acp") return false;
     const status = vaultRef.current;
     if (status.mode !== "passphrase" || !status.locked) return false;
-    return !configRef.current.apiKey.trim() && activeProfileKeyStored();
+    return !sessionConfig.apiKey.trim() && activeProfileKeyStored();
   };
 
   const vaultAutoLockHost = useRefEffect<HTMLDivElement>(() => {
@@ -232,323 +142,86 @@ export function AgentPanelView({ context }: { context: PluginHostContext }) {
     };
   }, [vault.mode, vault.locked]);
 
-  const handleContextWindowChange = (raw: string) => {
-    const parsed = raw ? Number(raw) : undefined;
-    updateConfig(
-      updateActiveProfile(
-        configRef.current,
-        parsed && parsed > 0 ? { contextWindowOverride: parsed } : { contextWindowOverride: undefined }
-      )
-    );
-  };
-
-  const handleResetChat = () => {
-    turnSeqRef.current += 1;
-    abortRef.current?.abort();
-    abortRef.current = null;
-    closeActiveAcpSession(fileId);
-    setPendingPermission(null);
-    cancelPendingFlush();
-    context.setPreviewDoc?.(null);
-    setLastDiff(null);
-    setActiveTurn(null);
-    setQueued(null);
-    setUsageOpen(false);
-    queuedRef.current = null;
-    messagesRef.current = [];
-    transcriptRef.current = createEmptyTranscript();
-    setMessages([]);
-    setBusy(false);
-    void saveThreadSession(fileId, { messages: [], transcript: transcriptRef.current });
-  };
-
-  const executeTurn = async (opts: {
-    prompt: string;
-    images?: string[];
-    selectedIds: ReadonlySet<string>;
-    threadId?: string;
-  }): Promise<void> => {
-    if (runChainRef.current) await runChainRef.current.catch(() => {});
-    if (startingRef.current) return;
-    startingRef.current = true;
-    const cfg = configRef.current;
-    const isAcp = cfg.provider === "acp";
-    const ready = isAcp ? Boolean(cfg.acpCommand?.trim()) : cfg.modelsCache.length > 0 && Boolean(cfg.model);
-    if (!ready) {
-      startingRef.current = false;
-      context.notify(strings.noModelSelected);
-      setDrawerOpen(true);
-      return;
-    }
-    if (vaultLocksActiveProfile()) {
-      startingRef.current = false;
-      context.notify(strings.vaultLockedRun);
-      return;
-    }
-
-    context.setPreviewDoc?.(null);
-    const priorMessages = messagesRef.current;
-    const transcriptForRun = transcriptRef.current;
-    const userMsg: ChatMessage = {
-      id: `u_${Date.now()}`,
-      role: "user",
-      content: opts.prompt,
-      createdAt: Date.now(),
-      selectedIds: [...opts.selectedIds],
-      ...(opts.images && opts.images.length > 0 ? { imageCount: opts.images.length } : {})
-    };
-    const assistantId = `a_${Date.now()}`;
-    const baseHistory: ChatMessage[] = [...priorMessages, userMsg];
-    messagesRef.current = baseHistory;
-    setMessages(baseHistory);
-    setActiveTurn({ id: assistantId, startedAt: Date.now(), content: "", timeline: [], traces: [] });
-    setBusy(true);
-
-    const mySeq = ++turnSeqRef.current;
-    const controller = new AbortController();
-    abortRef.current = controller;
-    const selectedForRun = new Set(userMsg.selectedIds ?? []);
-
-    const run = (async () => {
-      try {
-        const commonTurnParams = {
-          host: context,
-          config: cfg,
-          strings,
-          fileId,
-          transcript: transcriptForRun,
-          userPrompt: userMsg.content,
-          selectedIds: selectedForRun,
-          images: opts.images,
-          signal: controller.signal,
-          onUpdate: (partial: {
-            text: string;
-            thinking?: string;
-            timeline: TurnTimelineItem[];
-            traces: ToolTraceStep[];
-            usage: TurnUsage;
-            live?: LiveStatus;
-          }) => {
-            if (mySeq !== turnSeqRef.current) return;
-            scheduleStreamUpdate(mySeq, assistantId, partial);
-          }
-        };
-        const result = isAcp
-          ? await runAcpTurn({
-              ...commonTurnParams,
-              onPermissionRequest: (req) => {
-                if (mySeq !== turnSeqRef.current) return;
-                setPendingPermission(req);
-              }
-            })
-          : await runAgentTurn(commonTurnParams);
-        if (mySeq !== turnSeqRef.current) return;
-        cancelPendingFlush();
-        void saveRunLog(result.runLog);
-        postDevRunLog(result.runLog);
-        const finalAssistant: ChatMessage = {
-          id: assistantId,
-          role: "assistant",
-          content: result.assistantText,
-          ...(result.thinking ? { thinking: result.thinking } : {}),
-          ...(result.timeline.length > 0 ? { timeline: result.timeline } : {}),
-          durationMs: result.runLog.durationMs,
-          runLogId: result.runLog.id,
-          createdAt: Date.now(),
-          traces: result.traces,
-          usage: result.usage,
-          ...(result.turnSummary ? { turnSummary: result.turnSummary } : {}),
-          ...(result.receipt ? { receipt: result.receipt } : {}),
-          ...(result.pausedAtLimit ? { pausedAtLimit: true } : {}),
-          ...(result.error ? { error: result.error } : {})
-        };
-        const finalHistory = [...baseHistory, finalAssistant];
-        messagesRef.current = finalHistory;
-        setMessages(finalHistory);
-        setActiveTurn(null);
-        transcriptRef.current = result.transcript;
-        void saveThreadSession(fileId, { messages: finalHistory, transcript: result.transcript });
-        let beforeComments = result.beforeComments;
-        let afterComments = result.afterComments;
-        if (opts.threadId && !result.error && !result.aborted && context.comments) {
-          if (!beforeComments) beforeComments = context.comments.getDocument();
-          if (result.mutated) {
-            context.comments.resolve(opts.threadId, result.assistantText, true);
-          } else {
-            context.comments.reply(opts.threadId, result.assistantText, true);
-          }
-          afterComments = context.comments.getDocument();
-        }
-        if (result.mutated && result.diff) {
-          setLastDiff({
-            id: Date.now(),
-            messageId: assistantId,
-            beforeDoc: result.beforeDoc,
-            afterDoc: result.afterDoc,
-            diff: result.diff
-          });
-        } else if (beforeComments && afterComments) {
-          setLastDiff({
-            id: Date.now(),
-            messageId: assistantId,
-            beforeDoc: result.beforeDoc,
-            afterDoc: result.afterDoc,
-            diff: diffDocuments(result.beforeDoc, result.afterDoc)
-          });
-        }
-      } catch (err) {
-        if (mySeq !== turnSeqRef.current) return;
-        cancelPendingFlush();
-        const finalAssistant: ChatMessage = {
-          id: assistantId,
-          role: "assistant",
-          content: "",
-          createdAt: Date.now(),
-          error: err instanceof Error ? err.message : String(err)
-        };
-        const finalHistory = [...baseHistory, finalAssistant];
-        messagesRef.current = finalHistory;
-        setMessages(finalHistory);
-        setActiveTurn(null);
-        const fallbackTranscript = appendTranscriptMessages(
-          transcriptForRun,
-          [
-            {
-              message: {
-                role: "user",
-                content: opts.prompt,
-                ...(opts.images && opts.images.length > 0 ? { images: opts.images } : {})
-              },
-              source: "user"
-            }
-          ],
-          { contextKey: transcriptForRun.contextKey }
-        );
-        transcriptRef.current = fallbackTranscript;
-        void saveThreadSession(fileId, { messages: finalHistory, transcript: fallbackTranscript });
-      } finally {
-        startingRef.current = false;
-        if (mySeq === turnSeqRef.current) {
-          setBusy(false);
-          setActiveTurn(null);
-          setPendingPermission(null);
-          const next = queuedRef.current;
-          if (next) {
-            queuedRef.current = null;
-            setQueued(null);
-            setTimeout(() => {
-              void executeTurn({
-                prompt: next.prompt,
-                images: next.images,
-                selectedIds: next.selectedIds
-              });
-            }, 0);
-          }
-        }
-      }
-    })();
-    runChainRef.current = run;
-    await run;
-  };
-
-  const mergeTurnSelectedIds = (extraSelectedIds?: string[], excludedIds?: string[]) => {
+  const mergeSelectedIds = (extraSelectedIds?: string[], excludedIds?: string[]) => {
     const excluded = new Set(excludedIds ?? []);
     const merged = new Set<string>();
     for (const id of activeSelection) {
       if (!excluded.has(id)) merged.add(id);
     }
-    for (const id of extraSelectedIds ?? []) {
-      merged.add(id);
-    }
+    for (const id of extraSelectedIds ?? []) merged.add(id);
     return merged;
   };
 
-  const handleSend = (
-    prompt: string,
-    images?: string[],
-    extraSelectedIds?: string[],
-    excludedIds?: string[]
-  ): boolean => {
+  const startTurn = (targetSessionId: string, prompt: string, images?: string[], sel?: ReadonlySet<string>, threadId?: string) => {
     if (vaultLocksActiveProfile()) {
       context.notify(strings.vaultLockedRun);
       return false;
     }
-    void executeTurn({
+    const cfg = configRef.current;
+    const target = runtime.getSnapshot().sessions.find((s) => s.record.sessionId === targetSessionId);
+    const resolved = target ? runtime.resolveSessionConfig(cfg, target) : cfg;
+    const isAcp = resolved.provider === "acp";
+    const ready = isAcp ? Boolean(resolved.acpCommand?.trim()) : resolved.modelsCache.length > 0 && Boolean(resolved.model);
+    if (!ready) {
+      context.notify(strings.noModelSelected);
+      setDrawerOpen(true);
+      return false;
+    }
+    void runtime.sendTurn({
+      host: context,
+      baseConfig: cfg,
+      strings,
+      sessionId: targetSessionId,
       prompt,
       images,
-      selectedIds: mergeTurnSelectedIds(extraSelectedIds, excludedIds)
+      selectedIds: sel ?? activeSelection,
+      threadId
     });
     return true;
   };
 
-  const handleQueue = (
-    prompt: string,
-    images?: string[],
-    extraSelectedIds?: string[],
-    excludedIds?: string[]
-  ) => {
-    const entry: QueuedTurn = {
+  const handleSend = (prompt: string, images?: string[], extraIds?: string[], excludedIds?: string[]) =>
+    startTurn(sessionId, prompt, images, mergeSelectedIds(extraIds, excludedIds));
+
+  const handleQueue = (prompt: string, images?: string[], extraIds?: string[], excludedIds?: string[]) => {
+    runtime.queueTurn(sessionId, {
       prompt,
       images,
-      selectedIds: mergeTurnSelectedIds(extraSelectedIds, excludedIds)
-    };
-    queuedRef.current = entry;
-    setQueued(entry);
+      selectedIds: mergeSelectedIds(extraIds, excludedIds)
+    });
   };
 
   const handleEditQueued = () => {
-    const cur = queuedRef.current;
-    if (!cur) return;
-    queuedRef.current = null;
-    setQueued(null);
-    setDraftPrefill({ id: Date.now(), text: cur.prompt, images: cur.images });
+    const cur = runtime.popQueue(sessionId);
+    if (cur) setDraftPrefill({ id: Date.now(), text: cur.prompt, images: cur.images });
   };
 
   const handleSendQueuedNow = () => {
-    const cur = queuedRef.current;
-    if (!cur) return;
-    if (vaultLocksActiveProfile()) {
-      context.notify(strings.vaultLockedRun);
-      return;
-    }
     if (busy) {
-      abortRef.current?.abort();
+      runtime.stopSession(sessionId);
       return;
     }
-    queuedRef.current = null;
-    setQueued(null);
-    void executeTurn({
-      prompt: cur.prompt,
-      images: cur.images,
-      selectedIds: cur.selectedIds
-    });
-  };
-
-  const handleDiscardQueued = () => {
-    queuedRef.current = null;
-    setQueued(null);
+    const cur = runtime.popQueue(sessionId);
+    if (cur) startTurn(sessionId, cur.prompt, cur.images, cur.selectedIds);
   };
 
   const handleRetryLast = () => {
-    const msgs = messagesRef.current;
-    const last = msgs[msgs.length - 1];
+    const last = messages[messages.length - 1];
     if (!last || last.role !== "assistant" || !last.error) return;
-    let idx = msgs.length - 2;
-    while (idx >= 0 && msgs[idx].role !== "user") idx -= 1;
-    const userMsg = idx >= 0 ? msgs[idx] : undefined;
-    void executeTurn({
-      prompt: strings.continuePrompt,
-      selectedIds: new Set(userMsg?.selectedIds ?? [])
-    });
+    let idx = messages.length - 2;
+    while (idx >= 0 && messages[idx].role !== "user") idx -= 1;
+    const userMsg = idx >= 0 ? messages[idx] : undefined;
+    startTurn(sessionId, strings.continuePrompt, undefined, new Set(userMsg?.selectedIds ?? []));
   };
 
-  const isActiveAcp = config.provider === "acp";
+  const isActiveAcp = sessionConfig.provider === "acp";
   const hasModel = isActiveAcp
-    ? Boolean(config.acpCommand?.trim())
-    : config.modelsCache.length > 0 && Boolean(config.model);
+    ? Boolean(sessionConfig.acpCommand?.trim())
+    : sessionConfig.modelsCache.length > 0 && Boolean(sessionConfig.model);
   const visionCapable = isActiveAcp
     ? true
-    : config.modelsCache.find((m) => m.id === config.model)?.vision !== false;
+    : sessionConfig.modelsCache.find((m) => m.id === sessionConfig.model)?.vision !== false;
+
   const usageSources: TurnUsage[] = [
     ...messages.map((m) => m.usage).filter((u): u is TurnUsage => Boolean(u)),
     ...(activeTurn?.usage ? [activeTurn.usage] : [])
@@ -560,12 +233,12 @@ export function AgentPanelView({ context }: { context: PluginHostContext }) {
     totalTokens: number;
     cachedTokens: number;
   }>(
-    (acc, usage) => {
-      acc.calls += usage.calls;
-      acc.inputTokens += usage.inputTokens;
-      acc.outputTokens += usage.outputTokens;
-      acc.totalTokens += usage.totalTokens;
-      acc.cachedTokens += usage.cachedTokens ?? 0;
+    (acc, u) => {
+      acc.calls += u.calls;
+      acc.inputTokens += u.inputTokens;
+      acc.outputTokens += u.outputTokens;
+      acc.totalTokens += u.totalTokens;
+      acc.cachedTokens += u.cachedTokens ?? 0;
       return acc;
     },
     { calls: 0, inputTokens: 0, outputTokens: 0, totalTokens: 0, cachedTokens: 0 }
@@ -595,12 +268,12 @@ export function AgentPanelView({ context }: { context: PluginHostContext }) {
     }
   }
   const showUsage = sessionUsage.totalTokens > 0 || latestContextTokens > 0;
-  const contextWindowLimit = config.contextWindowOverride
-    ? config.contextWindowOverride
+  const contextWindowLimit = sessionConfig.contextWindowOverride
+    ? sessionConfig.contextWindowOverride
     : latestContextLimit > 0
       ? latestContextLimit
-      : resolveEffectiveContextWindow(config);
-  const autoContextWindowLabel = formatContextWindowLabel(resolveModelContextWindow(config));
+      : resolveEffectiveContextWindow(sessionConfig);
+  const autoContextWindowLabel = formatContextWindowLabel(resolveModelContextWindow(sessionConfig));
   const contextPct =
     contextWindowLimit > 0 ? Math.min(100, Math.round((latestContextTokens / contextWindowLimit) * 100)) : 0;
   const contextUsageTitle = `${strings.usageContextLabel} · ${strings.usageContextValue(
@@ -610,30 +283,41 @@ export function AgentPanelView({ context }: { context: PluginHostContext }) {
   )}`;
 
   const headerBridgeRef = useRef({
-    onNewChat: handleResetChat,
+    onNewChat: () => {
+      setDrawerOpen(false);
+      runtime.createSession(configRef.current, { openSidebar: false });
+    },
+    onToggleSidebar: () => runtime.toggleSidebar(),
     onOpenSettings: () => setDrawerOpen((v) => !v)
   });
   headerBridgeRef.current = {
-    onNewChat: handleResetChat,
+    onNewChat: () => {
+      setDrawerOpen(false);
+      runtime.createSession(configRef.current, { openSidebar: false });
+    },
+    onToggleSidebar: () => runtime.toggleSidebar(),
     onOpenSettings: () => setDrawerOpen((v) => !v)
   };
 
   const headerControlsHost = useRefEffect<HTMLDivElement>(() => {
     context.setHeaderControls?.({
       onNewChat: drawerOpen ? undefined : () => headerBridgeRef.current.onNewChat(),
+      onToggleSidebar: drawerOpen ? undefined : () => headerBridgeRef.current.onToggleSidebar(),
+      sidebarOpen: snap.sidebarOpen,
       onOpenSettings: () => headerBridgeRef.current.onOpenSettings(),
-      settingsOpen: drawerOpen
+      settingsOpen: drawerOpen,
+      title: snap.sidebarOpen && session.record.title ? session.record.title : undefined
     });
     return () => {
       context.setHeaderControls?.(null);
     };
-  }, [context.setHeaderControls, drawerOpen]);
+  }, [context.setHeaderControls, drawerOpen, snap.sidebarOpen, session.record.title]);
 
   const handoffHost = useRefEffect<HTMLDivElement>(() => {
     const pending = context.handoff;
     if (!pending || pending.id === lastHandoffIdRef.current) return;
     const isAutoSend = pending.autoSend !== false;
-    if (isAutoSend && (!hasModel || busy)) return;
+    if (isAutoSend && !hasModel) return;
     lastHandoffIdRef.current = pending.id;
     context.consumeHandoff?.(pending.id);
     const promptText = pending.prompt ?? pending.text ?? "";
@@ -642,56 +326,88 @@ export function AgentPanelView({ context }: { context: PluginHostContext }) {
     if (targetIds.size > 0) context.select(targetIds);
     queueMicrotask(() => {
       if (isAutoSend) {
-        void executeTurn({
-          prompt: promptText,
-          selectedIds: targetIds.size > 0 ? targetIds : activeSelection,
-          threadId: pending.threadId
-        });
+        const targetSid = busy ? runtime.createSession(configRef.current).record.sessionId : sessionId;
+        startTurn(targetSid, promptText, undefined, targetIds.size > 0 ? targetIds : activeSelection, pending.threadId);
       } else {
         setDraftPrefill({ id: pending.id, text: promptText });
       }
     });
-  }, [context.handoff?.id, hasModel, busy]);
+  }, [context.handoff?.id, hasModel, busy, sessionId]);
+
+  const receiptControls: SubAgentReceiptControls = {
+    isUndone: (id) => Boolean(runtime.getReceipt(id)?.undone),
+    isComparing: (id) => runtime.isComparing(id),
+    onCompare: (id) => runtime.toggleCompareReceipt(context, id),
+    onUndo: (id) => {
+      runtime.undoReceipt(context, id);
+    },
+    onRedo: (id) => {
+      runtime.redoReceipt(context, id);
+    },
+    onUndoBatch: (ids) => {
+      for (const id of ids) runtime.undoReceipt(context, id);
+    },
+    onRedoBatch: (ids) => {
+      for (const id of ids) runtime.redoReceipt(context, id);
+    }
+  };
+
+  const conflictOwner = runtime.findSelectionConflict(context.docRef.current, activeSelection, sessionId);
+  const conflictNotice = conflictOwner ? strings.busyInSession(conflictOwner) : null;
 
   return (
-    <div ref={hydrateHost} className="flex-1 min-h-0 flex flex-col bg-panel font-sans overflow-hidden">
+    <div ref={runtimeSubHost} className="flex-1 min-h-0 flex bg-panel font-sans overflow-hidden">
       <div ref={headerControlsHost} className="hidden" aria-hidden="true" />
       <div ref={vaultAutoLockHost} className="hidden" aria-hidden="true" />
 
-      {drawerOpen ? (
-        <ByokSettingsDrawer
-          context={context}
+      {!drawerOpen && snap.sidebarOpen && (
+        <SessionSidebar
+          sessions={snap.sessions}
+          activeSessionId={sessionId}
           strings={strings}
-          config={config}
-          vault={vault}
-          onChangeConfig={updateConfig}
-          onRefreshVault={refreshByok}
-          onClose={() => setDrawerOpen(false)}
+          onSelect={(id) => runtime.selectSession(id)}
+          onNew={() => runtime.createSession(configRef.current)}
+          onDelete={(id) => runtime.deleteSession(id, configRef.current)}
         />
+      )}
+
+      {drawerOpen ? (
+        <div className="flex-1 min-w-0 min-h-0 flex flex-col">
+          <ByokSettingsDrawer
+            context={context}
+            strings={strings}
+            config={config}
+            vault={vault}
+            onChangeConfig={updateConfig}
+            onRefreshVault={refreshByok}
+            onClose={() => setDrawerOpen(false)}
+          />
+        </div>
       ) : (
-        <div ref={handoffHost} className="flex-1 min-h-0 flex flex-col">
+        <div ref={handoffHost} className="flex-1 min-w-0 min-h-0 flex flex-col">
           <MessageStream
             context={context}
             strings={strings}
             messages={messages}
             active={activeTurn}
+            activeSubAgents={session.activeSubAgents}
+            expandedSubId={session.expandedSubId}
+            onToggleExpandSub={(subId) => runtime.toggleExpandedSub(sessionId, subId)}
+            onStopBackgroundSubAgents={() => runtime.stopBackgroundSubAgents(sessionId)}
+            receiptControls={receiptControls}
             busy={busy}
             hasModel={hasModel}
-            lastDiff={lastDiff}
+            lastDiff={session.lastDiff}
             onContinue={() => handleSend(strings.continuePrompt)}
             onRetry={handleRetryLast}
             onOpenSettings={() => setDrawerOpen(true)}
           />
-          {pendingPermission && (
+          {session.pendingPermission && (
             <AcpPermissionBar
               context={context}
               strings={strings}
-              request={pendingPermission}
-              onSelect={(optionId) => {
-                const req = pendingPermission;
-                setPendingPermission(null);
-                respondAcpPermission(req.sessionId, req.requestId, optionId);
-              }}
+              request={session.pendingPermission}
+              onSelect={(optionId) => runtime.respondPermission(sessionId, optionId)}
             />
           )}
           {!isActiveAcp && vault.mode === "passphrase" && vault.locked && (
@@ -709,10 +425,18 @@ export function AgentPanelView({ context }: { context: PluginHostContext }) {
                 contextUsedFormatted={formatTokenCount(latestContextTokens)}
                 contextLimitFormatted={formatContextWindowLabel(contextWindowLimit)}
                 contextPct={contextPct}
-                contextWindowOverride={config.contextWindowOverride}
+                contextWindowOverride={sessionConfig.contextWindowOverride}
                 contextWindowAutoLabel={autoContextWindowLabel}
                 strings={strings}
-                onContextWindowChange={handleContextWindowChange}
+                onContextWindowChange={(raw) => {
+                  const parsed = raw ? Number(raw) : undefined;
+                  updateConfig(
+                    updateActiveProfile(
+                      configRef.current,
+                      parsed && parsed > 0 ? { contextWindowOverride: parsed } : { contextWindowOverride: undefined }
+                    )
+                  );
+                }}
                 onClose={() => setUsageOpen(false)}
               />
             </div>
@@ -720,32 +444,36 @@ export function AgentPanelView({ context }: { context: PluginHostContext }) {
           <PromptComposer
             context={context}
             strings={strings}
-            config={config}
+            config={sessionConfig}
             busy={busy}
             hasModel={hasModel}
             visionCapable={visionCapable}
             selectionActive={activeSelection.size > 0}
-            queuedText={queued?.prompt}
+            queuedText={session.queued?.prompt}
             draftPrefill={draftPrefill}
             contextPct={contextPct}
             contextUsageTitle={contextUsageTitle}
             contextOpen={usageOpen}
+            allowSubAgents={session.record.allowSubAgents !== false}
+            conflictNotice={conflictNotice}
+            onToggleSubAgents={() => runtime.toggleSessionSubAgents(sessionId)}
             onToggleContext={() => setUsageOpen((v) => !v)}
-            onModelChange={(model, profileId) =>
+            onModelChange={(model, profileId) => {
+              runtime.setSessionModel(sessionId, model, profileId);
               updateConfig(
-                profileId && profileId !== config.activeProfileId
-                  ? selectActiveProfile(config, profileId, model)
-                  : updateActiveProfile(config, { model })
-              )
-            }
+                profileId && profileId !== configRef.current.activeProfileId
+                  ? selectActiveProfile(configRef.current, profileId, model)
+                  : updateActiveProfile(configRef.current, { model })
+              );
+            }}
             onAttachSelection={() => setDetachedSelection(false)}
             onDetachSelection={() => setDetachedSelection(true)}
-            onSend={(text, imgs, extraIds, excludedIds) => handleSend(text, imgs, extraIds, excludedIds)}
-            onQueue={(text, imgs, extraIds, excludedIds) => handleQueue(text, imgs, extraIds, excludedIds)}
+            onSend={handleSend}
+            onQueue={handleQueue}
             onEditQueued={handleEditQueued}
             onSendQueuedNow={handleSendQueuedNow}
-            onDiscardQueued={handleDiscardQueued}
-            onStop={() => abortRef.current?.abort()}
+            onDiscardQueued={() => runtime.discardQueue(sessionId)}
+            onStop={() => runtime.stopSession(sessionId)}
           />
         </div>
       )}

@@ -21,10 +21,6 @@ export function withAlpha(hex: string, alpha: number): string {
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
-export const CANVAS_MASK_CUT = "#000000";
-
-export const CANVAS_MEASURE = CANVAS_CORAL;
-
 export const CANVAS_PREVIEW = "#5EA2FF";
 
 export const CANVAS_GUIDE = "#888888";
@@ -39,6 +35,3 @@ export const CANVAS_BADGE_RIDGE = "#333333";
 export const CANVAS_BADGE_INK = "#E0E0E0";
 
 export const CANVAS_CROP_DIM = "#000000";
-export const CANVAS_EDGE_SHADOW = "#000000";
-
-export const CANVAS_EDGE_PAPER = "#EDE7DA";

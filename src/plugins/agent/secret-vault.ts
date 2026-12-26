@@ -294,10 +294,6 @@ async function commitVaultState(
   if (ops.deleteDeviceKey) memVault.delete(DEVICE_KEY_ID);
 }
 
-export function isCryptoAvailable(): boolean {
-  return cryptoAvailable();
-}
-
 export async function getVaultStatus(): Promise<VaultStatus> {
   if (!cryptoAvailable()) return { mode: "unavailable", locked: false, cryptoAvailable: false };
   const meta = await readVaultRecord<StoredPassphraseRecord>(VAULT_KEY_ID);

@@ -20,6 +20,7 @@ interface TopNoticeStackProps {
   historyOpen: boolean;
   previewingId?: string | null;
   onRestorePreview?: (id: string) => void;
+  onCloseHistory?: () => void;
   fileConflict?: boolean;
   fileUpdated?: boolean;
   onLoadFromDisk?: () => void;
@@ -55,6 +56,7 @@ export function TopNoticeStack(props: TopNoticeStackProps) {
     historyOpen,
     previewingId,
     onRestorePreview,
+    onCloseHistory,
     fileConflict,
     fileUpdated,
     onLoadFromDisk,
@@ -90,6 +92,11 @@ export function TopNoticeStack(props: TopNoticeStackProps) {
             <button type="button" onClick={() => onRestorePreview(previewingId)} className={PRIMARY_PILL}>
               {t("history.restore")}
             </button>
+            {onCloseHistory && (
+              <Button variant="ghost" size="text" className={GHOST_PILL} onClick={onCloseHistory}>
+                {t("common.cancel")}
+              </Button>
+            )}
           </div>
         </div>
       );

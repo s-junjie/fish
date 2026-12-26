@@ -67,11 +67,35 @@ export interface TextInkMetrics {
   offset: { left: number; top: number; right: number; bottom: number };
 }
 
+export type AgentScope =
+  | { kind: "subtree"; pageId: string; elementId: string }
+  | {
+      kind: "new_slot";
+      pageId: string;
+      anchorId?: string;
+      bounds: { x: number; y: number; width: number; height: number };
+    }
+  | { kind: "global" };
+
+export interface AgentPresenceItem {
+  workerId: string;
+  sessionId: string;
+  label: string;
+  pageId: string;
+  targetElementId?: string;
+  point?: { x: number; y: number };
+  status: "running" | "waiting";
+  colorIndex?: number;
+}
+
 export interface PluginHeaderControls {
   onNewChat?: () => void;
   onOpenSettings?: () => void;
   settingsOpen?: boolean;
   badge?: ComponentChildren;
+  sidebarOpen?: boolean;
+  onToggleSidebar?: () => void;
+  title?: string;
 }
 
 export interface PluginHostContext {
@@ -90,6 +114,11 @@ export interface PluginHostContext {
   redo?: () => void;
   beginTransaction?: () => PluginTransactionHandle;
   setPreviewDoc?: (doc: DesignDocument | null) => void;
+  setRunPreview?: (runId: string, doc: DesignDocument | null) => void;
+  commitScopedOps?: (apply: (latestDoc: DesignDocument) => DesignDocument | null) => DesignDocument;
+  reportAgentPresence?: (items: readonly AgentPresenceItem[]) => void;
+  onSelectAgentPresence?: (cb: (sessionId: string, workerId: string) => void) => () => void;
+  requestWindowWidth?: (wide: boolean) => void;
   select: (ids: Set<string>) => void;
   focusElements: (elements: DesignElement[]) => void;
   notify: (msg: string) => void;
@@ -105,6 +134,7 @@ export interface PluginHostContext {
   reportMcpStatus?: (status: PluginMcpStatus) => void;
   saveToBridge?: () => Promise<{ ok: boolean; error?: string }>;
   isCanvasDragging?: () => boolean;
+  getViewport?: () => { x: number; y: number; width: number; height: number; zoom: number } | null;
   comments?: PluginCommentsBridge;
   setHeaderControls?: (controls: PluginHeaderControls | null) => void;
 }

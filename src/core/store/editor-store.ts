@@ -41,7 +41,8 @@ export class EditorStore {
   readonly gestureActive = signal(false);
   private historyListeners = new Set<(doc: DesignDocument) => void>();
   private gestureListeners = new Set<() => void>();
-private viewDoc: DesignDocument | null = null;
+  private viewDoc: DesignDocument | null = null;
+  private livePreviewDoc: DesignDocument | null = null;
   private readOnlyReason: ReadOnlyReason | null = null;
   private viewListeners = new Set<() => void>();
   private rebaselineListeners = new Set<(prev: DesignDocument, next: DesignDocument) => void>();
@@ -72,8 +73,15 @@ private publishChildSizeResolver(): void {
     return this.doc;
   }
 
-getViewDoc(): DesignDocument {
-    return this.viewDoc ?? this.doc;
+  getViewDoc(): DesignDocument {
+    return this.viewDoc ?? this.livePreviewDoc ?? this.doc;
+  }
+
+  setLivePreviewDoc(doc: DesignDocument | null): void {
+    if (this.livePreviewDoc === doc) return;
+    this.livePreviewDoc = doc;
+    this.publishChildSizeResolver();
+    this.notifyView();
   }
 
 isReadOnly(): boolean {

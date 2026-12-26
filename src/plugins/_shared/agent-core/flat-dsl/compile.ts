@@ -100,6 +100,57 @@ const STATE_STYLE_ALLOWED_KEYS = new Set([
   "effectstyleid"
 ]);
 
+function compileVariantBody(
+  declarations: DslDeclaration[],
+  diagnostics: DslDiagnostic[],
+  blockId: string,
+  line: number
+): { props: Record<string, unknown>; childOverrides: Array<{ target: string; props: Record<string, unknown> }> } {
+  const ownDecls = declarations.filter((d) => !d.overrideTarget);
+  const overrideDecls = declarations.filter((d) => Boolean(d.overrideTarget));
+  const builtOwn = ownDecls.length > 0 ? buildPropsFromDeclarations(ownDecls, diagnostics, blockId) : { props: {}, childrenIds: [], parentId: undefined, index: undefined };
+  if (builtOwn.childrenIds.length > 0 || builtOwn.parentId || builtOwn.index !== undefined) {
+    const badKey = builtOwn.childrenIds.length > 0 ? '"children"' : builtOwn.parentId ? '"parent"' : '"index"';
+    diagnostics.push({
+      line,
+      blockId,
+      severity: "error",
+      message: `${badKey} cannot be changed inside a variant block`,
+      hint: "Variant blocks only patch container props or child overrides"
+    });
+  }
+  const byTarget = new Map<string, DslDeclaration[]>();
+  for (const decl of overrideDecls) {
+    const target = decl.overrideTarget!
+      .split("/")
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .join("/");
+    if (!target) continue;
+    const list = byTarget.get(target) ?? [];
+    list.push(decl);
+    byTarget.set(target, list);
+  }
+  const childOverrides: Array<{ target: string; props: Record<string, unknown> }> = [];
+  for (const [target, decls] of byTarget.entries()) {
+    const builtOv = buildPropsFromDeclarations(decls, diagnostics, blockId);
+    if (builtOv.childrenIds.length > 0 || builtOv.parentId || builtOv.index !== undefined) {
+      const badKey = builtOv.childrenIds.length > 0 ? '"children"' : builtOv.parentId ? '"parent"' : '"index"';
+      diagnostics.push({
+        line: decls[0]?.line ?? line,
+        blockId,
+        severity: "error",
+        message: `${badKey} cannot be changed inside a variant override block`,
+        hint: "Variant overrides only patch visual/text properties on cloned children"
+      });
+    }
+    if (Object.keys(builtOv.props).length > 0) {
+      childOverrides.push({ target, props: builtOv.props });
+    }
+  }
+  return { props: builtOwn.props, childOverrides };
+}
+
 export function compileFlatDsl(
   source: string,
   opts?: { initialPage?: string; declaredParents?: DeclaredParentMap }
@@ -561,23 +612,32 @@ export function compileFlatDsl(
       continue;
     }
     if (stmt.kind === "add-variant") {
-      blocks.push({
-        blockId: stmt.newId ?? stmt.id,
-        kind: "add-variant",
-        page: stmt.page,
-        line: stmt.line,
-        ops: [
-          {
-            op: "add-variant",
-            targetId: stmt.id,
-            property: stmt.property,
-            ...(stmt.newId ? { id: stmt.newId } : {}),
-            ...(stmt.value !== undefined ? { value: stmt.value } : {})
-          }
-        ],
-        createsIds: stmt.newId ? [stmt.newId] : [],
-        dependsOnIds: [stmt.id]
-      });
+      const diagStart = diagnostics.length;
+      const blockId = stmt.newId ?? stmt.id;
+      const bodyPatch = stmt.declarations?.length
+        ? compileVariantBody(stmt.declarations, diagnostics, blockId, stmt.line)
+        : null;
+      if (!diagnostics.slice(diagStart).some((d) => d.severity === "error")) {
+        blocks.push({
+          blockId,
+          kind: "add-variant",
+          page: stmt.page,
+          line: stmt.line,
+          ops: [
+            {
+              op: "add-variant",
+              targetId: stmt.id,
+              property: stmt.property,
+              ...(stmt.newId ? { id: stmt.newId } : {}),
+              ...(stmt.value !== undefined ? { value: stmt.value } : {}),
+              ...(bodyPatch && Object.keys(bodyPatch.props).length > 0 ? { props: bodyPatch.props } : {}),
+              ...(bodyPatch && bodyPatch.childOverrides.length > 0 ? { childOverrides: bodyPatch.childOverrides } : {})
+            }
+          ],
+          createsIds: stmt.newId ? [stmt.newId] : [],
+          dependsOnIds: [stmt.id]
+        });
+      }
       continue;
     }
     if (stmt.kind === "replace") {
@@ -794,15 +854,32 @@ export function compileFlatDsl(
       continue;
     }
     if (stmt.kind === "variant") {
-      blocks.push({
-        blockId: stmt.id,
-        kind: "variant",
-        page: stmt.page,
-        line: stmt.line,
-        ops: [{ op: "make-variant", targetId: stmt.id, property: stmt.property, value: stmt.value }],
-        createsIds: [],
-        dependsOnIds: [stmt.id]
-      });
+      const diagStart = diagnostics.length;
+      const blockId = stmt.newId ?? stmt.id;
+      const bodyPatch = stmt.declarations?.length
+        ? compileVariantBody(stmt.declarations, diagnostics, blockId, stmt.line)
+        : null;
+      if (!diagnostics.slice(diagStart).some((d) => d.severity === "error")) {
+        blocks.push({
+          blockId,
+          kind: "variant",
+          page: stmt.page,
+          line: stmt.line,
+          ops: [
+            {
+              op: "make-variant",
+              targetId: stmt.id,
+              ...(stmt.newId ? { id: stmt.newId } : {}),
+              property: stmt.property,
+              value: stmt.value,
+              ...(bodyPatch && Object.keys(bodyPatch.props).length > 0 ? { props: bodyPatch.props } : {}),
+              ...(bodyPatch && bodyPatch.childOverrides.length > 0 ? { childOverrides: bodyPatch.childOverrides } : {})
+            }
+          ],
+          createsIds: stmt.newId ? [stmt.newId] : [],
+          dependsOnIds: [stmt.id]
+        });
+      }
       continue;
     }
     if (stmt.kind === "boolean") {

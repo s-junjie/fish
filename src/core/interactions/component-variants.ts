@@ -29,11 +29,6 @@ const valueLabels = (labels: VariantLabels) => ({
   nth: labels.nthValue
 });
 
-const activePageDoc = (doc: DesignDocument): DesignDocument => {
-  const page = getActivePage(doc);
-  return { ...doc, pages: [page], activePageId: page.id };
-};
-
 function locate(doc: DesignDocument, componentId: string): ComponentElement | null {
   const found = flattenElements(getActivePage(doc).children || []).find(
     (el) => el.id === componentId && el.type === "component"

@@ -212,7 +212,9 @@ export async function resolveDeclarativeAssetOps(
       const assetId = strVal(rec.assetId);
       const rawUrl = strVal(rec.url) ?? strVal(rec.src);
       const query = strVal(rec.query);
-      if (!assetId) {
+      const urlCandidate = rawUrl ? rawUrl.trim().replace(/^asset:/i, "") : "";
+      const urlMatchesDocAsset = Boolean(urlCandidate && doc.assets?.some((a) => a.id === urlCandidate));
+      if (!assetId && !urlMatchesDocAsset) {
         if (isHttpUrl(rawUrl)) allPhotoUrls.add(rawUrl);
         else if (query) {
           const spec = parsePhotoSpec(query, rec.source);
@@ -612,15 +614,22 @@ export async function resolveDeclarativeAssetOps(
     }
 
     if (rec.op === "insert-photo") {
-      const existingAssetId = strVal(rec.assetId);
+      const rawAssetId = strVal(rec.assetId);
+      const existingAssetId = rawAssetId ? rawAssetId.replace(/^asset:/i, "") : undefined;
       const rawUrl = strVal(rec.url) ?? strVal(rec.src);
+      const isHttpPhotoUrl: boolean = isHttpUrl(rawUrl);
+      const urlCandidate = !existingAssetId && rawUrl && !isHttpPhotoUrl ? rawUrl.trim().replace(/^asset:/i, "") : "";
+      const urlDocAsset = urlCandidate ? doc.assets?.find((a) => a.id === urlCandidate) : undefined;
       const query = strVal(rec.query) ?? "";
       const photoSpec = query ? parsePhotoSpec(query, rec.source) : null;
-      const urlAsset = !existingAssetId && isHttpUrl(rawUrl) ? photoUrlAssetMap.get(rawUrl) : undefined;
-      const queryAsset = !existingAssetId && !rawUrl && photoSpec ? photoAssetMap.get(photoSpec.key) : undefined;
-      const asset = urlAsset ?? queryAsset;
-      const assetId = existingAssetId ?? asset?.id;
-      if (!assetId && rawUrl && !isHttpUrl(rawUrl)) unresolved.push(`photo:${rawUrl}`);
+      const urlAsset = !existingAssetId && !urlDocAsset && rawUrl && isHttpPhotoUrl ? photoUrlAssetMap.get(rawUrl) : undefined;
+      const queryAsset = !existingAssetId && !urlDocAsset && !rawUrl && photoSpec ? photoAssetMap.get(photoSpec.key) : undefined;
+      const existingAsset = existingAssetId ? doc.assets?.find((a) => a.id === existingAssetId) : urlDocAsset;
+      const asset = urlAsset ?? queryAsset ?? existingAsset;
+      const assetId = existingAssetId ?? urlDocAsset?.id ?? asset?.id;
+      if (!assetId && rawUrl && !isHttpPhotoUrl) {
+        unresolved.push(`photo:${rawUrl} (for an existing doc.assets entry, use assetId: "<id>")`);
+      }
       const naturalW = asset?.width;
       const naturalH = asset?.height;
       const autoScale = naturalW && naturalH ? Math.min(1, 400 / Math.max(naturalW, naturalH)) : 1;
@@ -632,9 +641,9 @@ export async function resolveDeclarativeAssetOps(
       const y = numVal(rec.y);
       const fit = rec.fit === "contain" || rec.fit === "fill" ? rec.fit : "cover";
       const radius = rec.borderRadius ?? rec["border-radius"];
-      if (asset || existingAssetId) {
+      if (asset || assetId) {
         resolvedPhotos += 1;
-        trackPhotoAsset(asset);
+        if (urlAsset || queryAsset) trackPhotoAsset(urlAsset ?? queryAsset);
       }
       const { baseInsert, forwarded } = buildMediaBase(rec);
       const element: Record<string, unknown> = {

@@ -30,6 +30,7 @@ export type Recon = {
   tokenBound: { paint: number; text: number; stroke: number; effect: number };
   tokens: { color: string[]; number: string[] };
   tokenValues?: Record<string, string | number>;
+  tokenValuesTruncated?: number;
   modes?: {
     activeTheme?: string;
     themes?: string[];
@@ -37,7 +38,13 @@ export type Recon = {
     numberModes?: string[];
   };
   shaders?: { id: string; name: string }[];
-  assets: { id: string; name: string; width?: number; height?: number }[];
+  assets: {
+    id: string;
+    name: string;
+    width?: number;
+    height?: number;
+    usedBy?: { id: string; name: string }[];
+  }[];
   fonts: { family: string; weight?: number | string; src: boolean; fallback: boolean }[];
   pages: number;
   elements: number;
@@ -67,6 +74,7 @@ export interface SceneBrief {
   outline: BriefOutlineNode[];
   outlineTruncated?: number;
   selection: Array<{ id: string; name: string; type: string; width: number; height: number }>;
+  viewport?: { x: number; y: number; width: number; height: number; zoom: number };
   openComments: Array<{ id: string; elementId?: string; messages: number; preview: string }>;
 }
 
@@ -106,6 +114,16 @@ export function reconDocument(doc: DesignDocument): Recon {
   const seen = new Set<string>();
   const instanceUses = new Map<string, number>();
   const styleUse = new Map<string, number>();
+  const assetUses = new Map<string, Map<string, string>>();
+  const recordAssetUse = (assetId: unknown, elId: string, elName: string) => {
+    if (typeof assetId !== "string" || !assetId || !elId) return;
+    let map = assetUses.get(assetId);
+    if (!map) {
+      map = new Map<string, string>();
+      assetUses.set(assetId, map);
+    }
+    if (!map.has(elId)) map.set(elId, elName);
+  };
   const styleGaps: Recon["styleGaps"] = { paint: 0, text: 0, stroke: 0, effect: 0 };
   const tokenBound: Recon["tokenBound"] = { paint: 0, text: 0, stroke: 0, effect: 0 };
   const bound = (styleId: unknown) => {
@@ -125,6 +143,13 @@ export function reconDocument(doc: DesignDocument): Recon {
     for (const el of els ?? []) {
       const any = el as unknown as Record<string, unknown>;
       const id = String(any.id ?? "");
+      const elName = String(any.name ?? "");
+      if (typeof any.assetId === "string" && any.assetId) recordAssetUse(any.assetId, id, elName);
+      if (Array.isArray(any.fills)) {
+        for (const fill of any.fills as Array<{ assetId?: unknown }>) {
+          if (fill && typeof fill.assetId === "string") recordAssetUse(fill.assetId, id, elName);
+        }
+      }
       if (any.type === "instance" && typeof any.componentId === "string" && any.componentId) {
         instanceUses.set(any.componentId, (instanceUses.get(any.componentId) ?? 0) + 1);
       }
@@ -193,6 +218,12 @@ export function reconDocument(doc: DesignDocument): Recon {
       }
       for (const o of (any.overrides as ComponentOverride[] | undefined) ?? []) {
         if (o.property.endsWith("StyleId") && typeof o.value === "string") bound(o.value);
+        if (o.property === "assetId" && typeof o.value === "string") recordAssetUse(o.value, id, elName);
+        if (o.property === "fills" && Array.isArray(o.value)) {
+          for (const fill of o.value as Array<{ assetId?: unknown }>) {
+            if (fill && typeof fill.assetId === "string") recordAssetUse(fill.assetId, id, elName);
+          }
+        }
       }
       walk((any.children as DesignElement[] | undefined) ?? undefined, pageName);
     }
@@ -224,7 +255,8 @@ export function reconDocument(doc: DesignDocument): Recon {
   }));
   const tokens: Recon["tokens"] = { color: [], number: [] };
   const tokenValues: Record<string, string | number> = {};
-  for (const t of doc.tokens ?? []) {
+  const allTokens = doc.tokens ?? [];
+  for (const t of allTokens) {
     (t.type === "color" ? tokens.color : tokens.number).push(t.name);
     if (Object.keys(tokenValues).length < 40) {
       const val = t.value;
@@ -234,6 +266,7 @@ export function reconDocument(doc: DesignDocument): Recon {
           : `$${val.ref}`;
     }
   }
+  const tokenValuesTruncated = allTokens.length > 40 ? allTokens.length - 40 : undefined;
 
   const themes = (doc.modes ?? []).map((m) => m.id);
   const numberModes = (doc.numberModes ?? []).map((m) => m.id);
@@ -263,14 +296,34 @@ export function reconDocument(doc: DesignDocument): Recon {
     tokenBound,
     tokens,
     ...(Object.keys(tokenValues).length > 0 ? { tokenValues } : {}),
+    ...(tokenValuesTruncated ? { tokenValuesTruncated } : {}),
     ...(modes ? { modes } : {}),
     ...(shaders ? { shaders } : {}),
-    assets: (doc.assets ?? []).map((a) => ({
-      id: a.id,
-      name: a.name,
-      ...(typeof a.width === "number" && a.width > 0 ? { width: a.width } : {}),
-      ...(typeof a.height === "number" && a.height > 0 ? { height: a.height } : {})
-    })),
+    assets: (() => {
+      const deduped = new Map<
+        string,
+        { id: string; name: string; width?: number; height?: number; usedBy?: { id: string; name: string }[] }
+      >();
+      for (const a of doc.assets ?? []) {
+        if (!a?.id) continue;
+        const prev = deduped.get(a.id);
+        const w = typeof a.width === "number" && a.width > 0 ? a.width : prev?.width;
+        const h = typeof a.height === "number" && a.height > 0 ? a.height : prev?.height;
+        const usesMap = assetUses.get(a.id);
+        const usedBy =
+          usesMap && usesMap.size > 0
+            ? [...usesMap.entries()].slice(0, 6).map(([uid, uname]) => ({ id: uid, name: uname }))
+            : undefined;
+        deduped.set(a.id, {
+          id: a.id,
+          name: prev?.name || a.name,
+          ...(w !== undefined ? { width: w } : {}),
+          ...(h !== undefined ? { height: h } : {}),
+          ...(usedBy ? { usedBy } : {})
+        });
+      }
+      return [...deduped.values()];
+    })(),
     fonts: (doc.fonts ?? []).map((f) => ({
       family: f.family,
       ...(f.weight !== undefined ? { weight: f.weight } : {}),
@@ -323,6 +376,7 @@ export function buildSceneBrief(
   opts: {
     selectedIds?: ReadonlySet<string>;
     comments?: FishCommentsDocument;
+    viewport?: { x: number; y: number; width: number; height: number; zoom: number } | null;
     maxDepth?: number;
     maxTopLayers?: number;
     pageId?: string;
@@ -388,6 +442,17 @@ export function buildSceneBrief(
     outline,
     ...(outlineTruncated ? { outlineTruncated } : {}),
     selection,
+    ...(selectedSet.size === 0 && opts.viewport
+      ? {
+          viewport: {
+            x: Math.round(opts.viewport.x),
+            y: Math.round(opts.viewport.y),
+            width: Math.round(opts.viewport.width),
+            height: Math.round(opts.viewport.height),
+            zoom: Math.round(opts.viewport.zoom * 100) / 100
+          }
+        }
+      : {}),
     openComments
   };
 }

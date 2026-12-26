@@ -1,31 +1,34 @@
 import { describe, it, expect, beforeAll } from "vitest";
-import { deflateRawSync, deflateSync } from "node:zlib";
+import { zstdCompressSync, constants as zc } from "node:zlib";
 import { randomBytes } from "node:crypto";
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { encode, decode, ALPHABET, BASE, FORBIDDEN, LOADER_DECODER } from "../scripts/lib/b86.mjs";
-import { inflateRaw } from "../scripts/lib/inflate-raw.js";
+import { encode, decode, ILLEGAL, FORBIDDEN, LOADER_DECODER } from "../scripts/lib/b122.mjs";
+import { zstdDecompress } from "../scripts/lib/zstd-decompress.js";
 import { elements } from "./helpers/shell-walker";
 import { demoFixtureHtml } from "./helpers/demo-fixture";
 
 const REPO = join(__dirname, "..");
 const SHELL = join(REPO, "dist/index.html");
+const PAYLOAD_TYPE = "fish/zstd-b122";
 
-describe("b86", () => {
-  it("uses 86 symbols and none that can close a tag, comment or template", () => {
-    expect(BASE).toBe(86);
-    expect(new Set(ALPHABET).size).toBe(86);
-    for (const ch of "<>&\"'\\-{ ") expect(ALPHABET).not.toContain(ch);
-    for (const ch of ALPHABET) expect(ch.charCodeAt(0)).toBeGreaterThanOrEqual(0x21);
+describe("b122", () => {
+  it("excludes script-breaking and line-normalization characters", () => {
+    expect(ILLEGAL).toEqual([0, 10, 13, 45, 60]);
+    const encoded = encode(randomBytes(20000));
+    for (const ch of ["\0", "\n", "\r", "-", "<"]) {
+      expect(encoded).not.toContain(ch);
+    }
+    expect(encoded.toLowerCase().length).toBe(encoded.length);
   });
 
-  it("beats base64's wire cost, which is the only reason it exists", () => {
-    // 86^5 > 2^32, so 4 bytes in 5 chars is dense and not a coincidence of rounding
-    expect(Math.pow(BASE, 5)).toBeGreaterThan(Math.pow(2, 32));
-    for (const length of [100, 5000, 70000]) {
-      expect(encode(randomBytes(length)).length).toBe(Math.ceil(length / 4) * 5);
-      expect(encode(randomBytes(length)).length).toBeLessThan(Math.ceil((length / 3) * 4));
-    }
+  it("beats b86 wire cost at ~14.5% UTF-8 overhead", () => {
+    const sample = randomBytes(70000);
+    const encoded = encode(sample);
+    const utf8Bytes = Buffer.byteLength(encoded, "utf-8");
+    const b86Bytes = Math.ceil(sample.length / 4) * 5;
+    expect(utf8Bytes).toBeLessThan(b86Bytes);
+    expect(utf8Bytes / sample.length).toBeLessThan(1.16);
   });
 
   it("round trips every tail length, including the empty input", () => {
@@ -39,7 +42,7 @@ describe("b86", () => {
   });
 
   it("carries hostile bytes without ever spelling a dangerous sequence", () => {
-    const hostile = Buffer.from("</script><!-- -->]]>${}<script>\"'\\-{}".repeat(64));
+    const hostile = Buffer.from("</script><!-- -->]]>${}<script>\0\r\n\"'\\-{}".repeat(64));
     const text = encode(hostile);
     for (const needle of [...FORBIDDEN, "<script"]) expect(text).not.toContain(needle);
     expect(Buffer.from(decode(text)).equals(hostile)).toBe(true);
@@ -49,14 +52,17 @@ describe("b86", () => {
     }
   });
 
-  it("refuses text it cannot decode rather than returning garbage", () => {
-    expect(() => decode("a")).toThrow(/lone trailing/);
-    expect(() => decode("ab<de")).toThrow(/alphabet/);
-    expect(() => decode("     ")).toThrow(/alphabet/);
+  it("refuses forbidden chars, bad escapes, and non-zero padding", () => {
+    expect(() => decode("<")).toThrow(/forbidden/);
+    expect(() => decode("-")).toThrow(/forbidden/);
+    expect(() => decode("\0")).toThrow(/forbidden/);
+    expect(() => decode("\u0485")).toThrow(/bad escape/);
+    expect(() => decode("\u00c0")).toThrow(/bad character/);
+    expect(() => decode("AA")).toThrow();
   });
 
   it("matches the decoder copy inlined into the loader, byte for byte", () => {
-    const inlined = new Function(`${LOADER_DECODER}\nreturn fishB86Decode`)();
+    const inlined = new Function(`${LOADER_DECODER}\nreturn fishB122Decode`)();
     for (let length = 0; length <= 80; length++) {
       for (let attempt = 0; attempt < 8; attempt++) {
         const source = randomBytes(length);
@@ -68,8 +74,8 @@ describe("b86", () => {
   });
 });
 
-describe("the shell's own inflate", () => {
-  it("reproduces zlib's output across every level and block shape", () => {
+describe("the shell's own zstdDecompress", () => {
+  it("reproduces zlib zstd output across levels and block shapes", () => {
     const samples: Record<string, Buffer> = {
       empty: Buffer.alloc(0),
       single: Buffer.from([255]),
@@ -77,32 +83,28 @@ describe("the shell's own inflate", () => {
       runs: Buffer.from("ab".repeat(150000)),
       counting: Buffer.from(Array.from({ length: 60000 }, (_, i) => i & 255)),
       text: Buffer.from("the quick brown fox jumps over the lazy dog. ".repeat(4000)),
-      stored: randomBytes(65535)
+      stored: randomBytes(65535),
+      bigRandom: randomBytes(180000)
     };
-    for (const level of [0, 1, 6, 9]) {
+    for (const level of [1, 6, 15, 19, 22]) {
       for (const [name, sample] of Object.entries(samples)) {
-        const packed = deflateRawSync(sample, { level });
-        expect(Buffer.from(inflateRaw(packed)).equals(sample), `${name} @ level ${level}`).toBe(true);
+        const packed = zstdCompressSync(sample, {
+          params: { [zc.ZSTD_c_compressionLevel]: level, [zc.ZSTD_c_checksumFlag]: 1 }
+        });
+        expect(Buffer.from(zstdDecompress(new Uint8Array(packed))).equals(sample), `${name} @ level ${level}`).toBe(true);
       }
     }
   });
 
-  it("fails loudly on a wrapped, truncated or corrupt stream", () => {
-    expect(() => inflateRaw(deflateSync(Buffer.from("x")))).toThrow();
-    const packed = deflateRawSync(randomBytes(40000));
-    expect(() => inflateRaw(packed.subarray(0, 6))).toThrow();
-    expect(() => inflateRaw(new Uint8Array(0))).toThrow();
+  it("fails loudly on non-zstd, truncated or corrupt streams", () => {
+    expect(() => zstdDecompress(new Uint8Array([1, 2, 3, 4]))).toThrow();
+    const packed = zstdCompressSync(randomBytes(40000));
+    expect(() => zstdDecompress(new Uint8Array(packed.subarray(0, 6)))).toThrow();
+    expect(() => zstdDecompress(new Uint8Array(0))).toThrow();
   });
 });
 
-/**
- * The built files, not fixtures: `npm run build` runs the compressor and the
- * loader has to survive the exact bundle it is handed today.
- */
 describe.skipIf(!statSync(SHELL, { throwIfNoEntry: false }))("the built shell", () => {
-  // `describe.skipIf` marks the tests skipped but still runs this callback at
-  // collection, so a read here turns "no dist/ yet" (a clean clone, before
-  // `npm run build`) into a failed suite instead of a skipped one. Read in a hook.
   let shell!: string;
   let withDoc!: string;
   beforeAll(() => {
@@ -113,24 +115,21 @@ describe.skipIf(!statSync(SHELL, { throwIfNoEntry: false }))("the built shell", 
   it("carries the runtime and stylesheet as payload blocks, not as plaintext", () => {
     expect(shell).not.toContain('<script type="module"');
     expect(shell).not.toContain('<style rel="stylesheet"');
-    const payloads = elements(shell, "script").filter((el) => el.attrs.includes("fish/deflate-b86"));
+    const payloads = elements(shell, "script").filter((el) => el.attrs.includes(PAYLOAD_TYPE));
     expect(payloads.map((el) => el.id)).toEqual(["fish-rt-css", "fish-rt"]);
   });
 
   it("rebuilds both payloads through the loader's own path", () => {
-    const decodeInlined = new Function(`${LOADER_DECODER}\nreturn fishB86Decode`)();
-    for (const el of elements(shell, "script").filter((e) => e.attrs.includes("fish/deflate-b86"))) {
-      const text = new TextDecoder().decode(inflateRaw(decodeInlined(el.text)));
+    const decodeInlined = new Function(`${LOADER_DECODER}\nreturn fishB122Decode`)();
+    for (const el of elements(shell, "script").filter((e) => e.attrs.includes(PAYLOAD_TYPE))) {
+      const text = new TextDecoder().decode(zstdDecompress(decodeInlined(el.text)));
       expect(text.length).toBe(Number(/data-chars="(\d+)"/.exec(el.attrs)?.[1]));
       expect(text).toMatch(el.id === "fish-rt-css" ? /--tw-|box-sizing/ : /createRoot|__FISH_BRIDGE__/);
     }
   });
 
   it("injects the decoded stylesheet and runtime when it runs", () => {
-    // the loader itself, executed against a DOM small enough to read: the one thing
-    // that can turn every file into a blank page is a loader that quietly fails, and
-    // no test that only inspects the HTML would notice
-    const payloads = elements(shell, "script").filter((el) => el.attrs.includes("fish/deflate-b86"));
+    const payloads = elements(shell, "script").filter((el) => el.attrs.includes(PAYLOAD_TYPE));
     const loaderSource = elements(shell, "script").find((el) => el.attrs === "")!.text;
     const injected: { tag: string; text: string }[] = [];
     const host = { textContent: "" };
@@ -143,7 +142,7 @@ describe.skipIf(!statSync(SHELL, { throwIfNoEntry: false }))("the built shell", 
     const fakeDocument = {
       getElementById: () => host,
       querySelectorAll: (selector: string) =>
-        selector.includes("fish-transient") ? [] : selector.includes("fish/deflate-b86") ? nodes : [],
+        selector.includes("fish-transient") ? [] : selector.includes(PAYLOAD_TYPE) ? nodes : [],
       createElement: (tag: string) => ({
         tag,
         textContent: "",
@@ -164,7 +163,7 @@ describe.skipIf(!statSync(SHELL, { throwIfNoEntry: false }))("the built shell", 
   });
 
   it("refuses a payload whose character count does not match", () => {
-    const payloads = elements(shell, "script").filter((el) => el.attrs.includes("fish/deflate-b86"));
+    const payloads = elements(shell, "script").filter((el) => el.attrs.includes(PAYLOAD_TYPE));
     const loaderSource = elements(shell, "script").find((el) => el.attrs === "")!.text;
     const host = { textContent: "" };
     const nodes = payloads.map((el) => ({
@@ -174,8 +173,6 @@ describe.skipIf(!statSync(SHELL, { throwIfNoEntry: false }))("the built shell", 
     }));
     new Function("document", "console", loaderSource)({
       getElementById: () => host,
-      // `fail()` clears the preview cover first (`24acd7f`), so the stub has to
-      // answer that query separately — `remove()` lives on those nodes only.
       querySelectorAll: (s: string) =>
         s.includes("fish-transient") || s.includes("data-fish-preview") ? [] : nodes,
       createElement: (tag: string) => ({ tag, textContent: "", setAttribute: () => {} }),
@@ -186,8 +183,6 @@ describe.skipIf(!statSync(SHELL, { throwIfNoEntry: false }))("the built shell", 
   });
 
   it("leaves the document, the assets and every non-linked style in plaintext", () => {
-    // the blank shell carries no assets block at all — vite strips it — so the
-    // reset style and the document block are what both files must still spell out
     for (const needle of ['<script id="design-doc"', "background-color: #121212"]) {
       expect(shell).toContain(needle);
       expect(withDoc).toContain(needle);
@@ -201,12 +196,10 @@ describe.skipIf(!statSync(SHELL, { throwIfNoEntry: false }))("the built shell", 
 
   it("cannot be terminated early by its own contents", () => {
     for (const file of [shell, withDoc]) {
-      // a browser ends an element at the first `</script` in the file, so the number
-      // of those markers has to equal the number of real elements
       for (const tag of ["script", "style"]) {
         expect((file.match(new RegExp(`</${tag}`, "gi")) ?? []).length).toBe(elements(file, tag).length);
       }
-      for (const el of elements(file, "script").filter((e) => e.attrs.includes("fish/deflate-b86"))) {
+      for (const el of elements(file, "script").filter((e) => e.attrs.includes(PAYLOAD_TYPE))) {
         for (const needle of FORBIDDEN) expect(el.text).not.toContain(needle);
       }
     }
@@ -215,17 +208,14 @@ describe.skipIf(!statSync(SHELL, { throwIfNoEntry: false }))("the built shell", 
   it("reaches the built shell and a document spliced into it", () => {
     const blank = readFileSync(join(REPO, "dist/index.html"), "utf-8");
     expect(blank).not.toContain('<script type="module"');
-    expect(blank).toContain('type="fish/deflate-b86"');
+    expect(blank).toContain(`type="${PAYLOAD_TYPE}"`);
 
     expect(withDoc).not.toContain('<script type="module"');
-    expect(withDoc).toContain('type="fish/deflate-b86"');
+    expect(withDoc).toContain(`type="${PAYLOAD_TYPE}"`);
   });
 });
 
 describe("the compressor's markup walker", () => {
-  // The trap this exists for: the uncompressed bundle carries the markup for both
-  // document blocks as template-literal text, so `/id="fish-assets"/` finds 597 KB
-  // of JavaScript where the build expected a JSON payload.
   const trap = [
     `<script id="design-doc" type="application/json">{"name":"real"}</script>`,
     `<script id="fish-assets" type="application/json">{"real":"asset"}</script>`,
@@ -237,16 +227,12 @@ describe("the compressor's markup walker", () => {
     expect((trap.match(/<script/g) ?? []).length).toBe(4);
     const scripts = elements(trap, "script");
     expect(scripts.map((el) => el.id)).toEqual(["design-doc", "fish-assets", ""]);
-    // and the decoy is still text, not a fourth element that truncated the module
     expect(scripts[2].text).toContain('<script id="fish-assets"');
     expect(scripts[2].text).toContain("${JSON.stringify(i,null,2)}");
     expect(elements(trap, "style")).toHaveLength(1);
   });
 
   it("reads the real block body whole, where a regex would stop at the decoy", () => {
-    // the decoy sits first here, which is the blank shell's arrangement: that file
-    // has no assets block of its own, so a `/id="fish-assets"/` search returns
-    // 597 KB of JavaScript where the build expects a JSON payload
     const decoyFirst = [trap.split("\n")[2], trap.split("\n")[0], trap.split("\n")[1]].join("\n");
     const naive = /<script\s+id=["']fish-assets["'][^>]*>([\s\S]*?)<\/script>/i.exec(decoyFirst)![1];
     expect(() => JSON.parse(naive)).toThrow();
@@ -256,7 +242,6 @@ describe("the compressor's markup walker", () => {
 
   it("leaves the built document with no decoy left to find", () => {
     if (!statSync(SHELL, { throwIfNoEntry: false })) return;
-    // b86 cannot spell `<script id="`, so the copies inside the bundle are gone
     const built = demoFixtureHtml(readFileSync(SHELL, "utf-8"));
     expect((built.match(/id="fish-assets"/g) ?? []).length).toBe(1);
     expect((built.match(/id="design-doc"/g) ?? []).length).toBe(1);

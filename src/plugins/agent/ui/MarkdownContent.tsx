@@ -42,7 +42,7 @@ function FishDslCard({ page, code }: { page?: string; code: string }) {
             onClick={handleCopy}
             className="inline-flex items-center hover:text-ink transition-colors"
           >
-            {copied ? <CheckGlyph size={10} className="text-brand-strong" /> : <CopyGlyph size={10} />}
+            {copied ? <CheckGlyph size={10} className="text-success" /> : <CopyGlyph size={10} />}
           </button>
           <ChevronDownGlyph
             size={10}
@@ -75,7 +75,7 @@ function CodeBlock({ lang, code }: { lang: string; code: string }) {
           onClick={handleCopy}
           className="inline-flex items-center gap-1 hover:text-ink transition-colors shrink-0"
         >
-          {copied ? <CheckGlyph size={10} className="text-brand-strong" /> : <CopyGlyph size={10} />}
+          {copied ? <CheckGlyph size={10} className="text-success" /> : <CopyGlyph size={10} />}
         </button>
       </div>
       <pre className="p-2.5 overflow-x-auto text-code font-mono text-ink-dim leading-snug whitespace-pre select-text">

@@ -34,20 +34,43 @@ export function placeElement(
   const elX = pxLength(raw.x ?? raw.left);
   const elY = pxLength(raw.y ?? raw.top);
 
+  const stripPositionAliases = (el: Record<string, unknown>): Record<string, unknown> => {
+    if (el.left === undefined && el.top === undefined) return el;
+    const copy = { ...el };
+    if (elX !== undefined) delete copy.left;
+    if (elY !== undefined) delete copy.top;
+    return copy;
+  };
+
   if (isObj(position)) {
     const rawX = pxLength(position.x) ?? elX ?? 0;
     const rawY = pxLength(position.y) ?? elY ?? 0;
-    return { ...element, x: rawX - origin.x, y: rawY - origin.y } as DesignElement;
+    return { ...stripPositionAliases(raw), x: rawX - origin.x, y: rawY - origin.y } as unknown as DesignElement;
   }
 
   const autoSideBySide = !parentId && position === undefined && elX === undefined && elY === undefined;
   if ((position === "side-by-side" || autoSideBySide) && siblings.length > 0) {
     const right = Math.max(...siblings.map((s) => s.x + s.width));
     const top = Math.min(...siblings.map((s) => s.y));
-    return { ...element, x: right + 24, y: top } as DesignElement;
+    return { ...stripPositionAliases(raw), x: right + 24, y: top } as unknown as DesignElement;
   }
 
-  return { ...element, x: elX ?? 0, y: elY ?? 0 } as DesignElement;
+  const hasEdgeAnchor =
+    raw.right !== undefined ||
+    raw.bottom !== undefined ||
+    raw.inset !== undefined ||
+    (typeof raw.left === "string" && raw.left.includes("%")) ||
+    (typeof raw.top === "string" && raw.top.includes("%"));
+  if (hasEdgeAnchor && (elX === undefined || elY === undefined)) {
+    const out: Record<string, unknown> = { ...stripPositionAliases(raw) };
+    if (elX !== undefined) out.x = elX;
+    else delete out.x;
+    if (elY !== undefined) out.y = elY;
+    else delete out.y;
+    return out as unknown as DesignElement;
+  }
+
+  return { ...stripPositionAliases(raw), x: elX ?? 0, y: elY ?? 0 } as unknown as DesignElement;
 }
 
 export function wrapInLayout(

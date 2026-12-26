@@ -128,12 +128,6 @@ function remintPages(
   return { pages, assets: fragment.assets };
 }
 
-export function standaloneFigmaDocument(result: ImportFigmaFileOutcome): DesignDocument {
-  const landing = landFigmaImport({ ...createEmptyDocument(), pages: [] }, result, { paste: false });
-  const name = result.pages[result.activePageIndex]?.name ?? result.pages[0]?.name;
-  return name ? { ...landing.doc, name } : landing.doc;
-}
-
 function asNewPages(doc: DesignDocument, pages: Page[]): Page[] {
   const taken = new Set((doc.pages ?? []).map((p) => p.name));
   return pages.map((page) => {

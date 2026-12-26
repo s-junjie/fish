@@ -130,8 +130,24 @@ function syncTextList(elements: DesignElement[], insideLayout: boolean): DesignE
   const next = elements.map((el) => {
     if (el.type === "text") {
       if (insideLayout && isInFlow(el)) return el;
-      const resolved = resolveElementSizing(el);
-      if (resolved !== el) changed = true;
+      let resolved = resolveElementSizing(el);
+      if (resolved !== el) {
+        const c = resolved.constraints;
+        if (c) {
+          let x = resolved.x;
+          let y = resolved.y;
+          if (resolved.width !== el.width) {
+            if (c.horizontal === "right") x = round2(x + (el.width - resolved.width));
+            else if (c.horizontal === "center") x = round2(x + (el.width - resolved.width) / 2);
+          }
+          if (resolved.height !== el.height) {
+            if (c.vertical === "bottom") y = round2(y + (el.height - resolved.height));
+            else if (c.vertical === "center") y = round2(y + (el.height - resolved.height) / 2);
+          }
+          if (x !== resolved.x || y !== resolved.y) resolved = { ...resolved, x, y };
+        }
+        changed = true;
+      }
       return resolved;
     }
     if (isContainer(el) && el.children?.length) {

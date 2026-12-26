@@ -29,8 +29,11 @@ export function elements(html: string, tag: string): ShellElement[] {
       else if (ch === ">") break;
     }
     const attrs = html.slice(m.index + tag.length + 1, cursor);
-    const close = html.toLowerCase().indexOf(`</${tag}`, cursor);
-    if (close < 0) break;
+    const closeRe = new RegExp(`</${tag}`, "gi");
+    closeRe.lastIndex = cursor;
+    const closeMatch = closeRe.exec(html);
+    if (!closeMatch) break;
+    const close = closeMatch.index;
     const end = html.indexOf(">", close);
     found.push({
       id: /\bid\s*=\s*"([^"]*)"/.exec(attrs)?.[1] ?? "",

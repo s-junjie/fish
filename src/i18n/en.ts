@@ -205,9 +205,6 @@ export const en = {
     skipped: "Skipped in presentation"
   },
   zoom: {
-    in: "Zoom in (+)",
-    out: "Zoom out (−)",
-    fit: "Fit view (Z)",
     actual: "Zoom to 100% (Shift+0)",
     menuIn: "Zoom in",
     menuOut: "Zoom out",
@@ -412,7 +409,6 @@ export const en = {
     openExternal: "Open in new tab",
     framingNote: "Only pages that allow framing will display.",
     loadFailed: "Failed to load the file",
-    badgeResting: "HTML · Click to preview",
     alwaysLive: "Always render on canvas"
   },
   importLimits: {
@@ -1405,7 +1401,9 @@ export const en = {
     remove: "Remove plugin",
     importRequiresPlugin: "Install the Import plugin in Plugins to import Figma files or HTML",
     agentTitle: "Agent",
+    agentActiveCount: "Agent · {count}",
     agentNewChat: "New conversation",
+    agentToggleSessions: "Toggle conversations",
     agentSettings: "Model settings",
     agentInstallHint: "Install the AI Agent plugin to create and refine designs with AI.",
     agentInstallAction: "Install Agent Plugin",

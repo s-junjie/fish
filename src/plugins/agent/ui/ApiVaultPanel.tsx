@@ -153,7 +153,7 @@ export function ApiVaultPanel({
   const showActions = vault.mode === "passphrase" && form === null;
 
   return (
-    <div data-api-vault="true" className="flex flex-col gap-2 pt-2.5 border-t border-rule">
+    <div data-api-vault="true" className="shrink-0 flex flex-col gap-2 pt-2.5 border-t border-rule">
       <div className="flex flex-col gap-2">
         <span className="text-row text-ink-dim leading-snug">{statusText}</span>
 

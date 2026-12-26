@@ -27,20 +27,6 @@ export function layerDragBlock(selectedIds: Set<string>, pressedId: string): str
   return selectedIds.has(pressedId) && selectedIds.size > 1 ? [...selectedIds] : [pressedId];
 }
 
-export function readLayerDragIds(dataTransfer: DataTransfer | null): string[] {
-  if (!dataTransfer) return [];
-  const packed = dataTransfer.getData(LAYER_DRAG_MIME);
-  if (packed) {
-    try {
-      const ids: unknown = JSON.parse(packed);
-      if (Array.isArray(ids)) return ids.filter((id): id is string => typeof id === "string");
-    } catch {
-    }
-  }
-  const single = dataTransfer.getData("text/plain");
-  return single ? [single] : [];
-}
-
 function outermostSources(elements: DesignElement[], sourceIds: string[]): string[] {
   const wanted = new Set(sourceIds);
   return sourceIds.filter((id) => {

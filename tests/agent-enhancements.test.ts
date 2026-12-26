@@ -56,9 +56,9 @@ describe("Takeaway 1: Compact Flat DSL Delta Reference in AGENT_SYSTEM_PROMPT", 
     for (const rule of FLAT_DSL_AT_RULES) {
       expect(AGENT_SYSTEM_PROMPT, `at-rule @${rule}`).toContain(`@${rule}`);
     }
-    const cssLine = AGENT_SYSTEM_PROMPT.split("\n").find((l) => l.startsWith("- CSS:")) ?? "";
-    expect(cssLine.length).toBeGreaterThan(0);
-    expect(cssLine).not.toContain("flex-shrink");
+    const propsLine = AGENT_SYSTEM_PROMPT.split("\n").find((l) => l.startsWith("- Props:")) ?? "";
+    expect(propsLine.length).toBeGreaterThan(0);
+    expect(propsLine).not.toContain("flex-shrink");
   });
 });
 
@@ -243,6 +243,7 @@ describe("Takeaway 5: query_nodes unlinkedFills, groupBy, and fields projection"
     expect(grouped.ok).toBe(true);
     expect(JSON.parse(grouped.output)).toEqual({
       count: 2,
+      totalCount: 2,
       groupBy: "fill",
       groups: [{ key: "#ff0000", count: 2, sampleIds: ["r1", "r2"] }]
     });
@@ -251,6 +252,8 @@ describe("Takeaway 5: query_nodes unlinkedFills, groupBy, and fields projection"
     expect(projected.ok).toBe(true);
     expect(JSON.parse(projected.output)).toEqual({
       count: 2,
+      totalCount: 2,
+      truncated: false,
       nodes: [
         { id: "r1", fill: "#ff0000" },
         { id: "r2", fill: "#ff0000" }
@@ -277,6 +280,7 @@ describe("Takeaway 5: query_nodes unlinkedFills, groupBy, and fields projection"
     expect(grouped.ok).toBe(true);
     expect(JSON.parse(grouped.output)).toEqual({
       count: 2,
+      totalCount: 2,
       groupBy: "stroke",
       groups: [{ key: "#00aa00", count: 2, sampleIds: ["s1", "s2"] }]
     });
@@ -285,6 +289,8 @@ describe("Takeaway 5: query_nodes unlinkedFills, groupBy, and fields projection"
     expect(projected.ok).toBe(true);
     expect(JSON.parse(projected.output)).toEqual({
       count: 2,
+      totalCount: 2,
+      truncated: false,
       nodes: [
         { id: "s1", stroke: "#00aa00" },
         { id: "s2", stroke: "#00aa00" }

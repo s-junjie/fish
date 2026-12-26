@@ -10,6 +10,7 @@ export interface LastTurnDiff {
   beforeDoc: DesignDocument;
   afterDoc: DesignDocument;
   diff: DocumentDiffResult;
+  scopedReceiptId?: string;
 }
 
 export function resolveHighlightTargetIds(doc: DesignDocument, diff: DocumentDiffResult): string[] {
@@ -41,6 +42,11 @@ interface DiffActionsProps {
   beforeDoc: DesignDocument;
   afterDoc: DesignDocument;
   diff: DocumentDiffResult;
+  undone?: boolean;
+  comparing?: boolean;
+  onToggleCompare?: () => void;
+  onUndo?: () => void;
+  onRedo?: () => void;
 }
 
 export function DiffActions({
@@ -48,10 +54,16 @@ export function DiffActions({
   strings,
   beforeDoc,
   afterDoc,
-  diff
+  diff,
+  undone = false,
+  comparing: controlledComparing,
+  onToggleCompare,
+  onUndo,
+  onRedo
 }: DiffActionsProps) {
   const { Button } = context.ui;
-  const [comparing, setComparing] = useState(false);
+  const [localComparing, setLocalComparing] = useState(false);
+  const comparing = controlledComparing ?? localComparing;
   const hasDocChanges = beforeDoc !== afterDoc;
 
   const liveDoc = context.docRef.current ?? afterDoc;
@@ -59,12 +71,16 @@ export function DiffActions({
   const otherPageChanged = [...diff.elements.added, ...diff.elements.modified, ...diff.elements.removed].filter(
     (e) => e.pageId !== liveDoc.activePageId
   ).length;
-  const canCompare = hasDocChanges && Boolean(context.setPreviewDoc);
-  if (otherPageChanged === 0 && changedIds.length === 0 && !canCompare) return null;
+  const canCompare = !undone && hasDocChanges && Boolean(onToggleCompare || context.setPreviewDoc);
+  if (otherPageChanged === 0 && changedIds.length === 0 && !canCompare && !onUndo && !onRedo) return null;
 
   const toggleCompare = () => {
-    const next = !comparing;
-    setComparing(next);
+    if (onToggleCompare) {
+      onToggleCompare();
+      return;
+    }
+    const next = !localComparing;
+    setLocalComparing(next);
     context.setPreviewDoc?.(next ? beforeDoc : null);
   };
 
@@ -72,8 +88,7 @@ export function DiffActions({
     const doc = context.docRef.current;
     const ids = resolveHighlightTargetIds(doc, diff);
     if (ids.length === 0) return;
-    context.setPreviewDoc?.(null);
-    setComparing(false);
+    if (comparing) toggleCompare();
     const els = getActivePage(doc).children ?? [];
     const nodes = ids
       .map((id) => findElementById(els, id))
@@ -82,6 +97,19 @@ export function DiffActions({
     context.select(new Set(nodes.map((n) => n.id)));
     context.focusElements(nodes);
   };
+
+  if (undone) {
+    return (
+      <div className="flex items-center justify-end gap-1.5 flex-wrap select-none">
+        <span className="text-meta text-ink-muted">{strings.diffUndone}</span>
+        {onRedo && (
+          <Button variant="primary" size="text" onClick={onRedo}>
+            {strings.diffRedo}
+          </Button>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className="flex items-center justify-end gap-1 flex-wrap select-none">
@@ -96,6 +124,11 @@ export function DiffActions({
       {canCompare && (
         <Button variant={comparing ? "primary" : "ghost"} size="text" onClick={toggleCompare}>
           {comparing ? strings.diffExitCompare : strings.diffCompare}
+        </Button>
+      )}
+      {onUndo && (
+        <Button variant="ghost" size="text" onClick={onUndo}>
+          {strings.diffUndo}
         </Button>
       )}
     </div>

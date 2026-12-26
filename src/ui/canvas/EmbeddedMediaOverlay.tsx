@@ -38,8 +38,11 @@ import { isIframeVideoUrl } from "../../core/interactions/video-loader";
 import { sourceUriFor } from "../../core/assets/render-uri";
 import { t } from "../../i18n";
 import { buildReferenceRegistry, findMasterComponentFast, type ReferenceRegistry } from "./reference-registry";
-import { HTML_EMBED_SANDBOX, MIN_LIVE_HTML_SCREEN_PX, MIN_LIVE_HTML_ZOOM } from "./SvgHtmlEmbedNode";
 import { drawsCanvas, embedSourceKey, injectedSrcdoc, zoomGuardedSrcdoc } from "./html-embed-cache";
+
+export const HTML_EMBED_SANDBOX = "allow-scripts allow-forms allow-popups allow-modals";
+export const MIN_LIVE_HTML_ZOOM = 0.08;
+export const MIN_LIVE_HTML_SCREEN_PX = 64;
 
 interface MediaClip {
   id: string;
@@ -72,6 +75,7 @@ export interface EmbeddedMediaOverlayProps {
   activeTool: string;
   presentMode?: boolean;
   interactiveMediaId?: string | null;
+  isGesturing?: boolean;
   canvasContainerRef?: { current: HTMLDivElement | null };
   onEmbedWheel?: (e: any) => void;
   onElementMouseDown: (e: any, el: DesignElement) => void;
@@ -124,13 +128,37 @@ export function shouldMountLiveHtmlEmbed(
   return options.isInteractive || options.isSelected === true || el.alwaysLive === true;
 }
 
+export function shouldAutoPlayVideo(
+  el: VideoElement,
+  options: {
+    presentMode: boolean;
+    isSelected?: boolean;
+    isInteractive?: boolean;
+    isGesturing?: boolean;
+  }
+): boolean {
+  if (el.autoplay !== true) return false;
+  if (options.presentMode) return true;
+  if (options.isGesturing) return false;
+  return options.isSelected === true || options.isInteractive === true;
+}
+
 export function shouldMountLiveVideo(
   el: VideoElement,
-  options: { presentMode: boolean; isInteractive: boolean; zoom: number; isIframe: boolean }
+  options: {
+    presentMode: boolean;
+    isInteractive: boolean;
+    isSelected?: boolean;
+    isGesturing?: boolean;
+    zoom: number;
+    isIframe: boolean;
+  }
 ): boolean {
-  if (options.presentMode || options.isInteractive) return true;
+  if (options.presentMode) return true;
   if (options.isIframe) return true;
-  if (el.autoplay !== true) return false;
+  if (options.isGesturing) return false;
+  if (!options.isInteractive && options.isSelected !== true) return false;
+  if (options.isInteractive) return true;
   return (
     options.zoom >= MIN_LIVE_HTML_ZOOM &&
     Math.min(el.width, el.height) * options.zoom >= MIN_LIVE_HTML_SCREEN_PX
@@ -150,6 +178,7 @@ export function collectMountedMediaIds(
     zoom: number;
     selectedIds?: ReadonlySet<string>;
     interactiveMediaId?: string | null;
+    isGesturing?: boolean;
     viewportBox?: ViewportBox | null;
   }
 ): Set<string> | null {
@@ -191,6 +220,8 @@ export function collectMountedMediaIds(
         shouldMountLiveVideo(el, {
           presentMode: options.presentMode,
           isInteractive,
+          isSelected: !options.presentMode && Boolean(selectedIds?.has(el.id)),
+          isGesturing: options.isGesturing,
           zoom: options.zoom,
           isIframe
         }) &&
@@ -447,6 +478,7 @@ export function EmbeddedMediaOverlay({
   selectedIds,
   presentMode = false,
   interactiveMediaId = null,
+  isGesturing = false,
   canvasContainerRef,
   onEmbedWheel
 }: EmbeddedMediaOverlayProps) {
@@ -730,15 +762,25 @@ export function EmbeddedMediaOverlay({
         const uri = resolveAsset(el.assetId)?.uri;
         if (!uri) return null;
         const isIframe = isIframeVideoUrl(uri);
+        const isSelected = !presentMode && selectedIds.has(el.id);
+        const isVideoInteractive = presentMode || interactiveMediaId === el.id;
         const mountLive = shouldMountLiveVideo(el, {
           presentMode,
-          isInteractive: presentMode || interactiveMediaId === el.id,
+          isInteractive: isVideoInteractive,
+          isSelected,
+          isGesturing,
           zoom: effectiveLodZoom,
           isIframe
         });
         if (!mountLive) return null;
         const videoSrc = isIframe ? uri : getVideoBlobUrlReady(uri);
         if (!videoSrc) return null;
+        const shouldAutoPlay = shouldAutoPlayVideo(el, {
+          presentMode,
+          isSelected,
+          isInteractive: isVideoInteractive,
+          isGesturing
+        });
         mediaBody = (
           <div
             style={{
@@ -769,7 +811,7 @@ export function EmbeddedMediaOverlay({
               <video
                 data-video-id={el.id}
                 src={videoSrc}
-                autoPlay={el.autoplay}
+                autoPlay={shouldAutoPlay}
                 loop={el.loop !== false}
                 muted={el.muted !== false}
                 controls={isInteractive && el.controls !== false}

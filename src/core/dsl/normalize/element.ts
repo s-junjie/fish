@@ -9,6 +9,7 @@ import { normalizeColorFilter, normalizeElementSizing, parseBoundLength, type Si
 import { readGridPlacement, resolveElementMargin } from "./auto-layout";
 import { splitTopLevelWhitespace } from "../length-expr";
 import { absorbTransform, settleSkew } from "./transform";
+import { applyEdgeAnchors, parseEdgeLength } from "./edge-anchors";
 import { absorbWritingMode } from "./writing-mode";
 import { CSS_KEY_MAP, FLAT_STYLE_KEYS } from "../css-spelling";
 import { REGISTRY_CANONICAL_KEYS } from "../property-runtime";
@@ -132,14 +133,21 @@ function absorbPositionAliases(
     out ??= { ...raw };
     delete out[alias];
     const held = out[axis];
-    if (held === undefined) out[axis] = raw[alias];
-    else if (!deepEqual(held, raw[alias])) {
-
-      repairs.push({
-        kind: "dropped-property",
-        path: `${path}/${alias}`,
-        message: `"${alias}" ignored: ${axis} is already ${JSON.stringify(held)}`
-      });
+    if (held === undefined) {
+      out[axis] = raw[alias];
+    } else {
+      const heldPx = pxLength(held);
+      const aliasPx = pxLength(raw[alias]);
+      const sameValue =
+        deepEqual(held, raw[alias]) ||
+        (heldPx !== undefined && aliasPx !== undefined && heldPx === aliasPx);
+      if (!sameValue) {
+        repairs.push({
+          kind: "dropped-property",
+          path: `${path}/${alias}`,
+          message: `"${alias}" ignored: ${axis} is already ${JSON.stringify(held)}`
+        });
+      }
     }
   }
   return out ?? raw;
@@ -206,6 +214,7 @@ export function normalizeElement(
     if (value === undefined) return undefined;
     const n = pxLength(value);
     if (n === undefined) {
+      if (authoredHooks && parseEdgeLength(value)?.pct !== undefined) return 0;
       const unit = lengthUnit(value);
       repairs.push({
         kind: "element",
@@ -283,7 +292,7 @@ export function normalizeElement(
   const scaleY = asNumber(rawAny.scaleY);
   if (scaleY !== undefined && scaleY >= 0) base.scaleY = Math.min(100, scaleY);
 
-  absorbTransform(raw, base, path, repairs);
+  const transformPct = absorbTransform(raw, base, path, repairs);
 
   settleSkew(base, path, repairs);
 
@@ -433,6 +442,12 @@ export function normalizeElement(
   const isAbsolute = layoutPosition === "absolute";
   if (isAbsolute) {
     base.position = "absolute";
+  } else if (layoutPosition === "fixed" || layoutPosition === "sticky") {
+    repairs.push({
+      kind: "layout",
+      path: `${path}/position`,
+      message: `"${rawLayoutPosition}" is not a layout position — use position: "absolute" with scroll-behavior: "${layoutPosition}"`
+    });
   } else if (layoutPosition && layoutPosition !== "relative" && layoutPosition !== "static" && layoutPosition !== "flow") {
     repairs.push({
       kind: "layout",
@@ -697,49 +712,24 @@ export function normalizeElement(
     }
   }
 
-  const insetRaw = elRecord.inset;
-  const rightRaw = elRecord.right;
-  const bottomRaw = elRecord.bottom;
-  if (authoredHooks && (isAbsolute || !parentLayout) && (insetRaw !== undefined || rightRaw !== undefined || bottomRaw !== undefined)) {
-    const parseInset = (rawVal: unknown): [number | undefined, number | undefined, number | undefined, number | undefined] => {
-      if (typeof rawVal === "number" && Number.isFinite(rawVal)) return [rawVal, rawVal, rawVal, rawVal];
-      if (typeof rawVal !== "string") return [undefined, undefined, undefined, undefined];
-      const parts = rawVal.trim().split(/\s+/).map((p) => pxLength(p));
-      if (parts.some((p) => p === undefined)) return [undefined, undefined, undefined, undefined];
-      if (parts.length === 1) return [parts[0], parts[0], parts[0], parts[0]];
-      if (parts.length === 2) return [parts[0], parts[1], parts[0], parts[1]];
-      if (parts.length === 3) return [parts[0], parts[1], parts[2], parts[1]];
-      if (parts.length === 4) return [parts[0], parts[1], parts[2], parts[3]];
-      return [undefined, undefined, undefined, undefined];
-    };
-    const [inTop, inRight, inBottom, inLeft] = parseInset(insetRaw);
-    const rawLeft = raw.left ?? raw.x;
-    const rawTop = raw.top ?? raw.y;
-    const leftPx = rawLeft !== undefined ? pxLength(rawLeft) : inLeft;
-    const topPx = rawTop !== undefined ? pxLength(rawTop) : inTop;
-    const rightPx = rightRaw !== undefined ? pxLength(rightRaw) : inRight;
-    const bottomPx = bottomRaw !== undefined ? pxLength(bottomRaw) : inBottom;
-    const nextConstraints: Record<string, unknown> = { ...((base.constraints as Record<string, unknown> | undefined) ?? {}) };
-
-    if (leftPx !== undefined) base.x = round2(leftPx);
-    if (topPx !== undefined) base.y = round2(topPx);
-    if (parentBox) {
-      if (leftPx !== undefined && rightPx !== undefined) {
-        if (authoredWidthRaw === undefined) base.width = round2(Math.max(0, parentBox.width - leftPx - rightPx));
-        nextConstraints.horizontal = "stretch";
-      } else if (rightPx !== undefined) {
-        base.x = round2(parentBox.width - rightPx - Number(base.width ?? width));
-        nextConstraints.horizontal = "right";
-      }
-      if (topPx !== undefined && bottomPx !== undefined) {
-        if (authoredHeightRaw === undefined) base.height = round2(Math.max(0, parentBox.height - topPx - bottomPx));
-        nextConstraints.vertical = "stretch";
-      } else if (bottomPx !== undefined) {
-        base.y = round2(parentBox.height - bottomPx - Number(base.height ?? height));
-        nextConstraints.vertical = "bottom";
-      }
-    }
-    if (Object.keys(nextConstraints).length > 0) base.constraints = nextConstraints;
+  if (authoredHooks) {
+    applyEdgeAnchors({
+      raw,
+      elRecord,
+      base,
+      sizing,
+      width,
+      height,
+      authoredWidthRaw,
+      authoredHeightRaw,
+      isAbsolute,
+      parentLayout,
+      parentBox,
+      translateXPct: transformPct.translateXPct,
+      translateYPct: transformPct.translateYPct,
+      path,
+      repairs
+    });
   }
 
   const rawScrollBehavior = elRecord.scrollBehavior ?? elRecord["scroll-behavior"];

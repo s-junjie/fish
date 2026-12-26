@@ -103,7 +103,7 @@ describe("Agent audit fixes & new ops", () => {
     expect(dup.y).toBe(420);
   });
 
-  it("rejects assetId override on a rect slot with an actionable hint", () => {
+  it("folds assetId override on a rect slot into an image fill override", () => {
     let doc = createEmptyDocument();
     doc = applyDsl(
       doc,
@@ -117,10 +117,17 @@ describe("Agent audit fixes & new ops", () => {
     const compiled = compileFlatDsl("#inst { override 'Img' { assetId: 'asset_2'; } }");
     expect(compiled.diagnostics).toEqual([]);
     const res = applyOps(doc, compiled.blocks.flatMap((b) => b.ops));
-    const bad = res.outcomes.find((o) => !o.ok);
-    expect(bad).toBeDefined();
-    expect(bad?.detail).toContain("assetId");
-    expect(bad?.detail).toContain("background");
+    expect(res.outcomes.every((o) => o.ok)).toBe(true);
+    const inst = res.doc.pages[0].children.find((e) => e.id === "inst") as { overrides?: Array<{ targetId: string; property: string; value: unknown }> };
+    expect(inst.overrides).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          targetId: "img",
+          property: "fills",
+          value: [{ type: "image", assetId: "asset_2", fit: "cover" }]
+        })
+      ])
+    );
   });
 
   it("updates sizing.width when patching width: max-content, fill, or unset on an existing text node", () => {
@@ -177,7 +184,7 @@ describe("Agent audit fixes & new ops", () => {
     const parsed = JSON.parse(res.output);
     expect(parsed.count).toBe(6);
     expect(parsed.truncatedIds).toEqual(["n6", "n7"]);
-    expect(parsed.hint).toContain("6");
+    expect(parsed.hint).toContain("remaining 2");
   });
 
   it("defaults get_brief to activePage (ignoring stale rememberedToolPageId) and exposes modes/tokenValues/shaders", async () => {

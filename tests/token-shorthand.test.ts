@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { normalizeDesignDocument } from "../src/core/dsl/normalize";
 import { documentToPlainObject } from "../src/core/document-json";
 import { getActivePage } from "../src/core/dsl/document-ops";
-import { applyOps } from "../src/core/ops/apply-ops";
+import { applyOps } from "../src/plugins/_shared/agent-core/ops/apply-ops";
 import { checkVerdict } from "../src/core/check-verdict";
 import { TOKEN_SHORTHAND_BINDINGS, TOKEN_SHORTHAND_KEYS, parseTokenRef } from "../src/core/dsl/normalize/token-shorthand";
 import { bindNumberTokenToElement, unbindNumberTokenFromElement } from "../src/core/interactions/number-token-ops";

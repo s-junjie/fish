@@ -171,15 +171,3 @@ export function vertexIncidenceCount(net: VectorNetwork, vIdx: number): number {
   }
   return count;
 }
-
-export function mirrorTangentPoint(
-  net: VectorNetwork,
-  segIdx: number,
-  end: "start" | "end"
-): VectorPt | null {
-  const seg = net.segments[segIdx];
-  if (!seg) return null;
-  const v = net.vertices[end === "start" ? seg.start : seg.end];
-  const t = segmentTangentAt(seg, end);
-  return v && t ? addPt(v, t) : null;
-}

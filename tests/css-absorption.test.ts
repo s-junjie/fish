@@ -14,7 +14,7 @@ import { flattenLayout, layoutOf } from "../src/core/dsl/layout-flat";
 
 import { describe, expect, it } from "vitest";
 import { normalizeDesignDocument } from "../src/core/dsl/normalize";
-import { applyOps } from "../src/core/ops/apply-ops";
+import { applyOps } from "../src/plugins/_shared/agent-core/ops/apply-ops";
 import { readFlatAutoLayout } from "../src/core/dsl/normalize/flat-layout";
 import { authoredKeyHint } from "../src/core/dsl/normalize/key-hints";
 import { WIDTH_SIZING_MODES } from "../src/core/dsl/schema-enums";

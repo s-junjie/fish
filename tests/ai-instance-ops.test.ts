@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { applyOps } from "../src/core/ops/apply-ops";
+import { applyOps } from "../src/plugins/_shared/agent-core/ops/apply-ops";
 import {
   ComponentElement,
   DesignDocument,

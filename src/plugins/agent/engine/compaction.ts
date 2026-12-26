@@ -7,11 +7,16 @@ import {
   type ToolSchema
 } from "../transport/adapters";
 import { isCapturedPreviewLabel } from "./context-window";
+import { toWireMessages, type TranscriptMessage } from "./transcript";
 
 const KEEP_RECENT_TOOLS = 6;
 const KEEP_RECENT_PREVIEW_IMAGES = 2;
 const THRESHOLD_RATIO = 0.8;
 const RETAIN_RATIO = 0.16;
+const MAX_SUMMARY_OMISSIONS = 2;
+const SUMMARY_MIN_MAX_TOKENS = 1024;
+const SUMMARY_MAX_MAX_TOKENS = 4096;
+const SUMMARY_ROOM_THRESHOLD = 1536;
 
 const COMPACTION_INSTRUCTION = [
   "You are performing a CONTEXT CHECKPOINT COMPACTION. Create a concise handoff summary of the conversation above so the design agent can seamlessly continue.",
@@ -46,6 +51,18 @@ export interface CompactionOutcome {
   stage: "none" | "prune" | "summary";
   measuredTokens: number;
   usage?: TokenUsage;
+  degradationLevel?: 0 | 1 | 2;
+}
+
+export function cpSlice(str: string, start: number, end?: number): string {
+  const cps = Array.from(str);
+  return cps.slice(start, end).join("");
+}
+
+export function pruneHeadTail(str: string, head = 2000, tail = 600): string {
+  const cps = Array.from(str);
+  if (cps.length <= head + tail + 32) return str;
+  return `${cps.slice(0, head).join("")}\n…[middle pruned]…\n${cps.slice(cps.length - tail).join("")}`;
 }
 
 export function resolveCompactionBudget(contextWindow: number): CompactionBudget {
@@ -132,7 +149,139 @@ export function measureContextTokens(
   return est;
 }
 
-export function offloadOldestPreviewImages(messages: AdapterMessage[], count = 2): boolean {
+function extractPageLabel(parsed: Record<string, unknown>): string | undefined {
+  if (typeof parsed.page === "string" && parsed.page) return parsed.page;
+  if (parsed.page && typeof parsed.page === "object") {
+    const p = parsed.page as { name?: unknown; id?: unknown };
+    if (typeof p.name === "string" && p.name) return p.name;
+    if (typeof p.id === "string" && p.id) return p.id;
+  }
+  if (typeof parsed.pageId === "string" && parsed.pageId) return parsed.pageId;
+  return undefined;
+}
+
+export function compactToolResultJson(_toolName: string, content: string): string {
+  try {
+    const parsed = JSON.parse(content) as Record<string, unknown>;
+    if (parsed.ok === true) {
+      const out: Record<string, unknown> = { ok: true, compacted: true };
+      if (typeof parsed.appliedCount === "number") out.appliedCount = parsed.appliedCount;
+      const rawIds = Array.isArray(parsed.appliedIds)
+        ? parsed.appliedIds
+        : Array.isArray(parsed.ids)
+          ? parsed.ids
+          : null;
+      if (rawIds && rawIds.length > 0) {
+        out.appliedIds = rawIds.filter((x): x is string => typeof x === "string").slice(0, 12);
+      }
+      const pageLabel = extractPageLabel(parsed);
+      if (pageLabel) out.page = pageLabel;
+      if (typeof parsed.count === "number") out.count = parsed.count;
+      return JSON.stringify(out);
+    }
+    const errText =
+      typeof parsed.error === "string"
+        ? parsed.error
+        : JSON.stringify(parsed.errors ?? parsed.outcomes ?? parsed);
+    return JSON.stringify({
+      ok: false,
+      compacted: true,
+      error: cpSlice(String(errText), 0, 320)
+    });
+  } catch {
+    return cpSlice(content, 0, 240);
+  }
+}
+
+export const IMAGE_BUDGET_MAX_BYTES = 15 * 1024 * 1024;
+export const IMAGE_BUDGET_MAX_IMAGES = 50;
+export const IMAGE_BUDGET_OFFLOAD_BYTES = 8 * 1024 * 1024;
+export const IMAGE_BUDGET_OFFLOAD_MIN_IMAGES = 10;
+
+export function offloadPreviewImagesIfOverBudget(
+  messages: TranscriptMessage[],
+  opts: {
+    maxBytes?: number;
+    maxImages?: number;
+    offloadBytesTarget?: number;
+    offloadMinImages?: number;
+    keepRecentPreviews?: number;
+  } = {}
+): { offloaded: number; bytesFreed: number } {
+  const maxBytes = opts.maxBytes ?? IMAGE_BUDGET_MAX_BYTES;
+  const maxImages = opts.maxImages ?? IMAGE_BUDGET_MAX_IMAGES;
+  const offloadBytesTarget = opts.offloadBytesTarget ?? IMAGE_BUDGET_OFFLOAD_BYTES;
+  const offloadMinImages = opts.offloadMinImages ?? IMAGE_BUDGET_OFFLOAD_MIN_IMAGES;
+  const keepRecentPreviews = opts.keepRecentPreviews ?? KEEP_RECENT_PREVIEW_IMAGES;
+
+  let totalBytes = 0;
+  let totalImages = 0;
+  const previewEntries: Array<{ msgIdx: number; imgIdx: number; bytes: number }> = [];
+
+  for (let i = 0; i < messages.length; i += 1) {
+    const m = messages[i];
+    if (m.role !== "user" || !m.images || m.images.length === 0) continue;
+    const isToolPreview = m.source === "tool-preview" || (m.source !== "user" && isCapturedPreviewLabel(m.content));
+    for (let j = 0; j < m.images.length; j += 1) {
+      const bytes = m.images[j].length;
+      totalBytes += bytes;
+      totalImages += 1;
+      if (isToolPreview) {
+        previewEntries.push({ msgIdx: i, imgIdx: j, bytes });
+      }
+    }
+  }
+
+  if (totalBytes <= maxBytes && totalImages <= maxImages) {
+    return { offloaded: 0, bytesFreed: 0 };
+  }
+
+  const offloadableCount = Math.max(0, previewEntries.length - keepRecentPreviews);
+  if (offloadableCount === 0) {
+    return { offloaded: 0, bytesFreed: 0 };
+  }
+
+  let offloaded = 0;
+  let bytesFreed = 0;
+  const dropByMsg = new Map<number, Set<number>>();
+
+  for (let k = 0; k < offloadableCount; k += 1) {
+    const entry = previewEntries[k];
+    let set = dropByMsg.get(entry.msgIdx);
+    if (!set) {
+      set = new Set<number>();
+      dropByMsg.set(entry.msgIdx, set);
+    }
+    set.add(entry.imgIdx);
+    offloaded += 1;
+    bytesFreed += entry.bytes;
+    const withinBudget = totalBytes - bytesFreed <= maxBytes && totalImages - offloaded <= maxImages;
+    const metQuantum = bytesFreed >= offloadBytesTarget || offloaded >= offloadMinImages;
+    if (withinBudget && metQuantum) break;
+  }
+
+  for (const [msgIdx, dropped] of dropByMsg) {
+    const m = messages[msgIdx];
+    if (m.role !== "user" || !m.images) continue;
+    const remaining = m.images.filter((_, idx) => !dropped.has(idx));
+    if (remaining.length === 0) {
+      messages[msgIdx] = {
+        role: "user",
+        content: "Earlier canvas preview omitted (image budget offload).",
+        ...(m.source ? { source: m.source } : {})
+      };
+    } else {
+      messages[msgIdx] = {
+        ...m,
+        images: remaining
+      };
+    }
+  }
+
+  return { offloaded, bytesFreed };
+}
+
+export function offloadOldestPreviewImages(messages: TranscriptMessage[], count = 2): boolean {
   let remaining = count;
   let changed = false;
   for (let i = 0; i < messages.length && remaining > 0; i += 1) {
@@ -140,7 +289,11 @@ export function offloadOldestPreviewImages(messages: AdapterMessage[], count = 2
     if (m.role !== "user" || !m.images || m.images.length === 0) continue;
     if (!isCapturedPreviewLabel(m.content)) continue;
     remaining -= m.images.length;
-    messages[i] = { role: "user", content: "Earlier canvas preview omitted (image limit offload)." };
+    messages[i] = {
+      role: "user",
+      content: "Earlier canvas preview omitted (image limit offload).",
+      ...(m.source ? { source: m.source } : {})
+    };
     changed = true;
   }
   if (changed) return true;
@@ -148,16 +301,20 @@ export function offloadOldestPreviewImages(messages: AdapterMessage[], count = 2
     const m = messages[i];
     if (m.role !== "user" || !m.images || m.images.length === 0) continue;
     remaining -= m.images.length;
-    messages[i] = { role: "user", content: `${m.content}\n\n[Earlier attached image omitted]` };
+    messages[i] = {
+      role: "user",
+      content: `${m.content}\n\n[Earlier attached image omitted]`,
+      ...(m.source ? { source: m.source } : {})
+    };
     changed = true;
   }
   return changed;
 }
 
 export function computePrunedMessages(
-  messages: readonly AdapterMessage[],
+  messages: readonly TranscriptMessage[],
   opts: { keepRecentTools?: number; keepRecentImages?: number } = {}
-): { changed: boolean; tokensFreed: number; messages: AdapterMessage[] } {
+): { changed: boolean; tokensFreed: number; messages: TranscriptMessage[] } {
   const keepRecentTools = opts.keepRecentTools ?? KEEP_RECENT_TOOLS;
   const keepRecentImages = opts.keepRecentImages ?? KEEP_RECENT_PREVIEW_IMAGES;
   const next = [...messages];
@@ -177,8 +334,13 @@ export function computePrunedMessages(
 
   if (previewIdx.length > keepRecentImages) {
     for (const idx of previewIdx.slice(0, previewIdx.length - keepRecentImages)) {
-      const before = estimateMessageTokens(next[idx]);
-      next[idx] = { role: "user", content: "Earlier canvas preview omitted (context compacted)." };
+      const prev = next[idx];
+      const before = estimateMessageTokens(prev);
+      next[idx] = {
+        role: "user",
+        content: "Earlier canvas preview omitted (context compacted).",
+        ...(prev.source ? { source: prev.source } : {})
+      };
       tokensFreed += Math.max(0, before - estimateMessageTokens(next[idx]));
       changed = true;
     }
@@ -193,33 +355,16 @@ export function computePrunedMessages(
       if (m.toolCallId) prunedToolCallIds.add(m.toolCallId);
       if (m.content.length <= 240) continue;
       if (m.name === "schema_lookup") {
-        if (m.content.length > 1600) {
+        if (m.content.length > 6000) {
           const before = estimateMessageTokens(m);
-          next[idx] = { ...m, content: `${m.content.slice(0, 1600)}…[compacted]` };
+          next[idx] = { ...m, content: pruneHeadTail(m.content, 4000, 1500) };
           tokensFreed += Math.max(0, before - estimateMessageTokens(next[idx]));
           changed = true;
         }
         continue;
       }
       const before = estimateMessageTokens(m);
-      let compact = m.content.slice(0, 240);
-      try {
-        const parsed = JSON.parse(m.content) as { ok?: unknown; error?: unknown; errors?: unknown; outcomes?: unknown };
-        if (parsed.ok === true) {
-          compact = '{"ok":true,"compacted":true}';
-        } else {
-          const errText =
-            typeof parsed.error === "string"
-              ? parsed.error
-              : JSON.stringify(parsed.errors ?? parsed.outcomes ?? parsed);
-          compact = JSON.stringify({
-            ok: false,
-            compacted: true,
-            error: String(errText).slice(0, 320)
-          });
-        }
-      } catch {
-      }
+      const compact = compactToolResultJson(m.name, m.content);
       next[idx] = { ...m, content: compact };
       tokensFreed += Math.max(0, before - estimateMessageTokens(next[idx]));
       changed = true;
@@ -261,34 +406,28 @@ export function computePrunedMessages(
   return { changed, tokensFreed, messages: next };
 }
 
-export function pruneOldToolResults(
-  messages: AdapterMessage[],
-  opts: { keepRecentTools?: number; keepRecentImages?: number } = {}
-): { changed: boolean; tokensFreed: number } {
-  const pruned = computePrunedMessages(messages, opts);
-  if (pruned.changed) messages.splice(0, messages.length, ...pruned.messages);
-  return { changed: pruned.changed, tokensFreed: pruned.tokensFreed };
-}
-
-export function stripThinkingBlocksFromMessages(messages: readonly AdapterMessage[]): AdapterMessage[] {
+export function stripThinkingBlocksFromMessages(messages: readonly TranscriptMessage[]): TranscriptMessage[] {
   return messages.map((m) => {
     if (m.role !== "assistant" || !m.meta?.thinkingBlocks) return m;
     const meta: AssistantReplayMeta = {
       ...(m.meta.reasoning !== undefined ? { reasoning: m.meta.reasoning } : {}),
       ...(m.meta.reasoningDetails !== undefined ? { reasoningDetails: m.meta.reasoningDetails } : {}),
       ...(m.meta.provider !== undefined ? { provider: m.meta.provider } : {}),
-      ...(m.meta.model !== undefined ? { model: m.meta.model } : {})
+      ...(m.meta.model !== undefined ? { model: m.meta.model } : {}),
+      ...(m.meta.turnSeq !== undefined ? { turnSeq: m.meta.turnSeq } : {})
     };
     const hasMeta =
       meta.reasoning !== undefined ||
       meta.reasoningDetails !== undefined ||
       meta.provider !== undefined ||
-      meta.model !== undefined;
+      meta.model !== undefined ||
+      meta.turnSeq !== undefined;
     return {
       role: "assistant",
       content: m.content,
       ...(m.toolCalls && m.toolCalls.length > 0 ? { toolCalls: m.toolCalls } : {}),
-      ...(hasMeta ? { meta } : {})
+      ...(hasMeta ? { meta } : {}),
+      ...(m.source ? { source: m.source } : {})
     };
   });
 }
@@ -330,8 +469,81 @@ export function isImageLimitError(err: unknown): boolean {
   return /too many images|image.*limit|max.*images|IMAGE_OFFLOAD_REQUIRED/i.test(msg);
 }
 
+function prunePrefixForOverflow(prefix: readonly TranscriptMessage[]): TranscriptMessage[] {
+  return prefix.map((m) => {
+    if (m.role === "tool" && m.content.length > 2632) {
+      return { ...m, content: pruneHeadTail(m.content, 2000, 600) };
+    }
+    if (m.role === "assistant" && m.toolCalls && m.toolCalls.length > 0) {
+      let touched = false;
+      const nextCalls = m.toolCalls.map((tc) => {
+        if (tc.name === "edit_canvas" && typeof tc.arguments?.dsl === "string" && tc.arguments.dsl.length > 2632) {
+          touched = true;
+          return { ...tc, arguments: { ...tc.arguments, dsl: pruneHeadTail(tc.arguments.dsl, 2000, 600) } };
+        }
+        return tc;
+      });
+      if (touched) return { ...m, toolCalls: nextCalls };
+    }
+    return m;
+  });
+}
+
+function omitOldestTurnFromPrefix(prefix: readonly TranscriptMessage[]): TranscriptMessage[] | null {
+  const hasLeadingCheckpoint =
+    prefix[0]?.role === "user" && prefix[0].content.includes("<context_checkpoint>");
+  const start = hasLeadingCheckpoint ? 1 : 0;
+  if (prefix.length - start <= 2) return null;
+  let cut = start + 1;
+  while (cut < prefix.length && (prefix[cut].role === "tool" || prefix[cut].role === "assistant")) {
+    cut += 1;
+  }
+  if (cut >= prefix.length) cut = start + 1;
+  if (cut >= prefix.length) return null;
+  const head = hasLeadingCheckpoint ? [prefix[0]] : [];
+  const rest = prefix.slice(cut);
+  const marker: TranscriptMessage = {
+    role: "user",
+    content: "[Earlier turns omitted due to context limit]",
+    source: "control"
+  };
+  return [...head, marker, ...rest];
+}
+
+function extractRecentActionsSummary(prefix: readonly TranscriptMessage[]): string {
+  const ids: string[] = [];
+  const pages = new Set<string>();
+  const seenIds = new Set<string>();
+  for (const m of prefix) {
+    if (m.source === "control" || m.source === "runtime-context") continue;
+    if (m.role !== "tool") continue;
+    try {
+      const parsed = JSON.parse(m.content) as Record<string, unknown>;
+      const pageLabel = extractPageLabel(parsed);
+      if (pageLabel) pages.add(pageLabel);
+      const arr = Array.isArray(parsed.appliedIds)
+        ? parsed.appliedIds
+        : Array.isArray(parsed.ids)
+          ? parsed.ids
+          : [];
+      for (const raw of arr) {
+        if (typeof raw === "string" && !seenIds.has(raw)) {
+          seenIds.add(raw);
+          ids.push(`#${raw}`);
+        }
+      }
+    } catch {
+    }
+  }
+  if (ids.length === 0 && pages.size === 0) return "";
+  const parts: string[] = [];
+  if (pages.size > 0) parts.push(`pages: ${[...pages].slice(0, 6).join(", ")}`);
+  if (ids.length > 0) parts.push(`ids: ${ids.slice(-24).join(", ")}`);
+  return `<recent_actions>${parts.join(" | ")}</recent_actions>`;
+}
+
 export async function runCompactionIfNeeded(params: {
-  messages: AdapterMessage[];
+  messages: TranscriptMessage[];
   config: ByokConfig;
   systemPrompt: string;
   tools: ToolSchema[];
@@ -339,10 +551,12 @@ export async function runCompactionIfNeeded(params: {
   anchor?: TokenAnchor;
   overheadTokens?: number;
   cacheKey?: string;
+  turnSeq?: number;
   force?: boolean;
   signal?: AbortSignal;
 }): Promise<CompactionOutcome> {
-  const { messages, config, systemPrompt, tools, contextWindow, anchor, force = false, signal, cacheKey } = params;
+  const { messages, config, systemPrompt, tools, contextWindow, anchor, force = false, signal, cacheKey, turnSeq } =
+    params;
   const overhead = Math.max(0, params.overheadTokens ?? 0);
   const budget = resolveCompactionBudget(contextWindow);
   const measured = measureContextTokens(messages, anchor, overhead);
@@ -370,41 +584,87 @@ export async function runCompactionIfNeeded(params: {
     return { stage: "none", measuredTokens: measured };
   }
 
-  const prefix = messages.slice(0, splitIdx);
+  const rawPrefix = messages.slice(0, splitIdx);
   const tail = messages.slice(splitIdx);
+  let activePrefix: TranscriptMessage[] = rawPrefix;
+  let degradationLevel: 0 | 1 | 2 = 0;
+
+  const prefixTokens = measureContextTokens(activePrefix, anchor, overhead);
+  if (contextWindow - prefixTokens < SUMMARY_ROOM_THRESHOLD) {
+    activePrefix = prunePrefixForOverflow(activePrefix);
+    degradationLevel = 1;
+  }
+
   let summaryText = "";
   let summaryUsage: TokenUsage | undefined;
-  try {
-    const turn = await streamChatCompletion(
-      {
-        provider: config.provider,
-        baseUrl: config.baseUrl,
-        apiKey: config.apiKey,
-        model: config.model,
-        systemPrompt,
-        tools,
-        messages: [...prefix, { role: "user", content: COMPACTION_INSTRUCTION }],
-        ...(cacheKey ? { cacheKey } : {}),
-        ...(config.longCacheRetention ? { longCacheRetention: true } : {}),
-        ...(config.promptCacheKeyMode ? { promptCacheKeyMode: config.promptCacheKeyMode } : {}),
-        signal
-      },
-      (delta) => {
-        summaryText += delta;
-      }
+  let omissions = 0;
+
+  while (true) {
+    const estPrefix = estimateMessagesTokens(activePrefix) + overhead;
+    const room = contextWindow - estPrefix;
+    const summaryMaxTokens = Math.max(
+      SUMMARY_MIN_MAX_TOKENS,
+      Math.min(SUMMARY_MAX_MAX_TOKENS, room - 512)
     );
-    summaryText = (turn.text || summaryText).trim();
-    summaryUsage = turn.usage;
-  } catch {
-    if (pruned.changed) {
-      messages.splice(0, messages.length, ...pruned.messages);
-      return {
-        stage: "prune",
-        measuredTokens: prunedHeuristic,
-        ...(summaryUsage ? { usage: summaryUsage } : {})
-      };
+    summaryText = "";
+    try {
+      const turn = await streamChatCompletion(
+        {
+          provider: config.provider,
+          baseUrl: config.baseUrl,
+          apiKey: config.apiKey,
+          model: config.model,
+          systemPrompt,
+          tools,
+          messages: toWireMessages([
+            ...activePrefix,
+            { role: "user", content: COMPACTION_INSTRUCTION, source: "control" }
+          ]),
+          maxTokens: summaryMaxTokens,
+          contextWindow,
+          estimatedInputTokens: estPrefix,
+          ...(cacheKey ? { cacheKey } : {}),
+          ...(config.longCacheRetention ? { longCacheRetention: true } : {}),
+          ...(config.promptCacheKeyMode ? { promptCacheKeyMode: config.promptCacheKeyMode } : {}),
+          ...(config.reasoningReplay ? { reasoningReplay: config.reasoningReplay } : {}),
+          ...(config.extendedThinking ? { thinking: true } : {}),
+          ...(turnSeq !== undefined ? { turnSeq } : {}),
+          signal
+        },
+        (delta) => {
+          summaryText += delta;
+        }
+      );
+      summaryText = (turn.text || summaryText).trim();
+      summaryUsage = turn.usage;
+      break;
+    } catch (err) {
+      if (isContextOverflowError(err)) {
+        if (degradationLevel === 0) {
+          activePrefix = prunePrefixForOverflow(activePrefix);
+          degradationLevel = 1;
+          continue;
+        }
+        if (omissions < MAX_SUMMARY_OMISSIONS) {
+          const omitted = omitOldestTurnFromPrefix(activePrefix);
+          if (omitted) {
+            activePrefix = omitted;
+            degradationLevel = 2;
+            omissions += 1;
+            continue;
+          }
+        }
+      }
+      if (pruned.changed) {
+        messages.splice(0, messages.length, ...pruned.messages);
+        return {
+          stage: "prune",
+          measuredTokens: prunedHeuristic,
+          ...(summaryUsage ? { usage: summaryUsage } : {})
+        };
+      }
+      return { stage: "none", measuredTokens: measured };
     }
-    return { stage: "none", measuredTokens: measured };
   }
 
   if (!summaryText) {
@@ -419,24 +679,28 @@ export async function runCompactionIfNeeded(params: {
     return { stage: "none", measuredTokens: measured, ...(summaryUsage ? { usage: summaryUsage } : {}) };
   }
 
-  const checkpointText = `${CHECKPOINT_PREAMBLE}\n\n<context_checkpoint>\n${summaryText}\n</context_checkpoint>`;
-  const nextMessages: AdapterMessage[] = [];
+  const recentActions = extractRecentActionsSummary(rawPrefix);
+  const checkpointBody = recentActions ? `${summaryText}\n\n${recentActions}` : summaryText;
+  const checkpointText = `${CHECKPOINT_PREAMBLE}\n\n<context_checkpoint>\n${checkpointBody}\n</context_checkpoint>`;
+  const nextMessages: TranscriptMessage[] = [];
   if (tail[0]?.role === "user") {
     const first = tail[0];
     nextMessages.push({
       role: "user",
       content: `${checkpointText}\n\n${first.content}`,
-      ...(first.images ? { images: first.images } : {})
+      ...(first.images ? { images: first.images } : {}),
+      source: "compaction"
     });
     nextMessages.push(...tail.slice(1));
   } else {
-    nextMessages.push({ role: "user", content: checkpointText }, ...tail);
+    nextMessages.push({ role: "user", content: checkpointText, source: "compaction" }, ...tail);
   }
   messages.splice(0, messages.length, ...stripThinkingBlocksFromMessages(nextMessages));
 
   return {
     stage: "summary",
     measuredTokens: estimateMessagesTokens(messages) + overhead,
-    usage: summaryUsage
+    usage: summaryUsage,
+    degradationLevel
   };
 }

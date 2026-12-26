@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { normalizeDesignDocument } from "../src/core/dsl/normalize";
 import { relayoutDocumentTree } from "../src/core/layout/auto-layout";
-import { applyOps } from "../src/core/ops/apply-ops";
+import { applyOps } from "../src/plugins/_shared/agent-core/ops/apply-ops";
 import { strokeDashAttrs } from "../src/core/geometry/stroke-utils";
 import { layoutPadding } from "../src/plugins/_shared/html-import/html-layout";
 import { spacingBindingsOf } from "../src/plugins/_shared/html-import/html-elements";

@@ -99,6 +99,7 @@ describe("Phase 3 Flat DSL agent loop integration", () => {
       userPrompt: "Make a card",
       selectedIds: new Set(),
       signal: new AbortController().signal,
+      allowTextDslFences: true,
       onUpdate: () => {}
     });
 
@@ -135,6 +136,7 @@ describe("Phase 3 Flat DSL agent loop integration", () => {
       userPrompt: "Build two boxes",
       selectedIds: new Set(),
       signal: new AbortController().signal,
+      allowTextDslFences: true,
       onUpdate: () => {}
     });
 
@@ -162,6 +164,7 @@ describe("Phase 3 Flat DSL agent loop integration", () => {
       userPrompt: "Add card on Page 2",
       selectedIds: new Set(),
       signal: new AbortController().signal,
+      allowTextDslFences: true,
       onUpdate: () => {}
     });
 
@@ -226,5 +229,29 @@ describe("Phase 3 Flat DSL agent loop integration", () => {
     expect(blocks).toHaveLength(1);
     expect(blocks[0].page).toBe("Page 2");
     expect(blocks[0].source).toContain('#hdr frame "Header"');
+  });
+
+  it("does not mutate canvas from plain-text ```fish fences by default and preserves TranscriptSource", async () => {
+    const { host, previews, getDoc } = makeHost(createEmptyDocument());
+    globalThis.fetch = (async () =>
+      makeSseResponse([
+        'Here is an example:\n```fish\n#example frame "Example" { width: 120px; height: 80px; }\n```\nHope that helps.'
+      ])) as typeof fetch;
+
+    const res = await runAgentTurn({
+      host,
+      config: { ...defaultByokConfig(), provider: "openai", apiKey: "sk-test", model: "gpt-4o" },
+      strings: getStrings(),
+      userPrompt: "Show me an example of Flat DSL",
+      selectedIds: new Set(),
+      signal: new AbortController().signal,
+      onUpdate: () => {}
+    });
+
+    expect(res.error).toBeUndefined();
+    expect(res.mutated).toBe(false);
+    expect(previews).toHaveLength(0);
+    expect(getActivePage(getDoc()).children).toHaveLength(0);
+    expect(res.transcript.messages.map((m) => m.source)).toEqual(["user", "runtime-context", "assistant"]);
   });
 });

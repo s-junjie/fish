@@ -52,6 +52,18 @@ export async function streamGemini(
   const toolCalls: ToolCall[] = [];
   let callIdx = 0;
 
+  const generationConfig: Record<string, unknown> = {
+    thinkingConfig:
+      req.thinking === false
+        ? /flash|lite/i.test(req.model)
+          ? { includeThoughts: false, thinkingBudget: 0 }
+          : { includeThoughts: false }
+        : { includeThoughts: true }
+  };
+  if (req.maxTokens !== undefined && req.maxTokens > 0) {
+    generationConfig.maxOutputTokens = req.maxTokens;
+  }
+
   await streamSse(
     `${base}/models/${encodeURIComponent(req.model)}:streamGenerateContent?alt=sse`,
     {
@@ -64,9 +76,7 @@ export async function streamGemini(
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: req.systemPrompt }] },
         contents,
-        ...(!/gemini-1\./i.test(req.model)
-          ? { generationConfig: { thinkingConfig: { includeThoughts: true } } }
-          : {}),
+        ...(Object.keys(generationConfig).length > 0 ? { generationConfig } : {}),
         tools: [
           {
             functionDeclarations: req.tools.map((t) => ({

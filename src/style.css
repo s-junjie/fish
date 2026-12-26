@@ -53,6 +53,12 @@ html[data-theme="light"] {
   --fish-swatch-ring: rgb(15 23 42 / 0.16);
   --fish-canvas-select: 37 99 235;
   --fish-component: 124 92 230;
+  --fish-agent-cursor: 15 118 110;
+  --fish-agent-cursor-2: 79 70 229;
+  --fish-agent-cursor-3: 190 18 60;
+  --fish-agent-cursor-4: 3 105 161;
+  --fish-agent-cursor-5: 162 28 175;
+  --fish-agent-cursor-ink: 255 255 255;
   --fish-success: 22 163 74;
   --fish-selection-solid: 251 240 223;
   --fish-selection-subtree-solid: 252 247 239;
@@ -62,6 +68,14 @@ html[data-theme="light"] {
   --fish-shadow-panel: 0 0 0 0.5px rgba(15, 23, 42, 0.08), 0 1px 2px rgba(15, 23, 42, 0.04), 0 4px 12px -2px rgba(15, 23, 42, 0.05);
   --fish-shadow-popover: 0 0 0 0.5px rgba(15, 23, 42, 0.09), 0 2px 5px rgba(15, 23, 42, 0.05), 0 10px 22px -4px rgba(15, 23, 42, 0.08);
   --fish-shadow-modal: 0 0 0 0.5px rgba(15, 23, 42, 0.1), 0 4px 10px rgba(15, 23, 42, 0.07), 0 16px 32px -6px rgba(15, 23, 42, 0.12);
+}
+
+.fish-chrome-dot {
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.45);
+}
+
+html[data-theme="light"] .fish-chrome-dot {
+  box-shadow: none;
 }
 
 .fish-seg-active {
@@ -256,4 +270,77 @@ html[data-theme="light"] ::-webkit-scrollbar-thumb:hover {
   background-clip: text;
   color: transparent;
   animation: fish-shimmer 2.2s linear infinite;
+}
+
+@keyframes fish-cursor-float {
+  0%, 100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(2px, -2px, 0);
+  }
+}
+
+@keyframes fish-cursor-ping {
+  0% {
+    transform: scale(1);
+    opacity: 0.7;
+  }
+  100% {
+    transform: scale(2.5);
+    opacity: 0;
+  }
+}
+
+@keyframes fish-cursor-dot {
+  0%, 80%, 100% {
+    opacity: 0.3;
+    transform: scale(0.8);
+  }
+  40% {
+    opacity: 1;
+    transform: scale(1.1);
+  }
+}
+
+@keyframes fish-cursor-frame-pulse {
+  0%, 100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 0.9;
+  }
+}
+
+.fish-cursor-float {
+  animation: fish-cursor-float 2.2s ease-in-out infinite;
+}
+
+.fish-cursor-ping {
+  animation: fish-cursor-ping 1.5s cubic-bezier(0, 0, 0.2, 1) infinite;
+}
+
+.fish-cursor-dot {
+  animation: fish-cursor-dot 1.2s ease-in-out infinite;
+}
+
+.fish-cursor-dot-2 {
+  animation-delay: 0.2s;
+}
+
+.fish-cursor-dot-3 {
+  animation-delay: 0.4s;
+}
+
+.fish-cursor-frame {
+  animation: fish-cursor-frame-pulse 2s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fish-cursor-float,
+  .fish-cursor-ping,
+  .fish-cursor-dot,
+  .fish-cursor-frame {
+    animation: none;
+  }
 }

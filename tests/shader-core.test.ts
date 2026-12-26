@@ -4,16 +4,18 @@ import {
   DEFAULT_SHADER_ID,
   SHADER_PRESETS,
   SHADER_SOURCE_MAX_BYTES,
-  buildFragmentSource,
   getShaderDef,
+  isBuiltinShaderId
+} from "../src/core/shader/presets";
+import { buildFragmentSource } from "../src/core/shader/prelude";
+import {
   hashShaderSource,
-  isBuiltinShaderId,
   parseShaderColorRgba,
   resolveShaderParams,
   resolveShaderUniforms,
-  shaderCacheKey,
-  shaderFallbackColor
-} from "../src/core/shader";
+  shaderCacheKey
+} from "../src/core/shader/params";
+import { shaderFallbackColor } from "../src/core/shader/fallback";
 import { normalizeDesignDocument } from "../src/core/dsl/normalize";
 import { validateDocument } from "../src/core/validate";
 import { interpolatePaints } from "../src/core/presentation/interpolate-appearance";

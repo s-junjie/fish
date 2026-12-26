@@ -18,9 +18,9 @@ FISH packages the entire application runtime, stylesheets, icons, and document d
 |     <script id="fish-assets" type="application/json">        |
 |       { "<assetId>": "data:image/..." }                      |
 |     </script>                                                |
-|  4. Payload Blocks (raw DEFLATE + base86, see §6):          |
-|     <script id="fish-rt-css" type="fish/deflate-b86">           |
-|     <script id="fish-rt"     type="fish/deflate-b86">           |
+|  4. Payload Blocks (Zstandard + base122, see §7):             |
+|     <script id="fish-rt-css" type="fish/zstd-b122">          |
+|     <script id="fish-rt"     type="fish/zstd-b122">          |
 |  5. Loader (inline, synchronous, last element in <body>)       |
 +--------------------------------------------------------------+
 ```
@@ -199,8 +199,8 @@ All user-facing UI labels are strictly retrieved via `t("scope.key")` through `s
 ## 7. Build & Packaging Architecture
 
 - **Single-File Bundler**: Bundled using `vite` and `vite-plugin-singlefile`.
-- **Compression Pipeline**: `scripts/compress-shell.mjs` compresses the runtime JS/CSS blocks with Zopfli (`@gfx/zopfli`, a build-time devDependency only) into raw DEFLATE encoded in safe base86 ASCII (`fish/deflate-b86`). The stream is still RFC 1951, so the shipped inflate decoder is unaffected; the optimizer buys ~3% more than zlib level 9 for a few seconds of build time.
-- **Synchronous Loader**: An inlined synchronous inflate decoder reconstitutes the runtime before mounting, ensuring zero-dependency, instant startup.
+- **Compression Pipeline**: `scripts/compress-shell.mjs` compresses the runtime JS/CSS blocks with Node native Zstandard (level 19, with frame checksum) encoded in HTML-script-safe Base122 (`fish/zstd-b122`, excluding `\0`, `\n`, `\r`, `-`, and `<`, and avoiding case-folding length expansion). `scripts/reshell.mjs` supports upgrading legacy `fish/deflate-b86` files.
+- **Synchronous Loader**: An inlined synchronous Zstandard decompressor (`scripts/lib/zstd-decompress.js`) and Base122 decoder (`scripts/lib/b122.mjs`) reconstitute the runtime before mounting, ensuring zero-dependency, instant startup.
 - **Clean Shell Invariant**: Saved documents retain packed runtime blocks without embedding live runtime state or unnecessary template markup.
 
 ---

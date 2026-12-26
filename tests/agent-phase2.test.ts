@@ -4,7 +4,6 @@ import type { DesignDocument } from "../src/core/dsl/types";
 import type { PluginHostContext } from "../src/core/plugins/plugin-contract";
 import { compileHtmlToFish } from "../src/plugins/_shared/agent-core/html-author/compile";
 import { resolveHtmlAssetsInOps } from "../src/plugins/agent/engine/asset-resolver";
-import { previewStreamedSection, SectionStreamScanner } from "../src/plugins/agent/engine/stream-sections";
 import { runAgentTurn } from "../src/plugins/agent/engine/agent-loop";
 import { getStrings } from "../src/plugins/agent/i18n";
 import { defaultByokConfig, type ByokConfig } from "../src/plugins/agent/storage";
@@ -159,27 +158,7 @@ describe("Phase 2 HTML authoring & parallel asset backfill", () => {
   });
 });
 
-describe("Phase 2 section streaming and model-driven preview inspection", () => {
-  it("extracts completed <section data-section> blocks incrementally from streamed tool JSON", () => {
-    const scanner = new SectionStreamScanner();
-    const doc = makeDoc(false);
-
-    const part1 = '{"ops":[{"op":"insert-html","html":"<section data-section=\\"nav\\" style=\\"width:800px;height:60px;background:#111;\\"><span style=\\"color:#fff;\\">Logo</span>';
-    expect(scanner.feed(part1, true)).toEqual([]);
-
-    const part2 = part1 + '</section><section data-section=\\"hero\\" style=\\"width:800px;height:300px;\\">';
-    const s1 = scanner.feed(part2, true);
-    expect(s1.length).toBe(1);
-    const prev = previewStreamedSection(doc, s1[0]);
-    expect(prev).not.toBeNull();
-    expect(prev?.insertedNodes.length).toBe(1);
-
-    const part3 = part2 + '<p style=\\"color:#fff;\\">Welcome</p></section>"}]}';
-    const s2 = scanner.feed(part3, true);
-    expect(s2.length).toBe(1);
-    expect(s2[0]).toContain("hero");
-  });
-
+describe("Phase 2 model-driven preview inspection", () => {
   it("delivers captured canvas PNG back to the model when the model calls capture_preview", async () => {
     const doc = makeDoc(true);
     let call = 0;

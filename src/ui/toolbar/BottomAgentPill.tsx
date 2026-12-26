@@ -4,6 +4,7 @@ import { mcpLiveStatus } from "../../core/plugins/mcp-bootstrap";
 import { t } from "../../i18n";
 import {
   CHROME_BAR_CLASS,
+  CHROME_DOT_CLASS,
   CHROME_ICON,
   CHROME_LABEL_CLASS,
   CHROME_SEPARATOR_CLASS,
@@ -13,7 +14,7 @@ import {
 } from "../chrome-style";
 import { useSignalValue } from "../hooks/useSignalValue";
 import { PANEL_FLOAT_INSET } from "../panel-shell-style";
-import { mcpPanelOpen, toggleMcpPanel } from "../plugins/plugin-runtime";
+import { agentPresence, mcpPanelOpen, toggleMcpPanel } from "../plugins/plugin-runtime";
 import { leftPanelOpen, leftPanelPlacement, leftPanelWidth } from "../workspace-state";
 
 interface BottomAgentPillProps {
@@ -31,6 +32,7 @@ export const BottomAgentPill = memo(function BottomAgentPill({
 }: BottomAgentPillProps) {
   const mcpOpen = useSignalValue(mcpPanelOpen);
   const mcpStatus = useSignalValue(mcpLiveStatus);
+  const activeWorkers = useSignalValue(agentPresence).length;
   const leftOpen = useSignalValue(leftPanelOpen);
   const leftPlacement = useSignalValue(leftPanelPlacement);
   const leftW = useSignalValue(leftPanelWidth);
@@ -82,7 +84,7 @@ export const BottomAgentPill = memo(function BottomAgentPill({
         <Plug size={CHROME_ICON} />
         {mcpDotClass && (
           <span
-            className={`absolute top-1 right-1 w-1.5 h-1.5 rounded-full ${mcpDotClass}`}
+            className={`${CHROME_DOT_CLASS} ${mcpDotClass}`}
             aria-hidden="true"
           />
         )}
@@ -102,9 +104,22 @@ export const BottomAgentPill = memo(function BottomAgentPill({
             }}
             title={`${t("plugins.agentTitle")} (⌘K)`}
             aria-label={`${t("plugins.agentTitle")} (⌘K)`}
-            className={`${CHROME_LABEL_CLASS} ${agentOpen ? CHROME_STATE_OPEN : CHROME_STATE_IDLE}`}
+            className={`${CHROME_LABEL_CLASS} ${
+              activeWorkers > 0
+                ? "bg-brand-wash text-brand-strong"
+                : agentOpen
+                  ? CHROME_STATE_OPEN
+                  : CHROME_STATE_IDLE
+            }`}
           >
-            <span>{t("plugins.agentTitle")}</span>
+            {activeWorkers > 0 && (
+              <span className="w-1.5 h-1.5 rounded-full bg-brand animate-pulse-soft" aria-hidden="true" />
+            )}
+            <span>
+              {activeWorkers > 0
+                ? t("plugins.agentActiveCount", { count: activeWorkers })
+                : t("plugins.agentTitle")}
+            </span>
           </button>
         </>
       )}

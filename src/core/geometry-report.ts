@@ -57,12 +57,20 @@ const leavesRoomAtTheEnd = (el: DesignElement, layout: AutoLayout): boolean => {
   return justify === undefined || justify === "start";
 };
 
-const isBleedDecor = (child: DesignElement): boolean => {
-  const c = fields(child);
+const DECORATIVE_CLIP_TYPES = new Set(["ellipse", "star", "polygon", "path", "line", "arrow"]);
+
+const hasBleedOrDecorMeta = (el: DesignElement): boolean => {
+  const c = fields(el);
   if (c.metadata && typeof c.metadata === "object") {
     const meta = c.metadata as Record<string, unknown>;
     if (meta.bleed === true || meta.decorative === true) return true;
   }
+  return false;
+};
+
+const isBleedDecor = (child: DesignElement): boolean => {
+  if (hasBleedOrDecorMeta(child)) return true;
+  const c = fields(child);
   const blend = c.blendMode ?? (c.style as Record<string, unknown> | undefined)?.mixBlendMode;
   if (blend === "screen" || blend === "plus-lighter" || blend === "lighten" || blend === "color-dodge") return true;
   const fills = Array.isArray(c.fills) ? c.fills : [];
@@ -217,21 +225,31 @@ export function geometryReport(doc: DesignDocument): GeometryFinding[] {
           ];
           const worst = edges.reduce((a, b) => (b[0] > a[0] ? b : a));
           if (worst[0] > EPS) {
+            const textHint =
+              c.type === "text" && (worst[1] === "right" || worst[1] === "left")
+                ? '; set explicit width, sizing.width "max-content", or use auto-layout'
+                : "";
             out.push({
               level: "info",
               kind: "overflow",
               elementId: String(c.id ?? ""),
-              message: `${Math.round(box.width)}×${Math.round(box.height)} extends ${Math.round(worst[0])}px past the ${worst[1]} edge of its free-frame parent "${String(any.name ?? any.id)}" (${Math.round(w)}×${Math.round(h)}); a text without a width gets a 200px minimum box — set width, sizing.width "max-content", or use auto-layout`,
-              hint: `set width / sizing.width on "${String(c.name ?? c.id)}" or let the parent hug with display: "flex"`,
+              message: `${Math.round(box.width)}×${Math.round(box.height)} extends ${Math.round(worst[0])}px past the ${worst[1]} edge of its free-frame parent "${String(any.name ?? any.id)}" (${Math.round(w)}×${Math.round(h)})${textHint}`,
+              hint: c.type === "text"
+                ? `set width / sizing.width on "${String(c.name ?? c.id)}" or let the parent hug with display: "flex"`
+                : `reposition or resize "${String(c.name ?? c.id)}", or widen/heighten "${String(any.name ?? any.id)}"`,
               ...(estimatedTextWidths && subtreeHasText(child) ? { estimated: true } : {})
             });
           }
         }
       }
-      if (clipsContent(any as OverflowFields)) {
+      if (clipsContent(any as OverflowFields) && !hasBleedOrDecorMeta(el)) {
         const scroll = scrollOf(any as OverflowFields);
         for (const child of children) {
           if (fields(child).visible === false || isBleedDecor(child)) continue;
+          const hasText = subtreeHasText(child);
+          if (!hasText && (DECORATIVE_CLIP_TYPES.has(child.type) || fields(child).position === "absolute")) {
+            continue;
+          }
           const box = elementRotatedAABB(child);
           const cut = Math.max(
             scroll.x ? 0 : box.x + box.width - w,

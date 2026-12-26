@@ -3,6 +3,18 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createAcpManager, resolveCommandOnPath, type AcpPermissionEvent, type AcpUpdateEvent } from "../packages/fish-mcp-bridge/src/acp-manager";
+import { createEmptyDocument } from "../src/core/data-bridge";
+import type { DesignDocument, FrameElement, TextElement } from "../src/core/dsl/types";
+import type { AgentPresenceItem, PluginHostContext } from "../src/core/plugins/plugin-contract";
+import {
+  isFishMcpPermission,
+  pickAutoAllowOptionId,
+  summarizeAcpToolDetail
+} from "../src/plugins/agent/engine/acp-runner";
+import { AcpBackgroundTracker, analyzeBackgroundWakeup } from "../src/plugins/agent/runtime/acp-background";
+import type { LiveSession } from "../src/plugins/agent/runtime/agent-runtime";
+import { createNewSessionRecord } from "../src/plugins/agent/session-storage";
+import { runMcpToolCall } from "../src/plugins/agent/transport/mcp-tool-runner";
 import {
   ACP_PRESETS,
   defaultByokConfig,
@@ -357,5 +369,221 @@ describe("ACP bridge manager stdio protocol", () => {
     } finally {
       process.env.PATH = prevPath;
     }
+  });
+
+  it("extracts readable fish tool summaries from ACP execute inputs", () => {
+    expect(
+      summarizeAcpToolDetail("execute", {
+        code: 'const [a, b] = await Promise.all([tools.fish.inspect_node({id:"s"}), tools.fish.capture_preview({})]);'
+      })
+    ).toBe("inspect_node, capture_preview");
+    expect(summarizeAcpToolDetail("execute", { code: 'return search({namespace:"fish"})' })).toBe("search tools");
+  });
+
+  it("tracks ACP background sub-agents via live MCP tool calls and merges per-sub-agent receipts", async () => {
+    const doc: DesignDocument = createEmptyDocument();
+    const frameA: FrameElement = {
+      id: "frame_a",
+      type: "frame",
+      name: "Variant A",
+      x: 0,
+      y: 0,
+      width: 390,
+      height: 844,
+      children: [
+        {
+          id: "txt_a",
+          type: "text",
+          name: "Title",
+          x: 20,
+          y: 20,
+          width: 200,
+          height: 30,
+          content: "Before",
+          style: { fontSize: 16, fontFamily: "Inter, sans-serif", fontWeight: 500, color: "#111111" }
+        } as TextElement
+      ]
+    };
+    doc.pages[0].children = [frameA];
+    const docRef = { current: doc };
+    const host: PluginHostContext = {
+      ui: {
+        Button: (() => null) as unknown as PluginHostContext["ui"]["Button"],
+        SegmentedControl: (() => null) as unknown as PluginHostContext["ui"]["SegmentedControl"],
+        checkerboardStyle: {},
+        injectStyles: () => {}
+      },
+      docRef,
+      primarySelected: null,
+      selectedIds: new Set(),
+      commitSnapshot: (d) => {
+        docRef.current = d;
+      },
+      commitScopedOps: (apply) => {
+        const next = apply(docRef.current);
+        if (next) docRef.current = next;
+        return docRef.current;
+      },
+      select: () => {},
+      focusElements: () => {},
+      notify: () => {},
+      locale: "en",
+      dropTopLeft: () => ({ x: 0, y: 0 })
+    };
+
+    const rec = createNewSessionRecord("file_bg_test");
+    rec.messages.push({
+      id: "msg_parent",
+      role: "assistant",
+      content: "Launched background sub-agents.",
+      createdAt: Date.now(),
+      subAgents: [
+        {
+          id: "sub_a",
+          name: "Design Variant A",
+          pageId: doc.pages[0].id,
+          targetId: "frame_a",
+          status: "running",
+          stepText: "Running in background…",
+          steps: ["Launched"],
+          colorIndex: 1
+        }
+      ]
+    });
+    const session: LiveSession = {
+      record: rec,
+      colorIndex: 0,
+      busy: false,
+      unreadDone: false,
+      activeTurn: null,
+      queued: null,
+      pendingPermission: null,
+      lastDiff: null,
+      activeSubAgents: [],
+      expandedSubId: null,
+      draftText: ""
+    };
+
+    const receipts = new Map<string, unknown>();
+    let latestPresences: AgentPresenceItem[] = [];
+    const tracker = new AcpBackgroundTracker({
+      getHost: () => host,
+      getSession: (id) => (id === rec.sessionId ? session : undefined),
+      isActiveSession: () => true,
+      onTitleUpdate: () => {},
+      onRegisterReceipt: (r) => receipts.set(r.id, r),
+      onPresencesChange: (_id, items) => {
+        latestPresences = items;
+      },
+      onEmit: () => {}
+    });
+
+    tracker.startBackgroundSubAgents(rec.sessionId, "msg_parent", rec.messages[0].subAgents!, null);
+    expect(session.activeSubAgents).toHaveLength(1);
+    expect(latestPresences).toHaveLength(1);
+    expect(latestPresences[0].colorIndex).toBe(1);
+
+    const editRes = await runMcpToolCall(host, "edit_canvas", { dsl: "#txt_a { content: 'After'; }" }, "OpenCode");
+    expect(editRes.ok).toBe(true);
+    expect(session.record.messages[0].subAgents![0].steps).toContain("edit_canvas");
+
+    tracker.finalizeBackgroundSubAgents(rec.sessionId, "done");
+    expect(session.activeSubAgents).toHaveLength(0);
+    expect(latestPresences).toHaveLength(0);
+    const doneSub = session.record.messages[0].subAgents![0];
+    expect(doneSub.status).toBe("done");
+    expect(doneSub.scopedReceiptId).toBeTruthy();
+    expect(receipts.has(doneSub.scopedReceiptId!)).toBe(true);
+    tracker.disposeSession(rec.sessionId);
+  });
+
+  it("marks only the finished sub-agent done on partial ACP wakeups and keeps remaining sub-agents running", () => {
+    const subs = [
+      {
+        id: "s1",
+        name: "Style variant 1 editorial",
+        pageId: "page_1",
+        targetId: "sc_v1",
+        status: "running" as const,
+        stepText: "Working…",
+        steps: []
+      },
+      {
+        id: "s2",
+        name: "Style variant 2 noir luxe",
+        pageId: "page_1",
+        targetId: "sc_v2",
+        status: "running" as const,
+        stepText: "Working…",
+        steps: []
+      },
+      {
+        id: "s3",
+        name: "Style variant 3 warm terra",
+        pageId: "page_1",
+        targetId: "sc_v3",
+        status: "running" as const,
+        stepText: "Working…",
+        steps: []
+      }
+    ];
+
+    const w1 = analyzeBackgroundWakeup(
+      "变体 1（`sc_v1`，Editorial Light）已完成并应用到 Light 页面。\n\n另外两个 sub-agent 仍在并行处理中：\n- `sc_v2`（Noir Luxe）\n- `sc_v3`（Warm Terra）",
+      subs,
+      1
+    );
+    expect(w1.finalizeAll).toBe(false);
+    expect(w1.completedIds).toEqual(["s1"]);
+
+    const afterW1 = subs.map((s) => (s.id === "s1" ? { ...s, status: "done" as const } : s));
+    const w2 = analyzeBackgroundWakeup(
+      "变体 3（`sc_v3`，Warm Terra）也已完成。\n- `sc_v1` Editorial Light（已完成）\n- `sc_v2` Noir Luxe（进行中）\n- `sc_v3` Warm Terra（已完成）\n`sc_v2` 的 sub-agent 还在跑。",
+      afterW1,
+      2
+    );
+    expect(w2.finalizeAll).toBe(false);
+    expect(w2.completedIds).toEqual(["s3"]);
+
+    const afterW2 = afterW1.map((s) => (s.id === "s3" ? { ...s, status: "done" as const } : s));
+    const w3 = analyzeBackgroundWakeup(
+      "已完成，3 个 sub-agent 并行处理完毕：`sc_v1`、`sc_v2`、`sc_v3`。",
+      afterW2,
+      3
+    );
+    expect(w3.finalizeAll).toBe(true);
+    expect(w3.completedIds).toEqual(["s2"]);
+  });
+
+  it("auto-approves FISH MCP tool permissions while still prompting for shell or third-party MCP tools", () => {
+    expect(
+      isFishMcpPermission({
+        title: "MCP Tool capture_preview",
+        rawInput: { Arguments: { pageId: "page_1" }, ServerName: "fish", ToolName: "capture_preview" }
+      })
+    ).toBe(true);
+    expect(isFishMcpPermission({ title: "fish.edit_canvas", rawInput: { dsl: "" } })).toBe(true);
+    expect(isFishMcpPermission({ title: "mcp__fish__inspect_node" })).toBe(true);
+    expect(isFishMcpPermission({ title: "Run shell check", rawInput: { cmd: "echo ok" } })).toBe(false);
+    expect(
+      isFishMcpPermission({
+        title: "MCP Tool create_issue",
+        rawInput: { ServerName: "github", ToolName: "create_issue" }
+      })
+    ).toBe(false);
+
+    expect(
+      pickAutoAllowOptionId([
+        { optionId: "allow_once", name: "Allow", kind: "allow_once" },
+        { optionId: "allow_always", name: "Always allow", kind: "allow_always" },
+        { optionId: "reject", name: "Deny", kind: "reject_once" }
+      ])
+    ).toBe("allow_always");
+    expect(
+      pickAutoAllowOptionId([
+        { optionId: "allow", name: "Allow" },
+        { optionId: "deny", name: "Deny" }
+      ])
+    ).toBe("allow");
   });
 });

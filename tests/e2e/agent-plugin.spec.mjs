@@ -6,8 +6,10 @@ import path from "node:path";
 import { openLeftPanel } from "./_support/open-left-panel.mjs";
 
 const html = path.resolve(process.cwd(), process.argv[2] ?? "dist/index.html");
-const agentBundle = path.resolve(process.cwd(), "dist-plugins/fish.agent/1.0.0/plugin.js");
-const iconsBundle = path.resolve(process.cwd(), "dist-plugins/fish.icons/1.1.0/plugin.js");
+const pluginVersion = (dir) =>
+  JSON.parse(fs.readFileSync(path.resolve(process.cwd(), "src/plugins", dir, "plugin.json"), "utf8")).version;
+const agentBundle = path.resolve(process.cwd(), `dist-plugins/fish.agent/${pluginVersion("agent")}/plugin.js`);
+const iconsBundle = path.resolve(process.cwd(), `dist-plugins/fish.icons/${pluginVersion("icons")}/plugin.js`);
 
 if (!fs.existsSync(agentBundle) || !fs.existsSync(iconsBundle)) {
   console.error("missing built plugin bundles — run npm run plugin:build");
@@ -248,8 +250,6 @@ const usagePopover = page.locator('[data-fish-plugin="fish.agent"] [data-agent-u
 const usageText = (await usagePopover.textContent()) ?? "";
 check("Context ring opens session usage popover with AI call count and tokens", /2 calls/.test(usageText) && /Input/.test(usageText), usageText);
 await page.locator('[data-fish-plugin="fish.agent"] [data-agent-context-ring="true"]').click();
-const undoButtonCount = await page.locator('[data-fish-plugin="fish.agent"] button:has-text("Undo")').count();
-check("DiffBar has no Undo button", undoButtonCount === 0, `${undoButtonCount} undo buttons`);
 await page.waitForSelector('[data-fish-plugin="fish.agent"] [data-agent-markdown="true"]', { timeout: 10000 });
 const msgSelectable = await page.evaluate(() => {
   const md = document.querySelector('[data-fish-plugin="fish.agent"] [data-agent-markdown="true"]');
@@ -257,7 +257,6 @@ const msgSelectable = await page.evaluate(() => {
 });
 check("Agent chat text is selectable for copy (user-select: text)", msgSelectable === "text", msgSelectable);
 
-await page.locator('[data-fish-plugin="fish.agent"] button[title="Switch to full-page context"]').first().click();
 await page.fill('[data-fish-plugin="fish.agent"] [data-agent-composer-input="true"]', "Create a weather card");
 await page.locator('[data-fish-plugin="fish.agent"] button:has-text("Send")').click();
 await page.waitForFunction(

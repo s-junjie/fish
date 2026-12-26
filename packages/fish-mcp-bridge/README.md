@@ -30,8 +30,8 @@ Add `fish-mcp-bridge` to your MCP client configuration:
 # (creates a blank file from the latest release if it does not exist yet)
 npx -y fish-mcp-bridge open ./design.fish.html
 
-# Start the local hub server directly
-npx -y fish-mcp-bridge __hub
+# Start the local bridge hub (for ACP local agents & Live Link)
+npx -y fish-mcp-bridge serve
 ```
 
 When the document opens, click **Allow** in the FISH top banner to authorize the local MCP connection.

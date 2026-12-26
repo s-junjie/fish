@@ -1,6 +1,11 @@
 export interface AgentStrings {
   title: string;
   newChat: string;
+  sessionsTitle: string;
+  newSession: string;
+  deleteSession: string;
+  toggleSessions: string;
+  busyInSession: (title: string) => string;
   settings: string;
   backToChat: string;
   modelUnconfigured: string;
@@ -138,8 +143,22 @@ export interface AgentStrings {
   diffOtherPages: (n: number) => string;
   diffCompare: string;
   diffExitCompare: string;
+  diffCompareAll: string;
   diffSelectChanged: string;
+  diffUndo: string;
+  diffRedo: string;
+  diffUndone: string;
+  diffUndoAll: string;
+  diffRedoAll: string;
+  diffDeleteFrame: string;
   diffSummary: (added: number, removed: number, modified: number) => string;
+  subAgentsLabel: string;
+  subAgentsAuto: string;
+  subAgentsOff: string;
+  subAgentsToggleTitle: string;
+  subAgentsSummary: (done: number, total: number) => string;
+  subAgentsBackground: (running: number) => string;
+  subAgentsStopBackground: string;
   corsFileHint: string;
   corsGenericHint: string;
   rateLimitHint: string;
@@ -177,6 +196,7 @@ export interface AgentStrings {
   acpCommandRequired: string;
   acpBridgeRequired: string;
   acpBridgeOutdated: string;
+  acpCopyBridgeCmd: string;
   acpStartFailed: string;
   acpPromptFailed: string;
   acpPermissionHeading: string;
@@ -202,6 +222,11 @@ export interface AgentStrings {
 const en: AgentStrings = {
   title: "Agent",
   newChat: "New conversation",
+  sessionsTitle: "Conversations",
+  newSession: "New conversation",
+  deleteSession: "Delete conversation",
+  toggleSessions: "Toggle conversations",
+  busyInSession: (title) => `Busy in "${title}"`,
   settings: "Settings",
   backToChat: "Back",
   modelUnconfigured: "Verify API key first",
@@ -259,10 +284,10 @@ const en: AgentStrings = {
   saveConfig: "Save Settings",
   savedConfig: "Settings saved",
   emptyTitle: "Agent",
-  emptySubtitle: "Select layers to refine, or describe a new layout.",
+  emptySubtitle: "What would you like to design?",
   configureByokCta: "Configure Model",
-  contextAllPage: "Active page context",
-  detachSelection: "Switch to full-page context",
+  contextAllPage: "No selection",
+  detachSelection: "Clear selection",
   pickElement: "Pick layer from canvas or layers panel",
   pickElementActive: "Picking layers (click again or Esc to exit)",
   pickElementHint: "Click any layer on canvas or in Layers to insert @id…",
@@ -271,7 +296,7 @@ const en: AgentStrings = {
   mentionNoMatches: "No matching layers on page",
   attachImage: "Attach reference image",
   removeImage: "Remove image",
-  composerPlaceholder: "Describe an edit or ask to create… (Enter to send)",
+  composerPlaceholder: "Ask anything…",
   composerNeedKeyPlaceholder: "Configure an API key in Settings first…",
   send: "Send",
   stop: "Stop",
@@ -289,7 +314,7 @@ const en: AgentStrings = {
   failedSummary: (steps) =>
     steps > 0 ? `Failed · ${steps} step${steps === 1 ? "" : "s"}` : "Failed",
   stepLimitReached: (max) => `Stopped after reaching the ${max}-round step limit before completion.`,
-  usageSessionHeading: (calls) => `Session total · ${calls} call${calls === 1 ? "" : "s"}`,
+  usageSessionHeading: (calls) => `Conversation total · ${calls} call${calls === 1 ? "" : "s"}`,
   usageInputLabel: "Input",
   usageCachedSummary: (cached, pct) => `(${cached} cached · ${pct}%)`,
   usageOutputLabel: "Output",
@@ -364,10 +389,24 @@ const en: AgentStrings = {
   stepOk: "ok",
   stepError: "error",
   diffOtherPages: (n) => `${n} change${n === 1 ? "" : "s"} on other page${n === 1 ? "" : "s"}`,
-  diffCompare: "Compare before",
-  diffExitCompare: "Back to after",
+  diffCompare: "Compare",
+  diffExitCompare: "Exit compare",
+  diffCompareAll: "Compare all",
   diffSelectChanged: "Highlight",
+  diffUndo: "Undo",
+  diffRedo: "Redo",
+  diffUndone: "Undone",
+  diffUndoAll: "Undo all",
+  diffRedoAll: "Redo all",
+  diffDeleteFrame: "Delete frame",
   diffSummary: (a, r, m) => `+${a} -${r} ~${m}`,
+  subAgentsLabel: "Sub-agents",
+  subAgentsAuto: "Sub-agents: Auto",
+  subAgentsOff: "Sub-agents: Off",
+  subAgentsToggleTitle: "Allow this conversation to delegate parallel sub-agents",
+  subAgentsSummary: (done, total) => `${done}/${total} done`,
+  subAgentsBackground: (running) => `${running} running in background…`,
+  subAgentsStopBackground: "Stop",
   corsFileHint:
     "Blocked by CORS from file:// (Origin: null). Use a CORS-friendly provider (OpenRouter, Gemini, DeepSeek, or Anthropic Direct).",
   corsGenericHint:
@@ -407,8 +446,9 @@ const en: AgentStrings = {
   acpTesting: "Testing…",
   acpConnected: (agent) => `Connected · ${agent}`,
   acpCommandRequired: "Enter a local ACP CLI command in Settings first.",
-  acpBridgeRequired: "Local bridge not running. Start `node packages/fish-mcp-bridge/dist/index.js serve` first.",
-  acpBridgeOutdated: "Running fish-mcp-bridge is outdated and lacks ACP support. Restart it with the latest build.",
+  acpBridgeRequired: "Local bridge not running. Run `npx -y fish-mcp-bridge serve` in a terminal, then retry.",
+  acpBridgeOutdated: "Running fish-mcp-bridge is outdated. Restart it with `npx -y fish-mcp-bridge@latest serve`.",
+  acpCopyBridgeCmd: "Copy command",
   acpStartFailed: "Failed to start local ACP agent session.",
   acpPromptFailed: "ACP agent turn failed.",
   acpPermissionHeading: "Permission Required",

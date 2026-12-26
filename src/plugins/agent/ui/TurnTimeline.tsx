@@ -77,16 +77,10 @@ export function TurnReceiptCard({
           ) : hasWarnings ? (
             <AlertGlyph size={11} className="text-ink-dim shrink-0" />
           ) : (
-            <CheckGlyph size={11} className="text-brand-icon shrink-0" />
+            <CheckGlyph size={11} className="text-success shrink-0" />
           )}
           <span className="truncate">{strings.receiptSummary(receipt.added, receipt.modified, receipt.removed)}</span>
         </span>
-        {receipt.tokens > 0 && (
-          <>
-            <span className="text-ink-muted">·</span>
-            <span>{strings.receiptTokens(receipt.tokens)}</span>
-          </>
-        )}
         {check && (
           <>
             <span className="text-ink-muted">·</span>
@@ -185,7 +179,7 @@ function TraceStepRow({ step, strings }: { step: ToolTraceStep; strings: AgentSt
               aria-label={copied ? strings.copiedAction : strings.copyAction}
               className="inline-flex items-center gap-1 hover:text-ink transition-colors shrink-0"
             >
-              {copied ? <CheckGlyph size={10} className="text-brand-strong" /> : <CopyGlyph size={10} />}
+              {copied ? <CheckGlyph size={10} className="text-success" /> : <CopyGlyph size={10} />}
             </button>
           </div>
           <div className="p-2 flex flex-col gap-1.5 max-h-44 overflow-y-auto">

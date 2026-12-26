@@ -19,11 +19,6 @@ import { BitmapCache } from "../src/core/engine/bitmap-cache";
 import { hitTestScene } from "../src/core/engine/hit-test";
 import { isIdentityBlendPaint, resolveSolidPaintBlend, shouldKnockOutDropShadow } from "../src/core/geometry/paint-blend";
 import { resolveInstanceShapePath } from "../src/core/geometry/shape-path";
-import {
-  collectOverlayHiddenIds,
-  collectPromotedOverlayIds,
-  collectSpecialSvgNodeIds
-} from "../src/ui/canvas/CanvasChromeAndSpecialOverlay";
 import { collectMediaItems } from "../src/ui/canvas/EmbeddedMediaOverlay";
 import { identityMatrix } from "../src/core/geometry/matrix";
 import { buildReferenceRegistry } from "../src/ui/canvas/reference-registry";
@@ -291,9 +286,6 @@ describe("Canvas 2D rendering parity", () => {
     const doc = makeDoc([normal, onPathText, tilted, glass]);
     const scene = compileRenderScene(doc, doc.pages[0].children);
 
-    expect(collectSpecialSvgNodeIds([normal, onPathText, tilted, glass])).toBeNull();
-    expect(collectPromotedOverlayIds(scene)).toBeNull();
-    expect(collectOverlayHiddenIds(doc.pages[0].children, doc, scene)).toBeNull();
     expect(scene.onPathGuides.has("tp1")).toBe(true);
     expect(scene.byId.get("tilt1")?.needsGroupLayer).toBe(true);
     expect(scene.byId.get("glass1")?.needsGroupLayer).toBe(true);

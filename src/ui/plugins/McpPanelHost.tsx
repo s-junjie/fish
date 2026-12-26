@@ -9,7 +9,7 @@ import { Button } from "../Button";
 import { FloatingWindow } from "../FloatingWindow";
 import { PANEL_FLOAT_INSET } from "../panel-shell-style";
 import { useRefEffect } from "../hooks/lifecycle";
-import { DARK_RING_CLASS } from "../ring-style";
+import { CHROME_DOT_CLASS } from "../chrome-style";
 import { PluginBoundary } from "./PluginBoundary";
 import { AGENT_PLUGIN_ID, loadAgentPlugin, type PluginRuntime } from "./plugin-runtime";
 
@@ -143,7 +143,7 @@ export function McpPanelHost({
             {hasUpdate && (
               <span
                 aria-hidden="true"
-                className={`absolute top-0.5 right-0.5 w-1.5 h-1.5 rounded-full bg-brand pointer-events-none ${DARK_RING_CLASS}`}
+                className={`${CHROME_DOT_CLASS} bg-brand`}
               />
             )}
           </button>

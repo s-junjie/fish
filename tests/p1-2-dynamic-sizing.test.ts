@@ -3,7 +3,7 @@ import { normalizeDesignDocument } from "../src/core/dsl/normalize";
 import { applyCssSpelling } from "../src/core/dsl/css-spelling";
 import { rectToPathData, cornerRadiiXYOf } from "../src/core/geometry/shape-path";
 import { relayoutDocumentTree } from "../src/core/layout/auto-layout";
-import { applyOps } from "../src/core/ops/apply-ops";
+import { applyOps } from "../src/plugins/_shared/agent-core/ops/apply-ops";
 import type { DesignDocument, FrameElement, RectElement } from "../src/core/dsl/types";
 
 function docWith(children: unknown[], variables?: Record<string, unknown>) {

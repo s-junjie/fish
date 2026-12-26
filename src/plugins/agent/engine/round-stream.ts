@@ -2,10 +2,16 @@ import type { DesignDocument } from "../../../core/dsl/types";
 import type { PluginTransactionHandle } from "../../../core/plugins/plugin-contract";
 import type { DeclaredParentMap } from "../../_shared/agent-core/flat-dsl";
 import type { ByokConfig } from "../storage";
-import { streamChatCompletion, type AdapterMessage, type StreamCompletionResult, type TokenUsage } from "../transport/adapters";
+import {
+  streamChatCompletion,
+  type StreamCompletionResult,
+  type TokenUsage,
+  type ToolSchema
+} from "../transport/adapters";
 import {
   isContextOverflowError,
   isImageLimitError,
+  measureContextTokens,
   offloadOldestPreviewImages,
   runCompactionIfNeeded,
   type TokenAnchor
@@ -13,6 +19,7 @@ import {
 import { FlatDslStreamScanner, previewStreamedDslBlocks, type StreamedDslBlock } from "./stream-dsl";
 import { extractStreamingDslArg, scanRawDslBlocks } from "./stream-dsl-arg";
 import { AGENT_TOOLS } from "./tools";
+import { toWireMessages, type TranscriptMessage } from "./transcript";
 
 export interface RoundStreamLive {
   thinking?: string;
@@ -24,7 +31,8 @@ export async function executeRoundStream(opts: {
   config: ByokConfig;
   model: string;
   systemPrompt: string;
-  messages: AdapterMessage[];
+  messages: TranscriptMessage[];
+  tools?: ToolSchema[];
   cacheRequestFields: {
     cacheKey: string;
     longCacheRetention?: boolean;
@@ -36,18 +44,22 @@ export async function executeRoundStream(opts: {
   contextWindow: number;
   overheadTokens: number;
   tokenAnchor?: TokenAnchor;
+  sharedPrefixMessageIndex?: number;
   currentDoc: DesignDocument;
   pendingParents?: DeclaredParentMap;
+  allowTextDslFences?: boolean;
   tx: PluginTransactionHandle | null;
   signal: AbortSignal;
   onTextDelta: (delta: string) => void;
   onThinkingDelta: (delta: string) => void;
+  onToolCallDelta?: () => void;
   onLiveChange: (live: RoundStreamLive) => void;
   onStreamDoc: (doc: DesignDocument) => void;
   onCompaction: (stage: "summary" | "prune" | "none", usage: TokenUsage | undefined, nextAllowedAt: number) => void;
   onImageOffload: () => void;
 }): Promise<{ turn: StreamCompletionResult; streamPreviewDoc: DesignDocument }> {
-  const dslScanner = new FlatDslStreamScanner();
+  const activeTools = opts.tools ?? AGENT_TOOLS;
+  const dslScanner = opts.allowTextDslFences ? new FlatDslStreamScanner() : null;
   let streamPreviewDoc = opts.currentDoc;
   let lastLiveTool: string | undefined;
   let lastLiveOps: number | undefined;
@@ -117,9 +129,14 @@ export async function executeRoundStream(opts: {
           apiKey: opts.config.apiKey,
           model: opts.model,
           systemPrompt: opts.systemPrompt,
-          messages: opts.messages,
-          tools: AGENT_TOOLS,
+          messages: toWireMessages(opts.messages),
+          tools: activeTools,
           ...opts.cacheRequestFields,
+          contextWindow: opts.contextWindow,
+          estimatedInputTokens: measureContextTokens(opts.messages, opts.tokenAnchor, opts.overheadTokens),
+          ...(opts.sharedPrefixMessageIndex !== undefined
+            ? { sharedPrefixMessageIndex: opts.sharedPrefixMessageIndex }
+            : {}),
           turnSeq: opts.turnNumber,
           ...(opts.config.reasoningReplay ? { reasoningReplay: opts.config.reasoningReplay } : {}),
           ...(opts.config.extendedThinking ? { thinking: true } : {}),
@@ -128,6 +145,7 @@ export async function executeRoundStream(opts: {
         },
         (delta) => {
           opts.onTextDelta(delta);
+          if (!dslScanner) return;
           dslScanner.feed(delta);
           const closed = dslScanner.takeClosedFences();
           if (closed.length > 0) {
@@ -141,6 +159,7 @@ export async function executeRoundStream(opts: {
           }
         },
         (toolName, argsBuffer) => {
+          opts.onToolCallDelta?.();
           let editCanvasOps: number | undefined;
           if (toolName === "edit_canvas") {
             const isNewCall =
@@ -197,11 +216,12 @@ export async function executeRoundStream(opts: {
           messages: opts.messages,
           config: opts.config,
           systemPrompt: opts.systemPrompt,
-          tools: AGENT_TOOLS,
+          tools: activeTools,
           contextWindow: opts.contextWindow,
           anchor: opts.tokenAnchor,
           overheadTokens: opts.overheadTokens,
-          cacheKey: opts.sessionId,
+          cacheKey: opts.cacheRequestFields.cacheKey,
+          turnSeq: opts.turnNumber,
           force: true,
           signal: opts.signal
         });

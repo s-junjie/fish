@@ -2,7 +2,15 @@ import type { ChatMessage } from "../storage";
 import type { AdapterMessage, ToolCall } from "../transport/adapters";
 import { toHistoryMessages } from "./context-window";
 
-export type TranscriptSource = "user" | "assistant" | "tool" | "control" | "runtime-context" | "compaction";
+export type TranscriptSource =
+  | "user"
+  | "assistant"
+  | "tool"
+  | "runtime-context"
+  | "tool-preview"
+  | "auto-check"
+  | "control"
+  | "compaction";
 
 export type TranscriptMessage = AdapterMessage & { source?: TranscriptSource };
 
@@ -13,16 +21,29 @@ export interface TranscriptAnchor {
   estimatedTokens: number;
 }
 
+export interface ContextStateSnapshot {
+  lastAgentDocSig: string;
+  lastBriefPageId: string;
+  lastReconSig: string;
+  lastOutlineSig: string;
+  lastSelectionSig: string;
+  lastCommentsSig: string;
+  lastViewportSig?: string;
+  lastElementsSig?: Record<string, string>;
+}
+
 export interface TranscriptState {
   version: 1;
   sessionId: string;
   messages: TranscriptMessage[];
   contextKey?: string;
+  contextState?: ContextStateSnapshot;
   snapshotCount?: number;
   compactions?: number;
   prunes?: number;
   imageOffloads?: number;
   turnCount?: number;
+  toolSetChanges?: number;
   anchor?: TranscriptAnchor;
   migrated?: boolean;
 }
@@ -35,13 +56,14 @@ export function createEmptyTranscript(sessionId = createSessionId()): Transcript
   return { version: 1, sessionId, messages: [] };
 }
 
-export function toStoredTranscriptMessage(m: AdapterMessage, source?: TranscriptSource): TranscriptMessage {
+export function toStoredTranscriptMessage(m: TranscriptMessage, source?: TranscriptSource): TranscriptMessage {
+  const resolvedSource = source ?? m.source;
   if (m.role === "user") {
     return {
       role: "user",
       content: m.content,
       ...(m.images && m.images.length > 0 ? { images: [...m.images] } : {}),
-      ...(source ? { source } : {})
+      ...(resolvedSource ? { source: resolvedSource } : {})
     };
   }
   if (m.role === "assistant") {
@@ -50,7 +72,7 @@ export function toStoredTranscriptMessage(m: AdapterMessage, source?: Transcript
       content: m.content,
       ...(m.toolCalls && m.toolCalls.length > 0 ? { toolCalls: m.toolCalls.map((tc) => ({ ...tc })) } : {}),
       ...(m.meta ? { meta: m.meta } : {}),
-      ...(source ? { source } : {})
+      ...(resolvedSource ? { source: resolvedSource } : {})
     };
     return copy;
   }
@@ -59,12 +81,16 @@ export function toStoredTranscriptMessage(m: AdapterMessage, source?: Transcript
     toolCallId: m.toolCallId,
     name: m.name,
     content: m.content,
-    ...(source ? { source } : {})
+    ...(resolvedSource ? { source: resolvedSource } : {})
   };
 }
 
-export function deriveTranscriptMessages(state: TranscriptState): AdapterMessage[] {
-  return state.messages.map((m) => {
+export function deriveTranscriptMessages(state: TranscriptState): TranscriptMessage[] {
+  return state.messages.map((m) => toStoredTranscriptMessage(m));
+}
+
+export function toWireMessages(messages: readonly TranscriptMessage[]): AdapterMessage[] {
+  return messages.map((m) => {
     if (m.role === "user") {
       return {
         role: "user" as const,
@@ -105,7 +131,7 @@ export function transcriptFromHistory(history: ChatMessage[]): TranscriptState {
 
 export function appendTranscriptMessages(
   state: TranscriptState,
-  additions: Array<{ message: AdapterMessage; source?: TranscriptSource }>,
+  additions: Array<{ message: TranscriptMessage; source?: TranscriptSource }>,
   patch: Partial<Omit<TranscriptState, "version" | "messages">> = {}
 ): TranscriptState {
   return {
@@ -116,12 +142,20 @@ export function appendTranscriptMessages(
   };
 }
 
-export function buildRuntimeSnapshotText(contextJson: string, priorSnapshots: number): string {
+export function buildRuntimeSnapshotText(
+  contextJson: string,
+  priorSnapshots: number,
+  mode: "full" | "delta" | "canvas-delta" = "full"
+): string {
   const intro =
-    priorSnapshots === 0
-      ? "The following information describes your current session:"
-      : "The following information describes your current session. It replaces earlier versions of this context, including any retained in conversation summaries.";
-  return `<system-reminder>\n${intro}\n\n${contextJson}\n</system-reminder>`;
+    mode === "delta"
+      ? "The following delta updates your current session context. It replaces earlier versions of this context for the listed fields."
+      : mode === "canvas-delta"
+        ? "External canvas changes occurred since your last turn. It replaces earlier versions of this context for the listed nodes."
+        : priorSnapshots === 0
+          ? "The following information describes your current session:"
+          : "The following information describes your current session. It replaces earlier versions of this context, including any retained in conversation summaries.";
+  return `<system-reminder type="${mode}">\n${intro}\n\n${contextJson}\n</system-reminder>`;
 }
 
 export function isTranscriptState(value: unknown): value is TranscriptState {

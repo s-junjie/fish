@@ -78,7 +78,40 @@ describe("paintFromBackgroundImage", () => {
       100,
       100
     ) as { stops: Array<{ color: string }> };
-    expect(paint.stops.map((s) => s.color)).toEqual(["#FFFFFF", "#00000000"]);
+    expect(paint.stops.map((s) => s.color)).toEqual(["#FFFFFF", "#FFFFFF00"]);
+  });
+
+  it("keeps the RGB channels of a zero-alpha stop instead of turning it transparent black", () => {
+    // A white fade rewritten to `#00000000` darkens every midpoint when the
+    // ramp interpolates, so a soft glow arrives grey-violet.
+    const paint = paintFromBackgroundImage(
+      "radial-gradient(circle, rgba(244, 114, 182, 0.28) 0%, rgba(255, 255, 255, 0) 74%)",
+      200,
+      100
+    ) as { stops: Array<{ color: string }> };
+    expect(paint.stops.map((s) => s.color)).toEqual(["#F472B647", "#FFFFFF00"]);
+  });
+
+  it("sizes an extent-less radial-gradient as farthest-corner like CSS does", () => {
+    // The browser prints `radial-gradient(circle, ...)` without an extent, and
+    // the renderer's missing-rx fallback is 0.75 — a different blob.
+    const paint = paintFromBackgroundImage(
+      "radial-gradient(circle, rgb(255, 0, 0), rgba(255, 0, 0, 0) 74%)",
+      474,
+      321
+    ) as { rx?: number; ry?: number };
+    const r = Math.hypot(474 / 2, 321 / 2);
+    expect(paint.rx).toBeCloseTo(r / 474, 4);
+    expect(paint.ry).toBeCloseTo(r / 321, 4);
+  });
+
+  it("defaults an ellipse with no extent to farthest-corner", () => {
+    const paint = paintFromBackgroundImage("radial-gradient(rgb(255, 0, 0), rgb(0, 0, 255))", 200, 100) as {
+      rx?: number;
+      ry?: number;
+    };
+    expect(paint.rx).toBeCloseTo(Math.SQRT1_2, 4);
+    expect(paint.ry).toBeCloseTo(Math.SQRT1_2, 4);
   });
 
   it("reads a `%` percent-channel stop, which the numeric path threw away", () => {

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { collectFlowEdges, routeFlow } from "../src/core/prototype/flow";
+import { collectFlowEdges, flowArrowGeometry, flowPointAt, routeFlow } from "../src/core/prototype/flow";
 import versions from "../src/core/dsl/versions.json";
 
 const makeDoc = (children: Record<string, unknown>[]) =>
@@ -143,5 +143,69 @@ describe("routeFlow", () => {
     );
     expect(route.x1).toBe(300);
     expect(route.x2).toBe(100);
+  });
+});
+
+const parsePoints = (points: string) =>
+  points.split(" ").map((pair) => pair.split(",").map(Number) as [number, number]);
+
+const parsePathEnd = (d: string) => {
+  const nums = d.match(/-?\d+(?:\.\d+)?/g)!.map(Number);
+  return { x: nums[nums.length - 2], y: nums[nums.length - 1] };
+};
+
+const parsePathControl2 = (d: string) => {
+  const nums = d.match(/-?\d+(?:\.\d+)?/g)!.map(Number);
+  return { x: nums[nums.length - 4], y: nums[nums.length - 3] };
+};
+
+describe("flowArrowGeometry", () => {
+  it("keeps the head on the route axis and trims the curve at the arrow base", () => {
+    const route = routeFlow(
+      { x: 0, y: 0, width: 100, height: 100 },
+      { x: 300, y: 0, width: 100, height: 100 }
+    );
+    const arrow = flowArrowGeometry(route, 20, 5);
+    const [tip, a, b] = parsePoints(arrow.points);
+    expect(tip).toEqual([300, 50]);
+    expect(a).toEqual([280, 55]);
+    expect(b).toEqual([280, 45]);
+    const end = parsePathEnd(arrow.path);
+    expect(end.x).toBeCloseTo(280, 1);
+    expect(end.y).toBeCloseTo(50, 1);
+  });
+
+  it("reshapes the curve so it arrives along the fixed arrow axis when zoomed out", () => {
+    const route = routeFlow(
+      { x: 0, y: 0, width: 100, height: 100 },
+      { x: 300, y: -150, width: 100, height: 100 }
+    );
+    const arrow = flowArrowGeometry(route, 40, 4.8);
+    const [tip, a, b] = parsePoints(arrow.points);
+    expect(tip).toEqual([route.x2, route.y2]);
+    expect(a[0]).toBeCloseTo(b[0], 5);
+    expect(a[0]).toBeCloseTo(route.x2 - 40, 1);
+    expect((a[1] + b[1]) / 2).toBeCloseTo(route.y2, 5);
+    const control2 = parsePathControl2(arrow.path);
+    const end = parsePathEnd(arrow.path);
+    expect(control2.y).toBeCloseTo(route.y2, 1);
+    expect(end.x).toBeCloseTo(a[0], 1);
+    expect(end.y).toBeCloseTo(route.y2, 1);
+  });
+
+  it("shrinks the head with the remaining span instead of overshooting the source", () => {
+    const route = routeFlow(
+      { x: 0, y: 0, width: 10, height: 10 },
+      { x: 20, y: 0, width: 10, height: 10 }
+    );
+    const arrow = flowArrowGeometry(route, 1000, 4.8);
+    const [tip, a, b] = parsePoints(arrow.points);
+    expect(tip).toEqual([20, 5]);
+    const baseX = (a[0] + b[0]) / 2;
+    expect(baseX).toBeCloseTo(12, 1);
+    expect((a[1] + b[1]) / 2).toBeCloseTo(5, 5);
+    const end = parsePathEnd(arrow.path);
+    expect(end.x).toBeCloseTo(baseX, 1);
+    expect(end.y).toBeCloseTo(5, 1);
   });
 });

@@ -190,9 +190,16 @@ function diffOverridable(before: DesignElement, after: DesignElement): Component
       out.push({ targetId: "", property: prop, value: b?.length ? b : [] });
       continue;
     }
+    if (prop === "opacity") {
+      const a = (before as { opacity?: number }).opacity ?? 1;
+      const b = (after as { opacity?: number }).opacity ?? 1;
+      if (a === b) continue;
+      out.push({ targetId: "", property: prop, value: b });
+      continue;
+    }
     const a = prop === "strokes" ? effectiveStrokes(before) : (before as any)[prop];
     const b = prop === "strokes" ? effectiveStrokes(after) : (after as any)[prop];
-    if (!a && !b) continue;
+    if (a == null && b == null) continue;
     if (a === b || deepEqual(a, b)) continue;
     out.push({ targetId: "", property: prop, value: b });
   }

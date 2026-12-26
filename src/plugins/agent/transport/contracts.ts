@@ -43,8 +43,11 @@ export interface StreamCompletionRequest {
   messages: AdapterMessage[];
   tools: ToolSchema[];
   maxTokens?: number;
+  contextWindow?: number;
+  estimatedInputTokens?: number;
   cacheKey?: string;
   longCacheRetention?: boolean;
+  sharedPrefixMessageIndex?: number;
   promptCacheKeyMode?: "auto" | "always" | "never";
   reasoningReplay?: "auto" | "always" | "never";
   thinking?: boolean;

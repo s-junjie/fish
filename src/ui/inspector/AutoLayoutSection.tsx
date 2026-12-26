@@ -1,8 +1,6 @@
 import { AutoLayout, DesignElement, DesignDocument, FrameElement, PolygonElement } from "../../core/dsl/types";
 import { getActivePage } from "../../core/dsl/document-ops";
 import { applyAutoLayout } from "../../core/compile";
-import { elementAABB } from "../../core/geometry/element-bounds";
-import { inferGap } from "../../core/geometry/smart-spacing";
 import { findParentById, isContainer, isSectionElement } from "../../core/geometry/tree-ops";
 import { ScrubInput } from "../ScrubInput";
 import { AlignmentPicker } from "./AlignmentPicker";
@@ -18,7 +16,8 @@ import { ScrollOverflowControl } from "./ScrollOverflowControl";
 import { fitFrameInDocument, frameFitRefusal, FRAME_FIT_REFUSALS } from "../../core/interactions/frame-fit";
 import { SUB_LABEL_CLASS } from "../label-tier";
 import { ROW_SPREAD_CLASS } from "../row-style";
-import { alignSelfOf, isInFlow, layoutOf, toCssLine, withLayout } from "../../core/dsl/layout-flat";
+import { alignSelfOf, layoutOf, toCssLine, withLayout } from "../../core/dsl/layout-flat";
+import { switchFrameLayoutMode } from "./layout-mode-switch";
 
 type AlignSelf = NonNullable<AutoLayout["align"]>;
 
@@ -241,58 +240,7 @@ export function AutoLayoutSection({
 
   const switchLayoutMode = (m: LayoutMode) => {
     if (m === layoutMode) return;
-    onMutate((el) => {
-      const target = el as FrameElement;
-      const cur = layoutOf(target);
-      if (m === "free") {
-        const next = withLayout(target, undefined);
-        if (next.sizing) {
-          const nextSizing = { ...next.sizing };
-          delete nextSizing.width;
-          delete nextSizing.height;
-          if (Object.keys(nextSizing).length === 0) delete (next as any).sizing;
-          else next.sizing = nextSizing;
-        }
-        return next;
-      }
-      const hasChildren = (target.children || []).length > 0;
-      const nextSizing = target.sizing ? { ...target.sizing } : {};
-      if (!cur && hasChildren) {
-        if (!nextSizing.width) nextSizing.width = "fit-content";
-        if (!nextSizing.height) nextSizing.height = "fit-content";
-      }
-      const sizedBase = (Object.keys(nextSizing).length > 0 ? { ...target, sizing: nextSizing } : { ...target }) as FrameElement;
-      if (m === "vertical" || m === "horizontal") {
-        const dir = m === "vertical" ? ("column" as const) : ("row" as const);
-        if (!cur || cur.mode !== "flex") {
-          const gap = !cur
-            ? inferGap((target.children || []).filter(isInFlow).map(elementAABB)) ?? 16
-            : cur.columnGap ?? cur.rowGap ?? cur.gap ?? 16;
-          return applyAutoLayout(withLayout(sizedBase, {
-            mode: "flex" as const,
-            direction: dir,
-            gap,
-            ...(cur?.padding !== undefined
-              ? { padding: cur.padding }
-              : { padding: [0, 0, 0, 0] as PadTuple }),
-            justify: "start" as const,
-            align: "start" as const
-          }));
-        }
-        return applyAutoLayout(withLayout(target, { ...cur, direction: dir }));
-      }
-      if (cur?.mode === "grid") return target;
-      return applyAutoLayout(withLayout(sizedBase, {
-        mode: "grid" as const,
-        ...(cur?.gap !== undefined ? { gap: cur.gap } : {}),
-        ...(cur?.padding !== undefined ? { padding: cur.padding } : {}),
-        columns: cur?.columns ?? 2,
-        columnGap: cur?.columnGap ?? cur?.gap ?? 16,
-        rowGap: cur?.rowGap ?? cur?.gap ?? 16,
-        cellAlign: cur?.cellAlign ?? "stretch",
-        placement: cur?.placement ?? "row"
-      }));
-    }, true);
+    onMutate((el) => switchFrameLayoutMode(el as FrameElement, m), true);
   };
 
   if (!isContainerEl && !parent && !isPolygon && !showSize) return null;

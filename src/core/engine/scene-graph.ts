@@ -19,6 +19,14 @@ import { elementPivot, elementTransformMatrix } from "../geometry/transforms";
 import { identityMatrix, invert, Matrix2D, multiply, translation } from "../geometry/matrix";
 import { transformBoundsToAABB } from "../geometry/bounds";
 import { getShapeLocalPath } from "../geometry/gradient-utils";
+import {
+  clampRectToClips,
+  computeMaskOpaqueRect,
+  containerOnlyNeedsDropShadowGroup,
+  descendantsFitInsideOpaqueBox,
+  hasOpaqueCoverageFill,
+  maxLayerBlurMargin
+} from "./scene-bounds-helpers";
 import { compileBooleanElement } from "../geometry/boolean-compile";
 import { resolveInstanceShapePath } from "../geometry/shape-path";
 import { visibleVariants } from "../layout/component-set";
@@ -58,6 +66,10 @@ export interface ClipStep {
   pathD: string;
   width: number;
   height: number;
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
 }
 
 export interface MaskBinding {
@@ -72,6 +84,7 @@ export interface MaskBinding {
   mode?: "alpha" | "luminance";
   isSimpleClip: boolean;
   isZeroAlpha: boolean;
+  opaqueRect?: SceneRect | null;
 }
 
 export interface SceneRect {
@@ -419,8 +432,6 @@ export function compileRenderScene(
               ? instanceContent.children
               : null;
       const hasChildren = Boolean(containerChildren && containerChildren.length > 0);
-      const needsGroupLayer = tilted || (hasChildren && containerNeedsGroupLayer(opacity, blendMode, el.adjust, effects));
-
       const nodeIsMask = parentIsMask || Boolean(el.isMask);
       const effectiveOpacity = parentOpacity * opacity;
       const nodeMasks = el.isMask
@@ -428,12 +439,38 @@ export function compileRenderScene(
         : activeMask
           ? [...parentMasks, activeMask]
           : parentMasks;
+      const hasNewNonClipMask = Boolean(
+        !el.isMask && activeMask && !activeMask.isSimpleClip && !activeMask.isZeroAlpha
+      );
+      const isClippedContainer =
+        (isFrameLike && el.type !== "componentSet" && clipsContent(el)) ||
+        (el.type === "instance" && clipsAxes(resolveOverflow(el as InstanceElement, instanceBox ?? null)));
+      const dropShadowOnlyGroup =
+        hasChildren &&
+        !tilted &&
+        !hasNewNonClipMask &&
+        containerOnlyNeedsDropShadowGroup(opacity, blendMode, el.adjust, effects);
+      const opaqueSelfFill = dropShadowOnlyGroup && Boolean(shapePathD) && hasOpaqueCoverageFill(fills);
+      const canSkipDropShadowGroupUpfront = dropShadowOnlyGroup && opaqueSelfFill && isClippedContainer;
+      let needsGroupLayer =
+        tilted ||
+        (hasChildren &&
+          (hasNewNonClipMask ||
+            (!canSkipDropShadowGroupUpfront && containerNeedsGroupLayer(opacity, blendMode, el.adjust, effects))));
 
       const nodeIndex = nodes.length;
-      const paintMinX = worldAABB.x - worldPad;
-      const paintMinY = worldAABB.y - worldPad;
-      const paintMaxX = worldAABB.x + worldAABB.width + worldPad;
-      const paintMaxY = worldAABB.y + worldAABB.height + worldPad;
+      let paintMinX = worldAABB.x - worldPad;
+      let paintMinY = worldAABB.y - worldPad;
+      let paintMaxX = worldAABB.x + worldAABB.width + worldPad;
+      let paintMaxY = worldAABB.y + worldAABB.height + worldPad;
+      const groupBlurMargin = needsGroupLayer ? maxLayerBlurMargin(effects, scaleEstimate) : 0;
+      if (parentClips.length > 0) {
+        const clamped = clampRectToClips(paintMinX, paintMinY, paintMaxX, paintMaxY, parentClips, groupBlurMargin);
+        paintMinX = clamped.minX;
+        paintMinY = clamped.minY;
+        paintMaxX = clamped.maxX;
+        paintMaxY = clamped.maxY;
+      }
 
       const node: RenderNode = {
         index: nodeIndex,
@@ -490,7 +527,20 @@ export function compileRenderScene(
       if (isFrameLike && containerChildren && containerChildren.length > 0) {
         const clipped = el.type !== "componentSet" && clipsContent(el);
         const childClips = clipped && shapePathD
-          ? [...parentClips, { worldMatrix, invMatrix, pathD: shapePathD, width: boxW, height: boxH }]
+          ? [
+              ...parentClips,
+              {
+                worldMatrix,
+                invMatrix,
+                pathD: shapePathD,
+                width: boxW,
+                height: boxH,
+                minX: worldAABB.x,
+                minY: worldAABB.y,
+                maxX: worldAABB.x + worldAABB.width,
+                maxY: worldAABB.y + worldAABB.height
+              }
+            ]
           : parentClips;
         const sx = (el as { scrollX?: number }).scrollX || 0;
         const sy = (el as { scrollY?: number }).scrollY || 0;
@@ -535,7 +585,20 @@ export function compileRenderScene(
         const inst = el as InstanceElement;
         const clipped = clipsAxes(resolveOverflow(inst, instanceBox ?? null));
         const childClips = clipped && shapePathD
-          ? [...parentClips, { worldMatrix, invMatrix, pathD: shapePathD, width: boxW, height: boxH }]
+          ? [
+              ...parentClips,
+              {
+                worldMatrix,
+                invMatrix,
+                pathD: shapePathD,
+                width: boxW,
+                height: boxH,
+                minX: worldAABB.x,
+                minY: worldAABB.y,
+                maxX: worldAABB.x + worldAABB.width,
+                maxY: worldAABB.y + worldAABB.height
+              }
+            ]
           : parentClips;
         const sx = (inst.scrollX !== undefined ? inst.scrollX : instanceBox?.scrollX) || 0;
         const sy = (inst.scrollY !== undefined ? inst.scrollY : instanceBox?.scrollY) || 0;
@@ -580,6 +643,18 @@ export function compileRenderScene(
 
       node.subtreeEndIndex = nodes.length - 1;
 
+      if (
+        needsGroupLayer &&
+        dropShadowOnlyGroup &&
+        opaqueSelfFill &&
+        !isClippedContainer &&
+        node.subtreeEndIndex > nodeIndex &&
+        descendantsFitInsideOpaqueBox(node, nodes, el, instanceBox)
+      ) {
+        needsGroupLayer = false;
+        node.needsGroupLayer = false;
+      }
+
       if (needsGroupLayer && node.subtreeEndIndex > nodeIndex) {
         let gMinX = node.paintMinX;
         let gMinY = node.paintMinY;
@@ -592,10 +667,21 @@ export function compileRenderScene(
           if (desc.paintMaxX > gMaxX) gMaxX = desc.paintMaxX;
           if (desc.paintMaxY > gMaxY) gMaxY = desc.paintMaxY;
         }
-        node.paintMinX = gMinX - worldPad;
-        node.paintMinY = gMinY - worldPad;
-        node.paintMaxX = gMaxX + worldPad;
-        node.paintMaxY = gMaxY + worldPad;
+        let nextMinX = gMinX - worldPad;
+        let nextMinY = gMinY - worldPad;
+        let nextMaxX = gMaxX + worldPad;
+        let nextMaxY = gMaxY + worldPad;
+        if (parentClips.length > 0) {
+          const clamped = clampRectToClips(nextMinX, nextMinY, nextMaxX, nextMaxY, parentClips, groupBlurMargin);
+          nextMinX = clamped.minX;
+          nextMinY = clamped.minY;
+          nextMaxX = clamped.maxX;
+          nextMaxY = clamped.maxY;
+        }
+        node.paintMinX = nextMinX;
+        node.paintMinY = nextMinY;
+        node.paintMaxX = nextMaxX;
+        node.paintMaxY = nextMaxY;
       }
 
       const paintRect: SceneRect = {
@@ -1094,6 +1180,10 @@ function buildMaskBinding(
     Boolean(maskPathD) &&
     !(hasChildren && fills.length === 0);
 
+  const opaqueRect = isSimpleClip || isZeroAlpha
+    ? null
+    : computeMaskOpaqueRect(el, worldMatrix, boxW, boxH, fills, opacity, mode, invertFlag, hasBlur, hasChildren);
+
   return {
     maskNodeIndex,
     maskPathD,
@@ -1105,7 +1195,8 @@ function buildMaskBinding(
     invert: invertFlag,
     mode,
     isSimpleClip,
-    isZeroAlpha
+    isZeroAlpha,
+    opaqueRect
   };
 }
 

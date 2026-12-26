@@ -1,7 +1,8 @@
 export const DB_NAME = "fish-agent";
-export const DB_VERSION = 5;
+export const DB_VERSION = 6;
 export const STORE_CONFIG = "config";
 export const STORE_THREADS = "threads";
+export const STORE_SESSIONS = "sessions";
 export const STORE_LOGS = "logs";
 export const STORE_IMAGES = "thread-images";
 export const STORE_VAULT = "vault";
@@ -18,6 +19,10 @@ export function openAgentDb(): Promise<IDBDatabase | null> {
       }
       if (!db.objectStoreNames.contains(STORE_THREADS)) {
         db.createObjectStore(STORE_THREADS, { keyPath: "fileId" });
+      }
+      if (!db.objectStoreNames.contains(STORE_SESSIONS)) {
+        const store = db.createObjectStore(STORE_SESSIONS, { keyPath: "sessionId" });
+        store.createIndex("by_fileId", "fileId", { unique: false });
       }
       if (!db.objectStoreNames.contains(STORE_LOGS)) {
         db.createObjectStore(STORE_LOGS, { keyPath: "id" });
@@ -50,6 +55,21 @@ export function txGetAll<T>(db: IDBDatabase, store: string): Promise<T[]> {
   return new Promise((resolve, reject) => {
     const tx = db.transaction(store, "readonly");
     const req = tx.objectStore(store).getAll();
+    req.onsuccess = () => resolve((req.result as T[]) ?? []);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+export function txGetAllByIndex<T>(
+  db: IDBDatabase,
+  store: string,
+  indexName: string,
+  key: IDBValidKey
+): Promise<T[]> {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(store, "readonly");
+    const idx = tx.objectStore(store).index(indexName);
+    const req = idx.getAll(key);
     req.onsuccess = () => resolve((req.result as T[]) ?? []);
     req.onerror = () => reject(req.error);
   });

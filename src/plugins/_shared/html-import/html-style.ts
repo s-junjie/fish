@@ -49,6 +49,7 @@ export interface BorderWidths {
   left: number;
   uniform: boolean;
   color: string | null;
+  opacity?: number;
 }
 
 export interface VisualStyle {
@@ -56,6 +57,7 @@ export interface VisualStyle {
   textFills?: PaintStack;
   stroke?: Stroke;
   borderRadius?: CornerRadius;
+  borderRadiusY?: CornerRadius;
   effects?: Effect[];
   adjust?: ColorFilter;
   opacity?: number;
@@ -103,7 +105,10 @@ export function borderWidthsOf(cs: CSSStyleDeclaration): BorderWidths {
   const colours = SIDES.map((side) => parseCssColor(sideValue(cs, side, "color")));
   const drawn = widths.map((w, i) => (w > 0 ? i : -1)).filter((i) => i >= 0);
   const drawnWidths = drawn.map((i) => widths[i]);
-  const drawnColours = drawn.map((i) => colours[i]?.color ?? null);
+  const drawnColours = drawn.map((i) => colours[i]);
+  const sameColour = (a: (typeof drawnColours)[number], b: (typeof drawnColours)[number]): boolean =>
+    (a?.color ?? null) === (b?.color ?? null) && (a?.opacity ?? 1) === (b?.opacity ?? 1);
+  const first = drawnColours[0];
   return {
     top: widths[0],
     right: widths[1],
@@ -112,8 +117,9 @@ export function borderWidthsOf(cs: CSSStyleDeclaration): BorderWidths {
     uniform:
       drawn.length === SIDES.length &&
       drawnWidths.every((w) => Math.abs(w - drawnWidths[0]) < 1e-6) &&
-      drawnColours.every((c) => c === drawnColours[0]),
-    color: drawnColours[0] ?? null
+      drawnColours.every((c) => sameColour(c, first)),
+    color: first?.color ?? null,
+    ...(first?.opacity !== undefined ? { opacity: first.opacity } : {})
   };
 }
 
@@ -155,13 +161,22 @@ function strokeFrom(
 
   const style = borderStyleOf(cs, widths, sink);
   const tokenId = strokeTokenOf(cs, border, tokens);
+  const opacity = border.opacity !== undefined ? { opacity: border.opacity } : {};
 
   if (border.uniform) {
-    return { color: border.color, width: Math.max(...widths), align: "inside", style, ...(tokenId ? { tokenId } : {}) };
+    return {
+      color: border.color,
+      width: Math.max(...widths),
+      align: "inside",
+      style,
+      ...opacity,
+      ...(tokenId ? { tokenId } : {})
+    };
   }
 
-  const drawnColours = SIDES.map((side, i) => (widths[i] > 0 ? parseCssColor(sideValue(cs, side, "color"))?.color ?? null : null)).filter(Boolean);
-  if (new Set(drawnColours).size > 1) {
+  const drawnColours = SIDES.map((side, i) => (widths[i] > 0 ? parseCssColor(sideValue(cs, side, "color")) : null)).filter(Boolean);
+  const drawnKeys = new Set(drawnColours.map((c) => `${c!.color}|${c!.opacity ?? 1}`));
+  if (drawnKeys.size > 1) {
     sink("border-color", SIDES.map((s) => sideValue(cs, s, "color")).join(" "));
   }
   return {
@@ -169,6 +184,7 @@ function strokeFrom(
     width: Math.max(...widths),
     align: "inside",
     style,
+    ...opacity,
     ...(tokenId ? { tokenId } : {}),
     side: "custom",
     sides: {
@@ -189,17 +205,29 @@ function radiusLength(raw: string, basis: number): number | undefined {
   return Math.max(0, n);
 }
 
+interface CornerRadii {
+  x: CornerRadius;
+  y?: CornerRadius;
+}
+
+function cornerRadiiOf(corners: readonly number[]): CornerRadius {
+  if (corners.every((r) => Math.abs(r - corners[0]) < 1e-6)) return corners[0];
+  return corners as [number, number, number, number];
+}
+
 function radiusFrom(
   cs: CSSStyleDeclaration,
   box: { width: number; height: number },
   sink: UnmappedSink
-): CornerRadius | undefined {
+): CornerRadii | undefined {
   const keys = ["border-top-left-radius", "border-top-right-radius", "border-bottom-right-radius", "border-bottom-left-radius"];
-  const corners: number[] = [];
+  const xs: number[] = [];
+  const ys: number[] = [];
   for (const key of keys) {
     const raw = cs.getPropertyValue(key).trim();
     if (!raw) {
-      corners.push(0);
+      xs.push(0);
+      ys.push(0);
       continue;
     }
     const parts = raw.split(/\s+/);
@@ -209,15 +237,17 @@ function radiusFrom(
       sink("border-radius", raw);
       return undefined;
     }
-    if (Math.abs(horizontal - vertical) > 0.5) {
-      sink("border-radius", raw);
-      return undefined;
-    }
-    corners.push(horizontal);
+    xs.push(horizontal);
+    ys.push(vertical);
   }
-  if (corners.every((r) => r === 0)) return undefined;
-  if (corners.every((r) => Math.abs(r - corners[0]) < 1e-6)) return corners[0];
-  return corners as [number, number, number, number];
+  if (xs.every((r) => r === 0) && ys.every((r) => r === 0)) return undefined;
+  const x = cornerRadiiOf(xs);
+  const y = cornerRadiiOf(ys);
+  const same =
+    typeof x === "number" && typeof y === "number"
+      ? Math.abs(x - y) < 1e-6
+      : JSON.stringify(x) === JSON.stringify(y);
+  return same ? { x } : { x, y };
 }
 
 function effectsFrom(
@@ -434,9 +464,10 @@ export function visualStyleOf(
   if (stroke) style.stroke = stroke;
   const radius = radiusFrom(cs, box, sink);
   if (radius !== undefined) {
-    style.borderRadius = radius;
-    if (typeof radius === "number" && tokens) {
-      const tokenId = tokens.number(["border-radius", "border-top-left-radius"], radius);
+    style.borderRadius = radius.x;
+    if (radius.y !== undefined) style.borderRadiusY = radius.y;
+    if (typeof radius.x === "number" && tokens) {
+      const tokenId = tokens.number(["border-radius", "border-top-left-radius"], radius.x);
       if (tokenId) style.tokenBindings = { ...style.tokenBindings, borderRadius: tokenId };
     }
   }

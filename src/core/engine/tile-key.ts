@@ -22,8 +22,8 @@ export function tileKey(lod: number, tx: number, ty: number): string {
 
 export function lodForZoom(zoom: number, dpr: number): number {
   const effective = Math.max(0.01, zoom * dpr);
-  const raw = Math.ceil(Math.log2(effective));
-  return Math.max(MIN_LOD, Math.min(MAX_LOD, raw));
+  const raw = Math.ceil(Math.log2(effective) - 0.15);
+  return Math.max(MIN_LOD, Math.min(MAX_LOD, raw)) || 0;
 }
 
 export function lodScale(lod: number): number {

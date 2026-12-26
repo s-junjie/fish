@@ -13,11 +13,7 @@ import {
   computeMediaLayerSplit,
   EmbeddedMediaOverlay
 } from "./EmbeddedMediaOverlay";
-import {
-  CanvasChromeAndSpecialOverlay,
-  collectOverlayHiddenIds,
-  collectPromotedOverlayIds
-} from "./CanvasChromeAndSpecialOverlay";
+import { CanvasChromeAndSpecialOverlay } from "./CanvasChromeAndSpecialOverlay";
 import { InlineTextEditOverlay } from "./InlineTextEditOverlay";
 import { CanvasOverlays } from "./CanvasOverlays";
 import { tidyBadgeReach } from "./SmartSelectionOverlay";
@@ -26,7 +22,7 @@ import type { MarqueeRect } from "../hooks/useCanvasGestures";
 import type { CropCorner, CropHandle } from "../../core/geometry/image-crop";
 import { imageCropTarget } from "../hooks/image-crop-edit";
 import { useSignalValue } from "../hooks/useSignalValue";
-import { activeMediaId, canvasElementDragging, canvasGestureArmed } from "../workspace-state";
+import { activeMediaId, canvasElementDragging, canvasGestureArmed, ctxScrubbing } from "../workspace-state";
 import { MeasureResult } from "../../core/geometry/measure-guides";
 import { LIVE_CHROME_SELECTOR } from "../../core/chrome-markers";
 import { documentNeedsFilterLod } from "./filter-lod-presence";
@@ -52,6 +48,7 @@ import { resolveSlide } from "../../core/presentation/slide";
 import { layoutOf } from "../../core/dsl/layout-flat";
 import { isSlideHost } from "../../core/dsl/slide";
 import { CommentsOverlay, type CommentsOverlayProps } from "./CommentsOverlay";
+import { AgentCursorOverlay } from "./AgentCursorOverlay";
 import { useCanvasFileDrop } from "../hooks/useCanvasFileDrop";
 import { applyPreviewElementState, type ElementEditState } from "../../core/prototype/element-states";
 import { enterPage } from "../../core/assets/render-uri";
@@ -510,6 +507,9 @@ const [hitZoomAtMount] = useState(zoom);
   const useCanvasEngine = true;
   const isDraggingElement = useSignalValue(canvasElementDragging);
   const isGestureArmed = useSignalValue(canvasGestureArmed);
+  const isScrubbing = useSignalValue(ctxScrubbing);
+  const isVideoGesturing =
+    !isCanvasOnlyView && (isViewportGesturing || isDraggingElement || isGestureArmed || isScrubbing);
   const activeMedia = useSignalValue(activeMediaId);
 
   const staleActiveMedia =
@@ -555,19 +555,6 @@ const [hitZoomAtMount] = useState(zoom);
   );
   renderSceneRef.current = renderScene;
 
-  const promotedOverlayIds = useMemo(
-    () => (useCanvasEngine && !presentActive ? collectPromotedOverlayIds(renderScene) : null),
-    [useCanvasEngine, presentActive, renderScene]
-  );
-
-  const specialSvgIds = useMemo(
-    () =>
-      useCanvasEngine && !presentActive
-        ? collectOverlayHiddenIds(stageElements, doc, renderScene, promotedOverlayIds)
-        : null,
-    [useCanvasEngine, presentActive, stageElements, doc, renderScene, promotedOverlayIds]
-  );
-
   const mediaSplit = useMemo(() => {
     if (!useCanvasEngine || presentActive || !renderScene || !renderScene.hasMediaNodes) return null;
     const mounted = collectMountedMediaIds(stageElements, doc, {
@@ -575,6 +562,7 @@ const [hitZoomAtMount] = useState(zoom);
       zoom: isCanvasOnlyView ? 1 : settledZoom,
       selectedIds,
       interactiveMediaId,
+      isGesturing: isVideoGesturing,
       viewportBox
     });
     return computeMediaLayerSplit(renderScene, mounted);
@@ -588,24 +576,13 @@ const [hitZoomAtMount] = useState(zoom);
     settledZoom,
     selectedIds,
     interactiveMediaId,
+    isVideoGesturing,
     viewportBox
   ]);
 
-  const baseHiddenIds = useMemo(() => {
-    if (!mediaSplit) return specialSvgIds;
-    if (!specialSvgIds || specialSvgIds.size === 0) return mediaSplit.aboveMediaIds;
-    const merged = new Set<string>(specialSvgIds);
-    for (const id of mediaSplit.aboveMediaIds) merged.add(id);
-    return merged;
-  }, [specialSvgIds, mediaSplit]);
+  const baseHiddenIds = mediaSplit ? mediaSplit.aboveMediaIds : null;
 
-  const overlayHiddenIds = useMemo(() => {
-    if (!mediaSplit) return null;
-    if (!specialSvgIds || specialSvgIds.size === 0) return mediaSplit.belowAndMediaIds;
-    const merged = new Set<string>(specialSvgIds);
-    for (const id of mediaSplit.belowAndMediaIds) merged.add(id);
-    return merged;
-  }, [specialSvgIds, mediaSplit]);
+  const overlayHiddenIds = mediaSplit ? mediaSplit.belowAndMediaIds : null;
 
   const dragExcludedIds = useMemo(() => {
     if (!isDraggingElement || !renderScene || selectedIds.size === 0 || selectedIds.size > 32) {
@@ -616,14 +593,11 @@ const [hitZoomAtMount] = useState(zoom);
       const node = renderScene.byId.get(id);
       if (!node) continue;
       for (let k = node.index; k <= node.subtreeEndIndex; k++) {
-        const nid = renderScene.nodes[k].id;
-        if (!specialSvgIds || !specialSvgIds.has(nid)) {
-          out.add(nid);
-        }
+        out.add(renderScene.nodes[k].id);
       }
     }
     return out.size > 0 ? out : null;
-  }, [isDraggingElement, renderScene, selectedIds, specialSvgIds]);
+  }, [isDraggingElement, renderScene, selectedIds]);
 
 const editingPathShapeMatrix = useMemo(
     () => (editingPathElement ? worldShapeMatrixOf(doc, editingPathElement) : null),
@@ -812,6 +786,7 @@ useLayoutEffect(() => {
           setSelectedIds={setSelectedIds}
           activeTool={activeTool}
           interactiveMediaId={interactiveMediaId}
+          isGesturing={isVideoGesturing}
           canvasContainerRef={canvasContainerRef}
           onEmbedWheel={onWheel}
           onElementMouseDown={onElementMouseDown}
@@ -880,7 +855,6 @@ useLayoutEffect(() => {
               doc={doc}
               docRef={docRef}
               scene={renderScene}
-              promotedIds={promotedOverlayIds}
               zoom={settledZoom}
               tiltGesture={tiltGesture}
               viewportBox={viewportBox}
@@ -1028,6 +1002,7 @@ useLayoutEffect(() => {
           }
         />
       )}
+      {!isCanvasOnlyView && !presentActive && <AgentCursorOverlay doc={doc} pan={pan} zoom={zoom} />}
     </div>
   );
 }

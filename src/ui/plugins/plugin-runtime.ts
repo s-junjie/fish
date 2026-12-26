@@ -1,11 +1,13 @@
 import { batch, signal } from "@preact/signals";
 import { openPlugin } from "../../core/plugins/loader";
 import type { PluginManifest, PluginModule, PluginPlacement } from "../../core/plugins/manifest";
-import type { PluginHandoff } from "../../core/plugins/plugin-contract";
+import type {
+  AgentPresenceItem,
+  PluginHandoff
+} from "../../core/plugins/plugin-contract";
 import { inspectorTab } from "../inspector/inspector-tab";
 
 export const AGENT_PLUGIN_ID = "fish.agent";
-const AGENT_PLACEMENT_KEY = "fish:agent-placement";
 
 function readStoredAgentPlacement(): { value: PluginPlacement; explicit: boolean } {
   return { value: "floating", explicit: false };
@@ -28,6 +30,32 @@ export const agentPanelOpen = signal<boolean>(false);
 export const mcpPanelOpen = signal<boolean>(false);
 export const agentPlacement = signal<PluginPlacement>(readStoredAgentPlacement().value);
 export const agentPendingHandoff = signal<PluginHandoff | null>(null);
+export const agentPresence = signal<readonly AgentPresenceItem[]>([]);
+export const agentWindowWide = signal<boolean>(false);
+
+const presenceSelectListeners = new Set<(sessionId: string, workerId: string) => void>();
+
+export function setAgentPresence(items: readonly AgentPresenceItem[]): void {
+  agentPresence.value = items;
+}
+
+export function setAgentWindowWide(wide: boolean): void {
+  agentWindowWide.value = wide;
+}
+
+export function selectAgentPresence(sessionId: string, workerId: string): void {
+  openAgentPanel();
+  for (const cb of presenceSelectListeners) cb(sessionId, workerId);
+}
+
+export function subscribeSelectAgentPresence(
+  cb: (sessionId: string, workerId: string) => void
+): () => void {
+  presenceSelectListeners.add(cb);
+  return () => {
+    presenceSelectListeners.delete(cb);
+  };
+}
 
 let requested: string | null = null;
 let openSeq = 0;

@@ -92,6 +92,8 @@ editingPathElement: PathElement | null;
   redo: () => void;
   beginTransaction: () => PluginTransactionHandle;
   setPreviewDoc: (doc: DesignDocument | null) => void;
+  setRunPreview?: (runId: string, doc: DesignDocument | null) => void;
+  commitScopedOps?: (apply: (latestDoc: DesignDocument) => DesignDocument | null) => DesignDocument;
   startDragGesture: () => void;
   endDragGesture: () => void;
   gestureActive?: boolean;
@@ -538,6 +540,8 @@ const hit = findElementAtPoint(page.children, worldX, worldY, { includeLocked: t
   const { pluginContext, agentContext } = usePluginContexts({
     docRef,
     canvasContainerRef,
+    pan,
+    zoom,
     primarySelected: primarySelected || null,
     selectedIds,
     commitSnapshot,
@@ -545,6 +549,8 @@ const hit = findElementAtPoint(page.children, worldX, worldY, { includeLocked: t
     redo: p.docState.redo,
     beginTransaction: p.docState.beginTransaction,
     setPreviewDoc: p.docState.setPreviewDoc,
+    setRunPreview: p.docState.setRunPreview,
+    commitScopedOps: p.docState.commitScopedOps,
     setSelectedIds,
     focusElements,
     notify: hint.showHint,
@@ -616,6 +622,7 @@ const hit = findElementAtPoint(page.children, worldX, worldY, { includeLocked: t
           historyOpen={file.showHistory}
           previewingId={file.previewingId}
           onRestorePreview={restoreVersion}
+          onCloseHistory={file.closeHistory}
           fileConflict={file.fileConflict}
           fileUpdated={file.fileUpdated}
           onLoadFromDisk={file.loadFromDisk}

@@ -3,10 +3,6 @@ import { moveVertices, round2, setSegmentTangent } from "../../../core/geometry/
 import { snapAngle45 } from "./VectorPenController";
 import { snapMoveDeltaToVertices, type SnapGuide } from "./vector-snap";
 
-export function lockAxisDelta(dx: number, dy: number): VectorPt {
-  return Math.abs(dx) >= Math.abs(dy) ? { x: dx, y: 0 } : { x: 0, y: dy };
-}
-
 export function dragSelectedVerticesWithSnap(
   startNet: VectorNetwork,
   selectedIds: Set<number>,
@@ -37,15 +33,6 @@ export function dragSegmentVerticesWithSnap(
   const seg = startNet.segments[segIdx];
   if (!seg) return { network: startNet, guides: [] };
   return dragSelectedVerticesWithSnap(startNet, new Set([seg.start, seg.end]), delta, shiftKey, snapThreshold);
-}
-
-export function dragSegmentVertices(
-  startNet: VectorNetwork,
-  segIdx: number,
-  delta: VectorPt,
-  shiftKey: boolean
-): VectorNetwork {
-  return dragSegmentVerticesWithSnap(startNet, segIdx, delta, shiftKey, 0).network;
 }
 
 export function dragTangentHandle(
