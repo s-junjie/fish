@@ -1,4 +1,4 @@
-import type { DesignDocument, DesignElement } from "../../core/dsl/types";
+import type { AssetRef, DesignDocument, DesignElement } from "../../core/dsl/types";
 import type { PluginHandoffPlacement, PluginHostContext } from "../../core/plugins/plugin-contract";
 import {
   collectDescendantIds,
@@ -36,6 +36,66 @@ export interface HtmlImportOutcome {
 
 function documentIds(doc: DesignDocument): string[] {
   return doc.pages.flatMap((page) => page.children.flatMap((el) => [el.id, ...collectDescendantIds(el)]));
+}
+
+function mergeImportedAssets(
+  existingAssets: readonly AssetRef[],
+  importedAssets: readonly AssetRef[],
+  elements: DesignElement[]
+): { elements: DesignElement[]; newAssets: AssetRef[] } {
+  if (importedAssets.length === 0) return { elements, newAssets: [] };
+  const byUri = new Map<string, string>();
+  for (const a of existingAssets) {
+    if (a.uri && !byUri.has(a.uri)) byUri.set(a.uri, a.id);
+  }
+  const remap = new Map<string, string>();
+  const newAssets: AssetRef[] = [];
+  for (const asset of importedAssets) {
+    const matchId = asset.uri ? byUri.get(asset.uri) : undefined;
+    if (matchId) {
+      remap.set(asset.id, matchId);
+    } else {
+      newAssets.push(asset);
+      if (asset.uri) byUri.set(asset.uri, asset.id);
+    }
+  }
+  if (remap.size === 0) return { elements, newAssets };
+  const patchPaint = (p: unknown): unknown => {
+    if (typeof p === "object" && p !== null && "assetId" in p) {
+      const id = (p as { assetId?: unknown }).assetId;
+      if (typeof id === "string" && remap.has(id)) return { ...p, assetId: remap.get(id)! };
+    }
+    return p;
+  };
+  const walk = (list: DesignElement[]): DesignElement[] =>
+    list.map((el) => {
+      let next: DesignElement = el;
+      const loose = next as unknown as Record<string, unknown>;
+      if (typeof loose.assetId === "string" && remap.has(loose.assetId)) {
+        next = { ...next, assetId: remap.get(loose.assetId)! } as DesignElement;
+      }
+      if (Array.isArray(loose.fills)) {
+        const fills = loose.fills.map(patchPaint);
+        if (fills.some((f, i) => f !== (loose.fills as unknown[])[i])) {
+          next = { ...next, fills } as DesignElement;
+        }
+      }
+      if (Array.isArray(loose.strokes)) {
+        const strokes = loose.strokes.map((row) => {
+          if (typeof row !== "object" || row === null || !("paint" in row)) return row;
+          const paint = patchPaint((row as { paint: unknown }).paint);
+          return paint === (row as { paint: unknown }).paint ? row : { ...row, paint };
+        });
+        if (strokes.some((s, i) => s !== (loose.strokes as unknown[])[i])) {
+          next = { ...next, strokes } as DesignElement;
+        }
+      }
+      if (isContainer(next) && next.children) {
+        next = { ...next, children: walk(next.children) } as DesignElement;
+      }
+      return next;
+    });
+  return { elements: walk(elements), newAssets };
 }
 
 function buildSummary(
@@ -100,8 +160,13 @@ export async function runHtmlFileImport(
 
   const result = await importHtmlDocument(text, {
     rootName: name,
-    viewportWidth: Math.max(320, window.innerWidth),
-    viewportHeight: Math.max(320, window.innerHeight),
+    viewportWidth: options.placement?.layoutWidth
+      ? Math.max(24, Math.round(options.placement.layoutWidth))
+      : Math.max(320, window.innerWidth),
+    viewportHeight: options.placement?.layoutHeight
+      ? Math.max(24, Math.round(options.placement.layoutHeight))
+      : Math.max(320, window.innerHeight),
+    skipTokens: options.placement?.skipTokens,
     styles: context.docRef.current.styles ?? [],
     tokens: context.docRef.current.tokens ?? [],
     takenIds: documentIds(context.docRef.current),
@@ -131,13 +196,14 @@ export async function runHtmlFileImport(
     }
   }
 
+  const mergedAssets = mergeImportedAssets(current.assets ?? [], result.assets, placedElements);
   context.commitSnapshot({
-    ...updateActivePageElements(current, [...activePage.children, ...placedElements]),
+    ...updateActivePageElements(current, [...activePage.children, ...mergedAssets.elements]),
     ...withImportedDesignSystem(current, result.tokens),
-    ...(result.assets.length > 0 ? { assets: [...(current.assets || []), ...result.assets] } : {})
+    ...(mergedAssets.newAssets.length > 0 ? { assets: [...(current.assets || []), ...mergedAssets.newAssets] } : {})
   });
-  context.select(new Set(placedElements.map((el) => el.id)));
-  if (options.placement?.focus !== false) context.focusElements(placedElements);
+  context.select(new Set(mergedAssets.elements.map((el) => el.id)));
+  if (options.placement?.focus !== false) context.focusElements(mergedAssets.elements);
 
   return buildSummary(context, name, result);
 }

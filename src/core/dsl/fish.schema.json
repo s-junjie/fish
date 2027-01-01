@@ -123,16 +123,11 @@
         "$ref": "#/definitions/AssetRef"
       }
     },
-    "htmlSources": {
-      "type": "object",
-      "description": "Inline HTML documents keyed by content hash. An html element's srcdoc may be a `fish-html:<key>` reference instead of carrying the whole page, so repeated imports and copies store the text once. Entries are immutable; an edit writes a new key.",
-      "additionalProperties": {
-        "type": "object",
-        "required": ["text"],
-        "properties": {
-          "text": { "type": "string" },
-          "language": { "type": "string", "description": "Source language for a future editable code element; defaults to html." }
-        }
+    "codeModules": {
+      "type": "array",
+      "description": "Document-local interactive code component definitions referenced by `code` elements via `codeId`.",
+      "items": {
+        "$ref": "#/definitions/CodeModuleDef"
       }
     },
     "shaders": {
@@ -1309,6 +1304,49 @@
           "minItems": 1,
           "maxItems": 16
         }
+      }
+    },
+    "CodePropDef": {
+      "type": "object",
+      "required": ["name", "kind", "default"],
+      "properties": {
+        "name": { "type": "string", "pattern": "^[A-Za-z_$][A-Za-z0-9_$]*$" },
+        "label": { "type": "string" },
+        "kind": { "type": "string", "enum": ["string", "number", "boolean", "color", "choice"] },
+        "default": {
+          "oneOf": [
+            { "type": "string" },
+            { "type": "number" },
+            { "type": "boolean" }
+          ]
+        },
+        "multiline": { "type": "boolean" },
+        "min": { "type": "number" },
+        "max": { "type": "number" },
+        "step": { "type": "number", "exclusiveMinimum": 0 },
+        "options": {
+          "type": "array",
+          "items": { "type": "string" },
+          "minItems": 1,
+          "maxItems": 32
+        }
+      }
+    },
+    "CodeModuleDef": {
+      "type": "object",
+      "required": ["id", "name", "lang", "source"],
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "lang": { "type": "string", "enum": ["tsx", "html"] },
+        "source": { "type": "string" },
+        "compiledJs": { "type": "string" },
+        "compiledCss": { "type": "string" },
+        "props": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/CodePropDef" }
+        },
+        "allowNetwork": { "type": "boolean" }
       }
     },
     "ShaderDef": {
@@ -2555,7 +2593,7 @@
             "line",
             "arrow",
             "video",
-            "html"
+            "code"
           ]
         },
         "layoutGuides": {
@@ -3235,27 +3273,22 @@
         },
         "posterAssetId": {
           "type": "string",
-          "description": "Video or Html: asset id for poster thumbnail snapshot."
-        },
-        "src": {
-          "type": "string",
-          "description": "Html only: an http(s) page to frame live. A site that refuses framing (X-Frame-Options, frame-ancestors) renders blank. Mutually exclusive with srcdoc."
-        },
-        "srcdoc": {
-          "type": "string",
-          "description": "Html only: either a whole HTML document (older files) or a `fish-html:<key>` reference into doc.htmlSources, rendered through the iframe's srcdoc. A local .html has to be inlined because a file:// page has no URL that names a sibling file."
-        },
-        "cachedTitle": {
-          "type": "string",
-          "description": "Html only: cached page title for fallback poster cards."
-        },
-        "cachedFavicon": {
-          "type": "string",
-          "description": "Html only: cached favicon URI or data URL for fallback poster cards."
+          "description": "Video or Code: asset id for poster thumbnail snapshot."
         },
         "alwaysLive": {
           "type": "boolean",
-          "description": "Html only: keep the live frame mounted even while the layer is not selected, instead of showing the poster snapshot."
+          "description": "Code only: keep the live frame mounted even while the layer is not selected, instead of showing the poster snapshot."
+        },
+        "codeId": {
+          "type": "string",
+          "description": "Code only: id of a document-local `doc.codeModules[]` entry."
+        },
+        "props": {
+          "type": "object",
+          "description": "Code only: per-instance prop overrides for the referenced code module.",
+          "additionalProperties": {
+            "type": ["string", "number", "boolean"]
+          }
         },
         "alpha": {
           "type": "number",

@@ -1,52 +1,11 @@
-
-import type { DesignDocument, HtmlEmbedElement } from "./dsl/types";
-import { sourceUriFor } from "./assets/render-uri";
-import { expandHtmlAssetRefs, resolveHtmlSource } from "./interactions/html-embed-loader";
-import { externalFetch } from "./net/external-fetch";
+import type { DesignDocument } from "./dsl/types";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const XHTML_NS = "http://www.w3.org/1999/xhtml";
 const RASTER_TIMEOUT_MS = 4000;
-const FETCH_TIMEOUT_MS = 2500;
 const MAX_RASTER_EDGE = 4096;
 
-export async function embedRasterUri(
-  el: HtmlEmbedElement,
-  doc: DesignDocument,
-  scale: number
-): Promise<string | null> {
-  const inline = expandHtmlAssetRefs(resolveHtmlSource(doc, el.srcdoc), doc, (uri) => sourceUriFor(uri));
-  if (inline.trim()) {
-    const raster = await rasterizeHtml(inline, el.width, el.height, scale);
-    if (raster) return raster;
-  }
-
-  const poster = (doc.assets || []).find((a) => a.id === el.posterAssetId);
-  if (poster?.uri) return sourceUriFor(poster.uri);
-  if (!el.src) return null;
-
-  let sameOrigin = false;
-  try {
-    sameOrigin =
-      typeof location === "undefined" ||
-      new URL(el.src, location.href).origin === location.origin;
-  } catch {
-    return null;
-  }
-  if (!sameOrigin) return null;
-
-  try {
-    const response = await externalFetch(el.src, { timeoutMs: FETCH_TIMEOUT_MS });
-    if (!response.ok) return null;
-    const type = response.headers.get("content-type") || "";
-    if (!/html/i.test(type)) return null;
-    return rasterizeHtml(await response.text(), el.width, el.height, scale);
-  } catch {
-    return null;
-  }
-}
-
-function rasterizeHtml(source: string, width: number, height: number, scale: number): Promise<string | null> {
+export function rasterizeHtml(source: string, width: number, height: number, scale: number): Promise<string | null> {
   const w = Math.max(1, Math.round(width));
   const h = Math.max(1, Math.round(height));
   const fit = Math.min(scale, MAX_RASTER_EDGE / Math.max(w, h));
@@ -104,4 +63,18 @@ function rasterizeHtml(source: string, width: number, height: number, scale: num
       done(null);
     }
   });
+}
+
+export async function embedRasterUri(
+  el: { width: number; height: number; posterAssetId?: string },
+  doc: DesignDocument,
+  scale: number,
+  htmlSource?: string
+): Promise<string | null> {
+  if (htmlSource && htmlSource.trim()) {
+    const raster = await rasterizeHtml(htmlSource, el.width, el.height, scale);
+    if (raster) return raster;
+  }
+  const poster = (doc.assets || []).find((a) => a.id === el.posterAssetId);
+  return poster?.uri ?? null;
 }

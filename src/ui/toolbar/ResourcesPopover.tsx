@@ -3,8 +3,15 @@ import { useState, useRef } from "preact/hooks";
 import { createPortal } from "preact/compat";
 import { Search, Scissors, Sparkles, Image, Package, Upload, Aperture, Film, Download, Import } from "lucide-react";
 import { t } from "../../i18n";
-import { installPluginFile, installPluginOnline, pluginList as pluginListSignal, removePlugin } from "../../core/plugins/store";
-import { fetchPluginCatalog, isNewerVersion } from "../../core/plugins/catalog";
+import {
+  installPluginFile,
+  installPluginOnline,
+  pluginList as pluginListSignal,
+  refreshPluginCatalog,
+  remotePlugins as remotePluginsSignal,
+  removePlugin
+} from "../../core/plugins/store";
+import { isNewerVersion } from "../../core/plugins/catalog";
 import type { PluginManifest } from "../../core/plugins/manifest";
 import { ContextMenu } from "../context-menu/ContextMenu";
 import { useDismiss } from "../hooks/useDismiss";
@@ -108,25 +115,15 @@ export function ResourcesPopover({ onClose, onOpenPlugin, anchorRef }: Resources
   const [error, setError] = useState<string | null>(null);
   const [installing, setInstalling] = useState(false);
   const [installingId, setInstallingId] = useState<string | null>(null);
-  const [remotePlugins, setRemotePlugins] = useState<PluginManifest[]>([]);
   const [menu, setMenu] = useState<{ x: number; y: number; id: string } | null>(null);
   const pluginList = useSignalValue(pluginListSignal);
+  const remotePlugins = useSignalValue(remotePluginsSignal);
 
   const containerHost = useDismiss(onClose, containerRef, anchorRef, [MENU_INSIDE]);
 
   const catalogHost = useRefEffect<HTMLDivElement>(() => {
     inputRef.current?.focus();
-    let unmounted = false;
-    fetchPluginCatalog()
-      .then((cat) => {
-        if (!unmounted && Array.isArray(cat.plugins)) {
-          setRemotePlugins(cat.plugins);
-        }
-      })
-      .catch(() => {});
-    return () => {
-      unmounted = true;
-    };
+    void refreshPluginCatalog();
   });
 
   const remoteMap = new Map<string, PluginManifest>(remotePlugins.map((m) => [m.id, m]));

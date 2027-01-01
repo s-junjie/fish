@@ -363,6 +363,13 @@ const config = {
 export default defineConfig(({ command }) => {
   const isDevServer = command === "serve" && !process.env.VITEST && process.env.NODE_ENV !== "production";
   return isDevServer
-    ? { ...config, define: { ...config.define, __FISH_PLUGIN_CATALOG_URL__: JSON.stringify("/catalog.json") } }
+    ? {
+        ...config,
+        define: {
+          ...config.define,
+          __FISH_PLUGIN_CATALOG_URL__: JSON.stringify("/catalog.json"),
+          __FISH_UPDATE_MANIFEST_URL__: JSON.stringify(process.env.FISH_UPDATE_MANIFEST_URL ?? "")
+        }
+      }
     : config;
 });

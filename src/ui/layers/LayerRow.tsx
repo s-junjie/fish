@@ -187,9 +187,13 @@ className={`group relative flex items-center justify-between py-1.5 rounded-ctl 
                 if (!isDerived) handlers.onStartRename();
               }}
               onMouseEnter={(e) => titleIfElided(e.currentTarget)}
-              className={`truncate flex-1 select-none ${(el.type === "component" || el.type === "instance" || el.type === "componentSet") && !isSelected
-                  ? "text-component"
-                  : ""
+              className={`truncate flex-1 select-none ${isSelected
+                  ? ""
+                  : el.type === "code"
+                    ? "text-code-accent"
+                    : el.type === "component" || el.type === "instance" || el.type === "componentSet"
+                      ? "text-component"
+                      : ""
                 }`}
             >
               {el.name || el.type}

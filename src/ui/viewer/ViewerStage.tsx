@@ -55,7 +55,7 @@ export function ViewerStage({
   );
 
   const hasMedia = useMemo(
-    () => allElements.some((el) => el.visible !== false && (el.type === "html" || el.type === "video")),
+    () => allElements.some((el) => el.visible !== false && (el.type === "video" || el.type === "code")),
     [allElements]
   );
 

@@ -22,6 +22,7 @@ export const COLOR_TOKENS = {
   "brand-ink-soft": "#503813",
   "canvas-select": "#3B82F6",
   component: "#B794FF",
+  "code-accent": "#818CF8",
   "agent-cursor": "#0F766E",
   "agent-cursor-2": "#4F46E5",
   "agent-cursor-3": "#BE123C",

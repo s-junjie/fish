@@ -23,6 +23,26 @@ export type DisabledReason =
   | "embedded"
   | "auto-check-off";
 
+function isLoopbackHost(host: string): boolean {
+  return host === "localhost" || host === "127.0.0.1" || host === "[::1]";
+}
+
+function isLoopbackUrl(raw: string): boolean {
+  try {
+    return isLoopbackHost(new URL(raw).hostname);
+  } catch {
+    return false;
+  }
+}
+
+export function shouldSkipAutoCheck(url: string): boolean {
+  if (isLoopbackUrl(url)) return false;
+  const nav = globalThis.navigator as { webdriver?: boolean; userAgent?: string } | undefined;
+  if (nav?.webdriver || /HeadlessChrome/i.test(nav?.userAgent ?? "")) return true;
+  const host = globalThis.location?.hostname ?? "";
+  return isLoopbackHost(host);
+}
+
 export type FetchLike = (
   input: string,
   init?: { cache?: string; signal?: AbortSignal }
@@ -74,7 +94,8 @@ export async function checkForUpdate(
 export async function checkAtLaunch(
   opts: { fetchImpl?: FetchLike; sources?: UpdateSources } = {}
 ): Promise<UpdateCheck | null> {
-  const blocked = disabledReason(opts.sources ?? configuredSources());
-  if (blocked) return null;
-  return checkForUpdate(opts);
+  const sources = opts.sources ?? configuredSources();
+  const blocked = disabledReason(sources);
+  if (blocked || shouldSkipAutoCheck(sources.url!)) return null;
+  return checkForUpdate({ ...opts, sources });
 }

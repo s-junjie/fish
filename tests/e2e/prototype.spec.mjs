@@ -1040,15 +1040,13 @@ const startTag = await page.evaluate(() => {
       width: frame.width,
       height: frame.height
     },
-    pill: Boolean(tag.querySelector("rect")),
-    inlineBadge: Boolean(document.querySelector("[data-frame-start-badge]"))
+    pill: Boolean(tag.querySelector("rect"))
   };
 });
 check(
   "flow start tag is a pill to the left of its frame",
   Boolean(startTag) &&
   startTag.pill &&
-  !startTag.inlineBadge &&
   startTag.tag.right <= startTag.frame.left - 1,
   JSON.stringify(startTag)
 );

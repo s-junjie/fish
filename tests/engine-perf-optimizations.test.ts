@@ -8,9 +8,9 @@ import { tileKey, TILE_PX, type TileCoord } from "../src/core/engine/tile-key";
 import { identityMatrix } from "../src/core/geometry/matrix";
 import { paintDropShadows, releaseEffectScratchSurfaces } from "../src/core/engine/canvas2d-effects";
 import { paintNodeList, releaseGroupScratchSurfaces } from "../src/core/engine/canvas2d-group";
-import { collectMediaItems, shouldMountLiveHtmlEmbed, shouldMountLiveVideo } from "../src/ui/canvas/EmbeddedMediaOverlay";
+import { collectMediaItems, shouldMountLiveVideo } from "../src/ui/canvas/EmbeddedMediaOverlay";
 import { clearVideoPosterCache, getVideoBlobUrl } from "../src/core/engine/video-poster-cache";
-import type { DesignDocument, DesignElement, HtmlEmbedElement, VideoElement } from "../src/core/dsl/types";
+import type { DesignDocument, DesignElement, VideoElement } from "../src/core/dsl/types";
 
 function makeDoc(children: DesignElement[]): DesignDocument {
   const canvas = { background: { type: "solid" as const, color: "#ffffff" }, unit: "px" as const };
@@ -339,25 +339,6 @@ describe("2x DPR engine performance optimizations", () => {
     expect(items[0].ancestorIds).toEqual(["frame1", "vid1"]);
     expect(items[0].clips).toHaveLength(1);
     expect(items[0].clips[0].ownerIds).toEqual(["frame1"]);
-  });
-
-  it("shouldMountLiveHtmlEmbed keeps resting embeds off-DOM until interactive, alwaysLive, or presentMode", () => {
-    const resting: HtmlEmbedElement = {
-      id: "h_rest",
-      type: "html",
-      name: "Resting",
-      x: 0,
-      y: 0,
-      width: 320,
-      height: 200,
-      srcdoc: "<div>Hi</div>"
-    };
-    const alwaysLive: HtmlEmbedElement = { ...resting, id: "h_live", alwaysLive: true };
-    expect(shouldMountLiveHtmlEmbed(resting, { presentMode: false, isInteractive: false, zoom: 1 })).toBe(false);
-    expect(shouldMountLiveHtmlEmbed(resting, { presentMode: false, isInteractive: true, zoom: 1 })).toBe(true);
-    expect(shouldMountLiveHtmlEmbed(resting, { presentMode: true, isInteractive: false, zoom: 0.05 })).toBe(true);
-    expect(shouldMountLiveHtmlEmbed(alwaysLive, { presentMode: false, isInteractive: false, zoom: 1 })).toBe(true);
-    expect(shouldMountLiveHtmlEmbed(alwaysLive, { presentMode: false, isInteractive: false, zoom: 0.05 })).toBe(false);
   });
 
   it("paintDropShadows clears a 2px guard margin on reused scratch buffers for rotated elements", () => {

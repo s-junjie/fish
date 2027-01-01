@@ -13,7 +13,8 @@ export function blitVisibleTiles(
   zoom: number,
   dpr: number,
   canvasW: number,
-  canvasH: number
+  canvasH: number,
+  transparentBg = false
 ): { blitted: number; fallback: number } {
   let blitted = 0;
   let fallback = 0;
@@ -25,22 +26,28 @@ export function blitVisibleTiles(
       blitted += 1;
       continue;
     }
-    const dx = (wb.x * zoom + panX) * dpr;
-    const dy = (wb.y * zoom + panY) * dpr;
-    const dw = wb.size * zoom * dpr;
-    const dh = wb.size * zoom * dpr;
-    const x0 = Math.floor(dx);
-    const y0 = Math.floor(dy);
-    const x1 = Math.ceil(dx + dw);
-    const y1 = Math.ceil(dy + dh);
-    if (x1 <= 0 || y1 <= 0 || x0 >= canvasW || y0 >= canvasH) continue;
-    const exact1to1 = Math.abs(dw - TILE_PX) < 0.01 && Math.abs(dh - TILE_PX) < 0.01;
+    const dx = (coord.tx * wb.size * zoom + panX) * dpr;
+    const dy = (coord.ty * wb.size * zoom + panY) * dpr;
+    const dx1 = ((coord.tx + 1) * wb.size * zoom + panX) * dpr;
+    const dy1 = ((coord.ty + 1) * wb.size * zoom + panY) * dpr;
+    const dw = dx1 - dx;
+    const dh = dy1 - dy;
+    const x0 = Math.round(dx);
+    const y0 = Math.round(dy);
+    const x1 = Math.round(dx1);
+    const y1 = Math.round(dy1);
+    if (x1 <= 0 || y1 <= 0 || x0 >= canvasW || y0 >= canvasH || x1 <= x0 || y1 <= y0) continue;
+    const exact1to1 =
+      x1 - x0 === TILE_PX &&
+      y1 - y0 === TILE_PX &&
+      Math.abs(dw - TILE_PX) < 0.01 &&
+      Math.abs(dh - TILE_PX) < 0.01;
 
     const tile = tiles.get(coord.key, scene.revision);
     if (tile) {
       if (!tile.empty && tile.canvas) {
         if (exact1to1) {
-          ctx.drawImage(tile.canvas as CanvasImageSource, Math.round(dx), Math.round(dy));
+          ctx.drawImage(tile.canvas as CanvasImageSource, x0, y0);
         } else {
           ctx.drawImage(tile.canvas as CanvasImageSource, 0, 0, TILE_PX, TILE_PX, x0, y0, x1 - x0, y1 - y0);
         }
@@ -51,6 +58,7 @@ export function blitVisibleTiles(
 
     const freshDesc = tiles.findDescendantFallbacks(coord.lod, coord.tx, coord.ty, scene.revision);
     if (freshDesc.hits.length > 0) {
+      let drewBase = false;
       if (!freshDesc.complete) {
         const baseFb = tiles.findFallback(coord.lod, coord.tx, coord.ty, scene.revision, true);
         if (baseFb && baseFb.tile.canvas) {
@@ -65,15 +73,20 @@ export function blitVisibleTiles(
             x1 - x0,
             y1 - y0
           );
+          drewBase = true;
         }
       }
       for (let j = 0; j < freshDesc.hits.length; j++) {
         const d = freshDesc.hits[j];
         if (d.tile.empty || !d.tile.canvas) continue;
-        const sx0 = Math.floor(dx + d.nx * dw);
-        const sy0 = Math.floor(dy + d.ny * dh);
-        const sx1 = Math.ceil(dx + (d.nx + d.nw) * dw);
-        const sy1 = Math.ceil(dy + (d.ny + d.nh) * dh);
+        const sx0 = Math.round(dx + d.nx * dw);
+        const sy0 = Math.round(dy + d.ny * dh);
+        const sx1 = Math.round(dx + (d.nx + d.nw) * dw);
+        const sy1 = Math.round(dy + (d.ny + d.nh) * dh);
+        if (sx1 <= sx0 || sy1 <= sy0) continue;
+        if (transparentBg && drewBase) {
+          ctx.clearRect(sx0, sy0, sx1 - sx0, sy1 - sy0);
+        }
         ctx.drawImage(d.tile.canvas as CanvasImageSource, 0, 0, TILE_PX, TILE_PX, sx0, sy0, sx1 - sx0, sy1 - sy0);
       }
       fallback += 1;
@@ -101,7 +114,7 @@ export function blitVisibleTiles(
     if (staleTile) {
       if (!staleTile.empty && staleTile.canvas) {
         if (exact1to1) {
-          ctx.drawImage(staleTile.canvas as CanvasImageSource, Math.round(dx), Math.round(dy));
+          ctx.drawImage(staleTile.canvas as CanvasImageSource, x0, y0);
         } else {
           ctx.drawImage(staleTile.canvas as CanvasImageSource, 0, 0, TILE_PX, TILE_PX, x0, y0, x1 - x0, y1 - y0);
         }
@@ -277,6 +290,40 @@ export function expandSubtreeIds(
     }
   }
   return expanded.size > 0 ? expanded : null;
+}
+
+export function hasVisibleNodeAboveExcluded(
+  scene: RenderScene,
+  excludedIds: ReadonlySet<string>,
+  hiddenIds: ReadonlySet<string> | null = null,
+  dx = 0,
+  dy = 0,
+  vpMinX = -Infinity,
+  vpMinY = -Infinity,
+  vpMaxX = Infinity,
+  vpMaxY = Infinity
+): boolean {
+  for (const id of excludedIds) {
+    const node = scene.byId.get(id);
+    if (!node || node.isMask) continue;
+    if (hiddenIds && hiddenIds.has(id)) continue;
+    const qMinX = Math.max(vpMinX, node.paintMinX + dx);
+    const qMinY = Math.max(vpMinY, node.paintMinY + dy);
+    const qMaxX = Math.min(vpMaxX, node.paintMaxX + dx);
+    const qMaxY = Math.min(vpMaxY, node.paintMaxY + dy);
+    if (qMinX > qMaxX || qMinY > qMaxY) continue;
+    const hits = scene.spatial.queryRect(qMinX, qMinY, qMaxX, qMaxY);
+    for (let i = 0; i < hits.length; i++) {
+      const idx = hits[i];
+      if (idx <= node.index) continue;
+      const candidate = scene.nodes[idx];
+      if (!candidate || candidate.isMask) continue;
+      if (excludedIds.has(candidate.id)) continue;
+      if (hiddenIds && hiddenIds.has(candidate.id)) continue;
+      return true;
+    }
+  }
+  return false;
 }
 
 export function mergeIdSets(

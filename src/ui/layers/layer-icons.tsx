@@ -15,7 +15,7 @@ import {
   Spline,
   Image as ImageIcon,
   Video as VideoIcon,
-  Code
+  FileCode2
 } from "lucide-react";
 import { BooleanMark } from "../BooleanMark";
 import { SectionMark } from "../SectionMark";
@@ -24,6 +24,7 @@ export function getElementIcon(el: DesignElement, size = 13, tone: "kind" | "neu
   const ink = tone === "neutral" ? "shrink-0" : "shrink-0 text-ink-dim";
   const brand = tone === "neutral" ? ink : "shrink-0 text-brand-strong";
   const component = tone === "neutral" ? ink : "shrink-0 text-component";
+  const codeAccent = tone === "neutral" ? ink : "shrink-0 text-code-accent";
 
   if (firstImagePaint(el as { fills?: PaintStack })) {
     return <ImageIcon size={size} className={ink} />;
@@ -90,8 +91,8 @@ export function getElementIcon(el: DesignElement, size = 13, tone: "kind" | "neu
       return <Type size={size} className={ink} />;
     case "video":
       return <VideoIcon size={size} className={ink} />;
-    case "html":
-      return <Code size={size} className={ink} />;
+    case "code":
+      return <FileCode2 size={size} className={codeAccent} />;
     default:
       expectNever(kind);
       return <Square size={size} className={ink} />;

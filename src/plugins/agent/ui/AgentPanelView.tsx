@@ -454,7 +454,7 @@ export function AgentPanelView({ context }: { context: PluginHostContext }) {
             contextPct={contextPct}
             contextUsageTitle={contextUsageTitle}
             contextOpen={usageOpen}
-            allowSubAgents={session.record.allowSubAgents !== false}
+            allowSubAgents={session.record.allowSubAgents === true}
             conflictNotice={conflictNotice}
             onToggleSubAgents={() => runtime.toggleSessionSubAgents(sessionId)}
             onToggleContext={() => setUsageOpen((v) => !v)}

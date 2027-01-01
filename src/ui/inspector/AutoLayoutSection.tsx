@@ -1,72 +1,28 @@
 import { AutoLayout, DesignElement, DesignDocument, FrameElement, PolygonElement } from "../../core/dsl/types";
 import { getActivePage } from "../../core/dsl/document-ops";
-import { applyAutoLayout } from "../../core/compile";
 import { findParentById, isContainer, isSectionElement } from "../../core/geometry/tree-ops";
 import { ScrubInput } from "../ScrubInput";
-import { AlignmentPicker } from "./AlignmentPicker";
-import { Button } from "../Button";
-import { MoveHorizontal, MoveVertical, Minimize } from "lucide-react";
+import { Minimize } from "lucide-react";
 import { t } from "../../i18n";
 import { useState } from "preact/hooks";
 import { Section } from "./SectionHeader";
 import { AutoLayoutControls, LayoutMode } from "./AutoLayoutControls";
-import { PadMode, PadTuple, PadModeSegmented, PaddingFields } from "./pad-fields";
+import { PadMode, PadTuple } from "./pad-fields";
 import { SizeFields } from "./SizeFields";
 import { ScrollOverflowControl } from "./ScrollOverflowControl";
 import { fitFrameInDocument, frameFitRefusal, FRAME_FIT_REFUSALS } from "../../core/interactions/frame-fit";
 import { SUB_LABEL_CLASS } from "../label-tier";
-import { ROW_SPREAD_CLASS } from "../row-style";
-import { alignSelfOf, layoutOf, toCssLine, withLayout } from "../../core/dsl/layout-flat";
+import { layoutOf } from "../../core/dsl/layout-flat";
 import { switchFrameLayoutMode } from "./layout-mode-switch";
-
-type AlignSelf = NonNullable<AutoLayout["align"]>;
-
-function withAlignSelf(el: DesignElement, value: string): DesignElement {
-  if (value === "auto") {
-    const { "align-self": _dropped, ...rest } = el;
-    return rest as DesignElement;
-  }
-  return { ...el, "align-self": toCssLine(value as AlignSelf) as NonNullable<DesignElement["align-self"]> };
-}
-
-function withFlexGrow(el: DesignElement, value: number): DesignElement {
-  if (!(value > 1)) {
-    const { "flex-grow": _dropped, ...rest } = el;
-    return rest as DesignElement;
-  }
-  return { ...el, "flex-grow": value };
-}
-
-function marginTuple(margin: DesignElement["margin"]): PadTuple {
-  if (Array.isArray(margin)) return [margin[0] ?? 0, margin[1] ?? 0, margin[2] ?? 0, margin[3] ?? 0];
-  const v = typeof margin === "number" ? margin : 0;
-  return [v, v, v, v];
-}
-
-function withMargin(el: DesignElement, next: PadTuple): DesignElement {
-  if (next.every((v) => v === 0)) {
-    const { margin: _dropped, ...rest } = el;
-    return rest as DesignElement;
-  }
-  return { ...el, margin: next };
-}
-
-function withCell(el: DesignElement, cell: DesignElement["grid-area"] | null): DesignElement {
-  if (!cell) {
-    const { "grid-area": _dropped, ...rest } = el;
-    return rest as DesignElement;
-  }
-  return { ...el, "grid-area": cell };
-}
-
-function cellWith(el: DesignElement, patch: Partial<NonNullable<DesignElement["grid-area"]>>): DesignElement {
-  const next: NonNullable<DesignElement["grid-area"]> = { ...(el["grid-area"] ?? {}) };
-  for (const [key, value] of Object.entries(patch)) {
-    if (value === undefined) delete (next as Record<string, unknown>)[key];
-    else (next as Record<string, unknown>)[key] = value;
-  }
-  return withCell(el, Object.keys(next).length > 0 ? next : null);
-}
+import {
+  effectiveMarginMode,
+  effectivePadMode,
+  marginTupleOf,
+  padTupleOf,
+  patchFrameLayout,
+  setFramePaddingMode
+} from "./layout-ops";
+import { StackChildControls } from "./child-layout-controls";
 
 interface AutoLayoutSectionProps {
   primarySelected: DesignElement | null;
@@ -146,47 +102,17 @@ export function AutoLayoutSection({
   const parent = findParentById(getActivePage(doc).children, primarySelected.id);
   const isPolygon = primarySelected.type === "polygon";
 
-  const margin = marginTuple(primarySelected.margin);
-  const cell = primarySelected["grid-area"];
-  const pinned = cell?.column !== undefined || cell?.row !== undefined;
   const parentLayout = parent ? layoutOf(parent) : undefined;
-  const flexParent = parentLayout?.mode === "flex" ? parentLayout : undefined;
-  const fillsMainAxis =
-    !!flexParent &&
-    primarySelected.sizing?.[flexParent.direction === "row" ? "width" : "height"] === "fill";
-  const effMarginMode: PadMode =
-    marginMode ??
-    (margin[0] === margin[1] && margin[1] === margin[2] && margin[2] === margin[3]
-      ? "1"
-      : margin[0] === margin[2] && margin[1] === margin[3]
-        ? "2"
-        : "4");
 
   const booleanSelected = primarySelected.type === "boolean";
   const frame = isContainerEl && !sectionSelected && !booleanSelected ? (primarySelected as FrameElement) : undefined;
   const frameLayout = frame ? layoutOf(frame) : undefined;
-  const pad: PadTuple = (() => {
-    const p = frameLayout?.padding;
-    if (Array.isArray(p)) return [p[0] ?? 0, p[1] ?? 0, p[2] ?? 0, p[3] ?? 0];
-    const v = typeof p === "number" ? p : 0;
-    return [v, v, v, v];
-  })();
-  const effPadMode: PadMode =
-    padMode ??
-    (pad[0] === pad[1] && pad[1] === pad[2] && pad[2] === pad[3]
-      ? "1"
-      : pad[0] === pad[2] && pad[1] === pad[3]
-        ? "2"
-        : "4");
+  const pad: PadTuple = padTupleOf(frameLayout?.padding);
 
   const setPaddingMode = (next: PadMode) => {
     setPadMode(next);
     if (!frameLayout) return;
-    const [t0, r0, b0, l0] = pad;
-    const nextPad: PadTuple =
-      next === "1" ? [t0, t0, t0, t0] : next === "2" ? [t0, r0, t0, r0] : [t0, r0, b0, l0];
-    if (nextPad.every((v, i) => v === [t0, r0, b0, l0][i])) return;
-    onMutate((el) => applyAutoLayout(withLayout(el as FrameElement, { ...layoutOf(el)!, padding: nextPad })), true);
+    onMutate((el) => setFramePaddingMode(el, next, pad), true);
   };
 
   const patchLayout = (
@@ -194,40 +120,7 @@ export function AutoLayoutSection({
     commit = false,
     tokenBindingsPatch?: Record<string, string | undefined>
   ) => {
-    onMutate((el) => {
-      let frame = el as FrameElement;
-      if (tokenBindingsPatch) {
-        const nextBindings = { ...(frame.tokenBindings || {}) };
-        for (const [k, v] of Object.entries(tokenBindingsPatch)) {
-          if (v === undefined) delete nextBindings[k];
-          else nextBindings[k] = v;
-        }
-        frame = {
-          ...frame,
-          tokenBindings: Object.keys(nextBindings).length > 0 ? nextBindings : undefined
-        };
-      }
-      const nextLayout = { ...(layoutOf(frame) || {}), ...patch } as AutoLayout;
-      let nextSizing = frame.sizing ? { ...frame.sizing } : undefined;
-
-      if (patch.wrap === "wrap") {
-        const isCol = nextLayout.direction === "column";
-        const mainAxis = isCol ? "height" : "width";
-        const crossAxis = isCol ? "width" : "height";
-
-        nextSizing = nextSizing ? { ...nextSizing } : {};
-        if (nextSizing[mainAxis] === "fit-content" || nextSizing[mainAxis] === "max-content") {
-          delete nextSizing[mainAxis];
-        }
-        nextSizing[crossAxis] = "fit-content";
-      }
-
-      const updated = withLayout({
-        ...frame,
-        ...(nextSizing ? { sizing: nextSizing } : {})
-      } as FrameElement, nextLayout);
-      return applyAutoLayout(updated);
-    }, commit);
+    onMutate((el) => patchFrameLayout(el, patch, tokenBindingsPatch), commit);
   };
 
   const layoutMode: LayoutMode = !frameLayout
@@ -251,17 +144,6 @@ export function AutoLayoutSection({
       ? primarySelected
       : null;
   const fitRefusal = frameFitRefusal(fitTarget);
-
-  const ALIGN_SELF_OPTIONS = [
-    { value: "auto", label: t("stack.alignSelfAuto") },
-    { value: "start", label: t("stack.alignStart") },
-    { value: "center", label: t("stack.alignCenter") },
-    { value: "end", label: t("stack.alignEnd") },
-    { value: "stretch", label: t("stack.cellStretch") },
-    ...(parentLayout?.direction === "column"
-      ? []
-      : [{ value: "baseline", label: t("stack.alignBaseline") }])
-  ];
 
   return (
     <Section
@@ -303,100 +185,16 @@ export function AutoLayoutSection({
         />
       )}
 
-      {childPlacement && (
-        <div className="space-y-1.5 pt-1">
-          <div className={ROW_SPREAD_CLASS}>
-            <span className={SUB_LABEL_CLASS}>{t("stack.alignSelf")}</span>
-            <AlignmentPicker
-              kind="align-self"
-              className="w-36"
-              attrs={{ "data-stack-align-self": "true" }}
-              label={t("stack.alignSelf")}
-              value={alignSelfOf(primarySelected) ?? "auto"}
-              options={ALIGN_SELF_OPTIONS}
-              direction={parentLayout?.direction === "column" ? "column" : "row"}
-              onChange={(val) => onMutate((el) => withAlignSelf(el, val), true)}
-            />
-          </div>
-
-          {(fillsMainAxis || (primarySelected["flex-grow"] ?? 0) > 0) && (
-            <div className={ROW_SPREAD_CLASS}>
-              <span className={SUB_LABEL_CLASS}>{t("stack.flexGrow")}</span>
-              <div className="w-36" data-stack-flex-grow="true">
-                <ScrubInput
-                  label=""
-                  value={primarySelected["flex-grow"] ?? 1}
-                  min={1}
-                  max={100}
-                  step={1}
-                  onDragStart={onDragStart}
-                  onDragEnd={onDragEnd}
-                  onChange={(v) => onMutate((el) => withFlexGrow(el, v))}
-                />
-              </div>
-            </div>
-          )}
-
-          <div className={ROW_SPREAD_CLASS} data-stack-margin="true">
-            <span className={`${SUB_LABEL_CLASS} block`}>{t("stack.margin")}</span>
-            <PadModeSegmented value={effMarginMode} onChange={setMarginMode} />
-          </div>
-          <div data-stack-spacing="margin">
-            <PaddingFields
-              pad={margin}
-              mode={effMarginMode}
-              elementId={primarySelected.id}
-              kind="margin"
-              min={-200}
-              onDragStart={onDragStart}
-              onDragEnd={onDragEnd}
-              onChange={(next) => onMutate((el) => withMargin(el, next))}
-            />
-          </div>
-
-          {parentLayout?.mode === "grid" && (
-            <div className="space-y-1.5 pt-1">
-              <div className={ROW_SPREAD_CLASS}>
-                <span className={SUB_LABEL_CLASS}>{t("stack.cellSpan")}</span>
-                {pinned && (
-                  <Button
-                    size="text"
-                    type="button"
-                    data-stack-cell-auto="true"
-                    title={t("stack.cellAutoHint")}
-                    onClick={() => onMutate((el) => withCell(el, null), true)}
-                  >
-                    {t("stack.cellAuto")}
-                  </Button>
-                )}
-              </div>
-              <div className="grid grid-cols-2 gap-1">
-                <div data-stack-cell-span="column" title={t("stack.cellSpanColumn")}>
-                  <ScrubInput
-                    label={<MoveHorizontal size={12} />}
-                    value={cell?.columnSpan ?? 1}
-                    min={1}
-                    max={24}
-                    onDragStart={onDragStart}
-                    onDragEnd={onDragEnd}
-                    onChange={(v) => onMutate((el) => cellWith(el, { columnSpan: v > 1 ? Math.round(v) : undefined }))}
-                  />
-                </div>
-                <div data-stack-cell-span="row" title={t("stack.cellSpanRow")}>
-                  <ScrubInput
-                    label={<MoveVertical size={12} />}
-                    value={cell?.rowSpan ?? 1}
-                    min={1}
-                    max={24}
-                    onDragStart={onDragStart}
-                    onDragEnd={onDragEnd}
-                    onChange={(v) => onMutate((el) => cellWith(el, { rowSpan: v > 1 ? Math.round(v) : undefined }))}
-                  />
-                </div>
-              </div>
-            </div>
-          )}
-        </div>
+      {childPlacement && parentLayout && (
+        <StackChildControls
+          element={primarySelected}
+          parentLayout={parentLayout}
+          marginMode={marginMode}
+          setMarginMode={setMarginMode}
+          onMutate={onMutate}
+          onDragStart={onDragStart}
+          onDragEnd={onDragEnd}
+        />
       )}
 
       {frame && (
@@ -407,7 +205,7 @@ export function AutoLayoutSection({
           layoutMode={layoutMode}
           switchLayoutMode={switchLayoutMode}
           pad={pad}
-          padMode={effPadMode}
+          padMode={effectivePadMode(pad, padMode)}
           setPaddingMode={setPaddingMode}
           onDragStart={onDragStart}
           onDragEnd={onDragEnd}

@@ -66,7 +66,7 @@ import { ScaleSection } from "./ScaleSection";
 import { SlideSection } from "./SlideSection";
 import { FramePresetList } from "./FramePresetList";
 import { VideoSection } from "./VideoSection";
-import { HtmlEmbedSection } from "./HtmlEmbedSection";
+import { CodeSection } from "./CodeSection";
 import { BooleanSection } from "./BooleanSection";
 import { ScaleAnchor, DEFAULT_SCALE_ANCHOR } from "../../core/interactions/scale-ops";
 import { t } from "../../i18n";
@@ -626,8 +626,16 @@ const colorModeSummary = currentThemeModeName || t("tokens.inheritedTheme", { na
                 />
               )}
 
-              {primarySelected?.type === "html" && activeState === "default" && (
-                <HtmlEmbedSection primarySelected={displaySelected ?? primarySelected} doc={doc} onMutate={onMutate} />
+              {primarySelected?.type === "code" && activeState === "default" && (
+                <CodeSection
+                  primarySelected={displaySelected ?? primarySelected}
+                  doc={doc}
+                  docRef={docRef}
+                  onMutate={onMutate}
+                  onCommitSnapshot={onCommitSnapshot}
+                  onDragStart={onDragStart}
+                  onDragEnd={onDragEnd}
+                />
               )}
 
               {editingPathElement && (

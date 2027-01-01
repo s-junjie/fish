@@ -5,6 +5,7 @@ import { t } from "../../i18n";
 import { Plus, File } from "lucide-react";
 import { RailSectionHeader } from "./RailSectionHeader";
 import { Button } from "../Button";
+import { Collapsible } from "../Collapsible";
 import { INLINE_RENAME_INPUT_CLASS } from "../rename-style";
 import { DARK_RING_CLASS } from "../ring-style";
 import { PAGE_DRAG_MIME, PageDropSlot, pageDragActive, readPageDragId } from "./page-drag";
@@ -100,7 +101,7 @@ export function PageSection({
         }
       />
 
-      {!isPagesCollapsed && (
+      <Collapsible open={!isPagesCollapsed}>
         <div
           ref={listRef}
           onDragLeave={(e) => {
@@ -215,7 +216,7 @@ export function PageSection({
             );
           })}
         </div>
-      )}
+      </Collapsible>
     </div>
   );
 }

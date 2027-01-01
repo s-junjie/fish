@@ -1,7 +1,7 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import type { DesignDocument, DesignElement } from "../src/core/dsl/types";
 import { getActivePage } from "../src/core/dsl/document-ops";
-import { inkForBackground, newTextInkAt } from "../src/core/geometry/ink-on";
+import { inkForBackground, newSectionFill, newStrokeInkAt, newTextInkAt } from "../src/core/geometry/ink-on";
 import { contrastRatio, relativeLuminance } from "../src/core/geometry/color-utils";
 import { computeShapeDraftBounds } from "../src/core/geometry/shape-creation";
 import { commitCreatedShape } from "../src/ui/hooks/canvas-gestures/shape-creation";
@@ -272,5 +272,23 @@ describe("the line and arrow tools", () => {
     expect(drawSegment("arrow", docWith([], LIGHT_PAGE))?.strokes?.[0]?.color).toBe("#000000");
     const lightFrame = rect("frame", 50, 50, 300, 200, "#FFFFFF");
     expect(drawSegment("line", docWith([lightFrame]))?.strokes?.[0]?.color).toBe("#000000");
+  });
+
+  it("uses the rendered --fish-paper background when the page keeps the default background", () => {
+    let paper = "245 245 247";
+    vi.stubGlobal("document", { documentElement: {} });
+    vi.stubGlobal("getComputedStyle", () => ({
+      getPropertyValue: (name: string) => (name === "--fish-paper" ? paper : "")
+    }));
+    try {
+      expect(newTextInkAt(docWith([]), { x: 10, y: 10 })).toBe("#000000");
+      expect(newStrokeInkAt(docWith([]), { x: 10, y: 10 })).toBe("#000000");
+      expect(newSectionFill(docWith([]))).toBe("#FFFFFF");
+      paper = "16 16 16";
+      expect(newTextInkAt(docWith([]), { x: 10, y: 10 })).toBe("#FFFFFF");
+      expect(newSectionFill(docWith([]))).toBe("#1E1E1E");
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

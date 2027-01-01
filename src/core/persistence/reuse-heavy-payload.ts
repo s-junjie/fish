@@ -1,4 +1,4 @@
-import type { AssetRef, DesignDocument, HtmlSource } from "../dsl/types";
+import type { AssetRef, CodeModuleDef, DesignDocument } from "../dsl/types";
 
 function sameCredit(a: AssetRef["credit"], b: AssetRef["credit"]): boolean {
   if (a === b) return true;
@@ -19,10 +19,6 @@ function sameAsset(a: AssetRef, b: AssetRef): boolean {
   );
 }
 
-function sameSource(a: HtmlSource, b: HtmlSource): boolean {
-  return a.language === b.language && a.text.length === b.text.length && a.text === b.text;
-}
-
 function reusedAssets(prev: AssetRef[] | undefined, next: AssetRef[] | undefined): AssetRef[] | undefined {
   if (!prev || !next || prev.length !== next.length || prev.length === 0) return next;
   const byId = new Map<string, AssetRef>();
@@ -38,20 +34,35 @@ function reusedAssets(prev: AssetRef[] | undefined, next: AssetRef[] | undefined
   return reused ? prev : out;
 }
 
-function reusedSources(
-  prev: Record<string, HtmlSource> | undefined,
-  next: Record<string, HtmlSource> | undefined
-): Record<string, HtmlSource> | undefined {
-  if (!prev || !next) return next;
-  const keys = Object.keys(next);
-  const sameSize = keys.length === Object.keys(prev).length;
-  let reused = sameSize;
-  const out: Record<string, HtmlSource> = {};
-  for (const key of keys) {
-    const candidate = prev[key];
-    const keep = candidate !== undefined && sameSource(candidate, next[key]);
-    out[key] = keep ? candidate : next[key];
-    if (!keep) reused = false;
+function sameCodeModule(a: CodeModuleDef, b: CodeModuleDef): boolean {
+  return (
+    a === b ||
+    (a.id === b.id &&
+      a.name === b.name &&
+      a.lang === b.lang &&
+      a.allowNetwork === b.allowNetwork &&
+      a.source.length === b.source.length &&
+      a.source === b.source &&
+      a.compiledJs === b.compiledJs &&
+      a.compiledCss === b.compiledCss &&
+      JSON.stringify(a.props ?? null) === JSON.stringify(b.props ?? null))
+  );
+}
+
+function reusedCodeModules(
+  prev: CodeModuleDef[] | undefined,
+  next: CodeModuleDef[] | undefined
+): CodeModuleDef[] | undefined {
+  if (!prev || !next || prev.length !== next.length || prev.length === 0) return next;
+  const byId = new Map<string, CodeModuleDef>();
+  for (const mod of prev) byId.set(mod.id, mod);
+  let reused = true;
+  const out: CodeModuleDef[] = new Array(next.length);
+  for (let i = 0; i < next.length; i += 1) {
+    const candidate = byId.get(next[i].id);
+    const keep = candidate !== undefined && sameCodeModule(candidate, next[i]);
+    out[i] = keep ? candidate : next[i];
+    if (!keep || prev[i] !== candidate) reused = false;
   }
   return reused ? prev : out;
 }
@@ -59,16 +70,16 @@ function reusedSources(
 export function reuseUnchangedPayloads(prev: DesignDocument | undefined, next: DesignDocument): DesignDocument {
   if (!prev || prev === next) return next;
   const assets = reusedAssets(prev.assets, next.assets);
-  const htmlSources = reusedSources(prev.htmlSources, next.htmlSources);
-  if (assets === next.assets && htmlSources === next.htmlSources) return next;
+  const codeModules = reusedCodeModules(prev.codeModules, next.codeModules);
+  if (assets === next.assets && codeModules === next.codeModules) return next;
   const out: DesignDocument = { ...next };
   if (assets !== next.assets) {
     if (assets === undefined) delete out.assets;
     else out.assets = assets;
   }
-  if (htmlSources !== next.htmlSources) {
-    if (htmlSources === undefined) delete out.htmlSources;
-    else out.htmlSources = htmlSources;
+  if (codeModules !== next.codeModules) {
+    if (codeModules === undefined) delete out.codeModules;
+    else out.codeModules = codeModules;
   }
   return out;
 }

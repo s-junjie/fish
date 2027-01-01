@@ -14,7 +14,7 @@ Authority order:
 ### HTML In — Seed vs Embed
 
 - **`fish import page.html` (authoring seed)**: measures rendered flex/grid/text in headless Chromium into editable DSL elements (valid page `id`s are preserved; collisions/invalid chars go to `unmapped`; fixed-viewport baked positions go to `downgraded`). Seed once — never re-import over an edited `.fish.html`.
-- **`type: "html"` (view-only iframe)**: displays `src`, inline `srcdoc`, or `fish-html:<key>` (into `htmlSources`) with optional `posterAssetId`; contents are non-editable and omitted from static PNG/SVG exports.
+- **`type: "code"` (interactive code component)**: live React/TSX or HTML/CSS/JS component backed by `doc.codeModules[]`, authored via `write_code_component` / `read_code_component`.
 
 ### Diagnostics (`check --geometry` & `check --audit`)
 
@@ -47,7 +47,7 @@ Default authoring syntax for FISH (`edit_canvas`, `.fish` files, `fish apply --d
 | `:root[theme="dark"] { --bg: #08090D; }` | Write color mode overrides (`theme`/`mode`) or number mode overrides (`number-mode`/`density`). Auto-registers modes into `doc.modes[]`/`doc.numberModes[]`; axis/type mismatches fail with a diagnostic. |
 | `#id:hover { background: #1A1D26; }` | Patch visual `:hover` or `:active` (pressed) state overrides (visual keys only; use `@variant` for component variants). |
 
-Creation block types: `frame`, `text`, `rect`, `ellipse`, `polygon`, `star`, `path`, `line`, `arrow`, `icon`, `photo`, `video`, `html`, `component`, `instance`, `boolean`. (`componentSet` is created via `@variant`.)
+Creation block types: `frame`, `text`, `rect`, `ellipse`, `polygon`, `star`, `path`, `line`, `arrow`, `icon`, `photo`, `video`, `component`, `instance`, `boolean`. (`componentSet` is created via `@variant`; `code` components are created via `write_code_component`.)
 
 Quote ids with `#"my node/1"` when outside `[A-Za-z0-9_$:-]`, or `#"btn:hover"` for literal ids ending in `:hover`/`:active` (internal colons like `#12:34` remain part of the id).
 
@@ -211,7 +211,7 @@ Rules:
 | `line` | `dx`, `dy`, `strokes` | Segment from `(x, y)` to `(x+dx, y+dy)`. |
 | `arrow` | `dx`, `dy`, `strokes` | Vector arrow with head at `(x+dx, y+dy)`. |
 | `video` | `assetId`, `autoplay`, `loop`, `muted`, `controls`, `border-radius` | Embedded/external video player. |
-| `html` | `src` or `srcdoc`, `border-radius` | Embedded web page (`srcdoc` accepts literal HTML or `fish-html:<key>`). Omitted on static export. |
+| `code` | `codeId`, `props`, `border-radius`, `alwaysLive` | Interactive code component referencing `doc.codeModules[]` (`tsx` or `html`). Author via `write_code_component` / `read_code_component` tools. Reference document images via `asset:<assetId>` (e.g. `<img src="asset:asset_...">`) or `window.FISH.getAsset("<assetId>")`; declare Inspector-editable props with `defineProperties(...)` (TSX) or `data-fish-props` (HTML). |
 
 - **Sections** (`{ "type": "frame", "section": true }`): top-level page region grouping hand-placed layers. `display`, `overflow*`, `scroll-*`, and `slide` transitions are dropped with a repair (`slide.skip: true` is kept and propagates to child frames). Its name pill is editor chrome (never exported); its `fills` and `border-radius` export normally.
 - **Boolean groups** (`{ "type": "boolean", "booleanOp": "union" | "subtract" | "intersect" | "exclude", "children": [...] }`): evaluates visible `children` bottom-up (`children[0]` is base for `subtract`), composes nested booleans recursively, and paints only the compiled `evenodd` silhouette with the group's own `fills`, `strokes`, `effects`, and uniform `border-radius`. Hidden children are skipped; layout/overflow/scroll/guides/slide keys are dropped with a repair.
@@ -369,7 +369,18 @@ Editor-only rulers on `frame` and `component` (`layoutGuides`; ignored by layout
   - **Triggers**: `click` (default), `drag`, `hover` (leave closes hover-opened overlay), `press` (release closes press-opened overlay), `delay` (`delayMs`, default `1000`, `0..60000`), `mouse-enter`, `mouse-leave`, `mouse-down`, `mouse-up`.
   - **Actions**: `navigate` (`{ frame, transition?, durationMs?, easing?, direction? }`), `open-overlay` (`{ frame, overlay?: { position?, x?, y?, width?, height?, backdrop?, closeOn? }, transition?, ... }`; `position`: `center`, `top-left`, `top-center`, `top-right`, `bottom-left`, `bottom-center`, `bottom-right`, `left`, `right`, `custom`), `swap-overlay`, `close-overlay`, `back`, `scroll-to` (`{ target, offset?: { x?, y? } }`), `change-to` (`{ variant: { Prop: "Val" }, target?, transition?, durationMs?, easing? }`; `hover`/`press` auto-revert), `url` (`{ url }`; unconditional `click` → `url` works in `?view=canvas` and SVG `<a>`).
   - **Hover & pressed states**: sparse visual overrides in `hover` / `pressed` (`fills`, `fillEnabled`, `strokes`, `effects`, `opacity`, `mix-blend-mode`, `border-radius`, `rotate`, transforms `offsetX`/`offsetY`/`scaleX`/`scaleY`, shape geometry `sweep`/`startAngle`/`innerRadius`/`gap`/`sides`/`points`, `color`, `style`, `textStyleId`), optional `stateTransition: { durationMs?, easing? }` (default `150ms` `ease-out`; `0` instant), and `followParentState: true` to transition nested text/icons with their parent.
-- **Presentations**: Top-level `frame`, `component`, `componentSet`, `html`, and `instance` nodes form slides in reading order (hidden, zero-area, or overlay-only frames are skipped; `startFrameId` selects the first slide). `slide: { transition: "none"|"dissolve"|"push"|"slide"|"morph", durationMs: 600, easing: "ease-in-out", direction: "right", skip: false }` describes leaving a slide (`morph` matches layers by name; `skip: true` omits from linear paging while still navigable via `navigate`; dropped with a repair on other types).
+- **Presentations**: Top-level `frame`, `component`, `componentSet`, `code`, and `instance` nodes form slides in reading order (hidden, zero-area, or overlay-only frames are skipped; `startFrameId` selects the first slide). `slide: { transition: "none"|"dissolve"|"push"|"slide"|"morph", durationMs: 600, easing: "ease-in-out", direction: "right", skip: false }` describes leaving a slide (`morph` matches layers by name; `skip: true` omits from linear paging while still navigable via `navigate`; dropped with a repair on other types).
+
+## Code Components
+
+- **Tools**: Author and update live code components via `write_code_component` and `read_code_component` (never put component source into `edit_canvas`).
+- **TSX mode (`lang: "tsx"`)**: Import React hooks from `"react"`, style with Tailwind CSS classes (template literals supported) or inline styles, and default-export a function component. Expose Inspector controls with `import { defineProperties } from "fish:react"` (or `"figma:react"`):
+  `defineProperties(Card, { title: { label: "Title", kind: "string", default: "Hello" }, count: { label: "Count", kind: "number", default: 1, min: 0, max: 10, step: 1 }, active: { kind: "boolean", default: true }, accent: { kind: "color", default: "#E8A33D" }, mode: { kind: "choice", options: ["a", "b"], default: "a" } });`
+  Prop kinds: `string` (`multiline?`), `number` (`min?`, `max?`, `step?`), `boolean`, `color`, `choice` (alias `enum`).
+- **HTML mode (`lang: "html"`)**: Raw HTML/CSS/JS running inside a sandboxed iframe. Read live state with `window.FISH.getState()` (`{ props, tokens, theme, numberMode, size }`), subscribe to hot updates with `window.FISH.onUpdate(cb)`, resolve assets with `window.FISH.getAsset(id)`, and optionally declare Inspector props via `<script type="application/json" data-fish-props>[{"name":"title","kind":"string","default":"Hello"}]</script>`.
+- **Assets & Tokens**: Reference document images with `src="asset:<assetId>"`, `url(asset:<assetId>)`, or `window.FISH.getAsset("<assetId>")`. Read document tokens via `var(--fish-token-<slug>)` or `window.FISH.getState().tokens`.
+- **Incremental edits & identity**: When updating an existing module, pass `codeId` (and optionally `elementId` / `targetElementId`) with `edits: [{ oldText, newText }]` instead of resending full `source`. If a `codeId` has exactly one instance on the target page, passing `codeId` updates it in place.
+- **Network**: Sandboxes run offline by default (`allowNetwork: false`, no `allow-same-origin`). Set `allowNetwork: true` only when importing npm packages or `https://` URLs.
 
 ## Inspection & Verification APIs
 

@@ -47,12 +47,13 @@ describe("repeated image imports", () => {
     expect((result.element as unknown as { assetId: string }).assetId).toBe("a1");
   });
 
-  it("remaps an html poster and a stroke's paint", () => {
+  it("remaps a code poster and a stroke's paint", () => {
     const existing = imageAsset("a1", "data:image/png;base64,AAAA");
     const fresh = imageAsset("a2", existing.uri);
     const el = {
-      id: "h1",
-      type: "html",
+      id: "c1",
+      type: "code",
+      codeId: "cm1",
       x: 0,
       y: 0,
       width: 10,

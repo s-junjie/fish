@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useRef } from "preact/hooks";
 import type { DesignDocument, DesignElement } from "../../core/dsl/types";
-import { exportCanvasAsDataUrl, exportCanvasAsSvgString, resolveExportDocument } from "../../core/export";
+import { exportCanvasAsDataUrl, exportCanvasAsSvgString, resolveExportDocument, type ExportOptions } from "../../core/export";
 import type {
   PluginCommentsBridge,
   PluginHandoff,
@@ -78,19 +78,20 @@ export function usePluginContexts(p: UsePluginContextsParams): {
     [p.docRef]
   );
   const exportCanvas = useCallback(
-    (kind: "png" | "svg", options?: Parameters<typeof exportCanvasAsDataUrl>[2]) => {
-      const doc = resolveExportDocument(p.docRef.current, options?.pageId);
+    (kind: "png" | "svg", options?: ExportOptions & { doc?: DesignDocument }) => {
+      const { doc: docOverride, ...exportOpts } = options ?? {};
+      const doc = resolveExportDocument(docOverride ?? p.docRef.current, exportOpts.pageId);
       if (!doc) return Promise.resolve(null);
-      return (kind === "png" ? exportCanvasAsDataUrl : exportCanvasAsSvgString)(doc, null, options);
+      return (kind === "png" ? exportCanvasAsDataUrl : exportCanvasAsSvgString)(doc, null, exportOpts);
     },
     [p.docRef]
   );
   const exportCanvasPng = useCallback(
-    (options?: Parameters<typeof exportCanvasAsDataUrl>[2]) => exportCanvas("png", options),
+    (options?: ExportOptions & { doc?: DesignDocument }) => exportCanvas("png", options),
     [exportCanvas]
   );
   const exportCanvasSvg = useCallback(
-    (options?: Parameters<typeof exportCanvasAsSvgString>[2]) => exportCanvas("svg", options),
+    (options?: ExportOptions & { doc?: DesignDocument }) => exportCanvas("svg", options),
     [exportCanvas]
   );
 

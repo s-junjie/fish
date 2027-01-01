@@ -4,6 +4,7 @@ import type { DesignDocument, DesignElement } from "../../core/dsl/types";
 import { ancestorChain } from "../../core/interactions/component-swap";
 import { t } from "../../i18n";
 import { Button } from "../Button";
+import { Collapsible } from "../Collapsible";
 import { hasRows, layerRowsOf } from "../layers/instance-rows";
 import { clearHoveredLayerId, setHoveredLayerId } from "../layers/layer-hover";
 import { getElementIcon } from "../layers/layer-icons";
@@ -106,7 +107,7 @@ export function ContextualLayersSection({
   return (
     <div
       data-contextual-layers="true"
-      className="border-t border-rule -mx-3 -mb-1 flex flex-col"
+      className="border-t border-rule -mx-3 -mb-3 flex flex-col"
     >
       <RailSectionHeader
         label={t("layers.title")}
@@ -126,7 +127,7 @@ export function ContextualLayersSection({
           </Button>
         }
       />
-      {!sectionCollapsed && (
+      <Collapsible open={!sectionCollapsed}>
         <div
           onMouseLeave={() => clearHoveredLayerId()}
           className="flex flex-col gap-0.5 px-2 pb-1 max-h-[200px] overflow-y-auto overflow-x-hidden"
@@ -232,7 +233,7 @@ export function ContextualLayersSection({
             );
           })}
         </div>
-      )}
+      </Collapsible>
     </div>
   );
 }

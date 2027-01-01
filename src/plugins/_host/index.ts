@@ -158,6 +158,13 @@ export const assetUri = bridge.image.assetUri;
 export const displayUriFor = bridge.image.displayUriFor;
 export const assetDisplayUri = bridge.image.assetDisplayUri;
 export const onAssetUrlReady = bridge.image.onAssetUrlReady;
+
+export const compileCodeModule = bridge.code.compileCodeModule;
+export const buildCodeModule = bridge.code.buildCodeModule;
+export const createCodeElement = bridge.code.createCodeElement;
+export const upsertCodeModule = bridge.code.upsertCodeModule;
+export const findCodeModule = bridge.code.findCodeModule;
+export const getCodeModuleErrors = bridge.code.getErrors;
 export const injectPluginStyles = bridge.styles.inject;
 
 export const parseCssColor = bridge.css.parseCssColor;

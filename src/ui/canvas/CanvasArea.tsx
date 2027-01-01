@@ -536,7 +536,7 @@ const [hitZoomAtMount] = useState(zoom);
     selectedIds.size === 1 &&
     primarySelected &&
     activeMedia === primarySelected.id &&
-    (primarySelected.type === "html" || primarySelected.type === "video")
+    (primarySelected.type === "video" || primarySelected.type === "code")
       ? primarySelected.id
       : null;
 
@@ -767,7 +767,7 @@ useLayoutEffect(() => {
           }}
         />
       )}
-      {useCanvasEngine && !presentActive && renderScene?.hasMediaNodes && (
+      {useCanvasEngine && !presentActive && (renderScene?.hasMediaNodes || stageElements.some((el) => el.type === "code" || el.type === "video")) && (
         <EmbeddedMediaOverlay
           elements={stageElements}
           doc={doc}
@@ -789,6 +789,7 @@ useLayoutEffect(() => {
           isGesturing={isVideoGesturing}
           canvasContainerRef={canvasContainerRef}
           onEmbedWheel={onWheel}
+          onEmbedContextMenu={isCanvasOnlyView ? undefined : onContextMenu}
           onElementMouseDown={onElementMouseDown}
         />
       )}

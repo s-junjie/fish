@@ -1,7 +1,7 @@
 import type { ElementType } from "../../types";
 import { normalizeText } from "./text";
 import { normalizeRect } from "./rect";
-import { normalizeVideo, normalizeHtml } from "./media";
+import { normalizeVideo, normalizeCode } from "./media";
 import { normalizeEllipse } from "./ellipse";
 import { normalizePolygon, normalizeStar } from "./regular";
 import { normalizePath } from "./path";
@@ -26,7 +26,7 @@ export const ELEMENT_BRANCHES: Record<ElementType, ElementBranch> = {
   "line": normalizeLine,
   "arrow": normalizeArrow,
   "video": normalizeVideo,
-  "html": normalizeHtml
+  "code": normalizeCode
 };
 
 export type { ElementBranch, ElementBranchContext } from "./shared";

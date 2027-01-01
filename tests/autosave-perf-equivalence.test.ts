@@ -60,7 +60,7 @@ describe("autosave Phase 1+2 equivalence and fast paths", () => {
     expect(actual).toBe(expected);
   });
 
-  it("toDocumentTextParts produces identical escaped JSON to toDocumentText when htmlSources exist", () => {
+  it("toDocumentTextParts produces identical escaped JSON to toDocumentText when codeModules exist", () => {
     const doc = {
       docId: "doc_parts",
       id: "doc_parts",
@@ -74,14 +74,14 @@ describe("autosave Phase 1+2 equivalence and fast paths", () => {
           id: "p1",
           name: "Page 1",
           canvas: { width: 800, height: 600, unit: "px", background: { type: "solid", color: "#fff" } },
-          children: [{ id: "h1", type: "html", x: 0, y: 0, width: 100, height: 100, srcdoc: "fish-html:hkey1" }]
+          children: [{ id: "c1", type: "code", x: 0, y: 0, width: 100, height: 100, codeId: "cm1" }]
         }
       ],
       activePageId: "p1",
-      htmlSources: {
-        hkey1: { text: "<html><body><script>alert(1)</script>中文</body></html>" },
-        hkey2: { text: "<div>second</div>" }
-      }
+      codeModules: [
+        { id: "cm1", name: "First", lang: "html", source: "<html><body><script>alert(1)</script>中文</body></html>" },
+        { id: "cm2", name: "Second", lang: "html", source: "<div>second</div>" }
+      ]
     } as any;
 
     const full = toDocumentText(doc, { pretty: true, assets: "external" });
@@ -90,7 +90,6 @@ describe("autosave Phase 1+2 equivalence and fast paths", () => {
     expect(parts.jsonParts.join("")).toBe(full.json.replace(/<\//g, "\\u003c/"));
     expect(parts.assetUris).toEqual(full.assetUris);
 
-    // Second call with mutated page but identical htmlSources reuses cached entry string references
     const doc2 = {
       ...doc,
       name: "Edited",
@@ -144,7 +143,7 @@ describe("autosave Phase 1+2 equivalence and fast paths", () => {
     }
   });
 
-  it("toSnapshotAssets reuses AssetRef identity so repeated snapshots skip re-hashing htmlSources", async () => {
+  it("toSnapshotAssets reuses AssetRef identity so repeated snapshots skip re-hashing codeModules", async () => {
     const assets = createAssetStore(new MemoryBackend());
     const doc = {
       docId: "doc_snap",
@@ -156,9 +155,9 @@ describe("autosave Phase 1+2 equivalence and fast paths", () => {
       canvas: { width: 100, height: 100, unit: "px" },
       pages: [{ id: "p1", name: "P1", canvas: { width: 100, height: 100 }, children: [] }],
       activePageId: "p1",
-      htmlSources: {
-        k1: { text: "<html>" + "a".repeat(100_000) + "</html>" }
-      }
+      codeModules: [
+        { id: "cm1", name: "Big", lang: "html", source: "<html>" + "a".repeat(100_000) + "</html>" }
+      ]
     } as any;
 
     const first = await toSnapshotAssets(doc, assets);

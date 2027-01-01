@@ -38,6 +38,7 @@ export type Recon = {
     numberModes?: string[];
   };
   shaders?: { id: string; name: string }[];
+  codeModules?: { id: string; name: string; lang: string; props?: string[] }[];
   assets: {
     id: string;
     name: string;
@@ -285,6 +286,15 @@ export function reconDocument(doc: DesignDocument): Recon {
     doc.shaders && doc.shaders.length > 0
       ? doc.shaders.map((s) => ({ id: s.id, name: s.name }))
       : undefined;
+  const codeModules =
+    doc.codeModules && doc.codeModules.length > 0
+      ? doc.codeModules.map((m) => ({
+          id: m.id,
+          name: m.name,
+          lang: m.lang,
+          ...(m.props && m.props.length > 0 ? { props: m.props.map((p) => p.name) } : {})
+        }))
+      : undefined;
 
   const fallbackFamilies = familiesWithFallback(doc);
 
@@ -299,6 +309,7 @@ export function reconDocument(doc: DesignDocument): Recon {
     ...(tokenValuesTruncated ? { tokenValuesTruncated } : {}),
     ...(modes ? { modes } : {}),
     ...(shaders ? { shaders } : {}),
+    ...(codeModules ? { codeModules } : {}),
     assets: (() => {
       const deduped = new Map<
         string,

@@ -360,8 +360,9 @@ async function loadWebFont(font: FontSpec, sample: string): Promise<void> {
     const faces = await fetchWebFaces(font.src);
     if (faces.length === 0) throw new Error("the stylesheet named no face");
     for (const face of faces) {
-      if (registeredSources.has(face.src)) continue;
-      registeredSources.add(face.src);
+      const faceKey = `${key}|${face.weight}|${face.style}|${face.range}|${face.src}`;
+      if (registeredSources.has(faceKey)) continue;
+      registeredSources.add(faceKey);
       const descriptors: FontFaceDescriptors = { style: face.style, weight: String(face.weight) };
       if (face.range) descriptors.unicodeRange = face.range;
       document.fonts.add(new FontFace(family, `url(${JSON.stringify(face.src)})`, descriptors));

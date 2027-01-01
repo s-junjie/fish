@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { resolveSvgPaint } from "../src/plugins/_shared/html-import/svg-paint";
-import { resolveSvgFilter, svgMaskMode, svgMaskRef } from "../src/plugins/_shared/html-import/svg-effects";
+import { ancestorSvgGroup, findSvgClipPath, resolveSvgFilter, svgClipPathRef, svgMaskMode, svgMaskRef } from "../src/plugins/_shared/html-import/svg-effects";
 import { withExpandedSvgUses } from "../src/plugins/_shared/html-import/svg-use";
 
 interface AttrMap {
@@ -299,6 +299,21 @@ describe("svg-effects", () => {
     expect(svgMaskRef(g as unknown as Element)).toBe("maskRailL");
     expect(svgMaskMode(defaultMask as unknown as Element)).toBe("luminance");
     expect(svgMaskMode(alphaMask as unknown as Element)).toBe("alpha");
+  });
+
+  it("extracts clip-path references, finds clipPath defs, and detects clip-path ancestor groups", () => {
+    const doc = new MiniDoc();
+    const clipPath = makeEl(doc, "clipPath", { id: "lensL" }, [
+      makeEl(doc, "path", { d: "M0 0H10V10Z" })
+    ]);
+    const inner = makeEl(doc, "path", { d: "M0 0H20V20Z" });
+    const g = makeEl(doc, "g", { "clip-path": "url(#lensL)" }, [inner]);
+    const svg = makeEl(doc, "svg", {}, [makeEl(doc, "defs", {}, [clipPath]), g]);
+    doc.root = svg;
+
+    expect(svgClipPathRef(g as unknown as Element)).toBe("lensL");
+    expect(findSvgClipPath(svg as unknown as Element, "lensL")).toBe(clipPath);
+    expect(ancestorSvgGroup(inner as unknown as Element, svg as unknown as Element)).toBe(g);
   });
 });
 

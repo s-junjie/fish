@@ -16,14 +16,8 @@ import {
 import { ScrubInput, FIELD_BUTTON_CLASS } from "../ScrubInput";
 import { bindNumberTokenToElement, unbindNumberTokenFromElement, findNumberToken } from "../../core/interactions/number-token-ops";
 import { NumberTokenPicker } from "./NumberTokenPicker";
-import { FieldDropdown } from "./FieldDropdown";
-import {
-  MENU_OPTION_CLASS,
-  MENU_OPTION_NAME_CLASS,
-  MENU_OPTION_NAME_ON_CLASS,
-  MENU_OPTION_NOTE_CLASS
-} from "../menu-style";
 import { ShapeGeometrySection } from "./ShapeGeometrySection";
+import { SizeModeMenu } from "./size-mode-menu";
 import { SUB_LABEL_CLASS } from "../label-tier";
 import { t } from "../../i18n";
 import { useDismiss } from "../hooks/useDismiss";
@@ -33,8 +27,7 @@ import {
   Lock,
   Unlock,
   ChevronDown,
-  SquareDimensions,
-  Check
+  SquareDimensions
 } from "lucide-react";
 import { ROW_TIGHT_CLASS } from "../row-style";
 import { MIXED_LABEL, resolveAcross, resolveValues } from "./mixed";
@@ -337,50 +330,23 @@ export function SizeFields({
           )}
 
           {openAxis && menuModeState && (
-            <FieldDropdown hostRef={pickerHost}>
-              {menuOptions.map((opt) => {
-                const active = !menuModeState.mixed && menuModeState.value === opt.mode;
-                const detail = !opt.effective ? (opt.reason ?? opt.note) : opt.note;
-                return (
-                  <button
-                    key={opt.mode}
-                    type="button"
-                    disabled={!opt.effective}
-                    title={opt.reason ?? opt.note}
-                    onClick={() => {
-                      const axis = openAxis;
-                      onMutate(
-                        (el) =>
-                          opt.mode === "fixed" || isAxisModeEffective(el, parentOf(el), axis, opt.mode).effective
-                            ? withAxisMode(el, axis, opt.mode)
-                            : el,
-                        true
-                      );
-                      setOpenAxis(null);
-                    }}
-                    className={`${MENU_OPTION_CLASS} ${
-                      !opt.effective ? "cursor-not-allowed opacity-60" : ""
-                    }`}
-                  >
-                    <span className="flex items-center gap-2 w-full">
-                      <span className={active ? MENU_OPTION_NAME_ON_CLASS : MENU_OPTION_NAME_CLASS}>
-                        {opt.label}
-                      </span>
-                      {active && <Check size={11} className={`${MENU_OPTION_NAME_ON_CLASS} flex-none`} />}
-                    </span>
-                    <span
-                      className={
-                        opt.effective
-                          ? MENU_OPTION_NOTE_CLASS
-                          : `${MENU_OPTION_NOTE_CLASS} text-measure-coral/80`
-                      }
-                    >
-                      {detail}
-                    </span>
-                  </button>
+            <SizeModeMenu
+              options={menuOptions}
+              value={menuModeState.value}
+              mixed={menuModeState.mixed}
+              hostRef={pickerHost}
+              onSelect={(mode) => {
+                const axis = openAxis;
+                onMutate(
+                  (el) =>
+                    mode === "fixed" || isAxisModeEffective(el, parentOf(el), axis, mode).effective
+                      ? withAxisMode(el, axis, mode)
+                      : el,
+                  true
                 );
-              })}
-            </FieldDropdown>
+                setOpenAxis(null);
+              }}
+            />
           )}
       </div>
 

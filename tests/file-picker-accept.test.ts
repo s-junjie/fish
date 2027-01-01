@@ -163,30 +163,4 @@ describe("file picker accept lists", () => {
     await pickDocumentJson();
     expect(opts?.types?.[0]?.accept).toEqual({ "application/json": [".json"] });
   });
-
-  it("configures descriptive accept options for HTML place", () => {
-    const opts = mediaPickerOptions("html");
-    expect(opts.multiple).toBe(false);
-    expect(opts.types[0].description).toMatch(/HTML document/i);
-    expect(opts.types[0].accept).toEqual({
-      "text/html": [".html", ".htm"]
-    });
-  });
-
-  it("pickMediaFile delegates to showOpenFilePicker and invokes callback with picked file", async () => {
-    let capturedOpts: any;
-    const testFile = new File(["<html></html>"], "page.html", { type: "text/html" });
-    (globalThis as any).showOpenFilePicker = async (o: any) => {
-      capturedOpts = o;
-      return [{ getFile: async () => testFile }];
-    };
-
-    let deliveredFile: File | null = null;
-    await pickMediaFile("html", null, (f) => {
-      deliveredFile = f;
-    });
-
-    expect(capturedOpts?.types?.[0]?.description).toMatch(/HTML document/i);
-    expect(deliveredFile).toBe(testFile);
-  });
 });

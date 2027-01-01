@@ -250,6 +250,7 @@ export function ScrubInput({
             onDetach={onDetachToken}
           />
         </div>
+        {trailing}
       </div>
     );
   }

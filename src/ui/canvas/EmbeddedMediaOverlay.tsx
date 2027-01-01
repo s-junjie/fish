@@ -2,65 +2,58 @@ import { useMemo, useRef, useState } from "preact/hooks";
 import { useLiveRef, useRefEffect } from "../hooks/lifecycle";
 import type {
   AssetRef,
+  CodeElement,
   DesignDocument,
-  DesignElement,
-  HtmlEmbedElement,
-  InstanceElement,
-  VideoElement
+  DesignElement
 } from "../../core/dsl/types";
-import { clipsAxes, clipsContent, resolveOverflow } from "../../core/dsl/overflow";
-import {
-  resolveInstanceBox,
-  resolveInstanceNumberMode,
-  resolveInstanceTheme
-} from "../../core/interactions/instance-inherit";
-import { resolveInstanceContent } from "../../core/interactions/instance-resolve";
-import { getActiveNumberMode, getActiveTheme } from "../../core/interactions/mode-ops";
-import { styleTables } from "../../core/interactions/style-tables";
 import { isElementInViewport, type ViewportBox } from "../../core/geometry/cull";
 import { transformBoundsToAABB } from "../../core/geometry/bounds";
-import { getShapeLocalPath } from "../../core/geometry/gradient-utils";
-import { formatCssCornerRadius, resolveInstanceShapePath } from "../../core/geometry/shape-path";
+import { formatCssCornerRadius } from "../../core/geometry/shape-path";
+import { elementTransform3d } from "../../core/geometry/transforms";
 import {
   identityMatrix,
   invert,
   multiply,
-  translation,
   type Matrix2D
 } from "../../core/geometry/matrix";
-import { childScrollOffset } from "../../core/geometry/scroll-bounds";
-import { elementPivot, elementTransformMatrix } from "../../core/geometry/transforms";
 import { subscribeCamera } from "../../core/engine/camera-bus";
 import { subscribeDragPreview } from "../../core/engine/drag-bus";
 import { getVideoBlobUrlReady, onVideoBlobReady } from "../../core/engine/video-poster-cache";
-import { expandHtmlAssetRefs, resolveHtmlSource } from "../../core/interactions/html-embed-loader";
 import { isIframeVideoUrl } from "../../core/interactions/video-loader";
-import { sourceUriFor } from "../../core/assets/render-uri";
+import { buildReferenceRegistry } from "./reference-registry";
+import { CodeEmbedFrame } from "./code-embed-frame";
+import { Code2 } from "lucide-react";
 import { t } from "../../i18n";
-import { buildReferenceRegistry, findMasterComponentFast, type ReferenceRegistry } from "./reference-registry";
-import { drawsCanvas, embedSourceKey, injectedSrcdoc, zoomGuardedSrcdoc } from "./html-embed-cache";
+import { recordCodeError, selectLiveCodeFrameIds } from "../code/code-runtime-store";
+import { findCodeModule } from "../../core/interactions/code-loader";
+import { codeElementSnapshotSig, setCodeDomSnapshot } from "../../core/code/dom-snapshot-registry";
+import { rasterizeCodeDomToPoster } from "../hooks/useCodeSnapshotListener";
+import {
+  collectMediaItems,
+  collectMountedMediaIds,
+  computeMediaLayerSplit,
+  docHasAnyMedia,
+  hasMediaOrInstance,
+  MIN_LIVE_HTML_SCREEN_PX,
+  MIN_LIVE_HTML_ZOOM,
+  shouldAutoPlayVideo,
+  shouldMountLiveCodeElement,
+  shouldMountLiveVideo,
+  type MediaItem,
+  type MediaLayerSplit
+} from "./embedded-media-collect";
 
-export const HTML_EMBED_SANDBOX = "allow-scripts allow-forms allow-popups allow-modals";
-export const MIN_LIVE_HTML_ZOOM = 0.08;
-export const MIN_LIVE_HTML_SCREEN_PX = 64;
-
-interface MediaClip {
-  id: string;
-  ownerIds: readonly string[];
-  worldMatrix: Matrix2D;
-  pathD: string;
-  width: number;
-  height: number;
-  borderRadiusCss?: string;
-}
-
-interface MediaItem {
-  el: HtmlEmbedElement | VideoElement;
-  worldMatrix: Matrix2D;
-  effectiveOpacity: number;
-  clips: MediaClip[];
-  ancestorIds: readonly string[];
-}
+export {
+  collectMediaItems,
+  collectMountedMediaIds,
+  computeMediaLayerSplit,
+  MIN_LIVE_HTML_SCREEN_PX,
+  MIN_LIVE_HTML_ZOOM,
+  shouldAutoPlayVideo,
+  shouldMountLiveCodeElement,
+  shouldMountLiveVideo,
+  type MediaLayerSplit
+};
 
 export interface EmbeddedMediaOverlayProps {
   elements: DesignElement[];
@@ -78,30 +71,10 @@ export interface EmbeddedMediaOverlayProps {
   isGesturing?: boolean;
   canvasContainerRef?: { current: HTMLDivElement | null };
   onEmbedWheel?: (e: any) => void;
+  onEmbedContextMenu?: (e: any) => void;
   onElementMouseDown: (e: any, el: DesignElement) => void;
 }
 
-const frameRefs = new Map<string, (node: HTMLIFrameElement | null) => void>();
-
-function frameRef(id: string): (node: HTMLIFrameElement | null) => void {
-  const cached = frameRefs.get(id);
-  if (cached) return cached;
-  let current: HTMLIFrameElement | null = null;
-  const ref = (node: HTMLIFrameElement | null) => {
-    if (node) {
-      current = node;
-      return;
-    }
-    const last = current;
-    current = null;
-    frameRefs.delete(id);
-    if (!last) return;
-    last.removeAttribute("srcdoc");
-    last.setAttribute("src", "about:blank");
-  };
-  frameRefs.set(id, ref);
-  return ref;
-}
 
 function matrixCss(m: Matrix2D): string | undefined {
   if (m.a === 1 && m.b === 0 && m.c === 0 && m.d === 1 && m.e === 0 && m.f === 0) {
@@ -110,362 +83,6 @@ function matrixCss(m: Matrix2D): string | undefined {
   return `matrix(${m.a}, ${m.b}, ${m.c}, ${m.d}, ${m.e}, ${m.f})`;
 }
 
-function readyKeyOf(el: HtmlEmbedElement): string {
-  return `${el.id}\0${embedSourceKey(el)}`;
-}
-
-export function shouldMountLiveHtmlEmbed(
-  el: HtmlEmbedElement,
-  options: { presentMode: boolean; isInteractive: boolean; isSelected?: boolean; zoom: number }
-): boolean {
-  const hasSource = Boolean(el.src || el.srcdoc);
-  if (!hasSource) return false;
-  if (options.presentMode) return true;
-  const fitsLiveLod =
-    options.zoom >= MIN_LIVE_HTML_ZOOM &&
-    Math.min(el.width, el.height) * options.zoom >= MIN_LIVE_HTML_SCREEN_PX;
-  if (!fitsLiveLod) return false;
-  return options.isInteractive || options.isSelected === true || el.alwaysLive === true;
-}
-
-export function shouldAutoPlayVideo(
-  el: VideoElement,
-  options: {
-    presentMode: boolean;
-    isSelected?: boolean;
-    isInteractive?: boolean;
-    isGesturing?: boolean;
-  }
-): boolean {
-  if (el.autoplay !== true) return false;
-  if (options.presentMode) return true;
-  if (options.isGesturing) return false;
-  return options.isSelected === true || options.isInteractive === true;
-}
-
-export function shouldMountLiveVideo(
-  el: VideoElement,
-  options: {
-    presentMode: boolean;
-    isInteractive: boolean;
-    isSelected?: boolean;
-    isGesturing?: boolean;
-    zoom: number;
-    isIframe: boolean;
-  }
-): boolean {
-  if (options.presentMode) return true;
-  if (options.isIframe) return true;
-  if (options.isGesturing) return false;
-  if (!options.isInteractive && options.isSelected !== true) return false;
-  if (options.isInteractive) return true;
-  return (
-    options.zoom >= MIN_LIVE_HTML_ZOOM &&
-    Math.min(el.width, el.height) * options.zoom >= MIN_LIVE_HTML_SCREEN_PX
-  );
-}
-
-export interface MediaLayerSplit {
-  aboveMediaIds: Set<string>;
-  belowAndMediaIds: Set<string>;
-}
-
-export function collectMountedMediaIds(
-  elements: DesignElement[],
-  doc: DesignDocument,
-  options: {
-    presentMode: boolean;
-    zoom: number;
-    selectedIds?: ReadonlySet<string>;
-    interactiveMediaId?: string | null;
-    isGesturing?: boolean;
-    viewportBox?: ViewportBox | null;
-  }
-): Set<string> | null {
-  if (!docHasAnyMedia(doc) || !hasMediaOrInstance(elements)) return null;
-  const registry = buildReferenceRegistry(doc);
-  const items: MediaItem[] = [];
-  collectMediaItems(elements, identityMatrix(), 1, [], items, doc, registry);
-  if (items.length === 0) return null;
-
-  const mounted = new Set<string>();
-  const selectedIds = options.selectedIds;
-  const viewportBox = options.viewportBox;
-  for (let i = 0; i < items.length; i++) {
-    const { el, worldMatrix } = items[i];
-    if (viewportBox && !(selectedIds && selectedIds.has(el.id))) {
-      const box = transformBoundsToAABB(
-        { x: 0, y: 0, width: Math.max(1, el.width), height: Math.max(1, el.height) },
-        worldMatrix
-      );
-      if (box && !isElementInViewport(box, viewportBox)) continue;
-    }
-    const isInteractive = options.presentMode || options.interactiveMediaId === el.id;
-    if (el.type === "html") {
-      if (
-        shouldMountLiveHtmlEmbed(el, {
-          presentMode: options.presentMode,
-          isInteractive,
-          isSelected: !options.presentMode && Boolean(selectedIds?.has(el.id)),
-          zoom: options.zoom
-        })
-      ) {
-        mounted.add(el.id);
-      }
-    } else {
-      const uri = registry.getAsset(el.assetId)?.uri;
-      if (!uri) continue;
-      const isIframe = isIframeVideoUrl(uri);
-      if (
-        shouldMountLiveVideo(el, {
-          presentMode: options.presentMode,
-          isInteractive,
-          isSelected: !options.presentMode && Boolean(selectedIds?.has(el.id)),
-          isGesturing: options.isGesturing,
-          zoom: options.zoom,
-          isIframe
-        }) &&
-        (isIframe || Boolean(getVideoBlobUrlReady(uri)))
-      ) {
-        mounted.add(el.id);
-      }
-    }
-  }
-  return mounted.size > 0 ? mounted : null;
-}
-
-export function computeMediaLayerSplit(
-  scene: import("../../core/engine/scene-graph").RenderScene | null | undefined,
-  mountedMediaIds: ReadonlySet<string> | null | undefined
-): MediaLayerSplit | null {
-  if (!scene || !mountedMediaIds || mountedMediaIds.size === 0) return null;
-  let minMediaIndex = Infinity;
-  for (const id of mountedMediaIds) {
-    const node = scene.byId.get(id);
-    if (node && node.index < minMediaIndex) {
-      minMediaIndex = node.index;
-    }
-  }
-  if (!Number.isFinite(minMediaIndex)) return null;
-
-  const aboveMediaIds = new Set<string>();
-  for (let i = minMediaIndex + 1; i < scene.nodes.length; i++) {
-    const node = scene.nodes[i];
-    if (!mountedMediaIds.has(node.id)) {
-      aboveMediaIds.add(node.id);
-    }
-  }
-  if (aboveMediaIds.size === 0) return null;
-
-  const belowAndMediaIds = new Set<string>();
-  for (let i = 0; i <= minMediaIndex; i++) {
-    belowAndMediaIds.add(scene.nodes[i].id);
-  }
-  for (const id of mountedMediaIds) {
-    belowAndMediaIds.add(id);
-  }
-  return { aboveMediaIds, belowAndMediaIds };
-}
-
-export function collectMediaItems(
-  list: DesignElement[],
-  parentMatrix: Matrix2D,
-  parentOpacity: number,
-  parentClips: MediaClip[],
-  out: MediaItem[],
-  doc?: DesignDocument,
-  registry?: ReferenceRegistry,
-  parentAncestors: readonly string[] = []
-): void {
-  for (let i = 0; i < list.length; i++) {
-    const el = list[i];
-    if (!el || el.visible === false) continue;
-
-    const w = Number.isFinite(el.width) ? el.width : 0;
-    const h = Number.isFinite(el.height) ? el.height : 0;
-    const x = Number.isFinite(el.x) ? el.x : 0;
-    const y = Number.isFinite(el.y) ? el.y : 0;
-    const pivot = elementPivot(el, w, h);
-    const localTransform = elementTransformMatrix(el, pivot.x, pivot.y);
-    const localOrigin = multiply(localTransform, translation(x, y));
-    const worldMatrix = multiply(parentMatrix, localOrigin);
-    const opacity = typeof el.opacity === "number" ? el.opacity : 1;
-    const effectiveOpacity = parentOpacity * opacity;
-    const ancestorIds = [...parentAncestors, el.id];
-
-    if (el.type === "html" || el.type === "video") {
-      if (effectiveOpacity > 0.001) {
-        out.push({ el, worldMatrix, effectiveOpacity, clips: parentClips, ancestorIds });
-      }
-      continue;
-    }
-
-    if (el.type === "instance" && doc && registry) {
-      const inst = el as InstanceElement;
-      const master = findMasterComponentFast(doc, inst.componentId, registry);
-      if (master) {
-        const opts = {
-          theme: resolveInstanceTheme(inst, master, getActiveTheme(doc)),
-          numberMode: resolveInstanceNumberMode(inst, master, getActiveNumberMode(doc)),
-          tables: styleTables(doc)
-        };
-        const content = resolveInstanceContent(inst, master, opts);
-        const box = resolveInstanceBox(inst, master, content, opts);
-        if (content.children.length > 0) {
-          const clipped = clipsAxes(resolveOverflow(inst, box));
-          const shapeD = clipped ? resolveInstanceShapePath(inst, box, w, h) : "";
-          const borderRadiusCss = clipped
-            ? formatCssCornerRadius(box.borderRadius, box.borderRadiusY, w, h)
-            : undefined;
-          const childClips =
-            clipped && shapeD
-              ? [
-                  ...parentClips,
-                  {
-                    id: `em_clip_${el.id}`,
-                    ownerIds: ancestorIds,
-                    worldMatrix,
-                    pathD: shapeD,
-                    width: w,
-                    height: h,
-                    borderRadiusCss
-                  }
-                ]
-              : parentClips;
-          const sx = (inst.scrollX !== undefined ? inst.scrollX : box.scrollX) || 0;
-          const sy = (inst.scrollY !== undefined ? inst.scrollY : box.scrollY) || 0;
-          if ((sx !== 0 || sy !== 0) && clipped) {
-            for (const child of content.children) {
-              const { offsetX, offsetY } = childScrollOffset(child, inst as any, sx, sy, master);
-              const childBase =
-                offsetX !== 0 || offsetY !== 0
-                  ? multiply(worldMatrix, translation(offsetX, offsetY))
-                  : worldMatrix;
-              collectMediaItems([child], childBase, effectiveOpacity, childClips, out, doc, registry, ancestorIds);
-            }
-          } else {
-            collectMediaItems(content.children, worldMatrix, effectiveOpacity, childClips, out, doc, registry, ancestorIds);
-          }
-        }
-      }
-      continue;
-    }
-
-    if (
-      (el.type === "frame" || el.type === "component" || el.type === "componentSet") &&
-      el.children &&
-      el.children.length > 0
-    ) {
-      const clipped = el.type !== "componentSet" && clipsContent(el);
-      const shapeD = clipped ? getShapeLocalPath(el) : "";
-      const borderRadiusCss = clipped
-        ? formatCssCornerRadius(el.borderRadius, el.borderRadiusY, w, h)
-        : undefined;
-      const childClips =
-        clipped && shapeD
-          ? [
-              ...parentClips,
-              {
-                id: `em_clip_${el.id}`,
-                ownerIds: ancestorIds,
-                worldMatrix,
-                pathD: shapeD,
-                width: w,
-                height: h,
-                borderRadiusCss
-              }
-            ]
-          : parentClips;
-
-      const sx = (el as { scrollX?: number }).scrollX || 0;
-      const sy = (el as { scrollY?: number }).scrollY || 0;
-      const hasScroll = (sx !== 0 || sy !== 0) && clipped;
-
-      if (!hasScroll) {
-        collectMediaItems(el.children, worldMatrix, effectiveOpacity, childClips, out, doc, registry, ancestorIds);
-      } else {
-        for (const child of el.children) {
-          const { offsetX, offsetY } = childScrollOffset(child, el as any, sx, sy);
-          const childBase =
-            offsetX !== 0 || offsetY !== 0
-              ? multiply(worldMatrix, translation(offsetX, offsetY))
-              : worldMatrix;
-          collectMediaItems([child], childBase, effectiveOpacity, childClips, out, doc, registry, ancestorIds);
-        }
-      }
-    }
-  }
-}
-
-const pageHasMediaCache = new WeakMap<readonly DesignElement[], boolean>();
-const docHasMediaCache = new WeakMap<DesignDocument, boolean>();
-
-function listHasRawMedia(list: readonly DesignElement[] | undefined): boolean {
-  if (!list || list.length === 0) return false;
-  for (let i = 0; i < list.length; i++) {
-    const el = list[i];
-    if (!el) continue;
-    if (el.type === "html" || el.type === "video") return true;
-    if (
-      (el.type === "frame" || el.type === "component" || el.type === "componentSet") &&
-      el.children &&
-      el.children.length > 0 &&
-      listHasRawMedia(el.children)
-    ) {
-      return true;
-    }
-  }
-  return false;
-}
-
-function cachedListHasRawMedia(list: readonly DesignElement[] | undefined): boolean {
-  if (!list || list.length === 0) return false;
-  const hit = pageHasMediaCache.get(list);
-  if (hit !== undefined) return hit;
-  const res = listHasRawMedia(list);
-  pageHasMediaCache.set(list, res);
-  return res;
-}
-
-function docHasAnyMedia(doc: DesignDocument): boolean {
-  const hit = docHasMediaCache.get(doc);
-  if (hit !== undefined) return hit;
-  let found = false;
-  const pages = doc.pages;
-  if (pages) {
-    for (let i = 0; i < pages.length; i++) {
-      if (cachedListHasRawMedia(pages[i]?.children)) {
-        found = true;
-        break;
-      }
-    }
-  }
-  if (!found && doc.components) {
-    const comps = Array.isArray(doc.components) ? doc.components : Object.values(doc.components);
-    if (listHasRawMedia(comps as readonly DesignElement[])) {
-      found = true;
-    }
-  }
-  docHasMediaCache.set(doc, found);
-  return found;
-}
-
-function hasMediaOrInstance(list: readonly DesignElement[]): boolean {
-  for (let i = 0; i < list.length; i++) {
-    const el = list[i];
-    if (!el || el.visible === false) continue;
-    if (el.type === "html" || el.type === "video" || el.type === "instance") return true;
-    if (
-      (el.type === "frame" || el.type === "component" || el.type === "componentSet") &&
-      el.children &&
-      el.children.length > 0 &&
-      hasMediaOrInstance(el.children)
-    ) {
-      return true;
-    }
-  }
-  return false;
-}
 
 export function EmbeddedMediaOverlay({
   elements,
@@ -480,7 +97,8 @@ export function EmbeddedMediaOverlay({
   interactiveMediaId = null,
   isGesturing = false,
   canvasContainerRef,
-  onEmbedWheel
+  onEmbedWheel,
+  onEmbedContextMenu
 }: EmbeddedMediaOverlayProps) {
   const registry = useMemo(
     () => (docHasAnyMedia(doc) && hasMediaOrInstance(elements) ? buildReferenceRegistry(doc) : undefined),
@@ -498,7 +116,6 @@ export function EmbeddedMediaOverlay({
   const cameraLayerRef = useRef<HTMLDivElement | null>(null);
   const outerRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const innerRefs = useRef<Map<string, HTMLDivElement>>(new Map());
-  const [readyEmbedKeys, setReadyEmbedKeys] = useState<Set<string>>(() => new Set());
   const [, setVideoBlobTick] = useState(0);
 
   const latestCamRef = useRef({ panX: pan.x, panY: pan.y, zoom });
@@ -515,10 +132,12 @@ export function EmbeddedMediaOverlay({
     if (!presentMode) applyCameraTransform();
   }
 
-  const hasHtml = items.some((item) => item.el.type === "html");
+  const hasHtml = items.some((item) => item.el.type === "code");
   const hasVideo = items.some((item) => item.el.type === "video");
   const onEmbedWheelRef = useLiveRef(onEmbedWheel);
+  const onEmbedContextMenuRef = useLiveRef(onEmbedContextMenu);
   const canvasContainerRefLive = useLiveRef(canvasContainerRef);
+  const liveDocRef = useLiveRef(doc);
 
   const overlayHost = useRefEffect<HTMLDivElement>(() => {
     const shifted = new Set<HTMLDivElement>();
@@ -612,26 +231,70 @@ export function EmbeddedMediaOverlay({
         clientX?: number;
         clientY?: number;
       } | null;
-      if (!data || typeof data.id !== "string") return;
+      if (!data || typeof data.id !== "string" || !data.id) return;
+      const root = canvasContainerRefLive.current?.current ?? document;
+      const iframe = root.querySelector<HTMLIFrameElement>(`iframe[data-code-embed-id="${CSS.escape(data.id)}"]`);
+      if (!iframe || ev.source !== iframe.contentWindow) return;
 
-      if (data.type === "fish:embed-ready") {
-        const match = itemsRef.current.find((it) => it.el.type === "html" && it.el.id === data.id);
-        if (!match || match.el.type !== "html") return;
-        const key = readyKeyOf(match.el);
-        setReadyEmbedKeys((prev) => {
-          if (prev.has(key)) return prev;
-          const next = new Set(prev);
-          next.add(key);
-          return next;
+      if (data.type === "fish:code-dom-snapshot") {
+        const snapData = data as { id?: string; html?: string };
+        if (typeof snapData.id === "string" && typeof snapData.html === "string") {
+          const match = itemsRef.current.find((it) => it.el.type === "code" && it.el.id === snapData.id);
+          const mod = match?.el.type === "code" ? findCodeModule(liveDocRef.current, match.el.codeId) : undefined;
+          const sig = match?.el.type === "code" && mod
+            ? codeElementSnapshotSig(match.el, mod, liveDocRef.current.activeTheme, liveDocRef.current.activeNumberMode)
+            : "";
+          setCodeDomSnapshot(snapData.id, snapData.html, sig);
+          rasterizeCodeDomToPoster(snapData.id, snapData.html, sig);
+        }
+        return;
+      }
+
+      if (data.type === "fish:code-error") {
+        const errData = data as {
+          id?: string;
+          codeId?: string;
+          phase?: "compile" | "runtime";
+          message?: string;
+          line?: number;
+          column?: number;
+          stack?: string;
+        };
+        const match = itemsRef.current.find((it) => it.el.type === "code" && it.el.id === errData.id);
+        const codeId = (match?.el.type === "code" ? match.el.codeId : errData.codeId) || "";
+        if (!codeId || typeof errData.message !== "string") return;
+        recordCodeError({
+          elementId: match?.el.id ?? errData.id,
+          codeId,
+          phase: errData.phase === "compile" ? "compile" : "runtime",
+          message: errData.message,
+          line: typeof errData.line === "number" ? errData.line : undefined,
+          column: typeof errData.column === "number" ? errData.column : undefined,
+          stack: typeof errData.stack === "string" ? errData.stack : undefined
+        });
+        return;
+      }
+
+      if (data.type === "fish:embed-contextmenu") {
+        const cmHandler = onEmbedContextMenuRef.current;
+        if (!cmHandler) return;
+        const rect = iframe.getBoundingClientRect();
+        const scaleX = rect.width / Math.max(1, iframe.offsetWidth || rect.width || 1);
+        const scaleY = rect.height / Math.max(1, iframe.offsetHeight || rect.height || 1);
+        const clientX = rect.left + (Number(data.clientX) || 0) * scaleX;
+        const clientY = rect.top + (Number(data.clientY) || 0) * scaleY;
+        cmHandler({
+          target: iframe,
+          clientX,
+          clientY,
+          preventDefault() {},
+          stopPropagation() {}
         });
         return;
       }
 
       const wheelHandler = onEmbedWheelRef.current;
       if (data.type !== "fish:embed-wheel" || !wheelHandler) return;
-      const root = canvasContainerRefLive.current?.current ?? document;
-      const iframe = root.querySelector<HTMLIFrameElement>(`iframe[data-html-embed-id="${CSS.escape(data.id)}"]`);
-      if (!iframe) return;
       const rect = iframe.getBoundingClientRect();
       const scaleX = rect.width / Math.max(1, iframe.offsetWidth || rect.width || 1);
       const scaleY = rect.height / Math.max(1, iframe.offsetHeight || rect.height || 1);
@@ -671,7 +334,7 @@ export function EmbeddedMediaOverlay({
 
   if (visibleItems.length === 0) return null;
 
-  const currentDoc = docRef.current;
+  const currentDoc = doc;
   const resolveAsset = (assetId: string): AssetRef | undefined =>
     registry ? registry.getAsset(assetId) : currentDoc.assets?.find((a) => a.id === assetId);
 
@@ -679,84 +342,44 @@ export function EmbeddedMediaOverlay({
     ? visibleItems.find((it) => it.el.id === interactiveMediaId)?.el
     : undefined;
   const effectiveInteractiveMediaId =
-    interactiveMediaId &&
-    activeItem &&
-    (activeItem.type !== "html" ||
-      !activeItem.srcdoc ||
-      readyEmbedKeys.has(readyKeyOf(activeItem)))
-      ? interactiveMediaId
-      : null;
+    interactiveMediaId && activeItem ? interactiveMediaId : null;
 
   const effectiveLodZoom = lodZoom ?? zoom;
 
+  const liveCodeCandidates = visibleItems
+    .filter((it): it is MediaItem & { el: CodeElement } => it.el.type === "code")
+    .filter(({ el }) =>
+      shouldMountLiveCodeElement(el, currentDoc, {
+        presentMode,
+        isInteractive: presentMode || interactiveMediaId === el.id,
+        isSelected: !presentMode && selectedIds.has(el.id),
+        zoom: effectiveLodZoom
+      })
+    )
+    .map(({ el }) => ({
+      id: el.id,
+      priority: presentMode || interactiveMediaId === el.id || selectedIds.has(el.id)
+    }));
+  const liveCodeIds = selectLiveCodeFrameIds(liveCodeCandidates);
+
   const renderedItems = visibleItems
-    .map(({ el, worldMatrix, effectiveOpacity, clips }) => {
+    .map(({ el, worldMatrix, effectiveOpacity, clips, ancestorIds }) => {
       const isInteractive = presentMode || effectiveInteractiveMediaId === el.id;
       const radiusStyle = formatCssCornerRadius(el.borderRadius, el.borderRadiusY, el.width, el.height);
       const pe = isInteractive ? "auto" : "none";
 
       let mediaBody: preact.VNode | null = null;
-      if (el.type === "html") {
-        const mountLive = shouldMountLiveHtmlEmbed(el, {
-          presentMode,
-          isInteractive: presentMode || interactiveMediaId === el.id,
-          isSelected: !presentMode && selectedIds.has(el.id),
-          zoom: effectiveLodZoom
-        });
-        if (!mountLive) return null;
-
-        const posterAsset = el.posterAssetId ? resolveAsset(el.posterAssetId) : undefined;
-        const inlineRaw = !el.src ? resolveHtmlSource(currentDoc ?? {}, el.srcdoc) : "";
-        const inline =
-          inlineRaw && currentDoc
-            ? expandHtmlAssetRefs(inlineRaw, currentDoc, (uri, id) =>
-                sourceUriFor(resolveAsset(id)?.uri ?? uri)
-              )
-            : inlineRaw;
-        const inlineKey = inline ? embedSourceKey(el) : null;
-        const baseSrcdoc =
-          el.src || !inline
-            ? ""
-            : posterAsset?.uri || !drawsCanvas(inline, inlineKey)
-              ? inline
-              : injectedSrcdoc(el.id, inline, inlineKey);
-        const finalSrcdoc =
-          baseSrcdoc && !presentMode ? zoomGuardedSrcdoc(el.id, baseSrcdoc, inlineKey) : baseSrcdoc;
-        const source: Record<string, string> | null = el.src
-          ? { src: el.src }
-          : finalSrcdoc
-            ? { srcdoc: finalSrcdoc }
-            : null;
-        if (!source) return null;
-
-        const titleText = el.cachedTitle || el.name || t("htmlEmbed.title");
+      if (el.type === "code") {
+        if (!liveCodeIds.has(el.id)) return null;
+        const mod = findCodeModule(currentDoc, el.codeId);
         mediaBody = (
-          <div
-            style={{
-              width: "100%",
-              height: "100%",
-              backgroundColor: "transparent",
-              overflow: "hidden",
-              borderRadius: radiusStyle,
-              pointerEvents: pe
-            }}
-          >
-            <iframe
-              ref={frameRef(el.id)}
-              data-html-embed-id={el.id}
-              {...source}
-              title={titleText}
-              sandbox={HTML_EMBED_SANDBOX}
-              style={{
-                width: "100%",
-                height: "100%",
-                border: "none",
-                display: "block",
-                borderRadius: radiusStyle,
-                pointerEvents: pe
-              }}
-            />
-          </div>
+          <CodeEmbedFrame
+            el={el}
+            module={mod}
+            doc={currentDoc}
+            radiusStyle={radiusStyle}
+            pointerEvents={pe}
+          />
         );
       } else {
         const uri = resolveAsset(el.assetId)?.uri;
@@ -834,6 +457,7 @@ export function EmbeddedMediaOverlay({
       const parentClipMatrix = clips.length > 0 ? clips[clips.length - 1].worldMatrix : null;
       const invParentClip = parentClipMatrix ? invert(parentClipMatrix) : null;
       const localMediaMatrix = invParentClip ? multiply(invParentClip, worldMatrix) : worldMatrix;
+      const tilt3d = elementTransform3d(el);
 
       let content: preact.VNode = (
         <div
@@ -856,14 +480,41 @@ export function EmbeddedMediaOverlay({
               transformOrigin: "0 0",
               opacity: effectiveOpacity < 1 ? effectiveOpacity : undefined,
               ...(el.blendMode && el.blendMode !== "normal" ? { mixBlendMode: el.blendMode as any } : {}),
-              borderRadius: radiusStyle,
-              overflow: "hidden",
-              ...(el.type === "html" ? { contain: "layout paint style" } : {}),
+              borderRadius: tilt3d ? undefined : radiusStyle,
+              overflow: tilt3d ? "visible" : "hidden",
+              ...(el.type === "code" && !tilt3d ? { contain: "layout paint style" } : {}),
               pointerEvents: pe
             }}
           >
-            {mediaBody}
+            {tilt3d ? (
+              <div
+                style={{
+                  width: "100%",
+                  height: "100%",
+                  transform: tilt3d,
+                  transformOrigin: "center center",
+                  borderRadius: radiusStyle,
+                  overflow: "hidden"
+                }}
+              >
+                {mediaBody}
+              </div>
+            ) : (
+              mediaBody
+            )}
           </div>
+          {!presentMode && el.type === "code" && ancestorIds.length === 1 && zoom >= MIN_LIVE_HTML_ZOOM && (
+            <div
+              data-code-canvas-badge={el.id}
+              className="absolute left-0 top-0 pointer-events-none select-none flex items-center justify-center h-[16px] whitespace-nowrap"
+              style={{
+                transform: `matrix(${localMediaMatrix.a}, ${localMediaMatrix.b}, ${localMediaMatrix.c}, ${localMediaMatrix.d}, ${localMediaMatrix.e}, ${localMediaMatrix.f}) scale(${1 / Math.max(0.05, zoom)}) translateY(-20px)`,
+                transformOrigin: "0 0"
+              }}
+            >
+              <Code2 size={12} className="text-code-accent shrink-0" />
+            </div>
+          )}
         </div>
       );
 

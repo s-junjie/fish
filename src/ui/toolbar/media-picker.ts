@@ -1,8 +1,8 @@
 import { t } from "../../i18n";
 
-export type MediaKey = "image" | "video" | "html";
+export type MediaKey = "image" | "video";
 export type MediaFileKey = MediaKey;
-export type MediaUrlKey = MediaKey;
+export type MediaUrlKey = MediaKey | "embed";
 
 export interface MediaPickerConfig {
   id: string;
@@ -10,14 +10,7 @@ export interface MediaPickerConfig {
   accept: Record<string, string[]>;
 }
 
-export const MEDIA_PICKER_CONFIGS: Record<MediaFileKey, MediaPickerConfig> = {
-  html: {
-    id: "fish-html-place",
-    descriptionKey: "toolbar.htmlPlacePickerDescription",
-    accept: {
-      "text/html": [".html", ".htm"]
-    }
-  },
+const MEDIA_PICKER_CONFIGS: Record<MediaFileKey, MediaPickerConfig> = {
   image: {
     id: "fish-image-place",
     descriptionKey: "toolbar.imagePickerDescription",
@@ -46,8 +39,7 @@ export const MEDIA_PICKER_CONFIGS: Record<MediaFileKey, MediaPickerConfig> = {
 
 export const MEDIA_INPUTS: Array<{ key: MediaFileKey; accept: string }> = [
   { key: "image", accept: "image/*,.heic,.heif,.avif" },
-  { key: "video", accept: "video/*,.mp4,.webm,.ogg,.mov,.m4v" },
-  { key: "html", accept: ".html,.htm" }
+  { key: "video", accept: "video/*,.mp4,.webm,.ogg,.mov,.m4v" }
 ];
 
 export function mediaPickerOptions(key: MediaFileKey): {

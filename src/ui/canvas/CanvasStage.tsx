@@ -353,6 +353,15 @@ function selectionHasAnimatedShader(
 function resolveCssBackground(color: string, el?: HTMLElement | null): string {
   if (!color || !color.includes("var(")) return color || "#f5f5f5";
   if (typeof window !== "undefined" && typeof getComputedStyle === "function") {
+    const varMatch = color.match(/var\(\s*(--[\w-]+)\s*\)/);
+    if (varMatch) {
+      const raw = getComputedStyle(el ?? document.documentElement).getPropertyValue(varMatch[1]).trim();
+      const parts = raw.split(/[\s,]+/).filter(Boolean);
+      if (parts.length === 3 && parts.every((p) => Number.isFinite(Number(p)))) {
+        return `rgb(${parts.join(", ")})`;
+      }
+      if (raw) return raw;
+    }
     const target = el?.parentElement ?? document.documentElement;
     const computed = getComputedStyle(target).backgroundColor;
     if (computed && computed !== "rgba(0, 0, 0, 0)" && computed !== "transparent") {

@@ -83,8 +83,8 @@ export const OP_DOCS: Record<DocumentedOpName, OpDoc> = {
     shape: `{"op":"insert","parentId":"<id?>","index":0,"position":"side-by-side"|{"x":0,"y":0},"element":{...}}`,
     example: `{"op":"insert","parentId":"screen","element":{"id":"card","type":"frame","name":"Card","width":350,"height":120,"display":"flex","flex-direction":"column","gap":12,"padding":16,"children":[]}}`,
     notes: [
-      `element: frame | text | rect | ellipse | polygon | star | path | line | arrow | html | video | component | instance | boolean with id/name/width/height`,
-      `live html embed: srcdoc or src + alwaysLive:true`,
+      `element: frame | text | rect | ellipse | polygon | star | path | line | arrow | video | component | instance | boolean with id/name/width/height`,
+      `for interactive code components (TSX or HTML), use write_code_component instead`,
       `fish-asset:<id> resolves an embedded asset`
     ]
   },

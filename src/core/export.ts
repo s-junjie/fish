@@ -4,7 +4,7 @@ import { resolvePageExportBounds } from "./geometry/page-bounds";
 import { materializeDocument } from "./assets/asset-source";
 import {
   bakeBackdropsForSvgExport,
-  bakeHtmlEmbedsForExport,
+  bakeCodeEmbedsForExport,
   bakeShadersForSvgExport,
   canExportDocumentWithCanvas2D,
   renderDocumentToCanvas2D
@@ -108,14 +108,14 @@ export async function exportCanvasAsSvgString(
 ): Promise<string> {
   const materialized = await materializeDocument(doc);
   const scale = options?.scale || 1;
-  const [bakedHtml, bakedBackdrops] = await Promise.all([
-    bakeHtmlEmbedsForExport(materialized, scale, options?.allowedElementIds),
+  const [bakedCode, bakedBackdrops] = await Promise.all([
+    bakeCodeEmbedsForExport(materialized, scale, options?.allowedElementIds),
     bakeBackdropsForSvgExport(materialized, options)
   ]);
   const bakedShaders = bakeShadersForSvgExport(materialized, options);
-  return serializeDocumentToSvgString(bakedHtml.doc, options, {
+  return serializeDocumentToSvgString(bakedCode.doc, options, {
     bakedBackdrops,
-    bakedHtmlEmbeds: bakedHtml.bakedUris,
+    bakedCodeEmbeds: bakedCode.bakedUris,
     bakedShaders
   });
 }

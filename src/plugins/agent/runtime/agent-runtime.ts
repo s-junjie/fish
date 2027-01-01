@@ -221,7 +221,7 @@ export class AgentRuntimeManager {
       const fresh = createNewSessionRecord(fileId, {
         profileId: config.activeProfileId,
         model: config.model,
-        allowSubAgents: true
+        allowSubAgents: false
       });
       this.sessions = [this.wrapRecord(fresh)];
       this.activeSessionId = fresh.sessionId;
@@ -247,7 +247,7 @@ export class AgentRuntimeManager {
     const rec = createNewSessionRecord(this.fileId, {
       profileId: cur.record.profileId ?? config.activeProfileId,
       model: cur.record.model ?? config.model,
-      allowSubAgents: cur.record.allowSubAgents !== false
+      allowSubAgents: cur.record.allowSubAgents === true
     });
     const live = this.wrapRecord(rec);
     this.sessions = [live, ...this.sessions];
@@ -307,7 +307,7 @@ export class AgentRuntimeManager {
         : prevTranscript;
     target.record = {
       ...target.record,
-      allowSubAgents: !(target.record.allowSubAgents !== false),
+      allowSubAgents: target.record.allowSubAgents !== true,
       ...(nextTranscript ? { transcript: nextTranscript } : {})
     };
     void saveSessionRecord(target.record);
@@ -330,7 +330,7 @@ export class AgentRuntimeManager {
       const fresh = createNewSessionRecord(this.fileId, {
         profileId: config.activeProfileId,
         model: config.model,
-        allowSubAgents: true
+        allowSubAgents: false
       });
       this.sessions = [this.wrapRecord(fresh)];
       this.activeSessionId = fresh.sessionId;
@@ -581,7 +581,7 @@ export class AgentRuntimeManager {
     const scheduleStream = createStreamScheduler(meta, session, mySeq, assistantId, () => this.emit());
 
     let completedSubAgents: SubAgentRunSummary[] = [];
-    const allowSubAgents = !isAcp && session.record.allowSubAgents !== false && Boolean(this.subAgentExecutor);
+    const allowSubAgents = !isAcp && session.record.allowSubAgents === true && Boolean(this.subAgentExecutor);
     const tools = buildAgentTools({ allowSubAgents });
 
     try {
@@ -602,7 +602,7 @@ export class AgentRuntimeManager {
         ? await runAcpTurn({
             ...common,
             sessionKey: sessionId,
-            allowSubAgents: session.record.allowSubAgents !== false,
+            allowSubAgents: session.record.allowSubAgents === true,
             baseColorIndex: session.colorIndex,
             onSubAgentsChange: (items) => {
               if (mySeq !== meta.turnSeq) return;

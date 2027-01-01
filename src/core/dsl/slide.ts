@@ -6,7 +6,7 @@ export const SLIDE_HOST_TYPES = [
   "frame",
   "component",
   "componentSet",
-  "html",
+  "code",
   "instance"
 ] as const satisfies readonly ElementType[];
 

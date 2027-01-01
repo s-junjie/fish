@@ -77,7 +77,7 @@ const BACK_ZONE = 0.3;
 function hasMediaElement(elements: readonly DesignElement[]): boolean {
   for (let i = 0; i < elements.length; i++) {
     const el = elements[i];
-    if (el.type === "html" || el.type === "video") return true;
+    if (el.type === "video" || el.type === "code") return true;
     if ("children" in el && Array.isArray(el.children) && hasMediaElement(el.children)) return true;
   }
   return false;

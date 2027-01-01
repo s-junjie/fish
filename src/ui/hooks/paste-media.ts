@@ -1,4 +1,4 @@
-import { ContainerElement, DesignDocument, DesignElement, HtmlEmbedElement, TextElement } from "../../core/dsl/types";
+import { ContainerElement, DesignDocument, DesignElement, TextElement } from "../../core/dsl/types";
 import { getActivePage, updateActivePageElements } from "../../core/dsl/document-ops";
 import { computeParentOrigin, findElementById, isContainer, mapElements } from "../../core/geometry/tree-ops";
 import { newTextInkAt } from "../../core/geometry/ink-on";
@@ -11,7 +11,6 @@ import { DEFAULT_FONT_FAMILY } from "../../core/font-stack";
 import { isRectNearViewport, worldBoxOfContainer } from "../../core/interactions/clipboard";
 import { loadImageFromFile, loadImageFromUrl } from "../../core/interactions/image-loader";
 import { loadVideoFromFile, loadVideoFromUrl } from "../../core/interactions/video-loader";
-import { t } from "../../i18n";
 
 export interface PasteMediaContext {
   docRef: { current: DesignDocument };
@@ -146,18 +145,6 @@ export function createPasteMedia(ctx: PasteMediaContext) {
     ctx.setSelectedIds(new Set([element.id]));
   };
 
-  const pasteHtmlEmbed = (rawElement: HtmlEmbedElement) => {
-    const activeElements = activeEls();
-    const viewport = ctx.viewportRect();
-    const target = resolveDropTarget(activeElements, ctx.selectedIds, viewport);
-    const element: HtmlEmbedElement = { ...rawElement, ...pasteDropPoint(target, rawElement, viewport) };
-    ctx.commitSnapshot(
-      updateActivePageElements(ctx.docRef.current, insertPastedElement(activeElements, target, element))
-    );
-    ctx.setSelectedIds(new Set([element.id]));
-    ctx.setHintMessage(t("htmlEmbed.framingNote"));
-  };
-
   const pastePlainText = (text: string) => {
     const activeElements = activeEls();
     const viewport = ctx.viewportRect();
@@ -194,7 +181,6 @@ export function createPasteMedia(ctx: PasteMediaContext) {
     pasteVideoFile,
     pasteImageUrl,
     pasteVideoUrl,
-    pasteHtmlEmbed,
     pastePlainText
   };
 }

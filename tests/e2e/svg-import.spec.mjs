@@ -138,6 +138,7 @@ const readAll = () =>
 const imported = await readAll();
 
 const named = (fragment) => imported.filter((e) => String(e.name).includes(fragment));
+const layer = (tag) => named(`icon / ${tag}`);
 const paintColor = (p) => {
   if (!p) return null;
   if (Array.isArray(p.stops) && p.stops[0]) return p.stops[0].color;
@@ -157,20 +158,20 @@ check(
 );
 check(
   "a gradient-filled rect keeps its stops",
-  firstColor(named("svg / rect")[0])?.toLowerCase() === "#ff0000",
-  String(firstColor(named("svg / rect")[0]))
+  firstColor(layer("rect")[0])?.toLowerCase() === "#ff0000",
+  String(firstColor(layer("rect")[0]))
 );
 check(
   "a gradient reached through href keeps its stops",
-  firstColor(named("svg / circle")[0])?.toLowerCase() === "#ff0000",
-  String(firstColor(named("svg / circle")[0]))
+  firstColor(layer("circle")[0])?.toLowerCase() === "#ff0000",
+  String(firstColor(layer("circle")[0]))
 );
 check(
   "a gradient stroke falls back too",
-  strokeColor(named("svg / path")[0])?.toLowerCase() === "#ff0000",
-  String(strokeColor(named("svg / path")[0]))
+  strokeColor(layer("path")[0])?.toLowerCase() === "#ff0000",
+  String(strokeColor(layer("path")[0]))
 );
-check("a well-formed polygon still imports", named("svg / polygon").length === 1, `${named("svg / polygon").length}`);
+check("a well-formed polygon still imports", layer("polygon").length === 1, `${layer("polygon").length}`);
 check("a zero-length line is refused", !imported.some((e) => e.type === "path" && String(e.name).includes("line")));
 check(
   "a malformed polygon is refused, not silently re-paired",

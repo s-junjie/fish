@@ -4,8 +4,6 @@ import { normalizeRuntimeDocument } from "./dsl/normalize/runtime-document";
 import type { NormalizationRepair } from "./dsl/normalize/shared";
 import { applyCssSpelling } from "./dsl/css-spelling";
 import { syncDocumentBindings } from "./interactions/style-ops";
-import { HTML_REF_PREFIX, htmlSourceKey, isHtmlSourceRef } from "./interactions/html-embed-loader";
-
 
 export interface DocumentTextOptions {
   pretty: boolean;
@@ -22,74 +20,32 @@ export function documentToPlainObject(
   doc: DesignDocument,
   onRepair?: (repair: NormalizationRepair) => void
 ): Record<string, unknown> {
-  const plain = applyCssSpelling(canonicalDocument(doc, onRepair) as unknown as Record<string, unknown>);
-  return foldHtmlSources(plain);
+  return applyCssSpelling(canonicalDocument(doc, onRepair) as unknown as Record<string, unknown>);
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
-
-export function foldHtmlSources(plain: Record<string, unknown>): Record<string, unknown> {
-  if (!Array.isArray(plain.pages)) return plain;
-  const known: Record<string, unknown> = isRecord(plain.htmlSources) ? plain.htmlSources : {};
-  const referenced = new Set<string>();
-  const fresh: Record<string, unknown> = {};
-  let folded = 0;
-  const walk = (nodes: unknown[]): unknown[] =>
-    nodes.map((node) => {
-      if (!isRecord(node)) return node;
-      let out = node;
-      if (node.type === "html" && typeof node.srcdoc === "string" && node.srcdoc) {
-        if (isHtmlSourceRef(node.srcdoc)) {
-          referenced.add(node.srcdoc.slice(HTML_REF_PREFIX.length));
-        } else {
-          const key = htmlSourceKey(node.srcdoc);
-          referenced.add(key);
-          if (!(key in fresh)) fresh[key] = { text: node.srcdoc };
-          out = { ...node, srcdoc: HTML_REF_PREFIX + key };
-          folded += 1;
-        }
-      }
-      if (Array.isArray(out.children)) out = { ...out, children: walk(out.children) };
-      return out;
-    });
-  const pages = plain.pages.map((page) =>
-    isRecord(page) && Array.isArray(page.children)
-      ? { ...page, children: walk(page.children) }
-      : page
-  );
-  const stale = Object.keys(known).some((key) => !referenced.has(key));
-  if (folded === 0 && !stale) return plain;
-  const sources: Record<string, unknown> = {};
-  for (const key of Object.keys(known)) {
-    if (referenced.has(key)) sources[key] = known[key];
-  }
-  for (const key of referenced) {
-    if (!(key in sources) && key in fresh) sources[key] = fresh[key];
-  }
-  return { ...plain, pages, htmlSources: sources };
-}
 
 export interface DocumentTextParts {
   jsonParts: string[];
   assetUris: Record<string, string>;
 }
 
-const HTML_SOURCES_SENTINEL = "__FISH_HTML_SOURCES_SENTINEL__";
-const HTML_SOURCES_SENTINEL_BLOCK = `  "htmlSources": {\n    "${HTML_SOURCES_SENTINEL}": 1\n  }`;
-const htmlSourceEntryCache = new WeakMap<object, { key: string; escapedEntry: string }>();
+const CODE_MODULES_SENTINEL = "__FISH_CODE_MODULES_SENTINEL__";
+const CODE_MODULES_SENTINEL_BLOCK = `  "codeModules": [\n    "${CODE_MODULES_SENTINEL}"\n  ]`;
+const codeModuleEntryCache = new WeakMap<object, string>();
 
-function formatHtmlSourceEntry(key: string, value: unknown): string {
+function formatCodeModuleEntry(value: unknown): string {
   if (isRecord(value)) {
-    const cached = htmlSourceEntryCache.get(value);
-    if (cached && cached.key === key) return cached.escapedEntry;
+    const cached = codeModuleEntryCache.get(value);
+    if (cached !== undefined) return cached;
     const indented = JSON.stringify(value, null, 2).replace(/\n/g, "\n    ");
-    const escapedEntry = `    ${JSON.stringify(key)}: ${indented}`.replace(/<\//g, "\\u003c/");
-    htmlSourceEntryCache.set(value, { key, escapedEntry });
-    return escapedEntry;
+    const escaped = `    ${indented}`.replace(/<\//g, "\\u003c/");
+    codeModuleEntryCache.set(value, escaped);
+    return escaped;
   }
   const indented = JSON.stringify(value, null, 2).replace(/\n/g, "\n    ");
-  return `    ${JSON.stringify(key)}: ${indented}`.replace(/<\//g, "\\u003c/");
+  return `    ${indented}`.replace(/<\//g, "\\u003c/");
 }
 
 export function toDocumentText(doc: DesignDocument, opts: DocumentTextOptions): DocumentText {
@@ -111,8 +67,8 @@ export function toDocumentTextParts(doc: DesignDocument, opts: DocumentTextOptio
     };
   }
 
-  const rawSources = body.htmlSources;
-  if (!isRecord(rawSources) || Object.keys(rawSources).length === 0) {
+  const rawModules = body.codeModules;
+  if (!Array.isArray(rawModules) || rawModules.length === 0) {
     return {
       jsonParts: [JSON.stringify(body, null, 2).replace(/<\//g, "\\u003c/")],
       assetUris
@@ -121,10 +77,10 @@ export function toDocumentTextParts(doc: DesignDocument, opts: DocumentTextOptio
 
   const placeholderBody: Record<string, unknown> = {
     ...body,
-    htmlSources: { [HTML_SOURCES_SENTINEL]: 1 }
+    codeModules: [CODE_MODULES_SENTINEL]
   };
   const shellJson = JSON.stringify(placeholderBody, null, 2);
-  const idx = shellJson.lastIndexOf(HTML_SOURCES_SENTINEL_BLOCK);
+  const idx = shellJson.lastIndexOf(CODE_MODULES_SENTINEL_BLOCK);
   if (idx === -1) {
     return {
       jsonParts: [JSON.stringify(body, null, 2).replace(/<\//g, "\\u003c/")],
@@ -133,15 +89,13 @@ export function toDocumentTextParts(doc: DesignDocument, opts: DocumentTextOptio
   }
 
   const before = shellJson.slice(0, idx).replace(/<\//g, "\\u003c/");
-  const after = shellJson.slice(idx + HTML_SOURCES_SENTINEL_BLOCK.length).replace(/<\//g, "\\u003c/");
-  const keys = Object.keys(rawSources);
-  const jsonParts: string[] = [before, '  "htmlSources": {\n'];
-  for (let i = 0; i < keys.length; i++) {
-    const k = keys[i];
-    jsonParts.push(formatHtmlSourceEntry(k, rawSources[k]));
-    if (i < keys.length - 1) jsonParts.push(",\n");
+  const after = shellJson.slice(idx + CODE_MODULES_SENTINEL_BLOCK.length).replace(/<\//g, "\\u003c/");
+  const jsonParts: string[] = [before, '  "codeModules": [\n'];
+  for (let i = 0; i < rawModules.length; i++) {
+    jsonParts.push(formatCodeModuleEntry(rawModules[i]));
+    if (i < rawModules.length - 1) jsonParts.push(",\n");
   }
-  jsonParts.push("\n  }", after);
+  jsonParts.push("\n  ]", after);
   return { jsonParts, assetUris };
 }
 

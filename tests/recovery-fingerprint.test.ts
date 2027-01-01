@@ -21,7 +21,7 @@ function makeDoc(name: string): DesignDocument {
     ],
     activePageId: "page_1",
     assets: [{ id: "a1", name: "img", uri: "data:image/png;base64," + "QUFB".repeat(64) }] as AssetRef[],
-    htmlSources: { h1: { text: "<p>inline</p>" } }
+    codeModules: [{ id: "cm1", name: "Inline", lang: "html", source: "<p>inline</p>" }]
   } as unknown as DesignDocument;
 }
 

@@ -19,7 +19,7 @@ import { layoutOf } from "../../core/dsl/layout-flat";
 import { createId } from "../../core/id";
 import { isImageUrl } from "../../core/interactions/image-loader";
 import { isVideoUrl, isVideoFile } from "../../core/interactions/video-loader";
-import { loadHtmlFromEmbedCode, loadHtmlFromUrl, parseEmbedCode } from "../../core/interactions/html-embed-loader";
+import { insertCodeComponent, looksLikeCodeComponentSnippet } from "../../core/interactions/code-loader";
 import { isFrameableUrl } from "../../core/dsl/html-source";
 import { isFigmaExportText, isHtmlClipText } from "../../core/import/paste-sniff";
 import { createComponentFromElement, detachInstance } from "../../core/interactions/component-ops";
@@ -221,16 +221,21 @@ if (isFigmaExportText(text)) {
   return;
 }
 
-const embed = parseEmbedCode(trimmed);
-if (embed) {
+const snippetLang = looksLikeCodeComponentSnippet(trimmed);
+if (snippetLang === "tsx" || (snippetLang === "html" && /data-fish-props|window\.FISH\b/.test(trimmed))) {
   e.preventDefault();
   e.stopPropagation();
-  try {
-  getMediaPaste().pasteHtmlEmbed(loadHtmlFromEmbedCode(trimmed, 0, 0));
+  const vp = viewportRect();
+  const res = insertCodeComponent(docRef.current, {
+    lang: snippetLang,
+    source: trimmed,
+    x: vp.x + Math.max(0, (vp.width - 420) / 2),
+    y: vp.y + Math.max(0, (vp.height - 280) / 2)
+  });
+  liveOpts.current.commitSnapshot(res.doc);
+  setSelectedIds(new Set([res.element.id]));
+  liveOpts.current.setHintMessage(t("code.embedAsCode"));
   return;
-  } catch (err) {
-  console.warn("Failed to parse iframe embed code:", err);
-  }
 }
 
   const htmlClip = isHtmlClipText(text)
@@ -267,15 +272,6 @@ if (embed) {
       e.stopPropagation();
       try {
         await mediaPaste.pasteImageUrl(trimmed);
-        return;
-      } catch {
-      }
-    }
-    if (isFrameableUrl(trimmed)) {
-      e.preventDefault();
-      e.stopPropagation();
-      try {
-        mediaPaste.pasteHtmlEmbed(loadHtmlFromUrl(trimmed, 0, 0));
         return;
       } catch {
       }

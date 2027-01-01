@@ -4,7 +4,7 @@ import type { AssetRef, DesignDocument } from "../src/core/dsl/types";
 
 const canvas = { width: 100, height: 100, unit: "px", background: { type: "solid", color: "#000" } } as const;
 
-function makeDoc(assets?: AssetRef[], htmlSources?: Record<string, { text: string }>): DesignDocument {
+function makeDoc(assets?: AssetRef[], codeModules?: DesignDocument["codeModules"]): DesignDocument {
   return {
     id: "history_budget",
     version: "0.1",
@@ -15,7 +15,7 @@ function makeDoc(assets?: AssetRef[], htmlSources?: Record<string, { text: strin
     pages: [{ id: "page_1", name: "Page 1", canvas, children: [] }],
     activePageId: "page_1",
     ...(assets ? { assets } : {}),
-    ...(htmlSources ? { htmlSources } : {})
+    ...(codeModules ? { codeModules } : {})
   } as unknown as DesignDocument;
 }
 
@@ -39,11 +39,11 @@ describe("what a history step is charged", () => {
     expect(store.getPastCount()).toBe(8);
   });
 
-  it("charges html sources by identity too", () => {
+  it("charges code modules by identity too", () => {
     const text = "<p>" + "y".repeat(400) + "</p>";
-    const store = new EditorStore(makeDoc(undefined, { h1: { text: sameContentCopy(text) } }), 100, BUDGET);
+    const store = new EditorStore(makeDoc(undefined, [{ id: "cm1", name: "C", lang: "html", source: sameContentCopy(text) }]), 100, BUDGET);
 
-    push(store, 12, (i) => ({ ...store.getDoc(), name: `Doc ${i}`, htmlSources: { h1: { text: sameContentCopy(text) } } }) as DesignDocument);
+    push(store, 12, (i) => ({ ...store.getDoc(), name: `Doc ${i}`, codeModules: [{ id: "cm1", name: "C", lang: "html", source: sameContentCopy(text) }] }) as DesignDocument);
 
     expect(store.getPastCount()).toBe(8);
   });

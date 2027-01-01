@@ -150,8 +150,8 @@ describe("agent token estimation", () => {
   it("enforces token and character budget gates on AGENT_TOOLS and AGENT_SYSTEM_PROMPT", () => {
     const toolsJson = JSON.stringify(AGENT_TOOLS);
     const toolsTokens = estimateTextTokens(toolsJson);
-    expect(toolsJson.length).toBeLessThanOrEqual(9500);
-    expect(toolsTokens).toBeLessThanOrEqual(2700);
+    expect(toolsJson.length).toBeLessThanOrEqual(10500);
+    expect(toolsTokens).toBeLessThanOrEqual(3500);
     expect(AGENT_SYSTEM_PROMPT.length).toBeLessThanOrEqual(4500);
   });
 });

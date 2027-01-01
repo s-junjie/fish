@@ -68,7 +68,7 @@ function isPaintedSelf(node: RenderNode): boolean {
     node.type === "line" ||
     node.type === "arrow" ||
     node.type === "video" ||
-    node.type === "html"
+    node.type === "code"
   );
 }
 

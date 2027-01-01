@@ -193,7 +193,7 @@ export class LoopGuardState {
         "Rely on edit_canvas validation and check_design; the Lead Agent handles composite visual inspection."
       );
     }
-    if (opts.toolName === "edit_canvas") return null;
+    if (opts.toolName === "edit_canvas" || opts.toolName === "import_svg" || opts.toolName === "write_code_component") return null;
     const key = `${opts.toolName}:${stableArgs(opts.toolArgs)}`;
     if (this.seenToolCalls.get(key) !== opts.currentDoc) return null;
     if (opts.toolName === "capture_preview") {
@@ -209,7 +209,7 @@ export class LoopGuardState {
   }
 
   recordToolCall(toolName: string, toolArgs: Record<string, unknown>, currentDoc: DesignDocument): boolean {
-    if (toolName === "edit_canvas") return false;
+    if (toolName === "edit_canvas" || toolName === "import_svg" || toolName === "write_code_component") return false;
     const key = `${toolName}:${stableArgs(toolArgs)}`;
     const isNew = this.seenToolCalls.get(key) !== currentDoc;
     this.seenToolCalls.set(key, currentDoc);
@@ -242,6 +242,9 @@ export class LoopGuardState {
         }
       } catch {
       }
+    } else if ((tc.name === "import_svg" || tc.name === "write_code_component") && res.ok) {
+      madeProgress = true;
+      this.noProgressRounds = 0;
     }
 
     if (res.ok || madeProgress) {

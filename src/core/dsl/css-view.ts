@@ -141,39 +141,6 @@ function projectShadows(effects: readonly Effect[]): string | undefined {
   return out.join(", ");
 }
 
-const HTML_REF_PREFIX = "fish-html:";
-
-function resolveSrcdocRef(value: unknown, doc?: DesignDocument): string | undefined {
-  if (typeof value !== "string" || !value.startsWith(HTML_REF_PREFIX)) return undefined;
-  const resolved = doc?.htmlSources?.[value.slice(HTML_REF_PREFIX.length)]?.text;
-  return resolved ? resolved : undefined;
-}
-
-function expandNestedHtmlSrcdocs(nodes: unknown[], doc: DesignDocument): unknown[] {
-  let changed = false;
-  const mapped = nodes.map((node) => {
-    if (!node || typeof node !== "object" || Array.isArray(node)) return node;
-    const rec = node as Record<string, unknown>;
-    let next = rec;
-    if (rec.type === "html") {
-      const resolved = resolveSrcdocRef(rec.srcdoc, doc);
-      if (resolved !== undefined) {
-        next = { ...next, srcdoc: resolved };
-        changed = true;
-      }
-    }
-    if (Array.isArray(next.children)) {
-      const nextChildren = expandNestedHtmlSrcdocs(next.children, doc);
-      if (nextChildren !== next.children) {
-        next = { ...next, children: nextChildren };
-        changed = true;
-      }
-    }
-    return next;
-  });
-  return changed ? mapped : nodes;
-}
-
 export function toCssElementView(
   el: DesignElement,
   doc?: DesignDocument,
@@ -299,16 +266,6 @@ export function toCssElementView(
       } else {
         for (const side of boundPadSides) out[side.cssKey] = side.ref;
       }
-    }
-  }
-
-  if (doc?.htmlSources) {
-    if (el.type === "html") {
-      const resolved = resolveSrcdocRef(out.srcdoc, doc);
-      if (resolved !== undefined) out.srcdoc = resolved;
-    }
-    if (Array.isArray(out.children)) {
-      out.children = expandNestedHtmlSrcdocs(out.children, doc);
     }
   }
 

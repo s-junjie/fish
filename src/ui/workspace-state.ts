@@ -17,7 +17,8 @@ const KEYS = {
   rightOpen: "fish:right-panel-open",
   rightPlacement: "fish:right-panel-placement",
   rightPos: "fish:right-panel-pos",
-  ctxOpen: "fish:ctx-card-open"
+  ctxOpen: "fish:ctx-card-open",
+  ctxLayoutCollapsed: "fish:ctx-layout-collapsed"
 } as const;
 
 export const DEFAULT_LEFT_POS: PanelPos = { x: PANEL_FLOAT_INSET, y: PANEL_FLOAT_TOP };
@@ -88,10 +89,14 @@ export const rightPanelPos = signal<PanelPos | null>(readStorage(KEYS.rightPos) 
 
 export const contextualCardOpen = signal<boolean>(readBool(KEYS.ctxOpen, true));
 export const contextualCardPos = signal<PanelPos | null>(null);
+export const contextualLayoutCollapsed = signal<boolean>(readBool(KEYS.ctxLayoutCollapsed, false));
 
 export const canvasElementDragging = signal<boolean>(false);
 export const canvasGestureArmed = signal<boolean>(false);
 export const activeMediaId = signal<string | null>(null);
+export const codeEditorOpen = signal<boolean>(false);
+export const activeCodeModuleId = signal<string | null>(null);
+export const activeCodeElementId = signal<string | null>(null);
 export const ctxScrubbing = signal<boolean>(false);
 export const scrubHud = signal<{ label: string; value: string } | null>(null);
 
@@ -179,4 +184,25 @@ export function setContextualCardOpen(open: boolean): void {
 
 export function toggleContextualCardOpen(): void {
   setContextualCardOpen(!contextualCardOpen.peek());
+}
+
+export function setContextualLayoutCollapsed(collapsed: boolean): void {
+  contextualLayoutCollapsed.value = collapsed;
+  writeStorage(KEYS.ctxLayoutCollapsed, collapsed ? "1" : "0");
+}
+
+export function openCodeEditor(moduleId: string, elementId?: string | null): void {
+  batch(() => {
+    activeCodeModuleId.value = moduleId;
+    activeCodeElementId.value = elementId ?? null;
+    codeEditorOpen.value = true;
+  });
+}
+
+export function closeCodeEditor(): void {
+  batch(() => {
+    codeEditorOpen.value = false;
+    activeCodeModuleId.value = null;
+    activeCodeElementId.value = null;
+  });
 }

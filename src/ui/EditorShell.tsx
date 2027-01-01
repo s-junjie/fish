@@ -70,133 +70,9 @@ import type { useFileWriteback } from "./hooks/useFileWriteback";
 import type { useDocumentJsonActions } from "./hooks/useDocumentJsonActions";
 import type { useHint } from "./hooks/useHint";
 
-export interface EditorUiState {
-  isUiVisible: boolean;
-  is4Corners: boolean;
-  setIs4Corners: (val: boolean) => void;
-  morphLines: boolean;
-  setMorphLines: (val: boolean) => void;
-}
+import type { EditorShellProps } from "./editor-shell-props";
+export type { EditorUiState, EditorDocState, EditorSelectionState, EditorViewportState, EditorCommands, EditorLayerCommands, EditorPageCommands, EditorContextMenuState, EditorShellProps } from "./editor-shell-props";
 
-export interface EditorDocState {
-  doc: DesignDocument;
-  activePage: Page;
-  allElements: DesignElement[];
-  components: ReturnType<typeof collectComponents>;
-  docRef: { current: DesignDocument };
-assetUsage: Map<string, number>;
-  setDoc: (updater: DesignDocument | ((prev: DesignDocument) => DesignDocument)) => void;
-editingPathElement: PathElement | null;
-  commitSnapshot: (doc: DesignDocument) => void;
-  undo: () => void;
-  redo: () => void;
-  beginTransaction: () => PluginTransactionHandle;
-  setPreviewDoc: (doc: DesignDocument | null) => void;
-  setRunPreview?: (runId: string, doc: DesignDocument | null) => void;
-  commitScopedOps?: (apply: (latestDoc: DesignDocument) => DesignDocument | null) => DesignDocument;
-  startDragGesture: () => void;
-  endDragGesture: () => void;
-  gestureActive?: boolean;
-}
-
-export interface EditorSelectionState {
-  selectedIds: Set<string>;
-  setSelectedIds: (ids: Set<string>) => void;
-  selectedElements: DesignElement[];
-  primarySelected: DesignElement | null;
-  multiBounds: { minX: number; minY: number; width: number; height: number } | null;
-}
-
-export interface EditorViewportState {
-  canvasContainerRef: { current: HTMLDivElement | null };
-  canvasSizeHost: (el: HTMLDivElement | null) => void;
-  zoom: number;
-  pan: { x: number; y: number };
-  isCanvasPanning: boolean;
-  isPanMode: boolean;
-  handleWheel: (e: any) => void;
-  viewportBox: ViewportBox | null;
-  dropTopLeft: (size: { width: number; height: number }) => { x: number; y: number };
-  focusElements: (elements: DesignElement[]) => void;
-}
-
-export interface EditorCommands {
-  handleZoomIn: ReturnType<typeof useZoomCommands>["zoomIn"];
-  handleZoomOut: ReturnType<typeof useZoomCommands>["zoomOut"];
-handleZoomFit: () => void;
-  handleZoomActualSize: () => void;
-  handleAlignment: (type: AlignmentType) => void;
-  selectByColor: (ids: string[]) => void;
-  handleBooleanAction: (op: BooleanOp) => void;
-  handleLocateComponent: (componentId: string) => void;
-  handleImportComponents: ReturnType<typeof useComponentImport>;
-  handleCleanUnusedAssets: () => void;
-  handleAssetInsert: ReturnType<typeof useAssetInsertion>["insertAsset"];
-  handleAssetDropJson: ReturnType<typeof useAssetInsertion>["dropAssetJson"];
-  handleEmbedAsset: ReturnType<typeof useAssetInsertion>["embedAsset"];
-  handleInsertImage: ReturnType<typeof useAssetInsertion>["insertImageFile"];
-  handleInsertImageUrl: ReturnType<typeof useAssetInsertion>["insertImageUrl"];
-  handleInsertVideoUrl: ReturnType<typeof useAssetInsertion>["insertVideoUrl"];
-  handleInsertHtmlUrl: ReturnType<typeof useAssetInsertion>["insertHtmlUrl"];
-  handleInsertHtmlFile: ReturnType<typeof useAssetInsertion>["insertHtmlFile"];
-  handleOnPathTextBounds: (id: string, box: { x: number; y: number; width: number; height: number }) => void;
-handleCreateFramePreset: (preset: FramePreset) => void;
-}
-
-export interface EditorLayerCommands {
-  handleLayerReorder: ReturnType<typeof useLayerRowActions>["reorder"];
-  handleLayerToggleVisibility: ReturnType<typeof useLayerRowActions>["toggleVisibility"];
-  handleLayerToggleLock: ReturnType<typeof useLayerRowActions>["toggleLock"];
-  handleLayerCommitRename: ReturnType<typeof useLayerRowActions>["commitRename"];
-  handleLayerCancelRename: () => void;
-}
-
-export interface EditorPageCommands {
-  handleSelectPage: ReturnType<typeof usePageManagement>["selectPage"];
-  handleAddPage: ReturnType<typeof usePageManagement>["addPage"];
-  handleStartRenamePage: (pageId: string) => void;
-  handleRenamePage: ReturnType<typeof usePageManagement>["renamePage"];
-  handleDeletePage: ReturnType<typeof usePageManagement>["deletePage"];
-  handleDuplicatePage: ReturnType<typeof usePageManagement>["duplicatePage"];
-  handleReorderPage: ReturnType<typeof usePageManagement>["reorderPage"];
-  renamingPageId: string | null;
-  handleCancelRenamePage: () => void;
-}
-
-export interface EditorContextMenuState {
-  contextMenu: ReturnType<typeof useContextMenu>["contextMenu"];
-  contextMenuEntries: ReturnType<typeof useContextMenu>["contextMenuEntries"];
-  closeContextMenu: ReturnType<typeof useContextMenu>["closeContextMenu"];
-  openCanvasContextMenu: ReturnType<typeof useContextMenu>["openCanvasContextMenu"];
-  openLayerContextMenu: ReturnType<typeof useContextMenu>["openLayerContextMenu"];
-  openPageContextMenu: ReturnType<typeof useContextMenu>["openPageContextMenu"];
-}
-
-export interface EditorShellProps {
-shellRef?: (el: HTMLElement | null) => void;
-  file: ReturnType<typeof useFileWriteback>;
-  documentJson: ReturnType<typeof useDocumentJsonActions>;
-  hint: ReturnType<typeof useHint>;
-  ui: EditorUiState;
-  docState: EditorDocState;
-  selection: EditorSelectionState;
-  viewport: EditorViewportState;
-  gestures: ReturnType<typeof useCanvasGestures>;
-smart: ReturnType<typeof useSmartSelectionGesture> & { smartSelection: SmartSelectionInfo | null };
-  inline: ReturnType<typeof useInlineEditing>;
-  tool: ToolState;
-  present: ReturnType<typeof usePresentation>;
-  commands: EditorCommands;
-  layers: EditorLayerCommands;
-  pages: EditorPageCommands;
-  menu: EditorContextMenuState;
-mutate: MutateSelected;
-  commentsOverlayProps?: CommentsOverlayProps | null;
-  commentsPanelProps?: CommentsPanelProps | null;
-  commentsBridge?: PluginCommentsBridge;
-commentsOpen?: boolean;
-onRecover?: () => void;
-}
 
 export function EditorShell(p: EditorShellProps) {
   const { file, documentJson, hint, tool, inline, present, mutate, gestures } = p;
@@ -322,7 +198,7 @@ const stylePreview = useStylePreviewController(docRef, setDoc);
     const stack: DesignElement[] = [...activePage.children];
     while (stack.length > 0) {
       const el = stack.pop()!;
-      if (el.type === "html") return true;
+      if (el.type === "code") return true;
       const ov = (el as { overflow?: string }).overflow;
       const ovx = (el as { overflowX?: string }).overflowX;
       const ovy = (el as { overflowY?: string }).overflowY;
@@ -362,10 +238,10 @@ const stylePreview = useStylePreviewController(docRef, setDoc);
     const page = getActivePage(docRef.current);
 
 const hit = findElementAtPoint(page.children, worldX, worldY, { includeLocked: true });
-    if (hit && hit.type === "html") {
+    if (hit && hit.type === "code") {
       e.preventDefault();
       e.stopPropagation();
-      const iframe = container.querySelector<HTMLIFrameElement>(`iframe[data-html-embed-id="${hit.id}"]`);
+      const iframe = container.querySelector<HTMLIFrameElement>(`iframe[data-code-embed-id="${hit.id}"]`);
       if (iframe && iframe.contentWindow) {
         try {
           iframe.contentWindow.scrollBy({ left: e.deltaX, top: e.deltaY, behavior: "auto" });
@@ -481,8 +357,8 @@ const hit = findElementAtPoint(page.children, worldX, worldY, { includeLocked: t
     handleInsertImage,
     handleInsertImageUrl,
     handleInsertVideoUrl,
-    handleInsertHtmlUrl,
-    handleInsertHtmlFile,
+    handleInsertEmbedUrl,
+    handleInsertCodeComponent,
     handleOnPathTextBounds,
     handleCreateFramePreset
   } = p.commands;
@@ -530,9 +406,9 @@ const hit = findElementAtPoint(page.children, worldX, worldY, { includeLocked: t
     (url: string, signal?: AbortSignal) => handleInsertVideoUrl(url, undefined, undefined, signal),
     [handleInsertVideoUrl]
   );
-  const handleInsertHtmlUrlToolbar = useCallback(
-    (url: string) => handleInsertHtmlUrl(url, undefined, undefined),
-    [handleInsertHtmlUrl]
+  const handleInsertEmbedUrlToolbar = useCallback(
+    (url: string) => handleInsertEmbedUrl?.(url),
+    [handleInsertEmbedUrl]
   );
   const handleOpenPluginToolbar = useCallback((pluginId: string) => {
     openPluginPanel(pluginId);
@@ -616,6 +492,7 @@ const hit = findElementAtPoint(page.children, worldX, worldY, { includeLocked: t
           openedName={file.openedName}
           loadFailed={file.loadFailed}
           hintMessage={hint.hintMessage}
+          hintAction={hint.hintAction}
           onHintDismiss={hint.dismissHint}
           busyMessage={hint.busyMessage}
           saveStatus={file.saveStatus}
@@ -645,7 +522,6 @@ onRetry={() => {
             }}
           />
         )}
-
 
         {documentJson.pendingImport && (
           <ImportJsonDialog
@@ -905,8 +781,8 @@ onRetry={() => {
           onImageUrlSelect={handleInsertImageUrlToolbar}
           onVideoFileSelect={handleInsertImage}
           onVideoUrlSelect={handleInsertVideoUrlToolbar}
-          onHtmlFileSelect={handleInsertHtmlFile}
-          onHtmlUrlSelect={handleInsertHtmlUrlToolbar}
+          onEmbedUrlSelect={handleInsertEmbedUrlToolbar}
+          onNewCodeComponent={handleInsertCodeComponent}
           onSetScaleTool={tool.scaleTool.toggle}
           onOpenPlugin={handleOpenPluginToolbar}
           onExitPathEdit={inline.exitPathEdit}

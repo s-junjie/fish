@@ -57,7 +57,7 @@ const SNIPPETS: Record<string, string> = {
   "batch-patch": `#title, #subtitle { color: var(--ink-dim); } // multi-selector patches all listed ids with the same declarations`,
   recolor: `@recolor #home #FFFFFF -> var(--ink), #8B94F5 -> var(--brand-strong); // or block form: @recolor #home { #FFFFFF: var(--ink); } (omit #home for active page; add include-bound to rewrite token-bound colours)`,
   style: `@style text 'type/heading' { font: 700 48px/1.05 Inter, sans-serif; letter-spacing: -0.02em; }\n#h1, #h2 { text-style: 'type/heading'; } // paint/stroke/effect styles use @style paint|stroke|effect; bind via text-style/fill-style/stroke-style/effect-style ('none' unbinds); @remove-style 'type/heading';`,
-  html: `#embed_1 html 'Embed' side-by-side { width: 390px; height: 844px; alwaysLive: true; srcdoc: "<div style='...'>...</div>"; } // canonical JSON: { "type": "html", "srcdoc": "...", "alwaysLive": true }`,
+  code: `// Use write_code_component / read_code_component (not edit_canvas).\nimport { defineProperties } from "fish:react";\nexport default function Card({ title = "Hello", cover = "asset:asset_123" }: { title?: string; cover?: string }) { return <div><img src={cover} />{title}</div>; }\ndefineProperties(Card, { title: { label: "Title", kind: "string", default: "Hello" }, cover: { label: "Cover", kind: "string", default: "asset:asset_123" } });\n// HTML mode: <script type="application/json" data-fish-props>[{"name":"title","kind":"string","default":"Hello"}]</script>\n// Images: src="asset:<assetId>", url(asset:<assetId>), or window.FISH.getAsset("<assetId>"); prop kinds: string | number | boolean | color | choice`,
   paint: `fills: ["#E8A33D"] | [{ "type": "linear-gradient", "angle": 135, "stops": [...] }] | background: radial-gradient(circle closest-side at 50% 50%, #fff, transparent) | radial-gradient(circle 120px at 50% 50%, #fff, transparent) | [{ "type": "radial-gradient", "rx": 0.5, "ry": 0.25, "stops": [...] }] | conic-gradient(...) | [{ "type": "diamond-gradient", "stops": [...] }] // rx/ry are fractions of box width/height (circle on a non-square box: rx = ry * height / width)`,
   pattern: `fills: [{ "type": "pattern", "motif": "diagonal-stripes", "tile": { "width": 16, "height": 16 }, "spacing": { "x": 8, "y": 8 }, "weight": 1, "foreground": "#FFFFFF", "opacity": 0.2 }] // motifs: dots | grid | diagonal-stripes | crosshatch | checker`,
   shader: `@shader 'custom-sun' 'Sunlight' { source: "vec4 shade(vec2 uv) { ... }"; inputs: [{ "name": "colorA", "label": "Core", "kind": "color", "default": "#FFF7D6" }]; }\n#el { fills: [{ "type": "shader", "shader": "custom-sun", "params": { "colorA": "#FFF7D6" }, "seed": 1, "time": 0, "speed": 0.5 }]; } // built-ins: fish:mesh-gradient | fish:grain | fish:warp | fish:dither | fish:halftone | fish:liquid-metal; uniforms: u_resolution, u_time, u_seed, u_<input>`,
@@ -79,7 +79,7 @@ const SNIPPET_TAGS: Record<string, string[]> = {
   "batch-patch": ["batch-patch", "batch", "patch", "query", "parentid", "type", "props", "color"],
   recolor: ["recolor", "retheme", "theme", "replace", "bulk", "colour", "color", "map", "token", "swap", "fills", "strokes"],
   style: ["style", "styles", "text style", "typography", "font", "fontfamily", "fontsize", "heading", "body", "upsert-style", "apply-style", "textstyleid", "fillstyleid", "shared", "doc.styles"],
-  html: ["html", "embed", "iframe", "srcdoc", "alwayslive", "position", "side-by-side", "asset"],
+  code: ["code", "tsx", "react", "html", "embed", "iframe", "defineproperties", "props", "propsschema", "alwayslive", "asset", "getasset", "data-fish-props", "write_code_component", "read_code_component", "widget"],
   paint: ["fills", "fill", "background", "paint", "solid", "gradient", "radial", "conic", "angular", "diamond", "color", "token"],
   pattern: ["pattern", "hatch", "stripe", "stripes", "crosshatch", "checker", "dots", "grid", "texture", "tile"],
   shader: ["shader", "shaders", "glsl", "webgl", "uniform", "uniforms", "mesh-gradient", "grain", "warp", "dither", "halftone", "liquid-metal", "upsert-shader"],
@@ -191,9 +191,11 @@ export const TERM_SYNONYMS: Record<string, readonly string[]> = {
   guide: ["layoutGuides"],
   guides: ["layoutGuides"],
   squircle: ["cornerSmoothing"],
-  embed: ["html", "srcdoc", "alwayslive"],
-  srcdoc: ["html"],
-  alwayslive: ["html"]
+  embed: ["code", "tsx", "defineproperties", "alwayslive"],
+  html: ["code", "tsx", "data-fish-props"],
+  tsx: ["code", "defineproperties"],
+  defineproperties: ["code", "props"],
+  alwayslive: ["code"]
 };
 
 const PROPERTY_NOTES: Readonly<Record<string, string>> = {

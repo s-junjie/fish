@@ -2,6 +2,7 @@ import { AlertTriangle, Check, History, Loader2, RefreshCw, X } from "lucide-rea
 import { t } from "../i18n";
 import type { DesignDocument } from "../core/dsl/types";
 import type { AutosaveController } from "../core/persistence/autosave-controller";
+import type { HintAction } from "./hooks/useHint";
 import type { SaveStatusState } from "./hooks/useFileWriteback";
 import { useSignalValue } from "./hooks/useSignalValue";
 import { Button } from "./Button";
@@ -14,6 +15,7 @@ interface TopNoticeStackProps {
   openedName: string | null;
   loadFailed: boolean;
   hintMessage?: string;
+  hintAction?: HintAction | null;
   onHintDismiss?: () => void;
   busyMessage?: string | null;
   saveStatus: SaveStatusState | null;
@@ -50,6 +52,7 @@ export function TopNoticeStack(props: TopNoticeStackProps) {
     openedName,
     loadFailed,
     hintMessage,
+    hintAction,
     onHintDismiss,
     busyMessage,
     saveStatus,
@@ -214,6 +217,38 @@ export function TopNoticeStack(props: TopNoticeStackProps) {
     }
 
     if (hintMessage) {
+      if (hintAction) {
+        return (
+          <div data-hint="true" className={`${NOTICE_SHELL} pl-3.5 pr-1.5 py-1`}>
+            <span>{hintMessage}</span>
+            <div className={ROW_TIGHT_CLASS}>
+              <button
+                type="button"
+                data-hint-action="true"
+                onClick={() => {
+                  const run = hintAction.onClick;
+                  onHintDismiss?.();
+                  run();
+                }}
+                className={PRIMARY_PILL}
+              >
+                {hintAction.label}
+              </button>
+              {onHintDismiss && (
+                <button
+                  type="button"
+                  aria-label={t("common.close")}
+                  title={t("common.close")}
+                  onClick={onHintDismiss}
+                  className="flex-none p-1 rounded-full text-ink-dim hover:text-ink hover:bg-raised transition-colors duration-micro ease-snap"
+                >
+                  <X size={12} />
+                </button>
+              )}
+            </div>
+          </div>
+        );
+      }
       return (
         <div data-hint="true" className={`${TRANSIENT_SHELL} px-3.5 py-1 gap-2 text-ui text-tooltip-ink`}>
           <span>{hintMessage}</span>

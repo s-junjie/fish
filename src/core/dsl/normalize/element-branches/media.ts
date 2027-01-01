@@ -1,6 +1,5 @@
-import { asBoolean } from "../shared";
+import { asBoolean, isPlainObject } from "../shared";
 import { applyNormalizedBorderRadius } from "../stroke";
-import { isFrameableUrl } from "../../html-source";
 import type { ElementBranch } from "./shared";
 
 export const normalizeVideo: ElementBranch = ({ el, base, sizing, path, repairs, box }) => {
@@ -30,28 +29,26 @@ export const normalizeVideo: ElementBranch = ({ el, base, sizing, path, repairs,
   applyNormalizedBorderRadius(el, base, path, repairs, box);
 };
 
-export const normalizeHtml: ElementBranch = ({ el, base, sizing, path, repairs, box }) => {
-
-  const rawSrc = typeof el.src === "string" ? el.src.trim() : "";
-  const src = isFrameableUrl(rawSrc) ? rawSrc : "";
-  const srcdoc = typeof el.srcdoc === "string" ? el.srcdoc : "";
-  if (src) base.src = src;
-  if (srcdoc) base.srcdoc = srcdoc;
-  if (rawSrc && !src) {
+export const normalizeCode: ElementBranch = ({ el, base, path, repairs, box }) => {
+  const codeId = typeof el.codeId === "string" ? el.codeId.trim() : "";
+  base.codeId = codeId;
+  if (!codeId) {
     repairs.push({
       kind: "element",
-      path: `${path}/src`,
-      message: `html element src ${JSON.stringify(rawSrc.slice(0, 80))} is not an http(s) URL and was dropped; only a page the browser can fetch may be framed`
+      path: `${path}/codeId`,
+      severity: "info",
+      message: 'code element had no "codeId"; it renders an empty placeholder'
     });
   }
 
-  if (!src && !srcdoc) {
-    repairs.push({
-      kind: "element",
-      path: `${path}/src`,
-      severity: "info",
-      message: 'html element had neither "src" nor "srcdoc"; it renders an empty frame'
-    });
+  if (isPlainObject(el.props)) {
+    const props: Record<string, string | number | boolean> = {};
+    for (const [k, v] of Object.entries(el.props)) {
+      if (typeof v === "string" || typeof v === "boolean" || (typeof v === "number" && Number.isFinite(v))) {
+        props[k] = v;
+      }
+    }
+    if (Object.keys(props).length > 0) base.props = props;
   }
 
   applyNormalizedBorderRadius(el, base, path, repairs, box);
@@ -59,16 +56,6 @@ export const normalizeHtml: ElementBranch = ({ el, base, sizing, path, repairs, 
   const poster = el.posterAssetId;
   if (typeof poster === "string" && poster.trim()) {
     base.posterAssetId = poster.trim();
-  }
-
-  const cachedTitle = el.cachedTitle;
-  if (typeof cachedTitle === "string" && cachedTitle.trim()) {
-    base.cachedTitle = cachedTitle.trim();
-  }
-
-  const cachedFavicon = el.cachedFavicon;
-  if (typeof cachedFavicon === "string" && cachedFavicon.trim()) {
-    base.cachedFavicon = cachedFavicon.trim();
   }
 
   if (el.alwaysLive !== undefined) base.alwaysLive = asBoolean(el.alwaysLive) ?? false;

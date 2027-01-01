@@ -3,10 +3,10 @@ import { AssetRef, DesignDocument, DesignElement } from "../../core/dsl/types";
 import { getActivePage, updateActivePageElements } from "../../core/dsl/document-ops";
 import { loadImageFromFile, loadImageFromUrl, embedExternalAsset, isSvg } from "../../core/interactions/image-loader";
 import { loadVideoFromFile, loadVideoFromUrl, embedExternalVideoAsset, createVideoElement, isVideoAsset, isVideoFile } from "../../core/interactions/video-loader";
-import { loadHtmlFromEmbedCode, loadHtmlFromFile, loadHtmlFromUrl, registerHtmlSource } from "../../core/interactions/html-embed-loader";
-import { isFrameableUrl } from "../../core/dsl/html-source";
+import { buildIframeEmbedHtml, insertCodeComponent, parseEmbedUrlInput } from "../../core/interactions/code-loader";
+import { openCodeEditor } from "../workspace-state";
+import { CODE_DEFAULT_HEIGHT, CODE_DEFAULT_WIDTH } from "../../core/code";
 import { dedupeAssetForInsert } from "../../core/interactions/asset-dedupe";
-import { captureHeadlessSnapshot } from "../../core/interactions/html-embed-snapshot";
 import { createId } from "../../core/id";
 import { createInstanceFromComponent } from "../../core/interactions/component-ops";
 import { findMasterComponent } from "../../core/interactions/component-inventory";
@@ -93,48 +93,25 @@ export function useAssetInsertion({
     placeMediaElement(rawElement, worldX, worldY, asset);
   };
 
-  const insertHtmlUrl = async (url: string, worldX?: number, worldY?: number) => {
-    const clean = url.trim();
-    const el = isFrameableUrl(clean)
-      ? loadHtmlFromUrl(clean, 0, 0)
-      : loadHtmlFromEmbedCode(clean, 0, 0);
-    placeMediaElement(el, worldX, worldY);
-    showHint?.(t("htmlEmbed.framingNote"));
-  };
-
-  const insertHtmlFile = async (file: File | Blob, worldX?: number, worldY?: number) => {
-    try {
-      const loaded = await loadHtmlFromFile(file, 0, 0);
-      const full = loaded.srcdoc ?? "";
-      let base = docRef.current;
-      let element: DesignElement = loaded;
-      if (full) {
-        const registered = registerHtmlSource(base, full);
-        base = registered.doc;
-        element = { ...loaded, srcdoc: registered.ref };
-      }
-      let asset: AssetRef | undefined;
-      if (full) {
-        const posterUri = await captureHeadlessSnapshot(full, loaded.width, loaded.height);
-        if (posterUri) {
-          const posterAsset: AssetRef = {
-            id: createId("asset"),
-            name: `${loaded.name || "HTML"} Poster`,
-            uri: posterUri,
-            width: loaded.width,
-            height: loaded.height
-          };
-          element = { ...element, posterAssetId: posterAsset.id };
-          const deduped = dedupeAssetForInsert(base, element, posterAsset);
-          element = deduped.element;
-          asset = deduped.asset;
-        }
-      }
-      placeMediaElement(element, worldX, worldY, asset, base);
-    } catch (err) {
-      console.error("Failed to insert HTML file:", err);
-      showHint?.(err instanceof Error ? err.message : t("htmlEmbed.loadFailed"));
-    }
+  const insertEmbedUrl = async (raw: string, worldX?: number, worldY?: number) => {
+    const parsed = parseEmbedUrlInput(raw);
+    if (!parsed) throw new Error(t("toolbar.embedUrlError"));
+    const width = parsed.width ?? 1280;
+    const height = parsed.height ?? 800;
+    const pos = worldX !== undefined && worldY !== undefined ? { x: worldX, y: worldY } : dropTopLeft({ width, height });
+    const res = insertCodeComponent(docRef.current, {
+      name: parsed.name,
+      lang: "html",
+      source: buildIframeEmbedHtml(parsed.src, parsed.name),
+      x: pos.x,
+      y: pos.y,
+      width,
+      height,
+      allowNetwork: true
+    });
+    commitSnapshot(res.doc);
+    select(new Set([res.element.id]));
+    showHint?.(t("toolbar.embedFramingNote"));
   };
 
   const insertAsset = useCallback(
@@ -257,13 +234,21 @@ export function useAssetInsertion({
     [commitSnapshot, showHint]
   );
 
+  const insertCodeComponentAction = useCallback(() => {
+    const pos = dropTopLeft({ width: CODE_DEFAULT_WIDTH, height: CODE_DEFAULT_HEIGHT });
+    const res = insertCodeComponent(docRef.current, { lang: "tsx", x: pos.x, y: pos.y });
+    commitSnapshot(res.doc);
+    select(new Set([res.element.id]));
+    openCodeEditor(res.module.id, res.element.id);
+  }, [commitSnapshot, docRef, dropTopLeft, select]);
+
   return {
     insertImageFile,
     insertMediaFile,
     insertImageUrl,
     insertVideoUrl,
-    insertHtmlUrl,
-    insertHtmlFile,
+    insertEmbedUrl,
+    insertCodeComponentAction,
     insertAsset,
     dropAssetJson,
     embedAsset

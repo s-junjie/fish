@@ -361,7 +361,7 @@ export function useCanvasGestures({
         if (!hasMovedBeyondThreshold.current && draggedIds.size === 1) {
           const onlyId = Array.from(draggedIds)[0];
           const onlyEl = onlyId ? findElementById(currentElements, onlyId) : null;
-          if (onlyEl && (onlyEl.type === "html" || onlyEl.type === "video")) {
+          if (onlyEl && (onlyEl.type === "video" || onlyEl.type === "code")) {
             activeMediaId.value = onlyEl.id;
           }
         } else if (hasMovedBeyondThreshold.current) {

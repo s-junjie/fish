@@ -25,7 +25,7 @@ export interface PresentWheelRequest {
 export function planPresentWheel(request: PresentWheelRequest): PresentWheelPlan {
   const { elements, doc, point, delta, offsets } = request;
   const hit = findElementAtPoint(elements, point.x, point.y, { includeLocked: true });
-  if (!hit || hit.type === "html") return { kind: "none" };
+  if (!hit || hit.type === "code") return { kind: "none" };
 
   const candidates = scrollableAncestors(elements, hit, doc);
   for (const candidate of candidates) {

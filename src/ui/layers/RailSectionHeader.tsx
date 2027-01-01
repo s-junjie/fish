@@ -1,5 +1,5 @@
 import type { ComponentChildren } from "preact";
-import { ChevronDown, ChevronRight } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 
 export function RailSectionHeader({
   label,
@@ -20,7 +20,10 @@ export function RailSectionHeader({
         aria-expanded={!collapsed}
         className="flex items-center gap-1 font-sans text-micro uppercase text-ink-muted hover:text-ink-dim transition-colors duration-micro ease-snap cursor-default"
       >
-        {collapsed ? <ChevronRight size={11} /> : <ChevronDown size={11} />}
+        <ChevronRight
+          size={11}
+          className={`transition-transform duration-micro ease-snap ${collapsed ? "" : "rotate-90"}`}
+        />
         <span>{label}</span>
       </button>
       {trailing}

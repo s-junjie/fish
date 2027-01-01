@@ -6,6 +6,7 @@ export interface ImportOptions {
   rootName?: string;
   styles?: readonly DesignStyle[];
   tokens?: readonly DesignToken[];
+  skipTokens?: boolean;
   signal?: AbortSignal;
   takenIds?: Iterable<string>;
   onProgress?: (stage: "mount" | "assets" | "measure" | "build", percent?: number) => void;

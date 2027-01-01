@@ -71,7 +71,7 @@ export function EffectsSection({
     triggerProps: { "data-effect-style-trigger": "1" }
   });
 
-if (!primarySelected) return null;
+  if (!primarySelected || primarySelected.type === "code") return null;
 
   return (
     <Section

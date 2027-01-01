@@ -25,6 +25,7 @@ import {
   containerOnlyNeedsDropShadowGroup,
   descendantsFitInsideOpaqueBox,
   hasOpaqueCoverageFill,
+  hasOutsideStroke,
   maxLayerBlurMargin
 } from "./scene-bounds-helpers";
 import { compileBooleanElement } from "../geometry/boolean-compile";
@@ -128,6 +129,7 @@ export interface RenderNode {
   locked: boolean;
   isMissingMaster: boolean;
   needsGroupLayer: boolean;
+  hasOpaqueShapeSilhouette?: boolean;
   instanceBox: InstanceBox | null;
   theme: string;
   numberMode: string;
@@ -452,6 +454,8 @@ export function compileRenderScene(
         containerOnlyNeedsDropShadowGroup(opacity, blendMode, el.adjust, effects);
       const opaqueSelfFill = dropShadowOnlyGroup && Boolean(shapePathD) && hasOpaqueCoverageFill(fills);
       const canSkipDropShadowGroupUpfront = dropShadowOnlyGroup && opaqueSelfFill && isClippedContainer;
+      const hasOpaqueSelfBox = Boolean(shapePathD) && !tilted && hasOpaqueCoverageFill(fills) && !hasOutsideStroke(strokes);
+      let hasOpaqueShapeSilhouette = hasOpaqueSelfBox && (!hasChildren || isClippedContainer);
       let needsGroupLayer =
         tilted ||
         (hasChildren &&
@@ -506,6 +510,7 @@ export function compileRenderScene(
         locked: nodeLocked,
         isMissingMaster,
         needsGroupLayer,
+        hasOpaqueShapeSilhouette,
         instanceBox,
         theme: elTheme,
         numberMode: elNumberMode,
@@ -642,6 +647,16 @@ export function compileRenderScene(
       }
 
       node.subtreeEndIndex = nodes.length - 1;
+
+      if (
+        hasOpaqueSelfBox &&
+        !hasOpaqueShapeSilhouette &&
+        node.subtreeEndIndex > nodeIndex &&
+        descendantsFitInsideOpaqueBox(node, nodes, el, instanceBox)
+      ) {
+        hasOpaqueShapeSilhouette = true;
+        node.hasOpaqueShapeSilhouette = true;
+      }
 
       if (
         needsGroupLayer &&
@@ -933,7 +948,7 @@ export function compileRenderScene(
   let hasMediaNodes = false;
   for (let i = 0; i < nodes.length; i++) {
     const node = nodes[i];
-    if (node.type === "html" || node.type === "video") hasMediaNodes = true;
+    if (node.type === "video" || node.type === "code") hasMediaNodes = true;
     if (!node.effects || node.effects.length === 0) continue;
     let blur = 0;
     for (let j = 0; j < node.effects.length; j++) {

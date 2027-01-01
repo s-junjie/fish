@@ -265,7 +265,7 @@ export function buildContextPrefixedPrompt(
   host: PluginHostContext,
   userPrompt: string,
   selectedIds: ReadonlySet<string>,
-  allowSubAgents = true
+  allowSubAgents = false
 ): string {
   const doc = host.docRef.current;
   const page = getActivePage(doc);
@@ -884,7 +884,7 @@ export async function runAcpTurn(params: {
   try {
     if (aborted) return buildResult({ aborted: true });
     const promptBlocks: Array<Record<string, unknown>> = [
-      { type: "text", text: buildContextPrefixedPrompt(host, userPrompt, selectedIds, params.allowSubAgents !== false) }
+      { type: "text", text: buildContextPrefixedPrompt(host, userPrompt, selectedIds, params.allowSubAgents === true) }
     ];
     if (activeSession.supportsImage && images && images.length > 0) {
       for (const img of images) {

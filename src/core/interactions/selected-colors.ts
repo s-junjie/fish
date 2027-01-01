@@ -139,6 +139,19 @@ export function collectFillLayers(doc: DesignDocument, el: DesignElement): Selec
   return out;
 }
 
+export function collectStrokeLayers(doc: DesignDocument, el: DesignElement): SelectedColor[] {
+  if (el.visible === false) return [];
+  const rows = stackRows(strokesOf(el));
+  const out: SelectedColor[] = [];
+  for (const { item, index } of rows) {
+    const paint = strokePaintOf(item);
+    if (paint.type === "image") continue;
+    const entry = colorEntryForPaint(doc, paint, "stroke");
+    if (entry) out.push({ ...entry.seed, elementIds: [el.id], paintIndex: index });
+  }
+  return out;
+}
+
 const LAYER_FLAGS = ["blendMode", "opacity", "enabled"] as const;
 
 function withLayerFlags(paint: Paint, layer: Paint): Paint {
@@ -274,14 +287,10 @@ export function applyColorToSelection(
   });
 }
 
-function replaceTopStroke(el: DesignElement, nextPaint: Paint, allowKindChange = false): DesignElement {
-  const strokes = strokesOf(el);
-  if (!strokes || strokes.length === 0) return el;
-  const layer = topLayer(strokes);
-  if (!layer) return el;
+function replaceStrokeLayer(layer: Stroke, nextPaint: Paint, allowKindChange: boolean): Stroke | null {
   const current = strokePaintOf(layer);
-  if (current.type === "image") return el;
-  if (current.type !== nextPaint.type && !allowKindChange) return el;
+  if (current.type === "image") return null;
+  if (current.type !== nextPaint.type && !allowKindChange) return null;
 
   const next: Stroke = { ...layer };
   const compositing: Record<string, unknown> = next as unknown as Record<string, unknown>;
@@ -300,8 +309,40 @@ function replaceTopStroke(el: DesignElement, nextPaint: Paint, allowKindChange =
       delete next.tokenId;
     }
   }
+  return next;
+}
 
+function replaceTopStroke(el: DesignElement, nextPaint: Paint, allowKindChange = false): DesignElement {
+  const strokes = strokesOf(el);
+  if (!strokes || strokes.length === 0) return el;
+  const layer = topLayer(strokes);
+  if (!layer) return el;
+  const next = replaceStrokeLayer(layer, nextPaint, allowKindChange);
+  if (!next) return el;
   return { ...el, strokes: strokes.map((s) => (s === layer ? next : s)) };
+}
+
+export function applyPaintToStrokeIndex(
+  elements: DesignElement[],
+  target: SelectedColor,
+  nextPaint: Paint,
+  opts?: { allowKindChange?: boolean }
+): DesignElement[] {
+  if (nextPaint.type === "image" || target.paintIndex === undefined) return elements;
+  const id = target.elementIds[0];
+  const index = target.paintIndex;
+  if (!id) return elements;
+  return mapElements(elements, (el) => {
+    if (el.id !== id) return el;
+    const strokes = strokesOf(el);
+    const layer = strokes?.[index];
+    if (!strokes || !layer) return el;
+    const next = replaceStrokeLayer(layer, nextPaint, opts?.allowKindChange === true);
+    if (!next) return el;
+    const nextStrokes = strokes.slice();
+    nextStrokes[index] = next;
+    return { ...el, strokes: nextStrokes };
+  });
 }
 
 export function selectedColorCss(color: SelectedColor): string {

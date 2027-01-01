@@ -1,6 +1,6 @@
-import { signal } from "@preact/signals";
+import { computed, signal } from "@preact/signals";
 import { installedRecords, installFromFile, uninstallPlugin } from "./loader";
-import { installPluginFromCatalog } from "./catalog";
+import { fetchPluginCatalog, installPluginFromCatalog, isNewerVersion } from "./catalog";
 import type { PluginManifest } from "./manifest";
 
 export interface PluginListSnapshot {
@@ -12,8 +12,39 @@ export interface PluginListSnapshot {
 let installed: PluginManifest[] = [];
 let ready = false;
 let error: string | null = null;
+let catalogInFlight: Promise<PluginManifest[]> | null = null;
 
 export const pluginList = signal<PluginListSnapshot>({ items: [], ready: false, error: null });
+export const remotePlugins = signal<PluginManifest[]>([]);
+
+export const availablePluginUpdates = computed<PluginManifest[]>(() => {
+  const remote = remotePlugins.value;
+  if (remote.length === 0) return [];
+  const installedMap = new Map(pluginList.value.items.map((m) => [m.id, m]));
+  return remote.filter((candidate) => {
+    const local = installedMap.get(candidate.id);
+    return Boolean(local && isNewerVersion(candidate.version, local.version));
+  });
+});
+
+export function refreshPluginCatalog(options?: {
+  url?: string;
+  fetchImpl?: typeof globalThis.fetch;
+}): Promise<PluginManifest[]> {
+  if (catalogInFlight && !options?.url && !options?.fetchImpl) return catalogInFlight;
+  const req = fetchPluginCatalog(options?.url, options?.fetchImpl)
+    .then((cat) => {
+      const items = Array.isArray(cat.plugins) ? cat.plugins : [];
+      remotePlugins.value = items;
+      return items;
+    })
+    .catch(() => remotePlugins.peek())
+    .finally(() => {
+      if (catalogInFlight === req) catalogInFlight = null;
+    });
+  if (!options?.url && !options?.fetchImpl) catalogInFlight = req;
+  return req;
+}
 
 function rebuild(): void {
   pluginList.value = { items: installed, ready, error };

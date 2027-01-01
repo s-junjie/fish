@@ -13,7 +13,7 @@ export const ELEMENT_TYPES = [
   "line",
   "arrow",
   "video",
-  "html"
+  "code"
 ] as const;
 
 export const BOOLEAN_OPS = ["union", "subtract", "intersect", "exclude"] as const;

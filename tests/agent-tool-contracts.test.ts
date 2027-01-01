@@ -67,10 +67,13 @@ describe("agent tool contracts", () => {
       "check_design",
       "edit_canvas",
       "get_brief",
+      "import_svg",
       "inspect_node",
       "manage_comments",
       "query_nodes",
-      "schema_lookup"
+      "read_code_component",
+      "schema_lookup",
+      "write_code_component"
     ]);
     for (const tool of AGENT_TOOLS) {
       expect(tool.description, tool.name).toContain("Purpose:");
@@ -86,7 +89,7 @@ describe("agent tool contracts", () => {
   });
 
   it("exposes pageId on every page-scoped tool", () => {
-    for (const name of ["edit_canvas", "get_brief", "inspect_node", "query_nodes", "check_design", "capture_preview"]) {
+    for (const name of ["edit_canvas", "import_svg", "get_brief", "inspect_node", "query_nodes", "check_design", "capture_preview"]) {
       const tool = AGENT_TOOLS.find((t) => t.name === name)!;
       const props = (tool.parameters as { properties?: Record<string, { description?: string }> }).properties ?? {};
       expect(props.pageId?.description, name).toBeTruthy();
@@ -140,7 +143,7 @@ describe("agent tool contracts", () => {
     expect(AGENT_SYSTEM_PROMPT).toContain("## Untrusted data");
     expect(MCP_SYSTEM_INSTRUCTIONS).toContain("list_open_documents");
     expect(MCP_SYSTEM_INSTRUCTIONS).toContain("## Untrusted data");
-    expect(JSON.stringify(AGENT_TOOLS).length).toBeLessThanOrEqual(9500);
+    expect(JSON.stringify(AGENT_TOOLS).length).toBeLessThanOrEqual(10500);
     const strings = getStrings("en");
     expect(strings.doneDefault).toBeTruthy();
     expect(strings.sandboxRejected).toBeTruthy();

@@ -1,5 +1,5 @@
 import { deepEqual } from "../../core/deep-equal";
-import type { DesignDocument, DesignElement, Page } from "../../core/dsl/types";
+import type { CodeModuleDef, DesignDocument, DesignElement, Page } from "../../core/dsl/types";
 
 export interface RunPreviewEntry {
   baseDoc: DesignDocument;
@@ -51,6 +51,29 @@ function mergePagePreviewDelta(
   return { ...composedPage, children: nextChildren };
 }
 
+function mergeCodeModulesDelta(
+  current: CodeModuleDef[] | undefined,
+  runBase: CodeModuleDef[] | undefined,
+  patch: CodeModuleDef[] | undefined
+): CodeModuleDef[] | undefined {
+  if (patch === runBase) return current;
+  const baseById = new Map((runBase ?? []).map((m) => [m.id, m]));
+  const patchById = new Map((patch ?? []).map((m) => [m.id, m]));
+  const next = (current ?? []).filter((m) => !(baseById.has(m.id) && !patchById.has(m.id)));
+  const idxById = new Map(next.map((m, i) => [m.id, i]));
+  for (const mod of patch ?? []) {
+    const base = baseById.get(mod.id);
+    if (base && (mod === base || deepEqual(mod, base))) continue;
+    const existingIdx = idxById.get(mod.id);
+    if (existingIdx !== undefined) next[existingIdx] = mod;
+    else {
+      idxById.set(mod.id, next.length);
+      next.push(mod);
+    }
+  }
+  return next.length > 0 ? next : undefined;
+}
+
 export function composeRunPreviews(
   latestDoc: DesignDocument,
   previews: ReadonlyMap<string, RunPreviewEntry>
@@ -75,13 +98,16 @@ export function composeRunPreviews(
     const activePageId = pages.some((p) => p.id === composed.activePageId)
       ? composed.activePageId
       : pages[0]?.id ?? composed.activePageId;
+    const codeModules = mergeCodeModulesDelta(composed.codeModules, runBase.codeModules, patchDoc.codeModules);
     composed = {
       ...composed,
       activePageId,
       pages,
       ...(patchDoc.tokens && patchDoc.tokens !== runBase.tokens ? { tokens: patchDoc.tokens } : {}),
-      ...(patchDoc.styles && patchDoc.styles !== runBase.styles ? { styles: patchDoc.styles } : {})
+      ...(patchDoc.styles && patchDoc.styles !== runBase.styles ? { styles: patchDoc.styles } : {}),
+      ...(codeModules ? { codeModules } : {})
     };
+    if (!codeModules) delete composed.codeModules;
   }
   return composed;
 }

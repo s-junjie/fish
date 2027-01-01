@@ -50,6 +50,7 @@ export interface FlexLayoutControlsProps {
     tokenBindingsPatch?: Record<string, string | undefined>
   ) => void;
   onCommitSnapshot?: (newDoc: DesignDocument) => void;
+  compact?: boolean;
 }
 
 export function FlexLayoutControls({
@@ -62,7 +63,8 @@ export function FlexLayoutControls({
   onDragStart,
   onDragEnd,
   onLayout,
-  onCommitSnapshot
+  onCommitSnapshot,
+  compact = false
 }: FlexLayoutControlsProps) {
   const [gapPickerAnchor, setGapPickerAnchor] = useState<HTMLElement | null>(null);
   const [padPickerAnchor, setPadPickerAnchor] = useState<HTMLElement | null>(null);
@@ -80,6 +82,7 @@ export function FlexLayoutControls({
   const mainGapIcon = isRow ? <GapHorizontal size={12} /> : <GapVertical size={12} />;
   const crossGapIcon = isRow ? <GapVertical size={12} /> : <GapHorizontal size={12} />;
 
+  const controlWidth = compact ? "w-28" : "w-36";
   const alignContentReason = flexCrossAlignReason(frame);
   const alignContentInert = alignContentReason !== null;
   const alignContentHint = alignContentReason
@@ -99,7 +102,7 @@ export function FlexLayoutControls({
         <span className={SUB_LABEL_CLASS}>{t("stack.distribute")}</span>
         <AlignmentPicker
           kind="justify"
-          className="w-36"
+          className={controlWidth}
           attrs={{ "data-stack-justify": "true" }}
           label={t("stack.distribute")}
           value={layout.justify ?? "start"}
@@ -113,7 +116,7 @@ export function FlexLayoutControls({
         <span className={SUB_LABEL_CLASS}>{t("stack.align")}</span>
         <AlignmentPicker
           kind="align"
-          className="w-36"
+          className={controlWidth}
           attrs={{ "data-stack-align": "true" }}
           label={t("stack.align")}
           value={layout.align ?? DEFAULT_FLEX_ALIGN}
@@ -141,7 +144,7 @@ export function FlexLayoutControls({
             <span className={SUB_LABEL_CLASS}>{t("stack.alignContent")}</span>
             <AlignmentPicker
               kind="align-content"
-              className="w-36"
+              className={controlWidth}
               attrs={{ "data-stack-align-content": "true" }}
               label={t("stack.alignContent")}
               disabled={alignContentInert}
@@ -159,7 +162,7 @@ export function FlexLayoutControls({
 
       <div className={ROW_SPREAD_CLASS}>
         <span className={`${SUB_LABEL_CLASS} shrink-0`}>{t("stack.gap")}</span>
-        <div className="flex items-center gap-1 w-36">
+        <div className={`flex items-center gap-1 ${controlWidth}`}>
           <span className="contents" data-stack-gap="true">
             <ScrubInput
               label={mainGapIcon}

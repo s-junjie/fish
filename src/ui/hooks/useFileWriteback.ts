@@ -56,7 +56,6 @@ import {
 } from "../../core/data-bridge";
 import { createId } from "../../core/id";
 import { resetRenderUris, scheduleTierRelease } from "../../core/assets/render-uri";
-import { clearHtmlEmbedCaches } from "../canvas/html-embed-cache";
 import { applyDocumentTitle } from "../../core/document-title";
 import { withActivePageViewport } from "../../core/interactions/page-ops";
 import type { PageViewport } from "../../core/geometry/viewport";
@@ -449,7 +448,6 @@ const loadFromDisk = useCallback(async () => {
     setPreviewingId(null);
     store.setViewDoc(null);
     store.setReadOnly(null);
-    clearHtmlEmbedCaches();
     resetRenderUris();
     scheduleTierRelease();
     store.commit(doc);

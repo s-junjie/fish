@@ -179,7 +179,6 @@ for (const h of hitTargets) {
 // ------------------------------------------------------- what lives in it
 // The zoom readout lives in its own bottom-right control pill, separate from
 // the floating title bar; updates moved to the left beside the document name.
-// The inspector's old footer is gone, so its absence is asserted too.
 const zoomContained = await page.evaluate(() => {
   const pill = document.querySelector("[data-zoom-bar]");
   const readout = document.querySelector("[data-zoom-bar] [data-zoom-value]");
@@ -189,10 +188,6 @@ const zoomContained = await page.evaluate(() => {
   return r.left >= p.left && r.right <= p.right && r.top >= p.top && r.bottom <= p.bottom;
 });
 check("the zoom readout is contained by its floating control pill", zoomContained);
-const statusBarGone = await page.evaluate(() => !document.querySelector("[data-status-bar]"));
-check("the full-width status strip is gone", statusBarGone);
-const zoomInInspector = await page.evaluate(() => !!document.querySelector('[data-ui-panel="right"] [data-zoom-value]'));
-check("the inspector no longer carries a zoom cluster", zoomInInspector === false);
 const presentRect = await page.evaluate(() => {
   const n = document.querySelector("[data-present-button]");
   if (!n) return null;

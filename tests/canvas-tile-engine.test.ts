@@ -32,6 +32,7 @@ import {
 import { clearRootSubtreeCache, getRootSubtreeCacheStats, setCachedRootSubtree } from "../src/core/engine/scene-cache";
 import { parseImageHeader } from "../src/core/engine/image-header";
 import { buildDisplayList, LOW_LOD_EFFECT_SCALE } from "../src/core/engine/display-list";
+import { hasVisibleNodeAboveExcluded } from "../src/core/engine/renderer-helpers";
 
 function makeDoc(children: any[]): DesignDocument {
   return {
@@ -1986,5 +1987,113 @@ describe("Phase 1 & Phase 2 Engine Optimizations", () => {
     expect(tiles.getStale(tileKey(0, 0, 0))).toBeNull();
 
     renderer.detach();
+  });
+
+  it("keeps overlapping foreground layers visible when resizing an excluded background layer", () => {
+    installMockOffscreenCanvas();
+    const prevPath = (globalThis as any).Path2D;
+    (globalThis as any).Path2D = class {
+      constructor(_d?: string) {}
+    };
+    try {
+      const bg: RectElement = {
+        id: "bg",
+        type: "rect",
+        x: 0,
+        y: 0,
+        width: 200,
+        height: 200,
+        fills: [{ type: "solid", color: "#0e0f12" }]
+      };
+      const fg: RectElement = {
+        id: "fg",
+        type: "rect",
+        x: 40,
+        y: 40,
+        width: 80,
+        height: 80,
+        fills: [{ type: "solid", color: "#e8a33d" }]
+      };
+      const frame: FrameElement = {
+        id: "frame",
+        type: "frame",
+        x: 0,
+        y: 0,
+        width: 300,
+        height: 300,
+        fills: [{ type: "solid", color: "#ffffff" }],
+        children: [bg, fg]
+      };
+      const s1 = compileRenderScene(makeDoc([frame]), [frame]);
+      expect(hasVisibleNodeAboveExcluded(s1, new Set(["bg"]))).toBe(true);
+      expect(hasVisibleNodeAboveExcluded(s1, new Set(["fg"]))).toBe(false);
+      expect(hasVisibleNodeAboveExcluded(s1, new Set(["frame", "bg", "fg"]))).toBe(false);
+
+      const mockCanvas = makeMockCanvas(400, 400);
+      const paintedFills: string[] = [];
+      const mainCtx = mockCanvas.getContext("2d");
+      mainCtx.fill = function () {
+        paintedFills.push(String(this.fillStyle));
+      };
+
+      const renderer = new CanvasRenderer();
+      renderer.attach(mockCanvas as any);
+      renderer.resize(400, 400, 1);
+      renderer.setScene(s1, "p1");
+      renderer.render({ panX: 0, panY: 0, zoom: 1 }, false);
+
+      renderer.setExcludedIds(new Set(["bg"]));
+      const resizedBg: RectElement = { ...bg, width: 260 };
+      const s2 = compileRenderScene(makeDoc([{ ...frame, children: [resizedBg, fg] }]), [
+        { ...frame, children: [resizedBg, fg] }
+      ]);
+      renderer.setScene(s2, "p1");
+      paintedFills.length = 0;
+      renderer.render({ panX: 0, panY: 0, zoom: 1 }, true);
+
+      const bgIdx = paintedFills.indexOf("#0e0f12");
+      const fgIdx = paintedFills.indexOf("#e8a33d");
+      expect(bgIdx).toBeGreaterThanOrEqual(0);
+      expect(fgIdx).toBeGreaterThan(bgIdx);
+
+      renderer.setDirectMode(true);
+      paintedFills.length = 0;
+      renderer.render({ panX: 0, panY: 0, zoom: 1 }, true);
+      expect(paintedFills.indexOf("#e8a33d")).toBeGreaterThan(paintedFills.indexOf("#0e0f12"));
+
+      renderer.setDirectMode(false);
+      renderer.setExcludedIds(null);
+      renderer.render({ panX: 0, panY: 0, zoom: 1 }, false);
+      expect(renderer.getStats().tilesBlitted).toBeGreaterThan(0);
+
+      renderer.detach();
+    } finally {
+      (globalThis as any).Path2D = prevPath;
+    }
+  });
+
+  it("detects overlap dynamically when an excluded layer is shifted underneath a higher layer", () => {
+    const lower: RectElement = {
+      id: "lower",
+      type: "rect",
+      x: 0,
+      y: 0,
+      width: 50,
+      height: 50,
+      fills: [{ type: "solid", color: "#0e0f12" }]
+    };
+    const upper: RectElement = {
+      id: "upper",
+      type: "rect",
+      x: 100,
+      y: 0,
+      width: 50,
+      height: 50,
+      fills: [{ type: "solid", color: "#e8a33d" }]
+    };
+    const scene = compileRenderScene(makeDoc([lower, upper]), [lower, upper]);
+    expect(hasVisibleNodeAboveExcluded(scene, new Set(["lower"]), null, 0, 0)).toBe(false);
+    expect(hasVisibleNodeAboveExcluded(scene, new Set(["lower"]), null, 80, 0)).toBe(true);
+    expect(hasVisibleNodeAboveExcluded(scene, new Set(["lower"]), new Set(["upper"]), 80, 0)).toBe(false);
   });
 });

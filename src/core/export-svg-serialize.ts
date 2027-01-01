@@ -39,7 +39,7 @@ type RadialGradientPaint = Extract<Paint, { type: "radial-gradient" }>;
 
 export interface SvgSerializeExtras {
   bakedBackdrops?: ReadonlyMap<string, string>;
-  bakedHtmlEmbeds?: ReadonlyMap<string, string>;
+  bakedCodeEmbeds?: ReadonlyMap<string, string>;
   bakedShaders?: ReadonlyMap<string, string>;
 }
 
@@ -564,14 +564,14 @@ function serializeNode(st: SerializeState, node: RenderNode): string {
     body += `<g clip-path="url(#${esc(bdClipId)})"><image href="${esc(bakedBackdrop)}" x="0" y="0" width="${num(Math.max(1, node.width))}" height="${num(Math.max(1, node.height))}" preserveAspectRatio="none"/></g>`;
   }
 
-  const bakedHtml = node.type === "html" ? st.extras?.bakedHtmlEmbeds?.get(node.id) : undefined;
-  if (bakedHtml) {
-    const clipId = `clip_html_${node.id}`;
+  const bakedCode = node.type === "code" ? st.extras?.bakedCodeEmbeds?.get(node.id) : undefined;
+  if (bakedCode) {
+    const clipId = `clip_code_${node.id}`;
     if (node.shapePathD) {
       addDef(st, clipId, `<clipPath id="${esc(clipId)}"><path d="${esc(node.shapePathD)}"/></clipPath>`);
     }
     const clipAttr = node.shapePathD ? ` clip-path="url(#${esc(clipId)})"` : "";
-    body += `<image href="${esc(bakedHtml)}" x="0" y="0" width="${num(Math.max(1, node.width))}" height="${num(Math.max(1, node.height))}" preserveAspectRatio="none"${clipAttr}/>`;
+    body += `<image href="${esc(bakedCode)}" x="0" y="0" width="${num(Math.max(1, node.width))}" height="${num(Math.max(1, node.height))}" preserveAspectRatio="none"${clipAttr}/>`;
     if (node.shapePathD) body += serializeStrokes(st, node, node.shapePathD, node.fillRule);
   } else if (node.type === "text") {
     body += serializeTextNode(st, node);

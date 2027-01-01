@@ -1,5 +1,5 @@
 import { useRef } from "preact/hooks";
-import { RefreshCw, ExternalLink, Newspaper } from "lucide-react";
+import { CircleArrowUp, RefreshCw, ExternalLink, Newspaper } from "lucide-react";
 import { t } from "../../i18n";
 import { getFileHandle } from "../../core/data-bridge";
 import type { UpdateStatus } from "../hooks/useUpdateStatus";
@@ -8,7 +8,7 @@ import { useDismiss } from "../hooks/useDismiss";
 import { mergeRefs } from "../hooks/lifecycle";
 import { usePickerFocus } from "../hooks/picker-focus";
 import { Button } from "../Button";
-import { CHROME_SLOT_CLASS, CHROME_STATE_OPEN, CHROME_DOT_CLASS } from "../chrome-style";
+import { CHROME_SLOT_CLASS, CHROME_STATE_OPEN } from "../chrome-style";
 import { CheckRow } from "../CheckRow";
 import { MENU_ITEM_CLASS, POPOVER_SURFACE_CLASS } from "../menu-style";
 import { ROW_CLASS } from "../row-style";
@@ -39,11 +39,7 @@ export function LogoMenu({ status }: LogoMenuProps) {
         title={pending ? t("updates.available", { v: release.version }) : t("titlebar.brand")}
         onClick={() => (status.panelOpen ? status.closePanel() : status.openPanel())}
         className={`${CHROME_SLOT_CLASS} select-none ${
-          pending
-            ? "bg-brand-wash text-ink ring-1 ring-brand/50"
-            : status.panelOpen
-              ? CHROME_STATE_OPEN
-              : "text-ink hover:bg-raised/70 active:bg-raised"
+          status.panelOpen ? CHROME_STATE_OPEN : "text-ink hover:bg-raised/70 active:bg-raised"
         }`}
       >
         <FishLogo size={18} lod={false} highlight={pending} />
@@ -52,8 +48,10 @@ export function LogoMenu({ status }: LogoMenuProps) {
           <span
             data-update-badge="true"
             aria-hidden="true"
-            className={`${CHROME_DOT_CLASS} bg-brand`}
-          />
+            className="absolute -top-0.5 -right-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-panel text-brand-icon shadow-popover pointer-events-none"
+          >
+            <CircleArrowUp size={12} />
+          </span>
         )}
       </button>
 

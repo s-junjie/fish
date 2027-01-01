@@ -1,10 +1,11 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { DesignDocument, DesignElement } from "../src/core/dsl/types";
 import {
   fontStatusOf,
   fontStatusSnapshot,
   noteWebFontFamily,
   refreshFontStatus,
+  registerDocumentFonts,
   resetFontStatus,
   setFontWidthProbe,
   subscribeFontStatus,
@@ -276,5 +277,60 @@ describe("textFontStatus", () => {
   it("ignores anything that is not a text", () => {
     const frame = { id: "f", type: "frame", x: 0, y: 0, width: 10, height: 10, children: [] } as DesignElement;
     expect(textFontStatus(frame)).toBeNull();
+  });
+});
+
+describe("registerDocumentFonts", () => {
+  it("registers every weight when a variable font shares one woff2 url", async () => {
+    const sharedUrl = "https://fonts.gstatic.com/s/inter/v21/variable-latin.woff2";
+    const css = [300, 400, 500, 600]
+      .map(
+        (w) => `@font-face {
+  font-family: 'Inter';
+  font-style: normal;
+  font-weight: ${w};
+  src: url(${sharedUrl}) format('woff2');
+  unicode-range: U+0000-00FF;
+}`
+      )
+      .join("\n");
+
+    const added: Array<{ family: string; source: string; descriptors: FontFaceDescriptors }> = [];
+    const origDocument = (globalThis as { document?: unknown }).document;
+    const origFontFace = (globalThis as { FontFace?: unknown }).FontFace;
+    const origFetch = globalThis.fetch;
+
+    class FakeFontFace {
+      family: string;
+      source: string;
+      descriptors: FontFaceDescriptors;
+      constructor(family: string, source: string, descriptors: FontFaceDescriptors = {}) {
+        this.family = family;
+        this.source = source;
+        this.descriptors = descriptors;
+      }
+    }
+
+    (globalThis as { FontFace?: unknown }).FontFace = FakeFontFace;
+    (globalThis as { document?: unknown }).document = {
+      fonts: {
+        add(face: FakeFontFace) {
+          added.push({ family: face.family, source: face.source, descriptors: face.descriptors });
+        },
+        load: vi.fn().mockResolvedValue([])
+      }
+    };
+    globalThis.fetch = vi.fn().mockResolvedValue(new Response(css, { status: 200 }));
+
+    try {
+      const plan = new Map([["inter", { family: "Inter", weights: [300, 400, 500, 600] }]]);
+      registerDocumentFonts(doc([text("a", { fontFamily: "Inter" })]), plan);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(added.map((f) => f.descriptors.weight)).toEqual(["300", "400", "500", "600"]);
+    } finally {
+      globalThis.fetch = origFetch;
+      (globalThis as { document?: unknown }).document = origDocument;
+      (globalThis as { FontFace?: unknown }).FontFace = origFontFace;
+    }
   });
 });

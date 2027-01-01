@@ -8,7 +8,7 @@ import { scaleLetterSpacing } from "../../_host";
 import { resolveDynamicLineHeight } from "../../_host";
 import { textElement } from "./html-text";
 import { parseCssColor, px } from "./css-values";
-import { ancestorSvgGroup, findSvgMask, resolveSvgFilter, svgMaskMode, svgMaskRef } from "./svg-effects";
+import { ancestorSvgGroup, findSvgClipPath, findSvgMask, resolveSvgFilter, svgClipPathRef, svgMaskMode, svgMaskRef } from "./svg-effects";
 import { resolveSvgPaint, type SvgPaintContext } from "./svg-paint";
 import { insideDefinitionHost, withExpandedSvgUses } from "./svg-use";
 
@@ -87,12 +87,19 @@ export function svgShapes(
       const filter = resolveSvgFilter(svg, host, gScale);
       const maskId = svgMaskRef(host);
       const maskEl = maskId ? findSvgMask(svg, maskId) : null;
-      const maskShapes = maskEl ? extractMaskShapes(svg, maskEl, m, origin, report) : undefined;
+      const clipId = !maskEl ? svgClipPathRef(host) : null;
+      const clipEl = clipId ? findSvgClipPath(svg, clipId) : null;
+      const maskShapes = maskEl
+        ? extractMaskShapes(svg, maskEl, m, origin, report)
+        : clipEl
+          ? extractClipShapes(clipEl, host, m, origin)
+          : undefined;
+      const maskMode: MaskMode | undefined = maskEl ? svgMaskMode(maskEl) : clipEl ? "alpha" : undefined;
       const entry: SvgEffectGroup = {
         key: host,
         order: order.get(host) ?? Number.MAX_SAFE_INTEGER,
         ...(filter ? { effects: [{ type: "layer-blur", blur: filter.blur, enabled: true }] } : {}),
-        ...(maskShapes && maskShapes.length > 0 ? { maskShapes, maskMode: svgMaskMode(maskEl!) } : {})
+        ...(maskShapes && maskShapes.length > 0 ? { maskShapes, maskMode } : {})
       };
       groups.set(host, entry);
       return entry;
@@ -136,8 +143,13 @@ export function svgShapes(
       const style = shapeStyle(cs, scale, svg, report, ancestorOpacity(shape, svg), paintCtx);
       const ownFilter = resolveSvgFilter(svg, shape, scale);
       const ownMask = svgMaskRef(shape);
+      const ownClip = svgClipPathRef(shape);
       const ancestor = ancestorSvgGroup(shape, svg);
-      const group = ancestor ? resolveGroup(ancestor, matrix, scale) : ownMask ? resolveGroup(shape, matrix, scale) : undefined;
+      const group = ancestor
+        ? resolveGroup(ancestor, matrix, scale)
+        : ownMask || ownClip
+          ? resolveGroup(shape, matrix, scale)
+          : undefined;
 
       out.push({
         tag: shape.tagName.toLowerCase(),
@@ -734,6 +746,88 @@ function extractMaskShapes(
   return out;
 }
 
+function svgElementMatrix(el: Element): DOMMatrix | null {
+  const anim = (el as SVGGraphicsElement).transform;
+  const consolidated = anim?.baseVal?.consolidate?.();
+  if (!consolidated) return null;
+  const m = consolidated.matrix;
+  return new DOMMatrix([m.a, m.b, m.c, m.d, m.e, m.f]);
+}
+
+function mergeEditablePaths(paths: readonly EditablePath[]): EditablePath {
+  const anchors: Array<Pt & { m?: true }> = [];
+  const segments: EditablePath["segments"] = [];
+  for (const p of paths) {
+    if (p.anchors.length === 0) continue;
+    const base = anchors.length;
+    for (let i = 0; i < p.anchors.length; i++) {
+      const pt = p.anchors[i];
+      if (i === 0 && base > 0) anchors.push({ x: pt.x, y: pt.y, m: true });
+      else anchors.push(pt.m ? { x: pt.x, y: pt.y, m: true } : { x: pt.x, y: pt.y });
+    }
+    for (const s of p.segments) {
+      segments.push({ ...s, a: s.a + base, b: s.b + base });
+    }
+    const lastSeg = p.segments[p.segments.length - 1];
+    const closedInline = Boolean(lastSeg && (lastSeg.zc || (lastSeg.kind === "line" && lastSeg.z)));
+    if (p.closed && !closedInline && p.anchors.length > 1) {
+      segments.push({ kind: "line", a: base + p.anchors.length - 1, b: base, z: true });
+    }
+  }
+  return { anchors, segments, closed: false };
+}
+
+function extractClipShapes(
+  clipEl: Element,
+  host: Element,
+  matrix: DOMMatrix,
+  origin: { x: number; y: number }
+): SvgShape[] {
+  let baseMatrix = new DOMMatrix([matrix.a, matrix.b, matrix.c, matrix.d, matrix.e, matrix.f]);
+  if ((clipEl.getAttribute("clipPathUnits") ?? "").trim() === "objectBoundingBox") {
+    try {
+      const bbox = (host as SVGGraphicsElement).getBBox?.();
+      if (bbox && bbox.width > 0 && bbox.height > 0) {
+        baseMatrix = baseMatrix.multiply(new DOMMatrix([bbox.width, 0, 0, bbox.height, bbox.x, bbox.y]));
+      }
+    } catch {
+    }
+  }
+  const clipMat = svgElementMatrix(clipEl);
+  if (clipMat) baseMatrix = baseMatrix.multiply(clipMat);
+
+  const transformedPaths: EditablePath[] = [];
+  let fillRule: "nonzero" | "evenodd" | undefined;
+  for (const node of Array.from(clipEl.querySelectorAll(SHAPE_SELECTOR))) {
+    const shape = node as SVGGraphicsElement;
+    const data = shapePathData(shape);
+    if (!data) continue;
+    const parsed = parsePathData(data);
+    if (!parsed) continue;
+    const shapeMat = svgElementMatrix(shape);
+    const m = shapeMat ? baseMatrix.multiply(shapeMat) : baseMatrix;
+    transformedPaths.push(transformPath(parsed, m));
+    const rule = (shape.getAttribute("clip-rule") ?? (typeof getComputedStyle === "function" ? getComputedStyle(shape).clipRule : "")).trim().toLowerCase();
+    if (rule === "evenodd") fillRule = "evenodd";
+  }
+  if (transformedPaths.length === 0) return [];
+
+  const combined = transformedPaths.length === 1 ? transformedPaths[0] : mergeEditablePaths(transformedPaths);
+  const { normalized, offsetX, offsetY, width, height } = normalizePathOrigin(combined);
+  const d = serializePathData(normalized);
+  if (!d) return [];
+  return [
+    {
+      tag: "path",
+      order: 0,
+      box: { x: origin.x + offsetX, y: origin.y + offsetY, width, height },
+      d,
+      fills: [{ type: "solid", color: "#000000" }],
+      ...(fillRule ? { fillRule } : {})
+    }
+  ];
+}
+
 export function shapeToElement(
   id: string,
   shape: SvgShape,
@@ -772,4 +866,120 @@ export function shapeToElements(
     effects: [{ type: "layer-blur" as const, blur: shape.glowBlur, enabled: true }]
   } as DesignElement;
   return [glow, base];
+}
+
+function buildSvgGroupFrame(
+  svgName: string,
+  group: SvgEffectGroup,
+  members: readonly SvgShape[],
+  origin: { x: number; y: number }
+): DesignElement {
+  const round2 = (n: number): number => Math.round(n * 100) / 100;
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const s of members) {
+    minX = Math.min(minX, s.box.x - origin.x);
+    minY = Math.min(minY, s.box.y - origin.y);
+    maxX = Math.max(maxX, s.box.x - origin.x + s.box.width);
+    maxY = Math.max(maxY, s.box.y - origin.y + s.box.height);
+  }
+  const gx = round2(minX);
+  const gy = round2(minY);
+  const gw = round2(Math.max(1, maxX - minX));
+  const gh = round2(Math.max(1, maxY - minY));
+  const children: DesignElement[] = [];
+  if (group.maskShapes) {
+    for (const ms of group.maskShapes) {
+      const maskEl = shapeToElement(
+        createId("path"),
+        ms,
+        { x: round2(ms.box.x - origin.x - gx), y: round2(ms.box.y - origin.y - gy) },
+        `${svgName} / mask`
+      );
+      children.push({
+        ...maskEl,
+        isMask: true,
+        ...(group.maskMode ? { maskMode: group.maskMode } : {})
+      } as DesignElement);
+    }
+  }
+  for (const s of members) {
+    children.push(
+      ...shapeToElements(
+        createId("path"),
+        s,
+        { x: round2(s.box.x - origin.x - gx), y: round2(s.box.y - origin.y - gy) },
+        `${svgName} / ${s.tag}`
+      )
+    );
+  }
+  return {
+    id: createId("frame"),
+    type: "frame",
+    name: `${svgName} / g`,
+    x: gx,
+    y: gy,
+    width: gw,
+    height: gh,
+    ...(group.effects ? { effects: group.effects } : {}),
+    children
+  } as DesignElement;
+}
+
+export function assembleSvgChildren(
+  svgEl: SVGSVGElement,
+  svgName: string,
+  origin: { x: number; y: number },
+  report: (property: string, value: string) => void
+): DesignElement[] {
+  const round2 = (n: number): number => Math.round(n * 100) / 100;
+  const shapes = svgShapes(svgEl, origin, report);
+  const texts = svgTexts(svgEl, origin, report);
+  if (shapes.length === 0 && texts.length === 0) return [];
+
+  const grouped = new Map<Element, { group: SvgEffectGroup; members: SvgShape[] }>();
+  const items: Array<{ order: number; build: () => DesignElement[] }> = [];
+  for (const shape of shapes) {
+    if (shape.group) {
+      let bucket = grouped.get(shape.group.key);
+      if (!bucket) {
+        bucket = { group: shape.group, members: [] };
+        grouped.set(shape.group.key, bucket);
+        items.push({
+          order: shape.order,
+          build: () => [buildSvgGroupFrame(svgName, bucket!.group, bucket!.members, origin)]
+        });
+      }
+      bucket.members.push(shape);
+      continue;
+    }
+    items.push({
+      order: shape.order,
+      build: () =>
+        shapeToElements(
+          createId("path"),
+          shape,
+          { x: round2(shape.box.x - origin.x), y: round2(shape.box.y - origin.y) },
+          `${svgName} / ${shape.tag}`
+        )
+    });
+  }
+  for (const text of texts) {
+    items.push({
+      order: text.order,
+      build: () => [
+        svgTextToElement(
+          createId("text"),
+          text,
+          { x: round2(text.box.x - origin.x), y: round2(text.box.y - origin.y) },
+          `${svgName} / text`
+        )
+      ]
+    });
+  }
+  return items
+    .sort((a, b) => a.order - b.order)
+    .flatMap((item) => item.build());
 }

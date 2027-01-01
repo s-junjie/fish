@@ -71,13 +71,14 @@ const DOC = {
         },
         {
           id: "embed",
-          type: "html",
+          type: "code",
           name: "Embed",
+          codeId: "cm_embed",
           x: 80,
           y: 400,
           width: 360,
           height: 220,
-          src: "https://example.com"
+          alwaysLive: false
         },
         {
           id: "clip",
@@ -93,6 +94,9 @@ const DOC = {
     }
   ],
   activePageId: "p1",
+  codeModules: [
+    { id: "cm_embed", name: "Embed", lang: "html", source: "<div>hi</div>" }
+  ],
   assets: [
     { id: "vid", name: "clip.mp4", uri: "data:video/mp4;base64,AAAA", width: 1280, height: 720, duration: 3.5 }
   ]
@@ -132,27 +136,9 @@ const select = async (id) => {
 };
 
 await select("embed");
-check("an HTML layer gets its own section", await page.locator('[data-inspector-section="html"]').count(), 1);
-check("reading the URL it carries", await page.inputValue("[data-html-embed-url]"), "https://example.com");
-check("and calling it a URL", (await page.innerText('[data-inspector-section="html"]')).includes("URL"), true);
-
-await page.fill("[data-html-embed-url]", "https://fish.example/landing");
-await page.keyboard.press("Enter");
-await page.waitForTimeout(400);
-check("editing the URL writes it to the layer", (await element("embed")).src, "https://fish.example/landing");
-
-await page.fill("[data-html-embed-url]", "not a web address");
-await page.keyboard.press("Enter");
-await page.waitForTimeout(400);
-check("an unusable address is refused rather than stored", (await element("embed")).src, "https://fish.example/landing");
-check(
-  "and says so where the field is",
-  await page.locator('[data-inspector-section="html"] p.text-measure-coral').count(),
-  1
-);
-
-await toggle("html-always-live");
-check("always-live is a switch that lands on the layer", (await element("embed")).alwaysLive, true);
+check("a code layer gets its own section", await page.locator('[data-inspector-section="code"]').count(), 1);
+await toggle("code-always-live");
+check("always-live is a switch that clears false on the layer", (await element("embed")).alwaysLive, undefined);
 
 await select("clip");
 check("a video layer gets its own section", await page.locator('[data-inspector-section="video"]').count(), 1);

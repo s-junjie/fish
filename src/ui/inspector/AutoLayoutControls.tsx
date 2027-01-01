@@ -11,7 +11,7 @@ import { GridLayoutControls, type GridLayoutControlsProps } from "./grid-layout-
 export type { FlexLayoutControlsProps, GridLayoutControlsProps };
 export type { LayoutMode, PadMode, PadTuple };
 
-export function LayoutModeSegmented({
+function LayoutModeSegmented({
   value,
   onChange
 }: {
@@ -24,10 +24,10 @@ export function LayoutModeSegmented({
       value={value}
       onChange={onChange}
       items={[
-        { value: "free", icon: <Ungroup size={13} />, title: t("stack.modeFree"), grow: true },
-        { value: "vertical", icon: <Rows3 size={13} />, title: t("stack.modeVertical"), grow: true },
-        { value: "horizontal", icon: <Columns3 size={13} />, title: t("stack.modeHorizontal"), grow: true },
-        { value: "grid", icon: <LayoutGrid size={13} />, title: t("stack.modeGrid"), grow: true }
+        { value: "free", icon: <Ungroup size={13} />, title: t("stack.modeFree"), grow: true, attrs: { "data-stack-layout-mode": "free" } },
+        { value: "vertical", icon: <Rows3 size={13} />, title: t("stack.modeVertical"), grow: true, attrs: { "data-stack-layout-mode": "vertical" } },
+        { value: "horizontal", icon: <Columns3 size={13} />, title: t("stack.modeHorizontal"), grow: true, attrs: { "data-stack-layout-mode": "horizontal" } },
+        { value: "grid", icon: <LayoutGrid size={13} />, title: t("stack.modeGrid"), grow: true, attrs: { "data-stack-layout-mode": "grid" } }
       ]}
     />
   );
@@ -50,6 +50,7 @@ export interface AutoLayoutControlsProps {
     tokenBindingsPatch?: Record<string, string | undefined>
   ) => void;
   onCommitSnapshot?: (newDoc: DesignDocument) => void;
+  compact?: boolean;
 }
 
 export function AutoLayoutControls(props: AutoLayoutControlsProps) {
@@ -71,6 +72,7 @@ export function AutoLayoutControls(props: AutoLayoutControlsProps) {
           onDragEnd={props.onDragEnd}
           onLayout={props.onLayout}
           onCommitSnapshot={props.onCommitSnapshot}
+          compact={props.compact}
         />
       )}
 

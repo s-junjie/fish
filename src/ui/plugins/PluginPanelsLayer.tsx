@@ -8,6 +8,7 @@ import { AgentPanelHost } from "./AgentPanelHost";
 import { FloatingPluginPanel } from "./FloatingPluginPanel";
 import { McpPanelHost } from "./McpPanelHost";
 import { PluginBoundary } from "./PluginBoundary";
+import { CodeWorkbenchHost } from "../code/CodeWorkbenchHost";
 import {
   AGENT_PLUGIN_ID,
   activePluginId as activePluginSignal,
@@ -124,6 +125,21 @@ export function PluginPanelsLayer({
           </FloatingPluginPanel>
         );
       })()}
+
+      {pluginContext.docRef?.current && (
+        <CodeWorkbenchHost
+          doc={pluginContext.docRef.current}
+          onPreviewDoc={(updater) => {
+            const cur = pluginContext.docRef?.current;
+            if (!cur) return;
+            pluginContext.setPreviewDoc?.(updater(cur));
+          }}
+          onCommitDoc={(nextDoc) => {
+            pluginContext.setPreviewDoc?.(null);
+            pluginContext.commitSnapshot(nextDoc);
+          }}
+        />
+      )}
     </>
   );
 }

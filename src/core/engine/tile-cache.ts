@@ -724,13 +724,14 @@ function computeTilePadPx(
         const blurPx = Math.min(MAX_SHADOW_BLUR_PX, (Number(sh.blur) || 0) * scale);
         const spreadWorld = Number(sh.spread) || 0;
         const usesShapeLocalShadow =
-          !node.needsGroupLayer &&
-          node.type !== "text" &&
-          node.type !== "line" &&
-          node.type !== "arrow" &&
-          node.width > 0 &&
-          node.height > 0 &&
-          (blurPx > 20 || Math.abs(spreadWorld) > 0.25 || Boolean(sh.blendMode && sh.blendMode !== "normal" && sh.blendMode !== "pass-through"));
+          Boolean(node.hasOpaqueShapeSilhouette) ||
+          (!node.needsGroupLayer &&
+            node.type !== "text" &&
+            node.type !== "line" &&
+            node.type !== "arrow" &&
+            node.width > 0 &&
+            node.height > 0 &&
+            (blurPx > 20 || Math.abs(spreadWorld) > 0.25 || Boolean(sh.blendMode && sh.blendMode !== "normal" && sh.blendMode !== "pass-through")));
         if (!usesShapeLocalShadow) {
           const oxPx = Math.abs(Number(sh.offset?.x) || 0) * scale;
           const oyPx = Math.abs(Number(sh.offset?.y) || 0) * scale;
@@ -741,6 +742,7 @@ function computeTilePadPx(
           }
         }
       } else if (!lowLod && ef.type === "inner-shadow") {
+        if (node.hasOpaqueShapeSilhouette) continue;
         const sh = ef as { blur?: number; offset?: { x?: number; y?: number } };
         const blurPx = Math.min(MAX_SHADOW_BLUR_PX, (Number(sh.blur) || 0) * scale);
         const oxPx = Math.abs(Number(sh.offset?.x) || 0) * scale;

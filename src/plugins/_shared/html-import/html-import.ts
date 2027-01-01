@@ -6,6 +6,7 @@ import { createHtmlTokens } from "./html-tokens";
 import { importedDesignSystem } from "../import-common/imported-tokens";
 import { domPath, walkDocument, type WalkState } from "./html-walk";
 import { verifyImport } from "../import-common/import-verify";
+import { convertSvgToFrame, isStandaloneSvgMarkup } from "./svg-import";
 import { DEFAULT_VIEWPORT_HEIGHT, DEFAULT_VIEWPORT_WIDTH, type ImportOptions, type ImportReport, type ImportResult } from "./html-types";
 
 export type { ImportOptions, ImportReport, ImportResult } from "./html-types";
@@ -14,6 +15,31 @@ export { DEFAULT_VIEWPORT_WIDTH, DEFAULT_VIEWPORT_HEIGHT } from "./html-types";
 export async function importHtmlDocument(html: string, options: ImportOptions = {}): Promise<ImportResult> {
   if (!html.trim()) throw new Error("The document is empty");
   if (options.signal?.aborted) throw new DOMException("Import aborted", "AbortError");
+
+  if (isStandaloneSvgMarkup(html)) {
+    options.onProgress?.("build", 50);
+    const converted = convertSvgToFrame({ svg: html, name: options.rootName });
+    if (converted.ok) {
+      const bound = bindStylesByValue([converted.frame], options.styles ?? []);
+      options.onProgress?.("build", 100);
+      return {
+        elements: bound.elements,
+        assets: [],
+        missing: [],
+        report: {
+          elementCount: countElements(bound.elements),
+          downgraded: [],
+          unmapped: converted.warnings.map((w) => ({ path: converted.frame.name ?? "SVG", property: "svg", value: w })),
+          sources: [],
+          maxDelta: 0,
+          maxTextDelta: 0,
+          styleBindings: bound.bound,
+          tokensCreated: 0,
+          tokenBindings: 0
+        }
+      };
+    }
+  }
 
   options.onProgress?.("mount", 20);
   const mounted = await mountHtmlDocument(
@@ -56,7 +82,7 @@ export async function importHtmlDocument(html: string, options: ImportOptions = 
       normalLineHeight,
       authored: mounted.authored,
       assets: mounted.assets,
-      tokens: createHtmlTokens(mounted.customProperties(), { tokens: options.tokens }),
+      ...(options.skipTokens ? {} : { tokens: createHtmlTokens(mounted.customProperties(), { tokens: options.tokens }) }),
       signal: options.signal
     };
 

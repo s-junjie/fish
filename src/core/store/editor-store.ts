@@ -2,7 +2,7 @@ import { signal } from "@preact/signals";
 import { subscribeAsyncFontLoaded } from "../geometry/text-measure";
 import { getFileName } from "../data-bridge";
 import { applyDocumentTitle } from "../document-title";
-import { AssetRef, DesignDocument, DesignElement, HtmlSource, Page, Paint } from "../dsl/types";
+import { AssetRef, CodeModuleDef, DesignDocument, DesignElement, Page, Paint } from "../dsl/types";
 import { getActivePage, updateActivePage, updateActivePageElements, adoptTopLevelElements } from "../dsl/document-ops";
 import { mapElements } from "../geometry/tree-edit";
 import { relayoutDocumentTree } from "../compile";
@@ -377,12 +377,12 @@ this.publishChildSizeResolver();
   private stepWeight(
     doc: DesignDocument,
     liveAssets: ReadonlySet<AssetRef>,
-    liveSources: ReadonlySet<HtmlSource>,
+    liveModules: ReadonlySet<CodeModuleDef>,
     seenAssets?: Set<AssetRef>,
-    seenSources?: Set<HtmlSource>
+    seenModules?: Set<CodeModuleDef>
   ): { stepChars: number; delta: number } {
     const stepAssets = new Set<AssetRef>();
-    const stepSources = new Set<HtmlSource>();
+    const stepModules = new Set<CodeModuleDef>();
     let stepChars = 0;
     let delta = 0;
     for (const asset of doc.assets ?? []) {
@@ -394,13 +394,14 @@ this.publishChildSizeResolver();
         delta += asset.uri.length;
       }
     }
-    for (const source of Object.values(doc.htmlSources ?? {})) {
-      if (!source.text || liveSources.has(source) || stepSources.has(source)) continue;
-      stepSources.add(source);
-      stepChars += source.text.length;
-      if (seenSources && !seenSources.has(source)) {
-        seenSources.add(source);
-        delta += source.text.length;
+    for (const mod of doc.codeModules ?? []) {
+      if (liveModules.has(mod) || stepModules.has(mod)) continue;
+      stepModules.add(mod);
+      const len = (mod.source?.length ?? 0) + (mod.compiledJs?.length ?? 0) + (mod.compiledCss?.length ?? 0);
+      stepChars += len;
+      if (seenModules && !seenModules.has(mod)) {
+        seenModules.add(mod);
+        delta += len;
       }
     }
     return { stepChars, delta };
@@ -413,9 +414,9 @@ this.publishChildSizeResolver();
     if (this.past.length <= HEAVY_HISTORY_FLOOR_MIN) return;
 
     const liveAssets = new Set<AssetRef>(this.doc.assets ?? []);
-    const liveSources = new Set<HtmlSource>(Object.values(this.doc.htmlSources ?? {}));
+    const liveSources = new Set<CodeModuleDef>(this.doc.codeModules ?? []);
     const seenAssets = new Set<AssetRef>();
-    const seenSources = new Set<HtmlSource>();
+    const seenSources = new Set<CodeModuleDef>();
     let total = 0;
     let single = 0;
 

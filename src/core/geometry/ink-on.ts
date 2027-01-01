@@ -1,5 +1,5 @@
 
-import { DesignDocument, DesignElement } from "../dsl/types";
+import { DesignDocument, DesignElement, Paint } from "../dsl/types";
 import { getActivePage, pageBackgroundOf } from "../dsl/document-ops";
 import {
   DEFAULT_CANVAS_BACKGROUND,
@@ -53,19 +53,40 @@ function backgroundAt(elements: DesignElement[], point: { x: number; y: number }
   return search(elements, identityMatrix());
 }
 
+function isDefaultCanvasBackground(bg: Paint | undefined): boolean {
+  return (
+    !bg ||
+    (bg.type === "solid" &&
+      !bg.tokenId &&
+      bg.color.toLowerCase() === DEFAULT_CANVAS_BACKGROUND.toLowerCase())
+  );
+}
+
+function readPaperBackground(): string | null {
+  if (typeof document === "undefined" || typeof getComputedStyle !== "function") return null;
+  const raw = getComputedStyle(document.documentElement).getPropertyValue("--fish-paper").trim();
+  const parts = raw.split(/\s+/).map(Number);
+  if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) return null;
+  return `#${parts.map((n) => Math.max(0, Math.min(255, Math.round(n))).toString(16).padStart(2, "0")).join("")}`;
+}
+
+function pageBackgroundColor(doc: DesignDocument): string {
+  const bg = pageBackgroundOf(getActivePage(doc), doc);
+  if (isDefaultCanvasBackground(bg)) {
+    return readPaperBackground() ?? DEFAULT_CANVAS_BACKGROUND;
+  }
+  return bg?.type === "solid" ? bg.color : DEFAULT_CANVAS_BACKGROUND;
+}
+
 export function newTextInkAt(doc: DesignDocument, point: { x: number; y: number }): string {
   const page = getActivePage(doc);
-  const bg = pageBackgroundOf(page, doc);
-  const pageBackground = bg?.type === "solid" ? bg.color : DEFAULT_CANVAS_BACKGROUND;
-  return inkForBackground(backgroundAt(page?.children ?? [], point) ?? pageBackground);
+  return inkForBackground(backgroundAt(page?.children ?? [], point) ?? pageBackgroundColor(doc));
 }
 
 export const newStrokeInkAt = newTextInkAt;
 
 export function newSectionFill(doc: DesignDocument): string {
-  const bg = pageBackgroundOf(getActivePage(doc), doc);
-  const background = bg?.type === "solid" ? bg.color : DEFAULT_CANVAS_BACKGROUND;
-  return inkForBackground(background) === DEFAULT_TEXT_INK_ON_DARK
+  return inkForBackground(pageBackgroundColor(doc)) === DEFAULT_TEXT_INK_ON_DARK
     ? DEFAULT_SECTION_FILL_ON_DARK
     : DEFAULT_SECTION_FILL_ON_LIGHT;
 }

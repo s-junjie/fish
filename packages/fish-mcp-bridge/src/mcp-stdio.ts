@@ -222,6 +222,30 @@ export function createMcpSession(options: McpStdioOptions) {
         );
         continue;
       }
+      if (tool.name === "import_svg") {
+        const rawSchema = (tool.inputSchema ?? tool.parameters ?? { type: "object", properties: {} }) as {
+          type?: string;
+          properties?: Record<string, unknown>;
+        };
+        out.push(
+          normalizeToolSchema({
+            ...tool,
+            description:
+              `${tool.description ?? ""} Pass either inline \`svg\` markup or a local \`filePath\` to a .svg file on this machine.`,
+            inputSchema: {
+              type: "object",
+              properties: {
+                ...(rawSchema.properties ?? {}),
+                filePath: {
+                  type: "string",
+                  description: "Optional local .svg file path on this machine (alternative to inline svg)"
+                }
+              }
+            }
+          })
+        );
+        continue;
+      }
       out.push(normalizeToolSchema(tool));
     }
     return out;
@@ -404,6 +428,32 @@ export function createMcpSession(options: McpStdioOptions) {
         ];
         if (block) content.push(block);
         return { content };
+      }
+      if (name === "import_svg") {
+        const filePath =
+          typeof args.filePath === "string" && args.filePath.trim()
+            ? args.filePath.trim()
+            : typeof args.source === "string" && args.source.trim()
+              ? args.source.trim()
+              : undefined;
+        const pluginArgs: Record<string, unknown> = { ...args };
+        delete pluginArgs.filePath;
+        delete pluginArgs.source;
+        if (filePath && (typeof pluginArgs.svg !== "string" || !pluginArgs.svg.trim())) {
+          const resolved = path.resolve(process.cwd(), filePath);
+          if (!fs.existsSync(resolved)) {
+            return {
+              content: [{ type: "text", text: JSON.stringify({ ok: false, error: `SVG file not found: ${resolved}` }) }],
+              isError: true
+            };
+          }
+          pluginArgs.svg = fs.readFileSync(resolved, "utf8");
+          if (typeof pluginArgs.name !== "string" || !pluginArgs.name.trim()) {
+            pluginArgs.name = path.basename(resolved, path.extname(resolved));
+          }
+        }
+        const result = await hubCall(hub.port, hub.token, attachedDocId, "import_svg", pluginArgs, clientName);
+        return toolResultFromBridge(result);
       }
       if (name === "capture_preview") {
         const outputPath = typeof args.outputPath === "string" && args.outputPath.trim() ? args.outputPath.trim() : undefined;

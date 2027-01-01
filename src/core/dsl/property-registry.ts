@@ -294,11 +294,9 @@ export const ELEMENT_PROPERTY_REGISTRY: readonly PropertySpec[] = [
   { key: "muted", category: "dsl-primitive", noCssReason: PRIMITIVE_REASON },
   { key: "controls", category: "dsl-primitive", noCssReason: PRIMITIVE_REASON },
   { key: "posterAssetId", category: "dsl-primitive", noCssReason: PRIMITIVE_REASON },
-  { key: "src", category: "dsl-primitive" },
-  { key: "srcdoc", category: "dsl-primitive", noCssReason: PRIMITIVE_REASON },
-  { key: "cachedTitle", category: "dsl-primitive", noCssReason: PRIMITIVE_REASON },
-  { key: "cachedFavicon", category: "dsl-primitive", noCssReason: PRIMITIVE_REASON },
-  { key: "alwaysLive", category: "dsl-primitive", noCssReason: PRIMITIVE_REASON }
+  { key: "alwaysLive", category: "dsl-primitive", noCssReason: PRIMITIVE_REASON },
+  { key: "codeId", category: "dsl-primitive", noCssReason: PRIMITIVE_REASON },
+  { key: "props", category: "dsl-primitive", noCssReason: PRIMITIVE_REASON }
 ];
 
 export const REGISTRY_CANONICAL_KEYS: ReadonlySet<string> = new Set(

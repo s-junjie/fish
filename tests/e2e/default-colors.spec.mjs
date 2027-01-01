@@ -7,7 +7,8 @@ import path from "node:path";
 // is not one value the code reads from one place unless all of them agree.
 //
 //   1. closed shapes — rect / ellipse / polygon land in the neutral grey
-//   2. ink           — line / arrow / pen path land in black
+//   2. ink           — line / arrow / pen path follow the backdrop: white on
+//                      an explicit dark background, black on a light one
 //   3. the paint     — and the pixels agree: an arrow's head is part of its ink,
 //                      not a white marker of its own
 //
@@ -130,6 +131,20 @@ check(
 );
 
 // ---- 2. line drawings: contrast ink matching backdrop -----------------------
+// The stored default background is a marker for the theme's paper, not a colour
+// the canvas paints, so white ink needs an explicit dark background.
+const setBackground = async (bg) => {
+  await page.evaluate((color) => {
+    const bridge = window.__FISH_BRIDGE__;
+    const base = bridge.getDoc();
+    const pages = base.pages.map((p) =>
+      p.id === base.activePageId ? { ...p, background: { type: "solid", color } } : p
+    );
+    bridge.setElements([], { pages });
+  }, bg);
+  await page.waitForTimeout(250);
+};
+await setBackground("#000000");
 const line = await drawWith("l", at(400, 370), at(560, 370));
 check("a line on dark canvas is white ink, not grey", line?.strokes?.[0]?.color === INK_ON_DARK, JSON.stringify(line?.strokes));
 
@@ -154,15 +169,7 @@ check("a pen path is white ink on dark canvas too", pen?.type === "path" && pen?
 const penSize = (pen?.d ?? "").length || (pen?.network?.segments?.length ?? 0);
 check("and the pen actually produced a path", penSize > 0, `${penSize} chars/segments`);
 
-await page.evaluate((bg) => {
-  const bridge = window.__FISH_BRIDGE__;
-  const base = bridge.getDoc();
-  const pages = base.pages.map((p) =>
-    p.id === base.activePageId ? { ...p, background: { type: "solid", color: bg } } : p
-  );
-  bridge.setElements([], { pages });
-}, "#FFFFFF");
-await page.waitForTimeout(250);
+await setBackground("#FFFFFF");
 const lightLine = await drawWith("l", at(400, 370), at(560, 370));
 check("a line on light canvas flips to black ink", lightLine?.strokes?.[0]?.color === INK_ON_LIGHT, JSON.stringify(lightLine?.strokes));
 

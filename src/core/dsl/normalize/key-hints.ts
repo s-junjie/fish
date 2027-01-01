@@ -14,7 +14,6 @@ export function flatKeyHint(key: string, type: ElementType): string | undefined 
   const c = canonicalKey(key);
   const layoutField = LAYOUT_HINT[c];
   if (layoutField) return FLAT_FIELD_NAME[layoutField] ?? layoutField;
-  if (type === "html" && c === "html") return "srcdoc";
   if (type !== "text") return undefined;
   const textTarget = FLAT_TEXT_KEYS[c];
   return textTarget ? `style.${textTarget}` : undefined;

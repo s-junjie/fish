@@ -76,7 +76,7 @@ export function getShapeLocalPath(el: DesignElement): string {
 }
 
 function buildShapeLocalPath(el: DesignElement): string {
-  if (el.type === "rect" || el.type === "video" || el.type === "html") {
+  if (el.type === "rect" || el.type === "video" || el.type === "code") {
     return rectToPathData({
       ...el,
       type: "rect",

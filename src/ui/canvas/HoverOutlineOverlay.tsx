@@ -9,7 +9,7 @@ import type { ToolType } from "../../core/tools";
 import { useSignalValue } from "../hooks/useSignalValue";
 import { hoveredLayerId } from "../layers/layer-hover";
 import { BooleanChildOverlay } from "./BooleanOverlay";
-import { CANVAS_COMPONENT, CANVAS_SELECT } from "./canvas-colors";
+import { CANVAS_CODE, CANVAS_COMPONENT, CANVAS_SELECT } from "./canvas-colors";
 
 interface HoverOutlineOverlayProps {
   doc: DesignDocument;
@@ -45,7 +45,7 @@ export function HoverOutlineOverlay({
     hel.type === "component" || hel.type === "instance" || hel.type === "componentSet";
   const outlineProps = {
     fill: "none",
-    stroke: isCompOrInst ? CANVAS_COMPONENT : CANVAS_SELECT,
+    stroke: hel.type === "code" ? CANVAS_CODE : isCompOrInst ? CANVAS_COMPONENT : CANVAS_SELECT,
     strokeWidth: 1.5 / zoom,
     strokeDasharray: `${4 / zoom} ${3 / zoom}`,
     pointerEvents: "none" as const,

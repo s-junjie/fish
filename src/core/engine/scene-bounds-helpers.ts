@@ -45,6 +45,17 @@ export function hasOpaqueCoverageFill(fills: readonly Paint[]): boolean {
   return false;
 }
 
+export function hasOutsideStroke(strokes: readonly any[]): boolean {
+  for (let i = 0; i < strokes.length; i++) {
+    const s = strokes[i];
+    if (!s || s.enabled === false) continue;
+    if ((typeof s.opacity === "number" ? s.opacity : 1) <= 0.001) continue;
+    const align = s.align || "center";
+    if (align !== "inside") return true;
+  }
+  return false;
+}
+
 export function descendantsFitInsideOpaqueBox(
   node: RenderNode,
   nodes: readonly RenderNode[],
@@ -83,6 +94,16 @@ export function descendantsFitInsideOpaqueBox(
   for (let k = node.index + 1; k <= node.subtreeEndIndex; k++) {
     const desc = nodes[k];
     if (desc.isMask) continue;
+    if (
+      desc.fills.length === 0 &&
+      desc.strokes.length === 0 &&
+      desc.effects.length === 0 &&
+      desc.type !== "text" &&
+      desc.type !== "video" &&
+      desc.type !== "code"
+    ) {
+      continue;
+    }
     const useGeom = desc.strokes.length === 0 && desc.effects.length === 0;
     const bx0 = useGeom ? desc.minX : desc.paintMinX;
     const by0 = useGeom ? desc.minY : desc.paintMinY;

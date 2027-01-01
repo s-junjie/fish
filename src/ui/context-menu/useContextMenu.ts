@@ -6,6 +6,7 @@ import { editableIds, setElementsLocked } from "../../core/geometry/lock";
 import { isConvertibleToPath } from "../../core/geometry/path-convert";
 import { reorderZIndex } from "../../core/interactions/alignment";
 import { canCreateComponentHere } from "../../core/interactions/component-inventory";
+import { findCodeModule } from "../../core/interactions/code-loader";
 import { findNodeById } from "../../core/interactions/component-swap";
 import { overrideDerivedNodes } from "../../core/interactions/instance-overrides";
 import { hasStoredSelection, isStoredNode } from "../../core/interactions/instance-resolve";
@@ -17,6 +18,7 @@ import type { ContextMenuEntry } from "./ContextMenu";
 interface ContextMenuState {
   x: number;
   y: number;
+  targetId?: string;
   customEntries?: ContextMenuEntry[];
 }
 
@@ -24,6 +26,7 @@ interface UseContextMenuOptions {
   docRef: { current: DesignDocument };
   commitSnapshot: (doc: DesignDocument) => void;
   selectedIds: Set<string>;
+  onSelectIds?: (ids: Set<string>) => void;
   onRenamePage?: (pageId: string) => void;
   onDuplicatePage?: (pageId: string) => void;
   onDeletePage?: (pageId: string) => void;
@@ -35,6 +38,7 @@ export function useContextMenu(options: UseContextMenuOptions) {
     docRef,
     commitSnapshot,
     selectedIds,
+    onSelectIds,
     onRenamePage,
     onDuplicatePage,
     onDeletePage,
@@ -51,9 +55,14 @@ export function useContextMenu(options: UseContextMenuOptions) {
         return;
       }
       e.preventDefault();
-      setMenu({ x: e.clientX, y: e.clientY });
+      const codeEmbedId =
+        target?.closest?.("[data-code-embed-id]")?.getAttribute("data-code-embed-id") ?? undefined;
+      if (codeEmbedId && !selectedIds.has(codeEmbedId)) {
+        onSelectIds?.(new Set([codeEmbedId]));
+      }
+      setMenu({ x: e.clientX, y: e.clientY, ...(codeEmbedId ? { targetId: codeEmbedId } : {}) });
     },
-    []
+    [selectedIds, onSelectIds]
   );
 
   const openLayerContextMenu = useCallback((e: any) => {
@@ -172,12 +181,13 @@ export function useContextMenu(options: UseContextMenuOptions) {
     });
 
     const doc = docRef.current;
-    const selected = [...selectedIds]
+    const effectiveIds = menu.targetId && !selectedIds.has(menu.targetId) ? new Set([menu.targetId]) : selectedIds;
+    const selected = [...effectiveIds]
       .map((id) => findNodeById(doc, id))
       .filter((el): el is DesignElement => Boolean(el));
     const hasSelection = selected.length > 0;
     const single = selected.length === 1 ? selected[0] : null;
-    const hasStored = hasStoredSelection(doc, selectedIds);
+    const hasStored = hasStoredSelection(doc, effectiveIds);
 
     if (!hasSelection) {
       return [registered("paste", "⌘V"), { separator: true }, registered("pasteStyle", "⌥⌘V")];
@@ -243,6 +253,19 @@ export function useContextMenu(options: UseContextMenuOptions) {
           ]
         : []),
       ...(single?.type === "text" && !single.onPath ? [registered("outlineText", "⇧⌘O")] : []),
+      ...(single?.type === "code"
+        ? [
+            {
+              id: "convertCodeToEditable",
+              label: t("contextMenu.convertCodeToEditable"),
+              disabled: !findCodeModule(doc, single.codeId)?.source.trim(),
+              onSelect: () => {
+                close();
+                runEditorCommand("convertCodeToEditable", single.id);
+              }
+            }
+          ]
+        : []),
       ...(cropPaintIndex >= 0 && single
         ? [
             {

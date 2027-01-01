@@ -8,7 +8,6 @@ import { applyTokenShorthandsToDocument, createTokenVarResolver } from "./token-
 
 export {
   normalizeFontSpecs,
-  normalizeHtmlSources,
   normalizeAssetRefs,
   normalizeDocumentModes,
   normalizeStyles,

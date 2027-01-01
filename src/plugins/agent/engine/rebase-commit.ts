@@ -1,4 +1,4 @@
-import type { ContainerElement, DesignDocument, DesignElement, Page } from "../../../core/dsl/types";
+import type { CodeModuleDef, ContainerElement, DesignDocument, DesignElement, Page } from "../../../core/dsl/types";
 import type { AgentScope } from "../../../core/plugins/plugin-contract";
 import {
   collectDescendantIds,
@@ -31,6 +31,7 @@ export interface ScopedPatchReceipt {
   pagesRemoved?: Array<{ index: number; page: Page }>;
   tokensChanged?: { before: DesignDocument["tokens"]; after: DesignDocument["tokens"] };
   stylesChanged?: { before: DesignDocument["styles"]; after: DesignDocument["styles"] };
+  codeModulesChanged?: { before: DesignDocument["codeModules"]; after: DesignDocument["codeModules"] };
   undone?: boolean;
 }
 
@@ -205,6 +206,7 @@ export function captureScopedReceipt(
 
   const tokensDiffer = !deepEqual(canonicalBefore.tokens ?? [], canonicalAfter.tokens ?? []);
   const stylesDiffer = !deepEqual(canonicalBefore.styles ?? [], canonicalAfter.styles ?? []);
+  const codeModulesDiffer = !deepEqual(canonicalBefore.codeModules ?? [], canonicalAfter.codeModules ?? []);
 
   const firstPageId =
     pagesAdded[0]?.id ??
@@ -232,6 +234,9 @@ export function captureScopedReceipt(
       : {}),
     ...(stylesDiffer
       ? { stylesChanged: { before: cloneNode(canonicalBefore.styles), after: cloneNode(canonicalAfter.styles) } }
+      : {}),
+    ...(codeModulesDiffer
+      ? { codeModulesChanged: { before: cloneNode(canonicalBefore.codeModules), after: cloneNode(canonicalAfter.codeModules) } }
       : {})
   };
   return scope ? filterReceiptByScope(raw, canonicalBefore, canonicalAfter, scope) : raw;
@@ -248,6 +253,7 @@ export function mergeScopedReceipts(id: string, receipts: readonly ScopedPatchRe
   const pagesRemovedMap = new Map<string, { index: number; page: Page }>();
   let tokensChanged: ScopedPatchReceipt["tokensChanged"];
   let stylesChanged: ScopedPatchReceipt["stylesChanged"];
+  let codeModulesChanged: ScopedPatchReceipt["codeModulesChanged"];
 
   for (const r of receipts) {
     for (const p of r.pagesAdded ?? []) {
@@ -320,6 +326,11 @@ export function mergeScopedReceipts(id: string, receipts: readonly ScopedPatchRe
         ? { before: stylesChanged.before, after: cloneNode(r.stylesChanged.after) }
         : { before: cloneNode(r.stylesChanged.before), after: cloneNode(r.stylesChanged.after) };
     }
+    if (r.codeModulesChanged) {
+      codeModulesChanged = codeModulesChanged
+        ? { before: codeModulesChanged.before, after: cloneNode(r.codeModulesChanged.after) }
+        : { before: cloneNode(r.codeModulesChanged.before), after: cloneNode(r.codeModulesChanged.after) };
+    }
   }
 
   for (const [k, a] of [...addedMap.entries()]) {
@@ -342,7 +353,8 @@ export function mergeScopedReceipts(id: string, receipts: readonly ScopedPatchRe
     modified.length === 0 &&
     removed.length === 0 &&
     !tokensChanged &&
-    !stylesChanged
+    !stylesChanged &&
+    !codeModulesChanged
   ) {
     return undefined;
   }
@@ -356,7 +368,8 @@ export function mergeScopedReceipts(id: string, receipts: readonly ScopedPatchRe
     ...(pagesAdded.length > 0 ? { pagesAdded } : {}),
     ...(pagesRemoved.length > 0 ? { pagesRemoved } : {}),
     ...(tokensChanged ? { tokensChanged } : {}),
-    ...(stylesChanged ? { stylesChanged } : {})
+    ...(stylesChanged ? { stylesChanged } : {}),
+    ...(codeModulesChanged ? { codeModulesChanged } : {})
   };
 }
 
@@ -385,6 +398,52 @@ function allowedScopeIds(doc: DesignDocument, scope: AgentScope): Set<string> | 
   return new Set([scope.elementId, ...collectDescendantIds(el)]);
 }
 
+function collectReferencedCodeIds(elements: readonly DesignElement[], out: Set<string>): void {
+  for (const el of elements) {
+    if (el.type === "code" && el.codeId) out.add(el.codeId);
+    if (isContainer(el) && el.children.length > 0) collectReferencedCodeIds(el.children, out);
+  }
+}
+
+function scopeCodeModulesChanged(
+  changed: ScopedPatchReceipt["codeModulesChanged"],
+  added: readonly ScopedNodeLocation[],
+  modified: ReadonlyArray<{ after: DesignElement }>
+): ScopedPatchReceipt["codeModulesChanged"] {
+  if (!changed) return undefined;
+  const codeIds = new Set<string>();
+  collectReferencedCodeIds(added.map((a) => a.node), codeIds);
+  collectReferencedCodeIds(modified.map((m) => m.after), codeIds);
+  if (codeIds.size === 0) return undefined;
+  const before = (changed.before ?? []).filter((m) => codeIds.has(m.id));
+  const after = (changed.after ?? []).filter((m) => codeIds.has(m.id));
+  if (deepEqual(before, after)) return undefined;
+  return { before: cloneNode(before), after: cloneNode(after) };
+}
+
+function applyCodeModulesDelta(
+  current: CodeModuleDef[] | undefined,
+  from: CodeModuleDef[] | undefined,
+  to: CodeModuleDef[] | undefined
+): CodeModuleDef[] | undefined {
+  const fromById = new Map((from ?? []).map((m) => [m.id, m]));
+  const toById = new Map((to ?? []).map((m) => [m.id, m]));
+  const next = (current ?? []).filter((m) => !(fromById.has(m.id) && !toById.has(m.id)));
+  const idxById = new Map(next.map((m, i) => [m.id, i]));
+  for (const mod of to ?? []) {
+    const prev = fromById.get(mod.id);
+    if (prev && deepEqual(prev, mod)) continue;
+    const cloned = cloneNode(mod);
+    const existingIdx = idxById.get(mod.id);
+    if (existingIdx !== undefined) next[existingIdx] = cloned;
+    else {
+      idxById.set(mod.id, next.length);
+      next.push(cloned);
+    }
+  }
+  return next.length > 0 ? next : undefined;
+}
+
 function filterReceiptByScope(
   receipt: ScopedPatchReceipt,
   beforeDoc: DesignDocument,
@@ -393,15 +452,17 @@ function filterReceiptByScope(
 ): ScopedPatchReceipt {
   if (!scope || scope.kind === "global") return receipt;
   if (scope.kind === "new_slot") {
+    const added = receipt.added.filter((loc) => loc.pageId === scope.pageId);
     return {
       ...receipt,
-      added: receipt.added.filter((loc) => loc.pageId === scope.pageId),
+      added,
       modified: [],
       removed: [],
       pagesAdded: undefined,
       pagesRemoved: undefined,
       tokensChanged: undefined,
-      stylesChanged: undefined
+      stylesChanged: undefined,
+      codeModulesChanged: scopeCodeModulesChanged(receipt.codeModulesChanged, added, [])
     };
   }
   const allowedBefore = allowedScopeIds(beforeDoc, scope) ?? new Set<string>();
@@ -410,15 +471,18 @@ function filterReceiptByScope(
     allowedBefore.has(id) ||
     allowedAfter.has(id) ||
     Boolean(parentId && (allowedBefore.has(parentId) || allowedAfter.has(parentId)));
+  const added = receipt.added.filter((loc) => loc.pageId === scope.pageId && inScope(loc.node.id, loc.parentId));
+  const modified = receipt.modified.filter((m) => m.pageId === scope.pageId && inScope(m.id));
   return {
     ...receipt,
-    added: receipt.added.filter((loc) => loc.pageId === scope.pageId && inScope(loc.node.id, loc.parentId)),
-    modified: receipt.modified.filter((m) => m.pageId === scope.pageId && inScope(m.id)),
+    added,
+    modified,
     removed: receipt.removed.filter((loc) => loc.pageId === scope.pageId && inScope(loc.node.id, loc.parentId)),
     pagesAdded: undefined,
     pagesRemoved: undefined,
     tokensChanged: undefined,
-    stylesChanged: undefined
+    stylesChanged: undefined,
+    codeModulesChanged: scopeCodeModulesChanged(receipt.codeModulesChanged, added, modified)
   };
 }
 
@@ -580,6 +644,19 @@ function applyReceiptDirection(
       ...nextDoc,
       styles: cloneNode(direction === "forward" ? receipt.stylesChanged.after : receipt.stylesChanged.before)
     };
+  }
+  if (receipt.codeModulesChanged) {
+    const codeModules = applyCodeModulesDelta(
+      nextDoc.codeModules,
+      direction === "forward" ? receipt.codeModulesChanged.before : receipt.codeModulesChanged.after,
+      direction === "forward" ? receipt.codeModulesChanged.after : receipt.codeModulesChanged.before
+    );
+    if (codeModules) nextDoc = { ...nextDoc, codeModules };
+    else {
+      const rest = { ...nextDoc };
+      delete rest.codeModules;
+      nextDoc = rest;
+    }
   }
   return nextDoc;
 }

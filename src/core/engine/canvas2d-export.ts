@@ -1,7 +1,10 @@
-import type { DesignDocument, DesignElement, HtmlEmbedElement } from "../dsl/types";
+import type { CodeElement, DesignDocument, DesignElement } from "../dsl/types";
+import { findCodeModule } from "../interactions/code-loader";
+import { codeElementSnapshotSig, getCodeDomSnapshot } from "../code/dom-snapshot-registry";
+import { captureCodeSnapshotHeadless } from "../code/headless-snapshot";
 import { getActivePage, pageBackgroundOf, updateActivePageElements } from "../dsl/document-ops";
 import { resolvePageExportBounds } from "../geometry/page-bounds";
-import { embedRasterUri } from "../export-html-embed";
+import { embedRasterUri } from "../export-code-embed";
 import { BitmapCache } from "./bitmap-cache";
 import { extractNodeEffects, paintBackdropBlur } from "./canvas2d-effects";
 import { paintNodeList } from "./canvas2d-group";
@@ -60,7 +63,7 @@ export function canExportDocumentWithCanvas2D(
   return !sceneRequiresSvgExportFallback(scene, indices);
 }
 
-export async function bakeHtmlEmbedsForExport(
+export async function bakeCodeEmbedsForExport(
   doc: DesignDocument,
   scale: number,
   allowedElementIds?: ReadonlySet<string>
@@ -69,32 +72,65 @@ export async function bakeHtmlEmbedsForExport(
   const activePage = getActivePage(doc);
   const scene = compileRenderScene(doc, activePage.children);
   const indices = selectExportIndices(scene, allowedElementIds);
-  const htmlEls: HtmlEmbedElement[] = [];
+  const codeEls: CodeElement[] = [];
   for (let i = 0; i < indices.length; i++) {
     const node = scene.nodes[indices[i]];
-    if (node && node.el.visible !== false && node.el.type === "html") {
-      htmlEls.push(node.el as HtmlEmbedElement);
+    if (node && node.el.visible !== false && node.el.type === "code") {
+      codeEls.push(node.el as CodeElement);
     }
   }
-  if (htmlEls.length === 0) return { doc, bakedUris };
+  if (codeEls.length === 0) return { doc, bakedUris };
 
   await Promise.all(
-    htmlEls.map(async (el) => {
-      const uri = await embedRasterUri(el, doc, scale);
-      if (uri) bakedUris.set(el.id, uri);
+    codeEls.map(async (el) => {
+      const mod = findCodeModule(doc, el.codeId);
+      const poster = (doc.assets || []).find((a) => a.id === el.posterAssetId);
+      if (!mod) {
+        if (poster?.uri) bakedUris.set(el.id, poster.uri);
+        return;
+      }
+      const sig = codeElementSnapshotSig(el, mod, doc.activeTheme, doc.activeNumberMode);
+      const domSnap = getCodeDomSnapshot(el.id, sig);
+      if (domSnap) {
+        const uri = await embedRasterUri(el, doc, scale, domSnap);
+        if (uri) {
+          bakedUris.set(el.id, uri);
+          return;
+        }
+      }
+      const captured = await captureCodeSnapshotHeadless(el, mod, doc);
+      if (captured.canvasDataUrl) {
+        bakedUris.set(el.id, captured.canvasDataUrl);
+        return;
+      }
+      if (captured.domHtml) {
+        const uri = await embedRasterUri(el, doc, scale, captured.domHtml);
+        if (uri) {
+          bakedUris.set(el.id, uri);
+          return;
+        }
+      }
+      if (poster?.uri) {
+        bakedUris.set(el.id, poster.uri);
+        return;
+      }
+      if (mod.lang === "html" && mod.source.trim()) {
+        const uri = await embedRasterUri(el, doc, scale, mod.source);
+        if (uri) bakedUris.set(el.id, uri);
+      }
     })
   );
   if (bakedUris.size === 0) return { doc, bakedUris };
 
   const extraAssets = [...(doc.assets || [])];
   for (const [id, uri] of bakedUris) {
-    extraAssets.push({ id: `__baked_html_${id}`, name: `baked-html-${id}.png`, uri });
+    extraAssets.push({ id: `__baked_code_${id}`, name: `baked-code-${id}.png`, uri });
   }
   const patchList = (list: DesignElement[]): DesignElement[] =>
     list.map((el) => {
       let next: DesignElement = el;
-      if (el.type === "html" && bakedUris.has(el.id)) {
-        next = { ...el, posterAssetId: `__baked_html_${el.id}` };
+      if (el.type === "code" && bakedUris.has(el.id)) {
+        next = { ...el, posterAssetId: `__baked_code_${el.id}` };
       }
       if ("children" in next && Array.isArray(next.children)) {
         next = { ...next, children: patchList(next.children) } as DesignElement;
@@ -303,7 +339,7 @@ export async function renderDocumentToCanvas2D(
 ): Promise<HTMLCanvasElement | null> {
   if (typeof document === "undefined") return null;
   const scale = options?.scale || 1;
-  const baked = await bakeHtmlEmbedsForExport(doc, scale, options?.allowedElementIds);
+  const baked = await bakeCodeEmbedsForExport(doc, scale, options?.allowedElementIds);
   const activePage = getActivePage(baked.doc);
   const bounds: ExportBounds =
     options?.bounds || resolvePageExportBounds(baked.doc, activePage, { includeEffects: true });

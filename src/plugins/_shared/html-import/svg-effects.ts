@@ -74,6 +74,19 @@ export function findSvgMask(svg: Element, id: string): Element | null {
   return findDefElement(svg, "mask", id);
 }
 
+export function svgClipPathRef(el: Element): string | null {
+  const attr = el.getAttribute("clip-path");
+  const fromAttr = extractUrlId(attr);
+  if (fromAttr) return fromAttr;
+  const cs = typeof getComputedStyle === "function" ? getComputedStyle(el) : null;
+  if (!cs) return null;
+  return extractUrlId(cs.clipPath);
+}
+
+export function findSvgClipPath(svg: Element, id: string): Element | null {
+  return findDefElement(svg, "clipPath", id);
+}
+
 export function svgMaskMode(maskEl: Element): MaskMode {
   const attr = (maskEl.getAttribute("mask-type") ?? "").trim().toLowerCase();
   if (attr === "alpha") return "alpha";
@@ -87,9 +100,10 @@ export function ancestorSvgGroup(shape: Element, svg: Element): Element | null {
   let found: Element | null = null;
   while (current && current !== svg) {
     const hasMask = svgMaskRef(current) !== null;
+    const hasClip = svgClipPathRef(current) !== null;
     const rawFilter = current.getAttribute("filter") ?? (typeof getComputedStyle === "function" ? getComputedStyle(current).filter : "");
     const hasFilter = Boolean(rawFilter && rawFilter !== "none");
-    if (hasMask || hasFilter) {
+    if (hasMask || hasClip || hasFilter) {
       found = current;
     }
     current = current.parentElement;

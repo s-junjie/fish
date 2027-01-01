@@ -76,7 +76,7 @@ const supported =
     primarySelected.type !== "line" &&
     primarySelected.type !== "arrow" &&
     primarySelected.type !== "video" &&
-    primarySelected.type !== "html";
+    primarySelected.type !== "code";
 
 const fills: Paint[] = supported ? ((primarySelected as any).fills || []) : [];
   const hasFills = fills.length > 0;

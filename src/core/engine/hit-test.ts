@@ -157,7 +157,7 @@ function hitTestNode(node: RenderNode, wx: number, wy: number, tolerance: number
     node.type === "instance" ||
     node.type === "componentSet" ||
     node.type === "video" ||
-    node.type === "html" ||
+    node.type === "code" ||
     node.effects.some((e) => e.type === "backdrop-blur" || e.type === "liquid-glass");
 
   if (node.type === "path" || node.type === "polygon" || node.type === "star" || node.type === "boolean") {

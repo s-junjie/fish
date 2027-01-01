@@ -90,7 +90,7 @@ function buildTokenIdToNameMap(doc?: DesignDocument): Map<string, string> {
 function formatValue(key: string, value: unknown, tokenIdToName?: ReadonlyMap<string, string>): string | null {
   if (value === undefined || value === null) return null;
   if (typeof value === "string") {
-    if (key === "content" || key === "srcdoc" || key === "d") return JSON.stringify(value);
+    if (key === "content" || key === "d") return JSON.stringify(value);
     if (/^[A-Za-z0-9_#%.,:/()\s-]+$/.test(value) && !value.includes("\n") && value.trim() === value) {
       return value;
     }

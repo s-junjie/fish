@@ -14,6 +14,7 @@ import { hasBooleanAncestor } from "../../../core/geometry/boolean-hit";
 import { getActiveRenderScene } from "../../../core/engine/active-scene";
 import { resolveOnPathSvgGuide } from "../../../core/engine/canvas2d-on-path";
 import { clearDragPreview, publishDragPreview } from "../../../core/engine/drag-bus";
+import { expandSubtreeIds, hasVisibleNodeAboveExcluded } from "../../../core/engine/renderer-helpers";
 import {
   collectDescendantIds,
   computeParentOrigin,
@@ -44,6 +45,7 @@ interface DragSessionMeta {
   selection: ReadonlySet<string>;
   canUseFastDrag: boolean;
   rootIds: ReadonlySet<string>;
+  subtreeIds: ReadonlySet<string>;
   parentId: string | null;
   excludeForFrameHit: string[];
   draggedIsFree: boolean;
@@ -265,10 +267,16 @@ export function createDragApply(ctx: DragApplyContext) {
       }
     }
 
+    const subtreeIds = (canUseFastDrag && activeScene ? expandSubtreeIds(activeScene, rootIds) : null) ?? rootIds;
+    if (canUseFastDrag && activeScene && hasVisibleNodeAboveExcluded(activeScene, subtreeIds)) {
+      canUseFastDrag = false;
+    }
+
     sessionMeta = {
       selection: draggedIds,
       canUseFastDrag,
       rootIds,
+      subtreeIds,
       parentId,
       excludeForFrameHit: [...draggedIds, ...forbidden],
       draggedIsFree
@@ -491,6 +499,17 @@ export function createDragApply(ctx: DragApplyContext) {
     }
 
     if (meta.canUseFastDrag) {
+      const activeScene = getActiveRenderScene();
+      if (
+        activeScene &&
+        hasVisibleNodeAboveExcluded(activeScene, meta.subtreeIds, null, totalDx, totalDy)
+      ) {
+        meta.canUseFastDrag = false;
+        pendingDragDeltaRef.current = null;
+        clearDragPreview(true);
+        commitTranslationToDoc(totalDx, totalDy);
+        return;
+      }
       pendingDragDeltaRef.current = { dx: totalDx, dy: totalDy };
       publishDragPreview(meta.rootIds, totalDx, totalDy);
       return;

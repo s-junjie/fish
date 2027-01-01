@@ -560,6 +560,9 @@ function enqueueToolCall(ctx: PluginHostContext, msg: IncomingMessage): void {
     runtime.setHost(ctx);
     const trackPresence =
       tool === "edit_canvas" ||
+      tool === "import_svg" ||
+      tool === "write_code_component" ||
+      tool === "read_code_component" ||
       tool === "inspect_node" ||
       tool === "capture_preview" ||
       tool === "check_design";

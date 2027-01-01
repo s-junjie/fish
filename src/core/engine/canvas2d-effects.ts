@@ -6,52 +6,14 @@ import { renderBackdropBlurGl } from "./canvas2d-liquid-glass-gl";
 export type Any2DContext = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 export type AnyCanvas = HTMLCanvasElement | OffscreenCanvas;
 
-let scratchA: AnyCanvas | null = null;
-let scratchB: AnyCanvas | null = null;
-
-interface CachedShadow {
+export interface CanvasSurface {
   canvas: AnyCanvas;
-  bw: number;
-  bh: number;
-  pad: number;
-  fitScale: number;
-  bytes: number;
+  ctx: Any2DContext;
 }
 
-const MAX_SHADOW_CACHE = 128;
-const MAX_SHADOW_CACHE_BYTES = 12 * 1024 * 1024;
-const shadowCache = new Map<string, CachedShadow>();
-let shadowCacheBytes = 0;
-
-function getCachedShadow(key: string): CachedShadow | null {
-  const hit = shadowCache.get(key);
-  if (!hit) return null;
-  shadowCache.delete(key);
-  shadowCache.set(key, hit);
-  return hit;
-}
-
-function setCachedShadow(key: string, entry: CachedShadow): void {
-  const prev = shadowCache.get(key);
-  if (prev) {
-    shadowCacheBytes = Math.max(0, shadowCacheBytes - prev.bytes);
-    shadowCache.delete(key);
-  }
-  shadowCache.set(key, entry);
-  shadowCacheBytes += entry.bytes;
-  while (
-    shadowCache.size > 0 &&
-    (shadowCache.size > MAX_SHADOW_CACHE || shadowCacheBytes > MAX_SHADOW_CACHE_BYTES)
-  ) {
-    const oldest = shadowCache.keys().next().value;
-    if (oldest === undefined) break;
-    const removed = shadowCache.get(oldest);
-    shadowCache.delete(oldest);
-    if (removed) shadowCacheBytes = Math.max(0, shadowCacheBytes - removed.bytes);
-  }
-}
-
-function makeShadowCanvas(w: number, h: number): { canvas: AnyCanvas; ctx: Any2DContext } | null {
+export function createCanvasSurface(width: number, height: number, maxDim = 2048): CanvasSurface | null {
+  const w = Math.max(1, Math.min(maxDim, Math.ceil(width)));
+  const h = Math.max(1, Math.min(maxDim, Math.ceil(height)));
   if (typeof OffscreenCanvas !== "undefined") {
     const canvas = new OffscreenCanvas(w, h);
     const ctx = canvas.getContext("2d") as Any2DContext | null;
@@ -67,10 +29,94 @@ function makeShadowCanvas(w: number, h: number): { canvas: AnyCanvas; ctx: Any2D
   return null;
 }
 
+export class ByteLruCache<T extends { bytes: number }> {
+  private readonly map = new Map<string, T>();
+  private totalBytes = 0;
+
+  constructor(
+    private readonly maxEntries: number,
+    private readonly maxBytes: number
+  ) {}
+
+  get bytes(): number {
+    return this.totalBytes;
+  }
+
+  get(key: string): T | null {
+    const hit = this.map.get(key);
+    if (!hit) return null;
+    this.map.delete(key);
+    this.map.set(key, hit);
+    return hit;
+  }
+
+  set(key: string, entry: T): void {
+    const prev = this.map.get(key);
+    if (prev) {
+      this.totalBytes = Math.max(0, this.totalBytes - prev.bytes);
+      this.map.delete(key);
+    }
+    this.map.set(key, entry);
+    this.totalBytes += entry.bytes;
+    while (
+      this.map.size > 0 &&
+      (this.map.size > this.maxEntries || this.totalBytes > this.maxBytes)
+    ) {
+      const oldest = this.map.keys().next().value;
+      if (oldest === undefined) break;
+      const removed = this.map.get(oldest);
+      this.map.delete(oldest);
+      if (removed) this.totalBytes = Math.max(0, this.totalBytes - removed.bytes);
+    }
+  }
+
+  clear(): void {
+    this.map.clear();
+    this.totalBytes = 0;
+  }
+}
+
+export function castOffshiftShadow(
+  outCtx: Any2DContext,
+  srcCanvas: AnyCanvas,
+  sw: number,
+  sh: number,
+  color: string,
+  blurPx: number,
+  oxPx: number,
+  oyPx: number,
+  pad = 0
+): void {
+  const outW = sw + pad * 2;
+  const offShift = outW + Math.ceil(Math.abs(oxPx)) + Math.ceil(blurPx * 2) + 64;
+  outCtx.save();
+  outCtx.setTransform(1, 0, 0, 1, 0, 0);
+  outCtx.shadowColor = color;
+  outCtx.shadowBlur = blurPx;
+  outCtx.shadowOffsetX = oxPx + offShift;
+  outCtx.shadowOffsetY = oyPx;
+  outCtx.drawImage(srcCanvas as CanvasImageSource, 0, 0, sw, sh, pad - offShift, pad, sw, sh);
+  outCtx.restore();
+}
+
+let scratchA: AnyCanvas | null = null;
+let scratchB: AnyCanvas | null = null;
+
+interface CachedShadow {
+  canvas: AnyCanvas;
+  bw: number;
+  bh: number;
+  pad: number;
+  fitScale: number;
+  bytes: number;
+}
+
+const shadowCache = new ByteLruCache<CachedShadow>(128, 12 * 1024 * 1024);
+
 export const MAX_SHADOW_BLUR_PX = 128;
 
 export function getEffectScratchBytes(): number {
-  let bytes = shadowCacheBytes;
+  let bytes = shadowCache.bytes;
   if (scratchA) bytes += scratchA.width * scratchA.height * 4;
   if (scratchB) bytes += scratchB.width * scratchB.height * 4;
   return bytes;
@@ -80,7 +126,6 @@ export function releaseEffectScratchSurfaces(): void {
   scratchA = null;
   scratchB = null;
   shadowCache.clear();
-  shadowCacheBytes = 0;
 }
 
 function ensureScratch(which: 0 | 1, width: number, height: number): { canvas: AnyCanvas; ctx: Any2DContext } | null {
@@ -243,6 +288,94 @@ export function paintBackdropBlur(
   ctx.restore();
 }
 
+export function applyBitmapSpread(
+  srcCanvas: AnyCanvas,
+  bw: number,
+  bh: number,
+  spreadPx: number,
+  acquire: (w: number, h: number) => { canvas: AnyCanvas; ctx: Any2DContext } | null,
+  release: (surf: { canvas: AnyCanvas; ctx: Any2DContext } | null) => void
+): { canvas: AnyCanvas; ctx: Any2DContext } | null {
+  const r = Math.abs(spreadPx);
+  if (r < 0.25) return null;
+  const rings = Math.max(1, Math.min(3, Math.ceil(r / 4)));
+
+  if (spreadPx > 0) {
+    const out = acquire(bw, bh);
+    if (!out) return null;
+    out.ctx.setTransform(1, 0, 0, 1, 0, 0);
+    out.ctx.drawImage(srcCanvas as CanvasImageSource, 0, 0, bw, bh, 0, 0, bw, bh);
+    for (let ri = 1; ri <= rings; ri++) {
+      const rad = (r * ri) / rings;
+      const steps = Math.max(8, Math.min(16, Math.ceil((Math.PI * 2 * rad) / 3)));
+      for (let k = 0; k < steps; k++) {
+        const a = (k * Math.PI * 2) / steps;
+        out.ctx.drawImage(
+          srcCanvas as CanvasImageSource,
+          0,
+          0,
+          bw,
+          bh,
+          Math.cos(a) * rad,
+          Math.sin(a) * rad,
+          bw,
+          bh
+        );
+      }
+    }
+    return out;
+  }
+
+  const solid = acquire(bw, bh);
+  if (!solid) return null;
+  solid.ctx.setTransform(1, 0, 0, 1, 0, 0);
+  for (let p = 0; p < 4; p++) {
+    solid.ctx.drawImage(srcCanvas as CanvasImageSource, 0, 0, bw, bh, 0, 0, bw, bh);
+  }
+  const inv = acquire(bw, bh);
+  if (!inv) {
+    release(solid);
+    return null;
+  }
+  inv.ctx.setTransform(1, 0, 0, 1, 0, 0);
+  inv.ctx.fillStyle = "#000000";
+  inv.ctx.fillRect(0, 0, bw, bh);
+  inv.ctx.globalCompositeOperation = "destination-out";
+  inv.ctx.drawImage(solid.canvas as CanvasImageSource, 0, 0, bw, bh, 0, 0, bw, bh);
+  inv.ctx.globalCompositeOperation = "source-over";
+  release(solid);
+
+  const out = acquire(bw, bh);
+  if (!out) {
+    release(inv);
+    return null;
+  }
+  out.ctx.setTransform(1, 0, 0, 1, 0, 0);
+  out.ctx.drawImage(srcCanvas as CanvasImageSource, 0, 0, bw, bh, 0, 0, bw, bh);
+  out.ctx.globalCompositeOperation = "destination-out";
+  for (let ri = 1; ri <= rings; ri++) {
+    const rad = (r * ri) / rings;
+    const steps = Math.max(8, Math.min(16, Math.ceil((Math.PI * 2 * rad) / 3)));
+    for (let k = 0; k < steps; k++) {
+      const a = (k * Math.PI * 2) / steps;
+      out.ctx.drawImage(
+        inv.canvas as CanvasImageSource,
+        0,
+        0,
+        bw,
+        bh,
+        Math.cos(a) * rad,
+        Math.sin(a) * rad,
+        bw,
+        bh
+      );
+    }
+  }
+  out.ctx.globalCompositeOperation = "source-over";
+  release(inv);
+  return out;
+}
+
 export function paintDropShadows(
   ctx: Any2DContext,
   path: Path2D,
@@ -258,10 +391,13 @@ export function paintDropShadows(
 
   for (let i = 0; i < shadows.length; i++) {
     const sh = shadows[i];
-    const blur = (Number(sh.blur) || 0) * worldScale;
+    const blurWorld = Math.max(0, Number(sh.blur) || 0);
     const spread = Number(sh.spread) || 0;
-    const ox = (Number(sh.offset?.x) || 0) * worldScale;
-    const oy = (Number(sh.offset?.y) || 0) * worldScale;
+    const oxWorld = Number(sh.offset?.x) || 0;
+    const oyWorld = Number(sh.offset?.y) || 0;
+    const blur = blurWorld * worldScale;
+    const ox = oxWorld * worldScale;
+    const oy = oyWorld * worldScale;
     if (blur < 0.25 && Math.abs(ox) < 0.25 && Math.abs(oy) < 0.25 && Math.abs(spread) < 0.25) continue;
 
     const tm = typeof ctx.getTransform === "function" ? ctx.getTransform() : null;
@@ -281,9 +417,7 @@ export function paintDropShadows(
     ) {
       ctx.save();
       if (bm) ctx.globalCompositeOperation = bm;
-      const dxW = Number(sh.offset?.x) || 0;
-      const dyW = Number(sh.offset?.y) || 0;
-      if (dxW !== 0 || dyW !== 0) ctx.translate(dxW, dyW);
+      if (oxWorld !== 0 || oyWorld !== 0) ctx.translate(oxWorld, oyWorld);
       if (spread >= 0.25) {
         ctx.strokeStyle = color;
         ctx.lineWidth = spread * 2;
@@ -302,12 +436,11 @@ export function paintDropShadows(
       isLargeBlur || needsKnockout || Math.abs(spread) > 0.25 || options?.opaqueBaseFill === false || hasRotationOrFlip;
 
     if (needsOffscreen && w > 0 && h > 0 && typeof ctx.getTransform === "function") {
-      const cappedBlur = Math.min(MAX_SHADOW_BLUR_PX, blur);
-      const padWorld = Math.ceil((cappedBlur * 2.5) / Math.max(0.1, worldScale) + Math.max(Math.abs(Number(sh.offset?.x) || 0), Math.abs(Number(sh.offset?.y) || 0)) + Math.abs(spread) + 12);
+      const padWorld = Math.ceil(blurWorld * 2.5 + Math.max(Math.abs(oxWorld), Math.abs(oyWorld)) + Math.abs(spread) + 12);
       const totalW = w + padWorld * 2;
       const totalH = h + padWorld * 2;
       const maxDim = isLargeBlur ? 512 : blur >= 4 ? 1024 : 2048;
-      const desiredBlurScale = isLargeBlur ? (20 / Math.max(1, blur)) * worldScale : worldScale;
+      const desiredBlurScale = isLargeBlur ? 20 / Math.max(1e-3, blurWorld) : worldScale;
       const fitScale = Math.max(
         1 / Math.max(1, totalW, totalH),
         Math.min(worldScale, desiredBlurScale, maxDim / Math.max(1, totalW, totalH))
@@ -316,10 +449,10 @@ export function paintDropShadows(
       const bh = Math.max(1, Math.min(maxDim, Math.ceil(totalH * fitScale)));
       const baseAlpha = !needsKnockout && options?.baseFillAlpha !== undefined && options.baseFillAlpha < 0.999 ? Math.max(0, options.baseFillAlpha) : 1;
       const cacheKey = options?.cacheKey
-        ? `d|${w}x${h}|${fitScale.toFixed(2)}|${fillRule}|${needsKnockout ? 1 : 0}|${baseAlpha.toFixed(2)}|${color}|${blur.toFixed(1)}|${spread.toFixed(1)}|${ox.toFixed(1)}|${oy.toFixed(1)}|${options.cacheKey}`
+        ? `d|${w}x${h}|${fitScale.toFixed(4)}|${fillRule}|${needsKnockout ? 1 : 0}|${baseAlpha.toFixed(2)}|${color}|${blurWorld.toFixed(2)}|${spread.toFixed(2)}|${oxWorld.toFixed(2)}|${oyWorld.toFixed(2)}|${options.cacheKey}`
         : null;
       if (cacheKey) {
-        const hit = getCachedShadow(cacheKey);
+        const hit = shadowCache.get(cacheKey);
         if (hit) {
           ctx.save();
           if (bm) ctx.globalCompositeOperation = bm;
@@ -357,31 +490,32 @@ export function paintDropShadows(
         const shadowBuf = ensureScratch(1, bw, bh);
         if (shadowBuf) {
           const dctx = shadowBuf.ctx;
-          dctx.save();
           dctx.setTransform(1, 0, 0, 1, 0, 0);
           dctx.clearRect(0, 0, Math.min(shadowBuf.canvas.width, bw + 2), Math.min(shadowBuf.canvas.height, bh + 2));
-          const offScale = fitScale / Math.max(1e-4, worldScale);
-          const effBlur = Math.min(MAX_SHADOW_BLUR_PX, blur * offScale);
-          const offShift = bw + Math.ceil(Math.abs(ox * offScale)) + Math.ceil(effBlur * 2) + 64;
-          dctx.shadowColor = color;
-          dctx.shadowBlur = effBlur;
-          dctx.shadowOffsetX = ox * offScale + offShift;
-          dctx.shadowOffsetY = oy * offScale;
-          dctx.drawImage(buf.canvas as CanvasImageSource, 0, 0, bw, bh, -offShift, 0, bw, bh);
-          dctx.shadowColor = "transparent";
+          castOffshiftShadow(
+            dctx,
+            buf.canvas,
+            bw,
+            bh,
+            color,
+            Math.min(MAX_SHADOW_BLUR_PX, blurWorld * fitScale),
+            oxWorld * fitScale,
+            oyWorld * fitScale
+          );
           if (needsKnockout) {
+            dctx.save();
             dctx.globalCompositeOperation = "destination-out";
             dctx.setTransform(fitScale, 0, 0, fitScale, padWorld * fitScale, padWorld * fitScale);
             dctx.fillStyle = "#000000";
             dctx.fill(path, fillRule);
+            dctx.restore();
           }
-          dctx.restore();
 
           if (cacheKey && bw * bh * 4 <= 4 * 1024 * 1024) {
-            const cachedSurf = makeShadowCanvas(bw, bh);
+            const cachedSurf = createCanvasSurface(bw, bh);
             if (cachedSurf) {
               cachedSurf.ctx.drawImage(shadowBuf.canvas as CanvasImageSource, 0, 0, bw, bh, 0, 0, bw, bh);
-              setCachedShadow(cacheKey, { canvas: cachedSurf.canvas, bw, bh, pad: padWorld, fitScale, bytes: bw * bh * 4 });
+              shadowCache.set(cacheKey, { canvas: cachedSurf.canvas, bw, bh, pad: padWorld, fitScale, bytes: bw * bh * 4 });
             }
           }
 
@@ -437,42 +571,70 @@ export function paintInnerShadows(
   if (shadows.length === 0) return;
   for (let i = 0; i < shadows.length; i++) {
     const sh = shadows[i];
-    const blur = (Number(sh.blur) || 0) * worldScale;
+    const blurWorld = Math.max(0, Number(sh.blur) || 0);
     const spread = Number(sh.spread) || 0;
-    const ox = (Number(sh.offset?.x) || 0) * worldScale;
-    const oy = (Number(sh.offset?.y) || 0) * worldScale;
+    const oxWorld = Number(sh.offset?.x) || 0;
+    const oyWorld = Number(sh.offset?.y) || 0;
+    const blur = blurWorld * worldScale;
+    const ox = oxWorld * worldScale;
+    const oy = oyWorld * worldScale;
     const pad = Math.max(
-      64,
-      Math.ceil(
-        (blur * 2) / Math.max(0.1, worldScale) +
-          Math.max(Math.abs(Number(sh.offset?.x) || 0), Math.abs(Number(sh.offset?.y) || 0)) +
-          Math.abs(spread) +
-          16
-      )
+      16,
+      Math.ceil(blurWorld * 2 + Math.max(Math.abs(oxWorld), Math.abs(oyWorld)) + Math.abs(spread) + 16)
     );
     ctx.save();
     ctx.clip(path, fillRule);
     const bm = mapShadowBlendMode(sh.blendMode);
     if (bm) ctx.globalCompositeOperation = bm;
     const color = sh.color || "rgba(0,0,0,0.25)";
+
+    if (blur < 0.25 && typeof Path2D !== "undefined") {
+      if (Math.abs(ox) < 0.25 && Math.abs(oy) < 0.25 && spread > 0.25) {
+        ctx.strokeStyle = color;
+        ctx.lineWidth = spread * 2;
+        ctx.lineJoin = "round";
+        ctx.stroke(path);
+        ctx.restore();
+        continue;
+      }
+      if (Math.abs(spread) < 0.25) {
+        if (oxWorld !== 0 || oyWorld !== 0) ctx.translate(oxWorld, oyWorld);
+        const ring = new Path2D();
+        ring.rect(-pad, -pad, width + pad * 2, height + pad * 2);
+        ring.addPath(path);
+        ctx.fillStyle = color;
+        ctx.fill(ring, "evenodd");
+        ctx.restore();
+        continue;
+      }
+    }
+
     if (width > 0 && height > 0 && typeof Path2D !== "undefined") {
-      const pw = Math.ceil((width + pad * 2) * worldScale);
-      const ph = Math.ceil((height + pad * 2) * worldScale);
-      const bw = Math.min(2048, pw);
-      const bh = Math.min(2048, ph);
-      const fitScale = Math.min(worldScale, bw / (width + pad * 2), bh / (height + pad * 2));
+      const totalW = width + pad * 2;
+      const totalH = height + pad * 2;
+      const isLargeBlur = blur > 20;
+      const maxDim = isLargeBlur ? 512 : blur >= 4 ? 1024 : 2048;
+      const desiredBlurScale = isLargeBlur ? 20 / Math.max(1e-3, blurWorld) : worldScale;
+      const fitScale = Math.max(
+        1 / Math.max(1, totalW, totalH),
+        Math.min(worldScale, desiredBlurScale, maxDim / Math.max(1, totalW, totalH))
+      );
+      const bw = Math.max(1, Math.min(maxDim, Math.ceil(totalW * fitScale)));
+      const bh = Math.max(1, Math.min(maxDim, Math.ceil(totalH * fitScale)));
       const cacheKey = cacheKeyBase
-        ? `i|${width}x${height}|${fitScale.toFixed(2)}|${fillRule}|${color}|${blur.toFixed(1)}|${spread.toFixed(1)}|${ox.toFixed(1)}|${oy.toFixed(1)}|${cacheKeyBase}`
+        ? `i|${width}x${height}|${fitScale.toFixed(4)}|${fillRule}|${color}|${blurWorld.toFixed(2)}|${spread.toFixed(2)}|${oxWorld.toFixed(2)}|${oyWorld.toFixed(2)}|${cacheKeyBase}`
         : null;
       if (cacheKey) {
-        const hit = getCachedShadow(cacheKey);
+        const hit = shadowCache.get(cacheKey);
         if (hit) {
+          ctx.imageSmoothingEnabled = true;
+          ctx.imageSmoothingQuality = "high";
           ctx.drawImage(hit.canvas as CanvasImageSource, 0, 0, hit.bw, hit.bh, -hit.pad, -hit.pad, hit.bw / hit.fitScale, hit.bh / hit.fitScale);
           ctx.restore();
           continue;
         }
       }
-      const buf = ensureScratch(0, pw, ph);
+      const buf = ensureScratch(0, bw, bh);
       if (buf) {
         const sctx = buf.ctx;
         sctx.save();
@@ -499,27 +661,29 @@ export function paintInnerShadows(
         const shadowBuf = ensureScratch(1, bw, bh);
         if (shadowBuf) {
           const dctx = shadowBuf.ctx;
-          dctx.save();
           dctx.setTransform(1, 0, 0, 1, 0, 0);
           dctx.clearRect(0, 0, Math.min(shadowBuf.canvas.width, bw + 2), Math.min(shadowBuf.canvas.height, bh + 2));
-          const offScale = fitScale / Math.max(1e-4, worldScale);
-          const effBlur = Math.min(64, blur * offScale);
-          const offShift = bw + Math.ceil(Math.abs(ox * offScale)) + Math.ceil(effBlur * 2) + 64;
-          dctx.shadowColor = color;
-          dctx.shadowBlur = effBlur;
-          dctx.shadowOffsetX = ox * offScale + offShift;
-          dctx.shadowOffsetY = oy * offScale;
-          dctx.drawImage(buf.canvas as CanvasImageSource, 0, 0, bw, bh, -offShift, 0, bw, bh);
-          dctx.restore();
+          castOffshiftShadow(
+            dctx,
+            buf.canvas,
+            bw,
+            bh,
+            color,
+            Math.min(MAX_SHADOW_BLUR_PX, blurWorld * fitScale),
+            oxWorld * fitScale,
+            oyWorld * fitScale
+          );
 
           if (cacheKey && bw * bh * 4 <= 4 * 1024 * 1024) {
-            const cachedSurf = makeShadowCanvas(bw, bh);
+            const cachedSurf = createCanvasSurface(bw, bh);
             if (cachedSurf) {
               cachedSurf.ctx.drawImage(shadowBuf.canvas as CanvasImageSource, 0, 0, bw, bh, 0, 0, bw, bh);
-              setCachedShadow(cacheKey, { canvas: cachedSurf.canvas, bw, bh, pad, fitScale, bytes: bw * bh * 4 });
+              shadowCache.set(cacheKey, { canvas: cachedSurf.canvas, bw, bh, pad, fitScale, bytes: bw * bh * 4 });
             }
           }
 
+          ctx.imageSmoothingEnabled = true;
+          ctx.imageSmoothingQuality = "high";
           ctx.drawImage(
             shadowBuf.canvas as CanvasImageSource,
             0,

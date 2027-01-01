@@ -105,6 +105,7 @@ export default {
 
         "canvas-select": color("canvas-select"),
         component: color("component"),
+        "code-accent": color("code-accent"),
         "agent-cursor": color("agent-cursor"),
         "agent-cursor-2": color("agent-cursor-2"),
         "agent-cursor-3": color("agent-cursor-3"),

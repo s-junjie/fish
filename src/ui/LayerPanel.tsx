@@ -15,6 +15,7 @@ import { AssetsPanel } from "./AssetsPanel";
 import { PageSection } from "./layers/PageSection";
 import { LayerTree, LayerDropPosition } from "./layers/LayerTree";
 import { RailSectionHeader } from "./layers/RailSectionHeader";
+import { Collapsible } from "./Collapsible";
 import { Button } from "./Button";
 import { CornerLeftUp, ListChevronsDownUp, ListChevronsUpDown, PanelLeft, Search, X } from "lucide-react";
 import { TEXT_FIELD_CLASS } from "./ScrubInput";
@@ -432,7 +433,7 @@ setCollapsedIds(new Set(collapsibleIds));
                 </div>
               </div>
             )}
-            {!isLayersCollapsed && (
+            <Collapsible open={!isLayersCollapsed} variant="fill">
               <LayerTree
                 elements={elements}
                 selectedIds={selectedIds}
@@ -454,7 +455,7 @@ setCollapsedIds(new Set(collapsibleIds));
                 setExpandedInstances={setExpandedInstances}
                 searchQuery={isSearchOpen ? searchQuery : ""}
               />
-            )}
+            </Collapsible>
           </>
         )}
       </div>

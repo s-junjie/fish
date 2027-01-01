@@ -149,7 +149,6 @@ export const NODE_BLOCK_TYPES = new Set([
   "icon",
   "photo",
   "video",
-  "html",
   "component",
   "instance",
   "boolean"

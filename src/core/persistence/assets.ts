@@ -1,87 +1,21 @@
-import type { AssetRef, DesignDocument, DesignElement, HtmlEmbedElement, HtmlSource, Page } from "../dsl/types";
-import { flattenElements, mapElements } from "../geometry/tree-edit";
-import { HTML_REF_PREFIX } from "../interactions/html-embed-loader";
+import type { AssetRef, CodeModuleDef, DesignDocument, Page } from "../dsl/types";
 import type { KVBackend } from "./backend";
 import { objectHash } from "./hash";
 import { materializeRef } from "../assets/asset-source";
 
-export type SnapshotDoc = Omit<DesignDocument, "assets"> & { assets?: string[]; pages: Page[] };
+export type SnapshotDoc = Omit<DesignDocument, "assets" | "codeModules"> & {
+  assets?: string[];
+  codeModules?: CodeModuleDef[];
+  pages: Page[];
+};
 
-export const SRCDOC_REF_PREFIX = "fish-srcdoc:";
-
-type WithPages = { pages: Page[] };
-
-const pageHtmlEmbedsCache = new WeakMap<Page, readonly HtmlEmbedElement[]>();
-
-function pageHtmlEmbeds(page: Page | undefined): readonly HtmlEmbedElement[] {
-  if (!page || !Array.isArray(page.children)) return [];
-  const hit = pageHtmlEmbedsCache.get(page);
-  if (hit) return hit;
-  const embeds = flattenElements(page.children).filter(
-    (el): el is HtmlEmbedElement => el.type === "html"
-  );
-  pageHtmlEmbedsCache.set(page, embeds);
-  return embeds;
-}
-
-function htmlEmbeds(doc: WithPages): HtmlEmbedElement[] {
-  if (!Array.isArray(doc.pages)) return [];
-  const out: HtmlEmbedElement[] = [];
-  for (const page of doc.pages) {
-    const list = pageHtmlEmbeds(page);
-    for (let i = 0; i < list.length; i++) out.push(list[i]);
-  }
-  return out;
-}
-
-function mapSrcdocs<T extends WithPages>(doc: T, fn: (html: string) => string): T {
-  if (!Array.isArray(doc.pages)) return doc;
-  let changed = false;
-  const pages = doc.pages.map((page) => {
-    if (!Array.isArray(page?.children) || pageHtmlEmbeds(page).length === 0) return page;
-    const children = mapElements(page.children, (el: DesignElement) => {
-      if (el.type !== "html") return el;
-      const html = (el as HtmlEmbedElement).srcdoc;
-      if (typeof html !== "string" || !html) return el;
-      const next = fn(html);
-      if (next === html) return el;
-      changed = true;
-      return { ...el, srcdoc: next } as DesignElement;
-    });
-    return children === page.children ? page : { ...page, children };
-  });
-  return changed ? { ...doc, pages } : doc;
-}
-
-function srcdocRef(html: string): AssetRef {
-  return { id: "srcdoc", name: "HTML embed", uri: html };
-}
-
-const sourceRefPool = new WeakMap<HtmlSource, { text: string; ref: AssetRef }>();
-const elSrcdocRefPool = new WeakMap<HtmlEmbedElement, { html: string; ref: AssetRef }>();
-
-function cachedSourceRef(source: HtmlSource, text: string): AssetRef {
-  const cached = sourceRefPool.get(source);
-  if (cached && cached.text === text) return cached.ref;
-  const ref = srcdocRef(text);
-  sourceRefPool.set(source, { text, ref });
-  return ref;
-}
-
-function cachedElSrcdocRef(el: HtmlEmbedElement, html: string): AssetRef {
-  const cached = elSrcdocRefPool.get(el);
-  if (cached && cached.html === html) return cached.ref;
-  const ref = srcdocRef(html);
-  elSrcdocRefPool.set(el, { html, ref });
-  return ref;
-}
+export const CODE_REF_PREFIX = "fish-code:";
+const CODE_BLOB_FIELDS = ["source", "compiledJs", "compiledCss"] as const;
 
 export interface AssetStore {
   put(ref: AssetRef): Promise<string>;
   getMany(hashes: string[]): Promise<(AssetRef | undefined)[]>;
-
   acquire(hashes: string[]): Promise<void>;
-
   release(hashes: string[]): Promise<void>;
 }
 
@@ -101,7 +35,6 @@ interface ResidentRow {
 }
 
 class KVAssetStore implements AssetStore {
-
   private resident = new Map<string, ResidentRow | null>();
 
   constructor(private backend: KVBackend) {}
@@ -135,14 +68,12 @@ class KVAssetStore implements AssetStore {
     return hash;
   }
 
-
   async getMany(hashes: string[]): Promise<(AssetRef | undefined)[]> {
     const rows = await Promise.all(
       hashes.map((h) => this.backend.get("assets", h) as Promise<AssetRow | undefined>)
     );
     return rows.map((r) => r?.ref);
   }
-
 
   private async flush(puts: AssetRow[], deletes: string[]): Promise<void> {
     if (puts.length === 0 && deletes.length === 0) return;
@@ -215,56 +146,35 @@ export async function toSnapshotAssets(
   for (const ref of doc.assets ?? []) bitmapHashes.push(await assets.put(await materializeRef(ref)));
 
   const docs = new Map<string, string>();
-  const srcdocHashes: string[] = [];
-  for (const el of htmlEmbeds(doc)) {
-    const html = el.srcdoc;
-    if (!html || html.startsWith(HTML_REF_PREFIX)) continue;
-    if (html.startsWith(SRCDOC_REF_PREFIX)) {
-      srcdocHashes.push(html.slice(SRCDOC_REF_PREFIX.length));
-      continue;
+  const codeModuleTable: CodeModuleDef[] = [];
+  const codeHashes: string[] = [];
+  for (const mod of doc.codeModules ?? []) {
+    let nextMod = mod;
+    for (const field of CODE_BLOB_FIELDS) {
+      const text = mod[field];
+      if (typeof text !== "string" || !text) continue;
+      if (text.startsWith(CODE_REF_PREFIX)) {
+        codeHashes.push(text.slice(CODE_REF_PREFIX.length));
+        continue;
+      }
+      let hash = docs.get(text);
+      if (!hash) {
+        hash = await assets.put({ id: "code", name: `Code ${field}`, uri: text });
+        docs.set(text, hash);
+      }
+      codeHashes.push(hash);
+      nextMod = { ...nextMod, [field]: CODE_REF_PREFIX + hash };
     }
-    let hash = docs.get(html);
-    if (!hash) {
-      hash = await assets.put(cachedElSrcdocRef(el, html));
-      docs.set(html, hash);
-    }
-    srcdocHashes.push(hash);
+    codeModuleTable.push(nextMod);
   }
 
-  const sourceTable: Record<string, HtmlSource> = {};
-  const sourceHashes: string[] = [];
-  for (const [key, source] of Object.entries(doc.htmlSources ?? {})) {
-    const text = source?.text;
-    if (typeof text !== "string" || !text) {
-      sourceTable[key] = source;
-      continue;
-    }
-    if (text.startsWith(SRCDOC_REF_PREFIX)) {
-      sourceHashes.push(text.slice(SRCDOC_REF_PREFIX.length));
-      sourceTable[key] = source;
-      continue;
-    }
-    let hash = docs.get(text);
-    if (!hash) {
-      hash = await assets.put(cachedSourceRef(source, text));
-      docs.set(text, hash);
-    }
-    sourceHashes.push(hash);
-    sourceTable[key] = { ...source, text: SRCDOC_REF_PREFIX + hash };
-  }
-
-  const stripped = mapSrcdocs(doc, (html) => {
-    const hash = docs.get(html);
-    return hash ? SRCDOC_REF_PREFIX + hash : html;
-  });
-  const hashes = [...bitmapHashes, ...srcdocHashes, ...sourceHashes];
   return {
     doc: {
-      ...stripped,
+      ...doc,
       assets: bitmapHashes,
-      ...(Object.keys(sourceTable).length > 0 ? { htmlSources: sourceTable } : {})
+      ...(codeModuleTable.length > 0 ? { codeModules: codeModuleTable } : {})
     },
-    hashes
+    hashes: [...bitmapHashes, ...codeHashes]
   };
 }
 
@@ -273,16 +183,18 @@ export async function fromSnapshotAssets(
   assets: AssetStore
 ): Promise<DesignDocument> {
   const bitmapHashes = doc.assets ?? [];
-  const sourceEntries = Object.entries(doc.htmlSources ?? {});
+  const rawCodeModules: CodeModuleDef[] = Array.isArray(doc.codeModules)
+    ? (doc.codeModules as CodeModuleDef[])
+    : [];
+  const codeRefStrings: string[] = [];
+  for (const mod of rawCodeModules) {
+    for (const field of CODE_BLOB_FIELDS) {
+      const v = mod[field];
+      if (typeof v === "string" && v.startsWith(CODE_REF_PREFIX)) codeRefStrings.push(v);
+    }
+  }
   const locatorHashes = [
-    ...new Set(
-      [
-        ...htmlEmbeds(doc).map((el) => el.srcdoc),
-        ...sourceEntries.map(([, source]) => source?.text)
-      ]
-        .filter((s): s is string => typeof s === "string" && s.startsWith(SRCDOC_REF_PREFIX))
-        .map((s) => s.slice(SRCDOC_REF_PREFIX.length))
-    )
+    ...new Set(codeRefStrings.map((s) => s.slice(CODE_REF_PREFIX.length)))
   ];
   const resolved = await assets.getMany([...bitmapHashes, ...locatorHashes]);
   const restored: AssetRef[] = resolved
@@ -294,32 +206,28 @@ export async function fromSnapshotAssets(
     const uri = resolved[bitmapHashes.length + i]?.uri;
     if (uri !== undefined) docs.set(hash, uri);
   });
-  const withDocs = mapSrcdocs(doc, (html) =>
-    html.startsWith(SRCDOC_REF_PREFIX)
-      ? (docs.get(html.slice(SRCDOC_REF_PREFIX.length)) ?? html)
-      : html
-  );
-  const htmlSources = sourceEntries.length
-    ? Object.fromEntries(
-        sourceEntries.map(([key, source]) => {
-          const text = source?.text;
-          const value =
-            typeof text === "string" && text.startsWith(SRCDOC_REF_PREFIX)
-              ? (docs.get(text.slice(SRCDOC_REF_PREFIX.length)) ?? text)
-              : text;
-          return [key, { ...source, text: value ?? "" }];
-        })
-      )
+  const codeModules = rawCodeModules.length
+    ? rawCodeModules.map((mod) => {
+        let nextMod = mod;
+        for (const field of CODE_BLOB_FIELDS) {
+          const v = mod[field];
+          if (typeof v === "string" && v.startsWith(CODE_REF_PREFIX)) {
+            nextMod = { ...nextMod, [field]: docs.get(v.slice(CODE_REF_PREFIX.length)) ?? v };
+          }
+        }
+        return nextMod;
+      })
     : undefined;
   return {
-    ...withDocs,
+    ...doc,
     assets: restored,
-    ...(htmlSources ? { htmlSources } : {})
+    ...(codeModules ? { codeModules } : {})
   } as unknown as DesignDocument;
 }
 
 export function hasMissingAssets(doc: DesignDocument): boolean {
   if ((doc.assets ?? []).some((a) => !a.uri)) return true;
-  if (Object.values(doc.htmlSources ?? {}).some((s) => s?.text?.startsWith(SRCDOC_REF_PREFIX))) return true;
-  return htmlEmbeds(doc).some((el) => el.srcdoc?.startsWith(SRCDOC_REF_PREFIX));
+  return (doc.codeModules ?? []).some((m) =>
+    CODE_BLOB_FIELDS.some((f) => typeof m[f] === "string" && (m[f] as string).startsWith(CODE_REF_PREFIX))
+  );
 }

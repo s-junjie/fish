@@ -187,10 +187,26 @@ function contentSize(rect: Rect, cs: CSSStyleDeclaration): { width: number; heig
   };
 }
 
-function unrotate(rect: Rect, frames: RotationFrame[]): Rect {
-  if (frames.length === 0) return rect;
-  let cx = rect.x + rect.width / 2;
-  let cy = rect.y + rect.height / 2;
+function borderBoxSizeOf(el: Element, cs: CSSStyleDeclaration): { width: number; height: number } | null {
+  if (el.tagName.toLowerCase() === "svg" || cs.display === "inline") return null;
+  const rawW = px(cs.width);
+  const rawH = px(cs.height);
+  if (rawW === undefined || rawH === undefined) return null;
+  if (cs.boxSizing === "border-box") return { width: rawW, height: rawH };
+  const inset = insetOf(cs);
+  return {
+    width: rawW + inset.x + inset.right,
+    height: rawH + inset.y + inset.bottom
+  };
+}
+
+function unrotatePoint(
+  x: number,
+  y: number,
+  frames: RotationFrame[]
+): { cx: number; cy: number; totalDeg: number } {
+  let cx = x;
+  let cy = y;
   let total = 0;
   for (let i = frames.length - 1; i >= 0; i--) {
     const f = frames[i];
@@ -200,7 +216,27 @@ function unrotate(rect: Rect, frames: RotationFrame[]): Rect {
     cy = f.cy + dx * Math.sin(-f.rad) + dy * Math.cos(-f.rad);
     total -= f.rad;
   }
-  return unrotateBox(rect, (total * 180) / Math.PI);
+  return { cx, cy, totalDeg: (total * 180) / Math.PI };
+}
+
+function rectWithSize(cx: number, cy: number, width: number, height: number): Rect {
+  return {
+    x: cx - width / 2,
+    y: cy - height / 2,
+    width,
+    height
+  };
+}
+
+export function unrotate(
+  rect: Rect,
+  frames: RotationFrame[],
+  intrinsicSize?: { width: number; height: number } | null
+): Rect {
+  if (frames.length === 0) return rect;
+  const { cx, cy, totalDeg } = unrotatePoint(rect.x + rect.width / 2, rect.y + rect.height / 2, frames);
+  const box = intrinsicSize ?? unrotateBox(rect, totalDeg);
+  return rectWithSize(cx, cy, box.width, box.height);
 }
 
 export function domPath(el: Element, body: Element): string {
@@ -237,7 +273,9 @@ function mapElement(
   const cs = getComputedStyle(el);
   if (cs.display === "none") return null;
 
-  const measured = unrotate(measuredRect(el, state), frames);
+  const rawMeasured = measuredRect(el, state);
+  const intrinsicSize = borderBoxSizeOf(el, cs);
+  const measured = unrotate(rawMeasured, frames, intrinsicSize);
   const path = domPath(el, state.body);
   const sink = sinkFor(state, path);
   const authored = claimAuthoredId(el.getAttribute("id"), state.takenIds);
@@ -262,7 +300,9 @@ function mapElement(
 
   const sheared = style.rotation !== undefined || style.skewX !== undefined || style.skewY !== undefined;
   const rect = sheared
-    ? unrotateBox(measured, style.rotation ?? 0, style.skewX ?? 0, style.skewY ?? 0)
+    ? intrinsicSize
+      ? rectWithSize(measured.x + measured.width / 2, measured.y + measured.height / 2, intrinsicSize.width, intrinsicSize.height)
+      : unrotateBox(measured, style.rotation ?? 0, style.skewX ?? 0, style.skewY ?? 0)
     : measured;
 
   const childFrames =
@@ -614,7 +654,7 @@ function collectChildren(
 
       const margin = marginOf(ccs, sink);
       if (margin !== undefined) built = { ...built, margin } as DesignElement;
-      const childRect = unrotate(measuredRect(child, state), frames);
+      const childRect = unrotate(measuredRect(child, state), frames, borderBoxSizeOf(child, ccs));
       const childLayout = childSizingFor(ccs, layout, parentCtx.content, childRect, sink);
       if (childLayout.sizing) built = { ...built, sizing: { ...(built.sizing ?? {}), ...childLayout.sizing } } as DesignElement;
       if (childLayout.alignSelf) built = { ...built, "align-self": toCssLine(childLayout.alignSelf) } as DesignElement;

@@ -1,8 +1,8 @@
 import { Fragment } from "preact";
 import type { ComponentType } from "preact";
 import {
-  ClipboardPaste,
   Frame,
+  Globe,
   Hand,
   Hexagon,
   Image as ImageIcon,
@@ -29,7 +29,7 @@ import {
   MENU_SURFACE_CLASS
 } from "../menu-style";
 import { ROW_CLASS } from "../row-style";
-import type { MediaKey } from "./media-picker";
+import type { MediaUrlKey } from "./media-picker";
 
 export type DockIcon = ComponentType<{ size?: number }>;
 export type DockMenu = "nav" | "frame" | "shape" | "text" | "media" | "resources";
@@ -62,13 +62,13 @@ export interface TextMenuItem {
   armed?: boolean;
 }
 
-export const TEXT_ITEMS: TextMenuItem[] = [
+const TEXT_ITEMS: TextMenuItem[] = [
   { Icon: Type, labelKey: "toolbar.text", tool: "text", shortcut: "T" },
   { Icon: Spline, labelKey: "toolbar.textOnPath", tool: "text-on-path", armed: true }
 ];
 
-export const MEDIA_GROUPS: Array<
-  Array<{ Icon: DockIcon; labelKey: string; kind: "file" | "url"; key: MediaKey }>
+const MEDIA_GROUPS: Array<
+  Array<{ Icon: DockIcon; labelKey: string; kind: "file" | "url"; key: MediaUrlKey }>
 > = [
   [
     { Icon: ImageIcon, labelKey: "toolbar.placeImage", kind: "file", key: "image" },
@@ -79,8 +79,7 @@ export const MEDIA_GROUPS: Array<
     { Icon: Link2, labelKey: "toolbar.placeVideoUrl", kind: "url", key: "video" }
   ],
   [
-    { Icon: ClipboardPaste, labelKey: "toolbar.placeHtml", kind: "file", key: "html" },
-    { Icon: Link2, labelKey: "toolbar.placeHtmlUrl", kind: "url", key: "html" }
+    { Icon: Globe, labelKey: "toolbar.embedUrl", kind: "url", key: "embed" }
   ]
 ];
 
@@ -221,7 +220,7 @@ export function MediaMenu({
   onPick
 }: {
   hostRef: HostRef;
-  onPick: (item: { kind: "file" | "url"; key: MediaKey }) => void;
+  onPick: (item: { kind: "file" | "url"; key: MediaUrlKey }) => void;
 }) {
   return (
     <div ref={hostRef} className={`${MENU_POSITION} min-w-[200px] ${MENU_SURFACE_CLASS}`}>

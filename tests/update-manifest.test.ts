@@ -2,9 +2,9 @@
 // without a trust root. Everything here runs in Node — the crypto is WebCrypto,
 // which Node has — so no browser and no published endpoint is needed.
 
-import { beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { compareVersions, isNewer, sha256Hex, verifyEnvelope, UpdateError } from "../src/core/update";
-import { checkForUpdate } from "../src/core/update/check";
+import { checkAtLaunch, checkForUpdate } from "../src/core/update/check";
 import { isConfigured } from "../src/core/update/config";
 
 /**
@@ -160,5 +160,66 @@ describe("the shipped default", () => {
     const result = await checkForUpdate({ manual: true, fetchImpl: fetchImpl as never });
     expect(result).toEqual({ status: "disabled", reason: "not-configured" });
     expect(fetchImpl).not.toHaveBeenCalled();
+  });
+});
+
+describe("checkAtLaunch guards", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  const remoteSources = () => ({
+    url: "https://dl.fish.themindstudio.cc/stable/manifest.json",
+    key: PUBLIC_JWK
+  });
+
+  it("skips remote launch checks under webdriver automation", async () => {
+    vi.stubGlobal("navigator", { webdriver: true, userAgent: "Mozilla/5.0" });
+    vi.stubGlobal("location", { hostname: "dl.fish.themindstudio.cc" });
+    const fetchImpl = vi.fn();
+    await expect(checkAtLaunch({ sources: remoteSources(), fetchImpl: fetchImpl as never })).resolves.toBeNull();
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("skips remote launch checks under HeadlessChrome", async () => {
+    vi.stubGlobal("navigator", { webdriver: false, userAgent: "Mozilla/5.0 HeadlessChrome/130.0" });
+    vi.stubGlobal("location", { hostname: "" });
+    const fetchImpl = vi.fn();
+    await expect(checkAtLaunch({ sources: remoteSources(), fetchImpl: fetchImpl as never })).resolves.toBeNull();
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("skips remote launch checks from localhost pages", async () => {
+    vi.stubGlobal("navigator", { webdriver: false, userAgent: "Mozilla/5.0 Chrome/130.0" });
+    vi.stubGlobal("location", { hostname: "127.0.0.1" });
+    const fetchImpl = vi.fn();
+    await expect(checkAtLaunch({ sources: remoteSources(), fetchImpl: fetchImpl as never })).resolves.toBeNull();
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("still runs launch checks against a loopback manifest under webdriver", async () => {
+    vi.stubGlobal("navigator", { webdriver: true, userAgent: "Mozilla/5.0 HeadlessChrome/130.0" });
+    vi.stubGlobal("location", { hostname: "127.0.0.1" });
+    const body = await envelope(VALID);
+    const fetchImpl = vi.fn().mockResolvedValue({ ok: true, status: 200, text: async () => body });
+    const result = await checkAtLaunch({
+      sources: { url: "http://127.0.0.1:8791/manifest.json", key: PUBLIC_JWK },
+      fetchImpl: fetchImpl as never
+    });
+    expect(result).toEqual({ status: "update", release: VALID });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it("still runs remote launch checks in normal browsers opening file://", async () => {
+    vi.stubGlobal("navigator", { webdriver: false, userAgent: "Mozilla/5.0 Chrome/130.0" });
+    vi.stubGlobal("location", { hostname: "" });
+    const body = await envelope(VALID);
+    const fetchImpl = vi.fn().mockResolvedValue({ ok: true, status: 200, text: async () => body });
+    const result = await checkAtLaunch({
+      sources: remoteSources(),
+      fetchImpl: fetchImpl as never
+    });
+    expect(result).toEqual({ status: "update", release: VALID });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 });

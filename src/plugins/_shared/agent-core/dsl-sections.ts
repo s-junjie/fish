@@ -10,7 +10,8 @@ export type DslGuideTopic =
   | "text"
   | "traps"
   | "components"
-  | "assets";
+  | "assets"
+  | "code";
 
 const TOPIC_HEADINGS: Record<DslGuideTopic, RegExp> = {
   syntax: /^## Flat DSL/i,
@@ -24,7 +25,8 @@ const TOPIC_HEADINGS: Record<DslGuideTopic, RegExp> = {
   text: /^## Typography, Spans & Text-on-Path/i,
   traps: /^## Silent Traps/i,
   components: /^## Components & Instances/i,
-  assets: /^## Fonts, Assets, Links & Slides/i
+  assets: /^## Fonts, Assets, Links & Slides/i,
+  code: /^## Code Components/i
 };
 
 export const DSL_GUIDE_TOPICS: readonly DslGuideTopic[] = Object.keys(TOPIC_HEADINGS) as DslGuideTopic[];

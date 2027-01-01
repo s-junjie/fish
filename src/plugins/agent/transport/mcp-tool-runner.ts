@@ -378,7 +378,7 @@ export async function runMcpToolCall(
         output: JSON.stringify({ ok: false, error: `Tool "${tool}" is handled by the bridge` })
       };
     }
-    const mutating = tool === "edit_canvas";
+    const mutating = tool === "edit_canvas" || tool === "import_svg" || tool === "write_code_component";
     const result = await executeStandardTool(ctx, tool, args, mutating);
     finalOk = result.ok;
     finalReceipt = result.receipt;

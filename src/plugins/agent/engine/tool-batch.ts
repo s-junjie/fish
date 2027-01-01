@@ -73,7 +73,7 @@ export async function runToolCallBatches(params: ToolBatchParams): Promise<{ sto
           const errMsg = toolErr instanceof Error ? toolErr.message : String(toolErr);
           return {
             ok: false,
-            mutating: entry.tc.name === "edit_canvas",
+            mutating: entry.tc.name === "edit_canvas" || entry.tc.name === "import_svg" || entry.tc.name === "write_code_component",
             output: JSON.stringify({
               ok: false,
               error: errMsg,

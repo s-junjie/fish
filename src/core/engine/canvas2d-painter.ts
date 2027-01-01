@@ -11,6 +11,7 @@ import { compileVectorNetwork } from "../geometry/vector-network";
 import type { BitmapCache } from "./bitmap-cache";
 import {
   colorFilterToCss,
+  createCanvasSurface,
   extractNodeEffects,
   paintBackdropBlur,
   paintDropShadows,
@@ -72,6 +73,14 @@ export class LargeBlurCache {
     return cached;
   }
 
+  getReusable(nodeId: string, contentPrefix: string, minScale: number): CachedBlurSurface | null {
+    const cached = this.entries.get(nodeId);
+    if (!cached || !cached.sig.startsWith(`${contentPrefix}|`)) return null;
+    const cachedScale = cached.bufW / Math.max(1, cached.totalW);
+    if (cachedScale + 1e-3 < minScale) return null;
+    return cached;
+  }
+
   set(nodeId: string, entry: CachedBlurSurface): void {
     const prev = this.entries.get(nodeId);
     if (prev) {
@@ -119,22 +128,6 @@ export class LargeBlurCache {
   }
 }
 
-function createBlurSurface(w: number, h: number): { canvas: AnyCanvas; ctx: Any2DContext } | null {
-  if (typeof OffscreenCanvas !== "undefined") {
-    const canvas = new OffscreenCanvas(w, h);
-    const ctx = canvas.getContext("2d") as Any2DContext | null;
-    return ctx ? { canvas, ctx } : null;
-  }
-  if (typeof document !== "undefined") {
-    const canvas = document.createElement("canvas");
-    canvas.width = w;
-    canvas.height = h;
-    const ctx = canvas.getContext("2d") as Any2DContext | null;
-    return ctx ? { canvas, ctx } : null;
-  }
-  return null;
-}
-
 export function resolvePath2D(d: string): Path2D | null {
   if (!d || typeof Path2D === "undefined") return null;
   const hit = path2dCache.get(d);
@@ -156,6 +149,7 @@ export interface PaintContext {
   scene: RenderScene;
   bitmaps: BitmapCache;
   blurCache?: LargeBlurCache;
+  blurCacheReadOnly?: boolean;
   targetCanvas: AnyCanvas;
   targetWidth?: number;
   targetHeight?: number;
@@ -358,7 +352,7 @@ export function paintRenderNode(
     return;
   }
 
-  if (node.type === "html" || node.type === "video") {
+  if (node.type === "video" || node.type === "code") {
     paintMediaFallback(ctx, node, path, pctx);
     ctx.restore();
     return;
@@ -463,12 +457,17 @@ function paintLargeLayerBlur(
   const bufW = Math.max(1, Math.ceil(totalW * effScale));
   const bufH = Math.max(1, Math.ceil(totalH * effScale));
   const effBlur = blurWorld * effScale;
-  const sig = `${node.contentSig}|${bufW}x${bufH}|${effBlur.toFixed(2)}|${adjustCss ?? ""}|${outerLowLod ? 1 : 0}`;
+  const contentKey = `${node.contentSig}|${adjustCss ?? ""}|${outerLowLod ? 1 : 0}`;
+  const sig = `${contentKey}|${bufW}x${bufH}|${effBlur.toFixed(2)}`;
 
   const blurCache = pctx.blurCache;
-  let cached = blurCache ? blurCache.get(node.id, sig) : null;
+  let cached = blurCache
+    ? pctx.blurCacheReadOnly
+      ? blurCache.getReusable(node.id, contentKey, effScale)
+      : blurCache.get(node.id, sig)
+    : null;
   if (!cached) {
-    const surf = createBlurSurface(bufW, bufH);
+    const surf = createCanvasSurface(bufW, bufH);
     if (!surf) return false;
     const octx = surf.ctx;
     octx.setTransform(1, 0, 0, 1, 0, 0);
@@ -484,7 +483,7 @@ function paintLargeLayerBlur(
       skipOuterComposite: true
     });
     cached = { canvas: surf.canvas, sig, pad, totalW, totalH, bufW, bufH, bytes: bufW * bufH * 4 };
-    blurCache?.set(node.id, cached);
+    if (!pctx.blurCacheReadOnly) blurCache?.set(node.id, cached);
   }
 
   ctx.imageSmoothingEnabled = true;
@@ -1198,6 +1197,7 @@ function paintMediaFallback(
     ctx.restore();
     return;
   }
+  if (node.type === "code") return;
   ctx.fillStyle = "#f4f4f5";
   ctx.fill(path, node.fillRule);
   ctx.strokeStyle = "#d4d4d8";

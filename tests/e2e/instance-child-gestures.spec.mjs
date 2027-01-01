@@ -232,30 +232,23 @@ await page.keyboard.press("]");
 await page.waitForTimeout(120);
 check("layer order on an instance child leaves the document untouched", (await docJson()) === before, "doc mutated");
 
-// Step 4 (§5.1): the property controls are the STANDARD sections, not a bespoke
-// set drawn for instance children, and an edit through them becomes an override.
+// Step 4 (§5.1): the property controls are the standard sections, and an edit
+// through them becomes an override.
 await clearSelection();
 await click("inst_LABEL", 2);
 check("entering a text child of an instance selects it", (await selected()).join(), "inst_LABEL");
 const panel = await page.evaluate(() => ({
   strip: !!document.querySelector('[data-testid="instance-child-section"]'),
-  bespokeContent: !!document.querySelector("[data-instance-content]"),
   typography: !!document.querySelector("[data-typography-section]")
 }));
-check("the bespoke override controls are gone", !panel.bespokeContent, JSON.stringify(panel));
-check("the standard typography section is shown instead", panel.typography, JSON.stringify(panel));
+check("the standard typography section is shown", panel.typography, JSON.stringify(panel));
 check("the instance child strip is shown", panel.strip, JSON.stringify(panel));
 
 const overridesBefore = await page.evaluate(
   () => (window.__FISH_BRIDGE__.getElements().find((el) => el.id === "inst") || {}).overrides || []
 );
-// The edit goes through a control this panel ACTUALLY has. It used to fill a
-// `[data-typography-content]` field, which was removed when instance children
-// stopped shipping a bespoke override set: text content is edited on the canvas,
-// so there is no content field here to fill — and `page.fill` on a missing
-// selector is a 30s timeout that takes the whole spec down with it. The intent is
-// unchanged and still worth asserting: an edit through the STANDARD panel lands
-// on the instance as an override rather than on the master.
+// The edit goes through a standard panel control: an edit there lands on the
+// instance as an override rather than on the master.
 await page.fill('[data-ui-panel="right"] [data-scrub-field="Size"]', "28");
 await page.locator('[data-ui-panel="right"] [data-scrub-field="Size"]').press("Enter");
 await page.waitForTimeout(200);

@@ -17,6 +17,7 @@ import {
   computeOverviewTileCoords,
   computeSceneOverviewLod,
   expandSubtreeIds,
+  hasVisibleNodeAboveExcluded,
   mergeIdSets,
   nowMs,
   rootsShareOuterClipAndMask,
@@ -481,9 +482,30 @@ export class CanvasRenderer implements RenderBackend {
       this.shaderClockStartMs = null;
     }
 
-    if (this.directMode || animateShaders || highZoomDirect) {
+    const hasExcluded = Boolean(this.excludedIds && this.excludedIds.size > 0);
+    const canBypassExcludedInPlace =
+      hasExcluded &&
+      !this.dragPreview &&
+      hasVisibleNodeAboveExcluded(
+        scene,
+        this.excludedIds!,
+        this.hiddenIds,
+        0,
+        0,
+        minWX,
+        minWY,
+        maxWX,
+        maxWY
+      );
+
+    if (this.directMode || animateShaders || highZoomDirect || canBypassExcludedInPlace) {
       const hitIndices = queriedHitIndices ?? scene.spatial.queryRect(minWX, minWY, maxWX, maxWY);
-      if (this.directMode || animateShaders || hitIndices.length <= DIRECT_RENDER_NODE_LIMIT) {
+      if (
+        this.directMode ||
+        animateShaders ||
+        canBypassExcludedInPlace ||
+        hitIndices.length <= DIRECT_RENDER_NODE_LIMIT
+      ) {
         hitIndices.sort((a, b) => a - b);
         ctx.imageSmoothingEnabled = true;
         ctx.imageSmoothingQuality = isGesturing ? "medium" : "high";
@@ -495,14 +517,14 @@ export class CanvasRenderer implements RenderBackend {
           tileOriginX: minWX,
           tileOriginY: minWY,
           worldScale: zoom * dpr,
-          excludeIds: (this.directMode ? skipInTiles : this.hiddenIds) ?? undefined,
+          excludeIds: (this.directMode && !canBypassExcludedInPlace ? skipInTiles : this.hiddenIds) ?? undefined,
           isGesturing,
           disableLowLodDegrade: this.directMode,
           liveShaderTime,
           shaderResolutionScale,
           animatedShaderIds: allowedAnimatedIds
         });
-        if (this.directMode && this.excludedIds && this.excludedIds.size > 0) {
+        if (this.directMode && hasExcluded && !canBypassExcludedInPlace) {
           this.renderExcludedLayer(ctx, scene, canvas, panX, panY, zoom, dpr);
         }
         syncSharedScratchBytes();
@@ -656,6 +678,7 @@ export class CanvasRenderer implements RenderBackend {
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = isGesturing ? "low" : "medium";
 
+    const transparentBg = !this.backgroundColor || this.backgroundColor === "transparent";
     const { blitted, fallback } = blitVisibleTiles(
       ctx,
       this.tiles,
@@ -666,7 +689,8 @@ export class CanvasRenderer implements RenderBackend {
       zoom,
       dpr,
       canvas.width,
-      canvas.height
+      canvas.height,
+      transparentBg
     );
 
     if (this.excludedIds && this.excludedIds.size > 0) {

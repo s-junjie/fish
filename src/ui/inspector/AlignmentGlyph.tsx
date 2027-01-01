@@ -201,15 +201,15 @@ function columnGeometry(kind: AlignmentKind, value: AlignmentValue): GlyphGeomet
 }
 
 const TONE_FILL: Record<GlyphTone, string> = {
-  hi: "fill-ink group-hover:fill-brand-ink",
-  mid: "fill-ink-dim group-hover:fill-brand-ink",
-  faint: "fill-ink-muted group-hover:fill-brand-ink"
+  hi: "fill-ink-muted",
+  mid: "fill-ink-muted/60",
+  faint: "fill-ink-muted/40"
 };
 
 const TONE_STROKE: Record<GlyphTone, string> = {
-  hi: "stroke-ink group-hover:stroke-brand-ink",
-  mid: "stroke-ink-dim group-hover:stroke-brand-ink",
-  faint: "stroke-ink-muted group-hover:stroke-brand-ink"
+  hi: "stroke-ink-muted",
+  mid: "stroke-ink-muted/60",
+  faint: "stroke-ink-muted/40"
 };
 
 export function AlignmentGlyph(props: {
@@ -245,14 +245,14 @@ export function AlignmentGlyph(props: {
         height={GLYPH_H - 1}
         rx={2.5}
         strokeWidth={0.8}
-        className="fill-none stroke-rule-strong group-hover:stroke-brand-ink"
+        className="fill-none stroke-rule-strong"
       />
       {guideLine && roomy && (
         <line
           {...guideLine}
           strokeWidth={0.8}
           strokeDasharray="2.5 2"
-          className="stroke-ink-muted group-hover:stroke-brand-ink"
+          className="stroke-ink-muted/60"
         />
       )}
       {shapes.map((s, i) => (

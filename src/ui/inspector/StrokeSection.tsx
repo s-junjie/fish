@@ -124,7 +124,7 @@ export function StrokeSection({
     }
   });
 
-  if (!primarySelected || primarySelected.type === "video" || primarySelected.type === "html") return null;
+  if (!primarySelected || primarySelected.type === "video" || primarySelected.type === "code") return null;
 
   const legacyColorOf = (paint: Paint): string =>
     paint.type === "solid"

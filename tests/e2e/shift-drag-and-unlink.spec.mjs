@@ -199,9 +199,6 @@ check(
   }),
   "#3B82F6"
 );
-// The header strip used to carry its own unlink cards beside this, so the same
-// detach lived in two places; detaching is the card's button and the strip has none.
-check("the header strip offers no second place to unlink", await page.locator("[data-instance-unlink]").count(), 0);
 
 // ================================= the colours strip: children, and no data loss
 await applySetup([

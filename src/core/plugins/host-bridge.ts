@@ -118,6 +118,8 @@ import { runCheckWith } from "../check-report-core";
 import { validateDocument } from "../validate";
 import { dragPayload } from "./drag";
 import { insertRemoteImage } from "./remote-image";
+import { compileCodeModule } from "../code";
+import { buildCodeModule, createCodeElement, findCodeModule, upsertCodeModule } from "../interactions/code-loader";
 import { injectPluginStyles } from "./plugin-styles";
 
 type ShellIconNode = [string, Record<string, string | number>];
@@ -324,6 +326,14 @@ export interface FishHostBridge {
   styles: {
     inject: typeof injectPluginStyles;
   };
+  code: {
+    compileCodeModule: typeof compileCodeModule;
+    buildCodeModule: typeof buildCodeModule;
+    createCodeElement: typeof createCodeElement;
+    upsertCodeModule: typeof upsertCodeModule;
+    findCodeModule: typeof findCodeModule;
+    getErrors: (codeId: string) => ReadonlyArray<{ elementId?: string; codeId: string; phase: "compile" | "runtime"; message: string; line?: number; column?: number; stack?: string }>;
+  };
   css: {
     parseCssColor: typeof parseCssColor;
     px: typeof px;
@@ -351,6 +361,22 @@ export interface FishHostBridge {
 }
 
 export const HOST_BRIDGE_GLOBAL = "__FISH_HOST__";
+
+type CodeErrorReader = (codeId: string) => ReadonlyArray<{
+  elementId?: string;
+  codeId: string;
+  phase: "compile" | "runtime";
+  message: string;
+  line?: number;
+  column?: number;
+  stack?: string;
+}>;
+
+let readCodeErrors: CodeErrorReader = () => [];
+
+export function registerCodeErrorReader(reader: CodeErrorReader): void {
+  readCodeErrors = reader;
+}
 
 export function installHostBridge(): FishHostBridge {
   const bridge: FishHostBridge = {
@@ -496,6 +522,14 @@ export function installHostBridge(): FishHostBridge {
     assets: { insertRemoteImage, dragPayload, loadImageAsset, getShellIconBody },
     image: { assetUri: canvasDataUri, displayUriFor, assetDisplayUri, onAssetUrlReady },
     styles: { inject: injectPluginStyles },
+    code: {
+      compileCodeModule,
+      buildCodeModule,
+      createCodeElement,
+      upsertCodeModule,
+      findCodeModule,
+      getErrors: (codeId: string) => readCodeErrors(codeId)
+    },
     css: {
       parseCssColor,
       px,

@@ -53,6 +53,7 @@ html[data-theme="light"] {
   --fish-swatch-ring: rgb(15 23 42 / 0.16);
   --fish-canvas-select: 37 99 235;
   --fish-component: 124 92 230;
+  --fish-code-accent: 67 56 202;
   --fish-agent-cursor: 15 118 110;
   --fish-agent-cursor-2: 79 70 229;
   --fish-agent-cursor-3: 190 18 60;

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { applyPaintToFillIndex, boundColorTokenFor, boundFillStyleFor, collectFillLayers, collectSelectedColors, applyColorToSelection, applyPaintToSelection, selectedColorCss, SelectedColor } from "../src/core/interactions/selected-colors";
+import { applyPaintToFillIndex, applyPaintToStrokeIndex, boundColorTokenFor, boundFillStyleFor, collectFillLayers, collectStrokeLayers, collectSelectedColors, applyColorToSelection, applyPaintToSelection, selectedColorCss, SelectedColor } from "../src/core/interactions/selected-colors";
 import { ColorToken, ComponentElement, DesignDocument, DesignElement, InstanceElement, Page, Paint, PaintStyle, RectElement } from "../src/core/dsl/types";
 import { getActivePage } from "../src/core/dsl/document-ops";
 
@@ -731,6 +731,57 @@ describe("applyPaintToFillIndex", () => {
     const imageTarget: SelectedColor = { ...solidLayer, paintIndex: 1 };
     const rewritten = applyPaintToFillIndex(doc, [el], imageTarget, solid("#00aaff"));
     expect((rewritten[0].fills as any[])[1].type).toBe("image");
+  });
+});
+
+describe("collectStrokeLayers & applyPaintToStrokeIndex", () => {
+  it("lists stroke layers top-down with stroke channel and index", () => {
+    const el = rect({
+      id: "l1",
+      type: "line" as any,
+      strokes: [
+        { width: 1, color: "#111111" },
+        { width: 2, paint: solid("#222222") }
+      ]
+    });
+    const doc = docOf([el]);
+    const layers = collectStrokeLayers(doc, el);
+    expect(layers.map((c) => [c.channel, c.paintIndex, c.hex])).toEqual([
+      ["stroke", 1, "#222222"],
+      ["stroke", 0, "#111111"]
+    ]);
+  });
+
+  it("rewrites only the addressed stroke layer and keeps the rest", () => {
+    const el = rect({
+      id: "l1",
+      type: "arrow" as any,
+      strokes: [
+        { width: 1, color: "#111111" },
+        { width: 2, color: "#222222" }
+      ]
+    });
+    const doc = docOf([el]);
+    const lower = collectStrokeLayers(doc, el)[1];
+    const next = applyPaintToStrokeIndex([el], lower, solid("#00aaff"));
+    expect(next[0].strokes?.[0].color).toBe("#00aaff");
+    expect(next[0].strokes?.[0].paint).toEqual(solid("#00aaff"));
+    expect(next[0].strokes?.[1].color).toBe("#222222");
+  });
+
+  it("refuses a kind change unless allowed", () => {
+    const el = rect({
+      id: "l1",
+      type: "line" as any,
+      strokes: [{ width: 2, color: "#111111" }]
+    });
+    const doc = docOf([el]);
+    const target = collectStrokeLayers(doc, el)[0];
+    const gradient = { type: "linear-gradient", from: "#ff0000", to: "#0000ff", angle: 0 } as any;
+    expect(applyPaintToStrokeIndex([el], target, gradient)[0].strokes?.[0].paint).toBeUndefined();
+    expect(
+      applyPaintToStrokeIndex([el], target, gradient, { allowKindChange: true })[0].strokes?.[0].paint?.type
+    ).toBe("linear-gradient");
   });
 });
 

@@ -1,4 +1,4 @@
-import { AssetRef, ComponentElement, DesignDocument, DesignElement, DesignStyle, DesignToken, InstanceElement } from "../dsl/types";
+import { AssetRef, CodeModuleDef, ComponentElement, DesignDocument, DesignElement, DesignStyle, DesignToken, InstanceElement } from "../dsl/types";
 import { STYLE_BINDING_FIELDS } from "../dsl/constants";
 import { paintLayers } from "../dsl/image-fill";
 import { directTokenRefs } from "../dsl/token-value";
@@ -6,7 +6,6 @@ import { isAssetMarker, sliceDataUri } from "../assets/asset-source";
 import { findMasterComponent } from "./component-inventory";
 import { heldMaster } from "./detached-masters";
 import { isContainer, flattenElements } from "../geometry/tree-ops";
-import { expandHtmlSourceRefs } from "./html-embed-loader";
 
 
 export const FISH_CLIPBOARD_TAG = "fish-clipboard@2";
@@ -20,6 +19,7 @@ export interface FishClipboardPayload {
   assets: AssetRef[];
   styles: DesignStyle[];
   tokens?: DesignToken[];
+  codeModules?: CodeModuleDef[];
 }
 
 function deepClone<T>(value: T): T {
@@ -155,6 +155,18 @@ export function collectReferencedTokens(
   return allTokens.filter((token) => wanted.has(token.id));
 }
 
+export function collectReferencedCodeModules(
+  allModules: readonly CodeModuleDef[] | undefined,
+  elements: readonly DesignElement[]
+): CodeModuleDef[] {
+  if (!allModules || allModules.length === 0) return [];
+  const wanted = new Set<string>();
+  for (const el of flattenElements([...elements])) {
+    if (el.type === "code" && el.codeId) wanted.add(el.codeId);
+  }
+  return allModules.filter((m) => wanted.has(m.id));
+}
+
 function assembleClipboardPayload(
   doc: DesignDocument,
   sources: readonly DesignElement[],
@@ -163,14 +175,16 @@ function assembleClipboardPayload(
 ): FishClipboardPayload {
   const masters = collectReferencedMasters(doc, sources);
   const travelling = [...sources, ...masters];
+  const codeModules = collectReferencedCodeModules(doc.codeModules, travelling);
   return {
     tag: FISH_CLIPBOARD_TAG,
     clipId,
-    elements: sources.map((s) => deepClone(expandHtmlSourceRefs(doc, s))),
-    masters: masters.map((m) => deepClone(expandHtmlSourceRefs(doc, m))),
+    elements: sources.map((s) => deepClone(s)),
+    masters: masters.map((m) => deepClone(m)),
     assets: collectReferencedAssets(assets, travelling),
     styles: collectReferencedStyles(doc.styles, travelling),
-    tokens: collectReferencedTokens(doc.tokens, travelling)
+    tokens: collectReferencedTokens(doc.tokens, travelling),
+    ...(codeModules.length > 0 ? { codeModules: codeModules.map((m) => deepClone(m)) } : {})
   };
 }
 

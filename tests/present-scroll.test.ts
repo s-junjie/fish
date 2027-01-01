@@ -87,8 +87,8 @@ describe("planPresentWheel", () => {
     expect(plan).toEqual({ kind: "none" });
   });
 
-  it("leaves an embedded page its own wheel", () => {
-    const embed = { id: "embed", type: "html", name: "embed", x: 0, y: 0, width: 400, height: 800 } as DesignElement;
+  it("leaves a code component its own wheel", () => {
+    const embed = { id: "embed", type: "code", codeId: "c1", name: "embed", x: 0, y: 0, width: 400, height: 800 } as DesignElement;
     const plan = planPresentWheel(
       request({ elements: [embed], doc: doc([embed]), delta: { x: 0, y: 120 } })
     );

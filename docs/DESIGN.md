@@ -28,6 +28,7 @@ colors:
   tooltip-ink: "#ECF3F8"
   canvas-select: { dark: "#3B82F6", light: "#2563EB" }
   component: { dark: "#B794FF", light: "#7C5CE6" }
+  code-accent: { dark: "#818CF8", light: "#4338CA" }
   measure-coral: "#FF5353"
 rounded:
   swatch: 6px

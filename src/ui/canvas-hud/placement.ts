@@ -11,7 +11,7 @@ export interface ScreenBox {
 }
 
 export const CTX_CARD_WIDTH = 232;
-export const CTX_CARD_EST_HEIGHT = 230;
+export const CTX_CARD_EST_HEIGHT = 340;
 const EDGE_GAP = 16;
 const TOP_SAFE = 64;
 const BOTTOM_SAFE = 72;

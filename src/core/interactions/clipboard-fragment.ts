@@ -1,4 +1,4 @@
-import { AssetRef, ComponentElement, DesignDocument, DesignElement, DesignStyle, DesignToken, InstanceElement } from "../dsl/types";
+import { AssetRef, CodeModuleDef, ComponentElement, DesignDocument, DesignElement, DesignStyle, DesignToken, InstanceElement } from "../dsl/types";
 import { getActivePage, updateActivePageElements } from "../dsl/document-ops";
 import { STYLE_BINDING_FIELDS } from "../dsl/constants";
 import { createId } from "../id";
@@ -37,6 +37,7 @@ export interface ClipboardFragment {
   assets: AssetRef[];
   styles: DesignStyle[];
   tokens?: DesignToken[];
+  codeModules?: CodeModuleDef[];
 }
 
 function mintFreeId(taken: Set<string>, prefix: string): string {
@@ -181,15 +182,47 @@ export function remintFragmentWithMap(
 
   const remintedStyles = (payload.styles || []).map((s) => ({ ...s, id: styleIdMap.get(s.id) ?? s.id }));
   const remintedTokens = (payload.tokens || []).map((t) => ({ ...t }));
+  const codeIdMap = new Map<string, string>();
+  const carriedCodeModules: CodeModuleDef[] = [];
+  const existingCodeById = new Map((doc.codeModules || []).map((m) => [m.id, m]));
+  const takenCodeIds = new Set(existingCodeById.keys());
+  for (const mod of payload.codeModules || []) {
+    const existing = existingCodeById.get(mod.id);
+    if (existing && existing.lang === mod.lang && existing.source === mod.source && existing.allowNetwork === mod.allowNetwork) {
+      codeIdMap.set(mod.id, existing.id);
+    } else if (!existing) {
+      codeIdMap.set(mod.id, mod.id);
+      takenCodeIds.add(mod.id);
+      carriedCodeModules.push(deepClone(mod));
+    } else {
+      let nextId = createId("code_mod");
+      while (takenCodeIds.has(nextId)) nextId = createId("code_mod");
+      takenCodeIds.add(nextId);
+      codeIdMap.set(mod.id, nextId);
+      carriedCodeModules.push({ ...deepClone(mod), id: nextId });
+    }
+  }
   const tables = {
     tokens: [...(doc.tokens || []), ...remintedTokens],
     styles: [...(doc.styles || []), ...remintedStyles]
   };
 
+  const remapCodeRefs = (el: DesignElement): DesignElement => {
+    let next = el;
+    if (next.type === "code" && codeIdMap.has(next.codeId)) {
+      const mapped = codeIdMap.get(next.codeId)!;
+      if (mapped !== next.codeId) next = { ...next, codeId: mapped };
+    }
+    if (isContainer(next) && next.children) {
+      next = { ...next, children: next.children.map(remapCodeRefs) };
+    }
+    return next;
+  };
+
   const remint = (list: readonly DesignElement[]): DesignElement[] =>
     list.map((el) =>
       syncDualStorage(
-        remapAssetRefs(remapReferences(deepClone(el), idMap, styleIdMap), assetIdMap),
+        remapCodeRefs(remapAssetRefs(remapReferences(deepClone(el), idMap, styleIdMap), assetIdMap)),
         tables
       )
     );
@@ -200,7 +233,8 @@ export function remintFragmentWithMap(
       masters: remint(payload.masters || []) as ComponentElement[],
       assets: (payload.assets || []).map((a) => ({ ...a, id: assetIdMap.get(a.id) ?? a.id })),
       styles: remintedStyles,
-      ...(remintedTokens.length > 0 ? { tokens: remintedTokens } : {})
+      ...(remintedTokens.length > 0 ? { tokens: remintedTokens } : {}),
+      ...(carriedCodeModules.length > 0 ? { codeModules: carriedCodeModules } : {})
     },
     idMap
   };
@@ -267,7 +301,10 @@ export function pasteFragmentIntoDoc(
       ...updateActivePageElements(doc, relayoutDocumentTree(nextElements)),
       assets: [...(doc.assets || []), ...fragment.assets],
       styles: [...(doc.styles || []), ...fragment.styles],
-      ...(fragment.tokens?.length ? { tokens: [...(doc.tokens || []), ...fragment.tokens] } : {})
+      ...(fragment.tokens?.length ? { tokens: [...(doc.tokens || []), ...fragment.tokens] } : {}),
+      ...(fragment.codeModules?.length
+        ? { codeModules: [...(doc.codeModules || []), ...fragment.codeModules] }
+        : {})
     },
     newIds,
     carriedMasters: fragment.masters.length

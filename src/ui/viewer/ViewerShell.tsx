@@ -216,8 +216,8 @@ export function ViewerShell({ doc, docRef, readOnly = false, presentation = fals
       const worldY = (mouseY - camera.pan.y) / camera.zoom;
 
       const hit = findElementAtPoint(displayElements, worldX, worldY, { includeLocked: true });
-      if (hit && hit.type === "html") {
-        const iframe = host.querySelector<HTMLIFrameElement>(`iframe[data-html-embed-id="${hit.id}"]`);
+      if (hit && hit.type === "code") {
+        const iframe = host.querySelector<HTMLIFrameElement>(`iframe[data-code-embed-id="${hit.id}"]`);
         if (iframe && iframe.contentWindow) {
           try {
             iframe.contentWindow.scrollBy({ left: e.deltaX, top: e.deltaY, behavior: "auto" });

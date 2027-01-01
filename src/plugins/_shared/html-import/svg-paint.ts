@@ -176,7 +176,7 @@ function parseStopOffset(raw: string | null): number {
   return clamp01(text.endsWith("%") ? n / 100 : n);
 }
 
-function formatHexAlpha(hex6: string, alpha: number): string {
+export function formatHexAlpha(hex6: string, alpha: number): string {
   const clean = hex6.toLowerCase();
   const clamped = clamp01(alpha);
   if (clamped >= 0.999) return clean;

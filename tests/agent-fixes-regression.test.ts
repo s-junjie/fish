@@ -1670,17 +1670,6 @@ describe("Agent audit fixes regression suite (P0/P1/P2)", () => {
             url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
             width: 480,
             height: 270
-          },
-          {
-            op: "insert",
-            element: {
-              id: "html_widget",
-              type: "html",
-              name: "Live Chart",
-              width: 320,
-              height: 200,
-              srcdoc: "<div>Hello HTML</div>"
-            }
           }
         ]
       },
@@ -1694,11 +1683,8 @@ describe("Agent audit fixes regression suite (P0/P1/P2)", () => {
     const els = currentDoc.pages[0].children;
     const photoEl = els.find((e) => e.id === "url_photo");
     const vidEl = els.find((e) => e.id === "yt_vid") as { type?: string; assetId?: string } | undefined;
-    const htmlEl = els.find((e) => e.id === "html_widget") as { type?: string; srcdoc?: string } | undefined;
     expect(photoEl?.type).toBe("rect");
     expect(vidEl?.type).toBe("video");
-    expect(htmlEl?.type).toBe("html");
-    expect(htmlEl?.srcdoc).toContain("Hello HTML");
     expect(currentDoc.assets?.some((a) => a.uri === "https://example.com/media/sunset-hero.jpg")).toBe(true);
     expect(currentDoc.assets?.some((a) => a.id === vidEl?.assetId && a.uri === "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ")).toBe(true);
   });
@@ -1849,13 +1835,7 @@ describe("Agent audit fixes regression suite (P0/P1/P2)", () => {
     expect(targets).toEqual(["existing_title", "new_board"]);
   });
 
-  it("scopes inline and check_design checks to modified parts and clarifies html vs srcdoc", async () => {
-    expect(unknownElementKey("html", "html")).toContain("srcdoc");
-    const htmlSchema = lookupSchema("html element");
-    expect(htmlSchema.snippets.html).toContain('"type": "html"');
-    expect(htmlSchema.snippets.html).toContain("srcdoc");
-    const srcdocSchema = lookupSchema("srcdoc");
-    expect(srcdocSchema.snippets.html).toContain("alwaysLive");
+  it("scopes inline and check_design checks to modified parts", async () => {
 
     const doc = createEmptyDocument();
     doc.pages[0].children = [

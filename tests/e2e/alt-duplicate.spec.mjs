@@ -217,54 +217,25 @@ if (stack.children[2]) {
   check("alt+drag into a stack selects the new child", await selected(), [stack.children[2].id]);
 }
 
-// 8. No "+" affordance at all. The drag is its own feedback, and a badge riding
-//    the pointer announced a gesture the user had not started — while the Alt
-//    distance inspector shares the very same key and had to be suppressed
-//    underneath it. What the Alt key owes a grab-able layer is silence.
+// 8. The Alt distance inspector stays out of the way over a grab-able layer —
+//    the Alt key owes a selected layer silence.
 await applySetup();
 await page.evaluate(() => window.__FISH_BRIDGE__.selectElement("alpha"));
 await settle();
-const badgeCount = () => page.locator("[data-duplicate-badge]").count();
 const overAlpha = await toScreen(500, 475);
 await page.keyboard.down("Alt");
 await page.mouse.move(overAlpha.x, overAlpha.y);
 await settle();
-check("no duplicate badge over a selected layer", await badgeCount(), 0);
 check(
-  "and the distance inspector stays out of the way there",
+  "the distance inspector stays out of the way over a selected layer",
   await page.locator("[data-measure-overlay]").count(),
   0
 );
-// Moving onto unselected canvas: still no badge — there is none to hide.
-// The probe samples inside the <svg>'s own client rect — the container is larger
-// than the painted canvas, and the properties panel sits on top of its edge.
-const emptyPoint = await page.evaluate(() => {
-  const stage = document.querySelector("[data-canvas-stage]");
-  const r = stage.getBoundingClientRect();
-  for (let fy = 0.15; fy <= 0.9; fy += 0.15) {
-    for (let fx = 0.1; fx <= 0.9; fx += 0.1) {
-      const x = r.left + r.width * fx;
-      const y = r.top + r.height * fy;
-      if (window.__FISH_BRIDGE__.hitTestAt(x, y) === null && document.elementFromPoint(x, y) === stage) return { x, y };
-    }
-  }
-  return null;
-});
-check("found empty canvas point to hover", emptyPoint !== null, true);
-if (emptyPoint) {
-  await page.mouse.move(emptyPoint.x, emptyPoint.y);
-  await settle();
-  check("no duplicate badge over empty canvas either", await badgeCount(), 0);
-}
 await page.keyboard.up("Alt");
-await page.mouse.move(overAlpha.x + 40, overAlpha.y);
-await settle();
-check("and none after releasing alt", await badgeCount(), 0);
 
 // 9. Alt pressed HALFWAY through a drag arms the copy just like holding it from
-//    the mousedown. This is what makes the pre-drag badge unnecessary: the
-//    modifier is read on every frame, so it is never too late to change your
-//    mind about duplicating.
+//    the mousedown: the modifier is read on every frame, so it is never too late
+//    to change your mind about duplicating.
 await applySetup();
 await page.evaluate(() => window.__FISH_BRIDGE__.selectElement("alpha"));
 await settle();

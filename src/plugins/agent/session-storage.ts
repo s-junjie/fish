@@ -74,7 +74,7 @@ async function rehydrateSession(rec: SessionRecord): Promise<SessionRecord> {
     ...rec,
     messages,
     transcript,
-    allowSubAgents: rec.allowSubAgents !== false
+    allowSubAgents: rec.allowSubAgents === true
   };
 }
 
@@ -96,7 +96,7 @@ export function createNewSessionRecord(
     title: options?.title ?? "",
     ...(options?.profileId ? { profileId: options.profileId } : {}),
     ...(options?.model ? { model: options.model } : {}),
-    allowSubAgents: options?.allowSubAgents !== false,
+    allowSubAgents: options?.allowSubAgents === true,
     messages: [],
     transcript: { ...createEmptyTranscript(), sessionId },
     updatedAt: Date.now()
@@ -122,7 +122,7 @@ export async function loadFileSessions(fileId: string): Promise<SessionRecord[]>
         sessionId: legacy.transcript.sessionId || createSessionId(),
         fileId,
         title: deriveSessionTitle(legacy.messages, ""),
-        allowSubAgents: true,
+        allowSubAgents: false,
         messages: legacy.messages,
         transcript: legacy.transcript,
         updatedAt: Date.now()

@@ -28,7 +28,7 @@ export type DesignElement =
   | LineElement
   | ArrowElement
   | VideoElement
-  | HtmlEmbedElement;
+  | CodeElement;
 
 export type ContainerElement =
   | FrameElement
@@ -76,7 +76,7 @@ export interface DesignDocument {
   tokens?: DesignToken[];
   assets?: AssetRef[];
 
-  htmlSources?: Record<string, HtmlSource>;
+  codeModules?: CodeModuleDef[];
   shaders?: ShaderDef[];
   fonts?: FontSpec[];
   thumbnailNodeId?: string;
@@ -382,7 +382,7 @@ export type ElementType =
   | "line"
   | "arrow"
   | "video"
-  | "html";
+  | "code";
 
 export type SlideTransition = "none" | "dissolve" | "push" | "slide" | "morph";
 
@@ -713,20 +713,33 @@ export interface VideoElement extends BaseElement {
   borderRadius?: CornerRadius;
 }
 
-export interface HtmlEmbedElement extends BaseElement, SlideHost {
-  type: "html";
+export type CodeLanguage = "tsx" | "html";
 
-  src?: string;
+export type CodePropDef =
+  | { name: string; label?: string; kind: "string"; default: string; multiline?: boolean }
+  | { name: string; label?: string; kind: "number"; default: number; min?: number; max?: number; step?: number }
+  | { name: string; label?: string; kind: "boolean"; default: boolean }
+  | { name: string; label?: string; kind: "color"; default: string }
+  | { name: string; label?: string; kind: "choice"; options: string[]; default: string };
 
-  srcdoc?: string;
+export interface CodeModuleDef {
+  id: string;
+  name: string;
+  lang: CodeLanguage;
+  source: string;
+  compiledJs?: string;
+  compiledCss?: string;
+  props?: CodePropDef[];
+  allowNetwork?: boolean;
+}
+
+export interface CodeElement extends BaseElement, SlideHost {
+  type: "code";
+  codeId: string;
+  props?: Record<string, string | number | boolean>;
   borderRadius?: CornerRadius;
-
   posterAssetId?: string;
-
   alwaysLive?: boolean;
-
-  cachedTitle?: string;
-  cachedFavicon?: string;
 }
 
 export interface RectElement extends BaseElement {
@@ -1183,10 +1196,4 @@ export interface AssetRef {
   duration?: number;
 
   credit?: { name: string; url: string };
-}
-
-export interface HtmlSource {
-  text: string;
-
-  language?: string;
 }

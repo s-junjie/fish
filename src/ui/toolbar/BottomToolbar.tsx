@@ -3,6 +3,7 @@ import { useState, useRef } from "preact/hooks";
 import {
   Blocks,
   ChevronDown,
+  Code2,
   Frame,
   Hand,
   Image as ImageIcon,
@@ -24,9 +25,11 @@ import {
   CHROME_STATE_OPEN
 } from "../chrome-style";
 import { useDismiss } from "../hooks/useDismiss";
-import { mergeRefs } from "../hooks/lifecycle";
+import { mergeRefs, useRefEffect } from "../hooks/lifecycle";
 import { usePickerFocus } from "../hooks/picker-focus";
 import { useSignalValue } from "../hooks/useSignalValue";
+import { MODIFIED_DOT_CLASS } from "../modified-dot";
+import { availablePluginUpdates, pluginList, refreshPluginCatalog } from "../../core/plugins/store";
 import { activePluginId } from "../plugins/plugin-runtime";
 import {
   DEFAULT_RIGHT_WIDTH,
@@ -75,8 +78,8 @@ interface BottomToolbarProps {
   onImageUrlSelect?: (url: string, signal?: AbortSignal) => Promise<void> | void;
   onVideoFileSelect?: (file: File) => void;
   onVideoUrlSelect?: (url: string, signal?: AbortSignal) => Promise<void> | void;
-  onHtmlFileSelect?: (file: File) => void;
-  onHtmlUrlSelect?: (url: string, signal?: AbortSignal) => Promise<void> | void;
+  onEmbedUrlSelect?: (url: string, signal?: AbortSignal) => Promise<void> | void;
+  onNewCodeComponent?: () => void;
   onSetScaleTool?: () => void;
   onOpenPlugin?: (pluginId: string) => void;
   onExitPathEdit?: () => void;
@@ -96,8 +99,8 @@ export const BottomToolbar = memo(function BottomToolbar({
   onImageUrlSelect,
   onVideoFileSelect,
   onVideoUrlSelect,
-  onHtmlFileSelect,
-  onHtmlUrlSelect,
+  onEmbedUrlSelect,
+  onNewCodeComponent,
   onSetScaleTool,
   onOpenPlugin,
   onExitPathEdit
@@ -113,7 +116,6 @@ export const BottomToolbar = memo(function BottomToolbar({
   const [mediaPopover, setMediaPopover] = useState<MediaUrlKey | null>(null);
   const imageFileInputRef = useRef<HTMLInputElement>(null);
   const videoFileInputRef = useRef<HTMLInputElement>(null);
-  const htmlFileInputRef = useRef<HTMLInputElement>(null);
 
   const navMenuRef = useRef<HTMLDivElement>(null);
   const navAnchorRef = useRef<HTMLDivElement>(null);
@@ -126,6 +128,16 @@ export const BottomToolbar = memo(function BottomToolbar({
   const mediaMenuRef = useRef<HTMLDivElement>(null);
   const mediaAnchorRef = useRef<HTMLDivElement>(null);
   const resourcesAnchorRef = useRef<HTMLDivElement>(null);
+  const pluginSnapshot = useSignalValue(pluginList);
+  const pluginUpdates = useSignalValue(availablePluginUpdates);
+  const hasInstalledPlugins = pluginSnapshot.ready && pluginSnapshot.items.length > 0;
+  const resourcesUpdateCheckHost = useRefEffect<HTMLButtonElement>(() => {
+    if (hasInstalledPlugins) void refreshPluginCatalog();
+  }, [hasInstalledPlugins]);
+  const resourcesTitle =
+    pluginUpdates.length > 0
+      ? t("toolbar.resourcesUpdate", { count: pluginUpdates.length })
+      : t("toolbar.resources");
 
   const closeMenus = () => setOpenMenu(null);
   const toggleMenu = (name: DockMenu) => setOpenMenu((prev) => (prev === name ? null : name));
@@ -138,20 +150,18 @@ export const BottomToolbar = memo(function BottomToolbar({
 
   const fileInputs: Record<MediaFileKey, { current: HTMLInputElement | null }> = {
     image: imageFileInputRef,
-    video: videoFileInputRef,
-    html: htmlFileInputRef
+    video: videoFileInputRef
   };
 
   const mediaFileSinks: Record<MediaFileKey, ((file: File) => void) | undefined> = {
     image: onImageFileSelect,
-    video: onVideoFileSelect ?? onImageFileSelect,
-    html: onHtmlFileSelect
+    video: onVideoFileSelect ?? onImageFileSelect
   };
 
   const mediaUrlSinks: Record<MediaUrlKey, (value: string, signal?: AbortSignal) => Promise<void> | void> = {
     image: (url, signal) => onImageUrlSelect?.(url, signal),
     video: (url, signal) => onVideoUrlSelect?.(url, signal),
-    html: (url, signal) => onHtmlUrlSelect?.(url, signal)
+    embed: (url, signal) => onEmbedUrlSelect?.(url, signal)
   };
 
   const mediaPopoverProps: Record<MediaUrlKey, { title: string; placeholder: string; errorMessage: string; multiline?: boolean }> = {
@@ -165,10 +175,10 @@ export const BottomToolbar = memo(function BottomToolbar({
       placeholder: t("toolbar.videoUrlPlaceholder"),
       errorMessage: t("toolbar.videoUrlError")
     },
-    html: {
-      title: t("toolbar.insertHtmlUrl"),
-      placeholder: t("toolbar.htmlUrlOrCodePlaceholder"),
-      errorMessage: t("toolbar.htmlUrlOrCodeError"),
+    embed: {
+      title: t("toolbar.insertEmbedUrl"),
+      placeholder: t("toolbar.embedUrlPlaceholder"),
+      errorMessage: t("toolbar.embedUrlError"),
       multiline: true
     }
   };
@@ -183,7 +193,7 @@ export const BottomToolbar = memo(function BottomToolbar({
     onSetScaleTool?.();
   };
 
-  const runMedia = (item: { kind: "file" | "url"; key: MediaKey }) => {
+  const runMedia = (item: { kind: "file" | "url"; key: MediaUrlKey }) => {
     onExitPathEdit?.();
     if (item.kind === "file") {
       const fileKey = item.key as MediaFileKey;
@@ -409,19 +419,44 @@ export const BottomToolbar = memo(function BottomToolbar({
         )}
       </div>
 
+      {onNewCodeComponent && (
+        <button
+          type="button"
+          data-tool="code"
+          onClick={() => {
+            closeMenus();
+            onExitPathEdit?.();
+            onNewCodeComponent();
+          }}
+          title={t("code.newComponent")}
+          aria-label={t("code.newComponent")}
+          className={`${CHROME_SLOT_CLASS} ${CHROME_STATE_IDLE}`}
+        >
+          <Code2 size={CHROME_ICON} />
+        </button>
+      )}
+
       <div className={CHROME_SEPARATOR_CLASS} />
 
       <div ref={resourcesAnchorRef} className="relative flex items-center">
         <button
+          ref={resourcesUpdateCheckHost}
           type="button"
           data-tool="resources"
           onClick={() => toggleMenu("resources")}
-          title={t("toolbar.resources")}
-          aria-label={t("toolbar.resources")}
+          title={resourcesTitle}
+          aria-label={resourcesTitle}
           aria-expanded={openMenu === "resources"}
-          className={`${CHROME_SLOT_CLASS} ${openMenu === "resources" ? CHROME_STATE_OPEN : CHROME_STATE_IDLE}`}
+          className={`relative ${CHROME_SLOT_CLASS} ${openMenu === "resources" ? CHROME_STATE_OPEN : CHROME_STATE_IDLE}`}
         >
           <Blocks size={CHROME_ICON} />
+          {pluginUpdates.length > 0 && (
+            <span
+              aria-hidden="true"
+              data-plugin-update-dot="true"
+              className={`${MODIFIED_DOT_CLASS} right-1 top-1`}
+            />
+          )}
         </button>
 
         {openMenu === "resources" && (

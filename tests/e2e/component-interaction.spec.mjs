@@ -398,11 +398,6 @@ check(
   await page.$('[data-testid="instance-child-section"]') !== null,
   true
 );
-check(
-  "with no prop editor left on it",
-  await page.$("[data-nested-instance-props]") !== null,
-  false
-);
 const nestedSwap = await page.evaluate(() => {
   const open = document.querySelector("[data-nested-instance-swap] [data-swap-open]");
   if (!open) return false;

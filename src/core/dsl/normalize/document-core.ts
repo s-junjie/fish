@@ -1,5 +1,6 @@
-import type { DesignDocument, DesignStyle, FontSpec, AssetRef, HtmlSource, Page, CanvasSpec, DesignElement, Stroke, ShaderDef, ShaderInput } from "../types";
+import type { DesignDocument, DesignStyle, FontSpec, AssetRef, Page, CanvasSpec, DesignElement, Stroke, ShaderDef, ShaderInput, CodeModuleDef, CodePropDef } from "../types";
 import { SHADER_CHOICE_MAX, SHADER_SOURCE_MAX_BYTES } from "../../shader/presets";
+import { CODE_CHOICE_MAX, CODE_SOURCE_MAX_BYTES } from "../../code/types";
 import versions from "../versions.json";
 import { normalizePageViewport } from "../../geometry/viewport";
 import { asNumber, isPlainObject, NormalizeContext, NormalizeResult, NormalizationRepair, type RawComponentBoxes } from "./shared";
@@ -32,36 +33,79 @@ export function normalizeFontSpecs(raw: unknown): FontSpec[] {
   return out;
 }
 
-export function normalizeHtmlSources(raw: unknown): Record<string, HtmlSource> | undefined {
-  if (!isPlainObject(raw)) return undefined;
-  const out: Record<string, HtmlSource> = {};
-  let kept = 0;
-  let untouched = true;
-  for (const [key, value] of Object.entries(raw)) {
-    if (!key || !isPlainObject(value)) {
-      untouched = false;
-      continue;
+export function normalizeCodeModules(raw: unknown): CodeModuleDef[] {
+  if (!Array.isArray(raw)) return [];
+  const out: CodeModuleDef[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    if (!isPlainObject(item)) continue;
+    const id = typeof item.id === "string" ? item.id.trim() : "";
+    const source = typeof item.source === "string" ? item.source : "";
+    if (!id || seen.has(id) || source.length > CODE_SOURCE_MAX_BYTES) continue;
+    const lang = item.lang === "tsx" || item.lang === "html" ? item.lang : undefined;
+    if (!lang) continue;
+    seen.add(id);
+    const name = typeof item.name === "string" && item.name.trim() ? item.name.trim() : id;
+    const props: CodePropDef[] = [];
+    if (Array.isArray(item.props)) {
+      for (const prop of item.props) {
+        if (!isPlainObject(prop)) continue;
+        const pName = typeof prop.name === "string" ? prop.name.trim() : "";
+        if (!pName || !/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(pName)) continue;
+        const label = typeof prop.label === "string" && prop.label.trim() ? prop.label.trim() : undefined;
+        if (prop.kind === "string") {
+          const def = typeof prop.default === "string" ? prop.default : "";
+          props.push({
+            name: pName,
+            ...(label ? { label } : {}),
+            kind: "string",
+            default: def,
+            ...(prop.multiline === true ? { multiline: true } : {})
+          });
+        } else if (prop.kind === "number") {
+          const def = asNumber(prop.default);
+          if (def === undefined) continue;
+          const min = asNumber(prop.min);
+          const max = asNumber(prop.max);
+          const step = asNumber(prop.step);
+          props.push({
+            name: pName,
+            ...(label ? { label } : {}),
+            kind: "number",
+            default: def,
+            ...(min !== undefined ? { min } : {}),
+            ...(max !== undefined ? { max } : {}),
+            ...(step !== undefined && step > 0 ? { step } : {})
+          });
+        } else if (prop.kind === "boolean") {
+          if (typeof prop.default !== "boolean") continue;
+          props.push({ name: pName, ...(label ? { label } : {}), kind: "boolean", default: prop.default });
+        } else if (prop.kind === "color") {
+          if (typeof prop.default !== "string" || !prop.default.trim()) continue;
+          props.push({ name: pName, ...(label ? { label } : {}), kind: "color", default: prop.default.trim() });
+        } else if (prop.kind === "choice") {
+          const opts = Array.isArray(prop.options)
+            ? prop.options.filter((o): o is string => typeof o === "string" && o.length > 0).slice(0, CODE_CHOICE_MAX)
+            : [];
+          if (opts.length === 0) continue;
+          const def = typeof prop.default === "string" && opts.includes(prop.default) ? prop.default : opts[0];
+          props.push({ name: pName, ...(label ? { label } : {}), kind: "choice", options: opts, default: def });
+        }
+      }
     }
-    const text = typeof value.text === "string" ? value.text : "";
-    if (!text) {
-      untouched = false;
-      continue;
-    }
-    kept += 1;
-    const language = typeof value.language === "string" && value.language ? value.language : undefined;
-    if (
-      value.text === text &&
-      value.language === language &&
-      Object.keys(value).length === (language ? 2 : 1)
-    ) {
-      out[key] = value as unknown as HtmlSource;
-      continue;
-    }
-    untouched = false;
-    out[key] = language ? { text, language } : { text };
+    const mod: CodeModuleDef = {
+      id,
+      name,
+      lang,
+      source,
+      ...(typeof item.compiledJs === "string" && item.compiledJs ? { compiledJs: item.compiledJs } : {}),
+      ...(typeof item.compiledCss === "string" && item.compiledCss ? { compiledCss: item.compiledCss } : {}),
+      ...(props.length > 0 ? { props } : {}),
+      ...(item.allowNetwork === true ? { allowNetwork: true } : {})
+    };
+    out.push(mod);
   }
-  if (kept === 0) return undefined;
-  return untouched ? (raw as Record<string, HtmlSource>) : out;
+  return out;
 }
 
 export function normalizeShaderDefs(raw: unknown): ShaderDef[] {
@@ -306,7 +350,7 @@ export const KNOWN_TOP_LEVEL_KEYS = new Set([
   "tokens",
   "elements",
   "assets",
-  "htmlSources",
+  "codeModules",
   "shaders",
   "fonts",
   "metadata",
@@ -539,8 +583,8 @@ export function normalizeDocumentCore(
     assets: normalizeAssetRefs(source.assets)
   };
 
-  const htmlSources = normalizeHtmlSources(source.htmlSources);
-  if (htmlSources) document.htmlSources = htmlSources;
+  const codeModules = normalizeCodeModules(source.codeModules);
+  if (codeModules.length > 0) document.codeModules = codeModules;
 
   const shaders = normalizeShaderDefs(source.shaders);
   if (shaders.length > 0) document.shaders = shaders;

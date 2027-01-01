@@ -36,11 +36,13 @@ import { useAssetInsertion, type VectorImportPlacement } from "./hooks/useAssetI
 import { pluginList } from "../core/plugins/store";
 import type { PluginHandoff, PluginTransactionHandle, PluginCommentsBridge } from "../core/plugins/plugin-contract";
 import { openAgentPanel, openPluginPanel, toggleAgentPanel } from "./plugins/plugin-runtime";
+import { IMPORTER_PLUGIN_ID, promptInstallImporter } from "./plugins/install-importer";
 import { composeRunPreviews, type RunPreviewEntry } from "./plugins/compose-previews";
 import { canvasElementDragging, canvasGestureArmed, toggleBothSidePanels, toggleContextualCardOpen, toggleLeftPanel, toggleRightPanel } from "./workspace-state";
 import { useLayerRowActions } from "./hooks/useLayerRowActions";
 import { useZoomCommands } from "./hooks/useZoomCommands";
-import { useHtmlEmbedSnapshotListener } from "./hooks/useHtmlEmbedSnapshotListener";
+import { useCodeSnapshotListener } from "./hooks/useCodeSnapshotListener";
+import { useConvertCodeToEditable } from "./code/convert-code-to-editable";
 import { useFontStatusSync } from "./hooks/useFontStatusSync";
 import { openLayerSearch } from "./layers/layer-search";
 import { EditorShell } from "./EditorShell";
@@ -72,7 +74,6 @@ export interface EditorRootProps {
   readOnly: boolean;
 }
 
-const IMPORTER_PLUGIN_ID = "fish.importer";
 let nextHandoffId = 1;
 
 export function EditorRoot({ readOnly }: EditorRootProps) {
@@ -134,12 +135,12 @@ export function EditorRoot({ readOnly }: EditorRootProps) {
     (payload: Omit<PluginHandoff, "id">) => {
       const installed = pluginList.peek().items.some((m) => m.id === IMPORTER_PLUGIN_ID);
       if (!installed) {
-        hint.showHint(t("plugins.importRequiresPlugin"));
+        promptInstallImporter({ showHint: hint.showHint, setBusy: hint.setBusy, onInstalled: () => openPluginPanel(IMPORTER_PLUGIN_ID, { ...payload, id: nextHandoffId++ }) });
         return;
       }
       openPluginPanel(IMPORTER_PLUGIN_ID, { ...payload, id: nextHandoffId++ });
     },
-    [hint.showHint]
+    [hint.showHint, hint.setBusy]
   );
 
   const file = useFileWriteback(store, viewportRef, commentWriteback);
@@ -261,8 +262,8 @@ export function EditorRoot({ readOnly }: EditorRootProps) {
     insertImageFile: handleInsertImage,
     insertImageUrl: handleInsertImageUrl,
     insertVideoUrl: handleInsertVideoUrl,
-    insertHtmlUrl: handleInsertHtmlUrl,
-    insertHtmlFile: handleInsertHtmlFile,
+    insertEmbedUrl: handleInsertEmbedUrl,
+    insertCodeComponentAction: handleInsertCodeComponent,
     insertAsset: handleAssetInsert,
     dropAssetJson: handleAssetDropJson,
     embedAsset: handleEmbedAsset
@@ -279,6 +280,8 @@ export function EditorRoot({ readOnly }: EditorRootProps) {
     (text: string) => handoffToImporter({ kind: "text", text, source: "figma" }),
     [handoffToImporter]
   );
+
+  useConvertCodeToEditable({ docRef, selectedIds, canvasContainerRef, handoffToImporter, showHint: hint.showHint, setBusy: hint.setBusy });
 
   const structural = useStructuralCommands({
     docRef,
@@ -468,7 +471,7 @@ export function EditorRoot({ readOnly }: EditorRootProps) {
     onCommentAtCanvas: comments.handleCommentAtCanvas
   });
 
-  useHtmlEmbedSnapshotListener(docRef, commitSnapshot);
+  useCodeSnapshotListener(docRef, commitSnapshot);
 
   const multiBounds = useMemo(() => {
     if (selectedElements.length < 2) return null;
@@ -714,6 +717,7 @@ export function EditorRoot({ readOnly }: EditorRootProps) {
     docRef,
     commitSnapshot,
     selectedIds,
+    onSelectIds: setSelectedIds,
     onRenamePage: handleStartRenamePage,
     onDuplicatePage: handleDuplicatePage,
     onDeletePage: handleDeletePage,
@@ -948,8 +952,8 @@ export function EditorRoot({ readOnly }: EditorRootProps) {
         handleInsertImage,
         handleInsertImageUrl,
         handleInsertVideoUrl,
-        handleInsertHtmlUrl,
-        handleInsertHtmlFile,
+        handleInsertEmbedUrl,
+        handleInsertCodeComponent,
         handleOnPathTextBounds,
         handleCreateFramePreset
       }}

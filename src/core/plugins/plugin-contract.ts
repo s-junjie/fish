@@ -14,6 +14,9 @@ export interface PluginHandoffPlacement {
   focus?: boolean;
   viewport?: { x: number; y: number; width: number; height: number };
   containerId?: string | null;
+  layoutWidth?: number;
+  layoutHeight?: number;
+  skipTokens?: boolean;
 }
 
 export interface PluginHandoff {
@@ -128,8 +131,8 @@ export interface PluginHostContext {
   consumeHandoff?: (id: number) => void;
   checkLive?: (options?: { strict?: boolean; geometry?: boolean; ink?: boolean; strictAssets?: boolean }) => Promise<CheckReport>;
   measureTextInk?: (elementId: string) => Promise<TextInkMetrics | null>;
-  exportCanvasPng?: (options?: ExportOptions) => Promise<string | null>;
-  exportCanvasSvg?: (options?: ExportOptions) => Promise<string | null>;
+  exportCanvasPng?: (options?: ExportOptions & { doc?: DesignDocument }) => Promise<string | null>;
+  exportCanvasSvg?: (options?: ExportOptions & { doc?: DesignDocument }) => Promise<string | null>;
   mcpBootstrap?: PluginMcpBootstrap;
   reportMcpStatus?: (status: PluginMcpStatus) => void;
   saveToBridge?: () => Promise<{ ok: boolean; error?: string }>;

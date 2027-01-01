@@ -12,6 +12,12 @@ export function summarizeStepDetail(tool: string, rawOutput: string, ok: boolean
       if (applied > 0 || failed > 0 || skipped > 0) return strings.dslPartialSummary(applied, failed, skipped);
       return typeof parsed.error === "string" && parsed.error ? parsed.error.slice(0, 96) : strings.sandboxRejected;
     }
+    if (tool === "import_svg" && ok && typeof parsed.childCount === "number") {
+      return `${parsed.childCount} layers`;
+    }
+    if (tool === "write_code_component" && ok && typeof parsed.name === "string") {
+      return `${parsed.name} (${String(parsed.lang ?? "tsx")})`;
+    }
     if (tool === "check_design" && typeof parsed.errorCount === "number") {
       return strings.stepCheckCounts(parsed.errorCount, typeof parsed.warningCount === "number" ? parsed.warningCount : 0);
     }

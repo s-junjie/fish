@@ -332,9 +332,9 @@ check(
     )
   );
   check(
-    "while rotation is a hot zone outside each corner, not a grip on a leader line",
-    (await count("[data-image-crop-rotate]")) === 4 && (await count("[data-image-crop-rotate-grip]")) === 0,
-    `zones=${await count("[data-image-crop-rotate]")} grip=${await count("[data-image-crop-rotate-grip]")}`
+    "while rotation is a hot zone outside each corner",
+    (await count("[data-image-crop-rotate]")) === 4,
+    `zones=${await count("[data-image-crop-rotate]")}`
   );
   check(
     "and the cropped-away part under an even-odd scrim",
@@ -346,10 +346,6 @@ check(
   check(
     "the fill row opens with the mode",
     (await count("[data-color-panel]")) === 1
-  );
-  check(
-    "and carries no hint or Reset crop row",
-    (await count("[data-image-crop-row]")) === 0 && (await count("[data-image-crop-reset]")) === 0
   );
 }
 

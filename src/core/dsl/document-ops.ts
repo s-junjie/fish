@@ -10,21 +10,21 @@ import type {
   InstanceElement,
   RectElement,
   VideoElement,
-  HtmlEmbedElement,
+  CodeElement,
   PolygonElement,
   StarElement
 } from "./types";
 
 export function isBorderRadiusHolder(
   el: DesignElement
-): el is FrameElement | ComponentElement | InstanceElement | RectElement | VideoElement | HtmlEmbedElement {
+): el is FrameElement | ComponentElement | InstanceElement | RectElement | VideoElement | CodeElement {
   return (
     el.type === "rect" ||
     el.type === "frame" ||
     el.type === "component" ||
     el.type === "instance" ||
     el.type === "video" ||
-    el.type === "html"
+    el.type === "code"
   );
 }
 

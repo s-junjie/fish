@@ -3,6 +3,8 @@ export const CANVAS_SELECT = "#1B72FF";
 
 export const CANVAS_COMPONENT = "#B794FF";
 
+export const CANVAS_CODE = "#6366F1";
+
 export const CANVAS_ON_SELECT = "#FFFFFF";
 
 export const CANVAS_MASK_KEEP = "#FFFFFF";

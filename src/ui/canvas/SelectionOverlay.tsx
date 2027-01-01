@@ -47,6 +47,7 @@ import {
   CANVAS_GUIDE,
   CANVAS_PREVIEW,
   CANVAS_SELECT,
+  CANVAS_CODE,
   CANVAS_COMPONENT,
   CANVAS_ON_SELECT,
   CANVAS_SMART_SELECT,
@@ -218,7 +219,7 @@ const worldM = worldMatrixOf(doc, el);
         const strokeW = 1.5 / zoom;
         const isCompOrInst =
           el.type === "component" || el.type === "instance" || el.type === "componentSet";
-        const accentColor = isCompOrInst ? CANVAS_COMPONENT : CANVAS_SELECT;
+        const accentColor = el.type === "code" ? CANVAS_CODE : isCompOrInst ? CANVAS_COMPONENT : CANVAS_SELECT;
 
 const lockedEl =
           el.locked === true || transformLocked === true;
@@ -381,7 +382,7 @@ const cornerCursor = (base: string) => {
           pointerEvents: "none"
         };
 
-        const isInteractiveMedia = el.type === "html" || el.type === "video";
+        const isInteractiveMedia = el.type === "video" || el.type === "code";
         const showMediaDragChrome =
           isInteractiveMedia &&
           activeMedia === el.id &&
